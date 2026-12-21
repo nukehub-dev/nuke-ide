@@ -47,6 +47,12 @@ export interface CadCommandSearchAction {
     readonly disabledReason?: string;
     /** Section caption the action lives in (`Document`, `Additive`, …). */
     readonly group: string;
+    /**
+     * Transient action outside the persisted registry/pin set (e.g. Repeat
+     * last feature): stays out of favorites and recents, and leads the blank
+     * query's command page without displacing them.
+     */
+    readonly transient?: boolean;
     readonly onClick: () => void;
 }
 
@@ -92,7 +98,19 @@ export function cadCommandSearchRows(
         'Favorites'
     );
     append(recentIds, 'Recent');
-    append([...remaining.keys()].slice(0, CAD_COMMAND_SEARCH_MAX_RESULTS), rows.length ? 'Commands' : undefined);
+    // Transient actions (Repeat …) stay reachable on the blank-query command
+    // page without pushing favorites and recents out of view: they take the
+    // tail of the command page, after the ordinary ribbon-order commands.
+    const transientIds = actions.filter((action) => action.transient === true).map((action) => action.id);
+    const transientSet = new Set(transientIds);
+    const plainIds = [...remaining.keys()].filter((id) => !transientSet.has(id));
+    const transientPresent = transientIds.filter((id) => remaining.has(id));
+    const plainSlots = Math.max(0, CAD_COMMAND_SEARCH_MAX_RESULTS - transientPresent.length);
+    const orderedIds = [...plainIds.slice(0, plainSlots), ...transientPresent, ...plainIds.slice(plainSlots)].slice(
+        0,
+        CAD_COMMAND_SEARCH_MAX_RESULTS
+    );
+    append(orderedIds, rows.length ? 'Commands' : undefined);
     return rows;
 }
 

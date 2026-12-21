@@ -41,6 +41,16 @@ optional each time you start a blank model.
 
 1. Run **New CAD Document** from the Command Palette or the Nuke Tools sidebar
    (`CAD → Geometry`).
+   When no CAD document is active, the welcome card lists up to five **Recent
+   models** below New Document, Open and Import (newest first, scoped to the
+   current workspace). Each row shows the filename, parent path and format;
+   choose **Remove from recent** or **Clear recent models** to hide entries
+   without deleting files, or select a row to reopen it. While a row shows
+   **Opening…**, select another model to switch to it or remove the pending
+   row to keep it from opening. Cancelling **Open CAD Model…** leaves the
+   current load running. If a file is missing or inaccessible, choose **Retry**
+   or **Remove from recent**. Python models require **Open and Run Script**
+   confirmation on every attempt, including retries.
 2. In **New Document**, type a name or keyword, or use **Blank**, **Components**
    or **Examples** to narrow the list. **All** searches across the three sections.
    Try `nuclear guide` for the control-rod guide tube or `W7X` for the stellarator
@@ -260,6 +270,22 @@ it opens it in the CAD viewport by default.
 - **Viewer bottom bar** (bottom-right of the viewport, shared with the native VTK viewers): `ISO`, `T` (top),
   `F` (front), and `R` (right) snap to standard views; the remaining core buttons
   fit the view and zoom in/out. Shading, section, and Explode stay CAD-only tools on the same bar.
+- **Selection filter** (bottom bar, **Select** menu): **Auto** keeps the normal
+  click, Alt+click, Select Other, Ctrl/Cmd additive and box selection
+  behavior. **Body** selects every visible solid of the clicked authoring
+  body in that occurrence (unattributed geometry selects as **Solid**; Ctrl/Cmd
+  adds and box selection stays available). **Face** selects one visible face
+  (Alt+click still cycles overlapping faces and Select Other stays in the
+  context menu). **Edge** picks the nearest visible tessellated edge under the
+  pointer (8 px tolerance) with screen-space then depth ranking, and **Vertex**
+  picks an actual topological vertex from the current mesh (disabled with
+  **Vertex data unavailable** on older payloads without vertex data). Explicit
+  modes make a single precise pick: the ordinary box gesture is off, a
+  disallowed kind counts as a miss, the status pill shows e.g. **Edge · Body 2
+  · Edge 7**, and `Esc` clears the picked item first. Filters are local to the
+  current model, reset to Auto on document replacement, never change the
+  document, dirty state, undo history or geometry, and suspend automatically
+  while a tool pick mode is active.
 - **Shading menu** (bottom bar): pick **Shaded**, **Shaded +
   Wireframe**, **Edges only**, or **X-ray**. In X-ray mode a **Ghost opacity**
   slider (15–60%) controls how transparent bodies render, so interior bodies
@@ -278,12 +304,19 @@ it opens it in the CAD viewport by default.
   **Measures** to open the list.
   Measurements live in a list popover where individual rows can be deleted;
   they are viewport-only annotations (never saved into the document) and are
-  cleared when the model rebuilds. Pinning a row (3D measurements only)
-  saves it into the document's `measurements` block instead: pinned rows
-  survive rebuilds and re-render afterwards, ride snapshot undo/redo like
-  any other edit, and never affect builds, exports, or the exported script.
-  Unpinning keeps the row on screen as an ephemeral measurement; deleting a
-  pinned row removes the saved copy too. Label and popover values follow the
+  cleared when the model rebuilds. Pinning a row (3D measurements taken on the
+  assembled model only) saves it into the document's `measurements` block
+  instead: pinned rows survive rebuilds and re-render afterwards, ride snapshot
+  undo/redo like any other edit, and never affect builds, exports, or the
+  exported script. Unpinning keeps the row on screen as an ephemeral
+  measurement; deleting a pinned row removes the saved copy too. While Explode
+  is above zero, a warning explains that parts are spread apart and existing
+  measurements use their original positions, with **Reset Explode** beside the
+  warning and in the Measurements panel. Readings taken while exploded keep
+  the exploded-view label and original explode percentage, are hidden on canvas
+  at a different factor, and cannot be pinned; moving the slider during a
+  multi-point pick clears the pending points and asks you to pick the first
+  point again. Label and popover values follow the
   Model Outline's **Document** section **Precision** row (default 2 length /
   1 angle decimal place, trimmed).
 - **Section plane** (bottom bar): slices the model open along an X,
@@ -304,7 +337,9 @@ it opens it in the CAD viewport by default.
   displaced solids. Measurements already on screen keep their original
   world positions — they are **not** re-anchored to moved solids — so set
   the slider back to 0 before reading measurements taken on the assembled
-  model.
+  model. Use **Reset Explode** on the warning strip, in the Measurements panel
+  or in the context menu to return to the assembled view; measurements and
+  their values are preserved.
 - **Canvas background** (`nukeCad.viewportBackground` setting): `theme`
   (default, follows the active Theia theme), `dark`, `light`, or `gradient`.
 - **Origin axes** (Model Outline → **Origin**): the viewport draws the
@@ -592,6 +627,19 @@ A few shortcuts speed up repetitive drawing and feature creation:
   Hole). Click an item
   to execute and close the bar; press `Escape` or move the pointer outside the
   viewport to close without action.
+  Once a feature creation succeeds, the bar starts with **Repeat last
+  feature** (for example **Repeat Fillet**), which opens a fresh dialog for
+  that command against the current selection. It never replays old geometry or
+  edge/face references, stays disabled with the current prerequisite reason
+  when the command is unavailable, and disappears after you clear command
+  history or replace the model.
+- **Keyboard Shortcuts** — choose **Keyboard Shortcuts** in the Inspect menu
+  or command search (or the keyboard icon in the sketch toolbar) to open a
+  searchable, read-only reference of real document, sketch and shared
+  bindings. Switch between **Current mode** and **All**, type an action or key
+  such as `copy`, `Ctrl+Z`, `finish`, `/` or `Esc`; selecting a result runs
+  nothing. `Esc` closes the panel and returns focus without changing selection
+  or ending the sketch.
 - **Auto-dimension on creation** — enable `nukeCad.sketchAutoDimension` in
   preferences. When active, finishing a line, circle, or 3-point arc opens a
   small inline input near the cursor. Type a value or parameter name and press
@@ -855,11 +903,32 @@ commands in the Feature Tree:
    to **Ready** or explains why the build failed. Correct highlighted fields, then
    choose **Create** or **Save**. **Cancel** discards the draft and preview.
 
+### Pocket, Revolve and Groove editors
+
+**Pocket**, **Revolve** and **Groove** use the same editor layout as the Pad
+dialog: a draggable header, the target and primary dimension first, a
+schematic diagram with a text equivalent, advanced options below, and an
+always-reachable footer with preview status plus **Create** or **Save** and
+**Cancel**. **Pocket** shows the target body, sketch, length (blind only) and
+direction; change **End** for **Through all**, **Up to first**, **Up to last**
+or **Up to face** (pick a limiting face), and expand **Extent and draft** for
+symmetric, two-sided and draft angle controls. **Revolve** and **Groove** show
+the profile, target body (Groove stays on an existing body), axis, angle
+(0–360° inclusive) and end condition; the diagram distinguishes a partial arc
+from a full revolution. Entering an invalid field keeps the draft open,
+focuses the first issue, expands its section, and clears any stale preview;
+valid operations that cannot be previewed say why instead of sending a build
+request.
+
 ### Feature previews
 
 Where available, the **Preview** checkbox ghosts the tentative result in the viewport while
 you edit (blind ends and valid inputs only; cuts and dress-ups preview
-against the body's current geometry). When a preview cannot build, its ghost
+against the body's current geometry). While Preview is off the dialog shows
+**Show the preview in the viewport.**; invalid fields show **Correct the
+highlighted fields to preview.**, never a stale Building status. Existing
+bodies keep their saved label — the **Label** field appears only when creating
+a new body — and a refused creation leaves no temporary body or undo step. When a preview cannot build, its ghost
 clears and the dialog says why: an invalid draft names its problem on the
 dialog's preview-failure line, and shapes that need the live body (non-blind
 ends, subtractive sweep/pipe/loft/helix/primitives, imported bodies) say so
@@ -886,12 +955,16 @@ They are available from the document toolbar and the Feature Tree **Add** menu.
 
 1. Select the target body.
 2. Click **Pick edges** and select one or more edges in the viewport. Hover
-   highlights the candidate edge; click adds it to the list. Use the remove
-   button next to a listed edge to delete it. Enable **Tangent chain** before
-   picking to add every edge of the same solid that continues tangent to the
-   picked edge (15° tolerance), instead of only the clicked edge.
-3. Enter a **Radius**.
-4. Click **Create** to add the fillet feature.
+   highlights the candidate edge; click adds it to the list. Remove an edge
+   with the button beside its row (keyboard accessible), or switch the target
+   body to clear incompatible picks with an explanation. Enable **Tangent
+   chain** before picking to add every edge of the same solid that continues
+   tangent to the picked edge (15° tolerance), instead of only the clicked edge.
+   `Esc` cancels an active pick before closing the editor.
+3. Enter a **Radius**. The corner diagram shows the affected edge.
+4. Click **Create** to add the fillet feature. Invalid values focus the first
+   field and keep every entered value; a refusal from the model keeps the
+   dialog open.
 
 ### Chamfer
 
@@ -900,7 +973,9 @@ They are available from the document toolbar and the Feature Tree **Add** menu.
 2. Choose a mode:
    - **Symmetric** — one **Distance** applied to both sides of the edge.
    - **Two distances** — two values (`distances[0]` and `distances[1]`).
-   - **Distance-angle** — one **Distance** and an **Angle** in degrees.
+   - **Distance-angle** — one **Distance** and an **Angle** in degrees
+     (strictly between 0° and 90°).
+     The diagram changes with the mode to show the two set-backs or the angle.
 3. Click **Create**.
 
 ### Draft
@@ -1222,7 +1297,10 @@ and its previous section layout.
 
 Right-click a solid and choose **Find in Feature Tree** to focus its feature.
 If filters hide it, the tree pauses filtering. **Return to results** restores
-the search. Use `↑` and `↓` to move focus between rows and headers, `←` and
+the search. Links from Model Outline parameter uses also reveal the target
+sketch, curve or feature by kind and ID, pausing filters without clearing them
+and selecting the row; a missing target explains that the item is no longer in
+the document. Use `↑` and `↓` to move focus between rows and headers, `←` and
 `→` to close and open a section, and `Enter` or `Space` to activate a control.
 
 The tree has five main sections. Assemblies also show **Instances** and **Mates**.
@@ -1268,10 +1346,15 @@ model's way, and double-click (or right-click) the header to snap them back to
 the center.
 
 Suppressed features are omitted from the build and mark downstream features as
-stale. Deleting a feature with dependents prompts you to either cancel or
-**cascade delete** the feature plus all of its transitive dependents (including
-pattern/mirror `source` references). Reordering with the up/down arrows preserves
-the `dependsOn` precedence rule; invalid moves are rejected with a clear error.
+stale. Deleting a feature with no dependents removes it immediately. Deleting a
+feature with dependents shows **Delete N features?** with the selected feature
+listed separately, then every affected dependent in document order with its
+name, type, short ID and cause such as **Uses Pad A**; **Cancel** takes initial
+focus, **Delete N features** performs the cascade, and the dialog explains
+**Undo restores these features in this document.** If the document changes
+before you confirm, the old confirmation is rejected with **The model changed.
+Review the features again.** Reordering with the up/down arrows preserves the
+`dependsOn` precedence rule; invalid moves are rejected with a clear error.
 
 ### AI edit review
 
@@ -1441,7 +1524,13 @@ when the document is unit-less); parameters are plain numbers in that unit.
   sketches referencing the parameter (driving-dimension bindings and
   parameter-valued constraints), curve expressions naming it, the features
   consuming those sketches/curves, and their transitive dependents through
-  the feature graph. Hover a cell for the full referrer list.
+  the feature graph. Click or activate the count (for example **4 uses**) to
+  expand an inline list below the row summarizing **4 uses in 3 items**,
+  grouped once per sketch, curve or downstream feature with each dimension or
+  expression beneath it. Each item offers **Show in Feature Tree**, which
+  reveals and selects the target without editing, solving, committing or
+  rebuilding anything; unused parameters keep a quiet `—`. Only one parameter
+  expands at a time; `Esc` closes the list and returns focus to its trigger.
 - Add rows with the name/value footer; delete rows with the per-row button.
   Adding a duplicate name is rejected, and deleting a referenced parameter is
   rejected with the referrer list — unbind the dimension, rewrite the curve
@@ -1668,10 +1757,15 @@ refresh the drawing without rebuilding the model.
 ## Undo and redo
 
 The document toolbar offers **Undo** (`Ctrl+Z`) and **Redo** (`Ctrl+Shift+Z`
-/ `Ctrl+Y`) over committed document changes (depth 100). Inside sketch mode,
-undo/redo are session-local: the same chords (plus the sketch toolbar's Undo/
-Redo buttons) step through individual tools, drags, constraints, dimensions,
-parameters, and transforms without touching document history. Adding or
+/ `Ctrl+Y`) over committed document changes (depth 100). The ribbon captions
+stay short **Undo** and **Redo**, while their tooltips, menu labels, command
+search results and accessible names name the next step — for example **Undo
+Create Pad**, **Redo Change radius**, **Undo Move 3 sketch entities** or
+**Undo Delete Pad A and 2 dependents**. A cascading delete is one step.
+Inside sketch mode, undo/redo are session-local: the same chords (plus the
+sketch toolbar's Undo/Redo buttons, named for the next sketch action) step
+through individual tools, drags, constraints, dimensions, parameters, and
+transforms without touching document history. Adding or
 removing external geometry is also undoable, and the projected dashed geometry
 refreshes with the restored state. Finishing the sketch is one document-level
 step. Undo and redo rebuild exactly like a normal edit.

@@ -1663,6 +1663,70 @@ describe('cascade delete', () => {
         expect(result.success).toBe(false);
         expect(result.error).toContain('mir1');
     });
+
+    it('rejects a missing root feature without touching document or history', () => {
+        const store = new CadDocumentStore();
+        store.createDocument('test');
+        store.addBody('Body 1');
+        store.addFeature(feature('pad1', 'pad'));
+        const revision = store.revision;
+        const planned = store.planFeatureDelete('missing');
+        expect(planned.ok).toBe(false);
+        const result = store.deleteFeature('missing', 'cascade');
+        expect(result.success).toBe(false);
+        expect(result.error).toContain("Feature 'missing' not found");
+        expect(store.revision).toBe(revision);
+        expect(store.document?.features.map((f) => f.id)).toEqual(['pad1']);
+    });
+
+    it('plans the exact cascade set from the live document', () => {
+        const store = new CadDocumentStore();
+        store.createDocument('test');
+        store.addBody('Body 1');
+        store.addFeature(feature('pad1', 'pad'));
+        store.addFeature(feature('pad2', 'pocket', ['pad1']));
+        store.addFeature(feature('pad3', 'pad', ['pad2']));
+        const planned = store.planFeatureDelete('pad1');
+        expect(planned.ok).toBe(true);
+        if (!planned.ok) {
+            return;
+        }
+        expect(planned.plan.removalIds).toEqual(['pad1', 'pad2', 'pad3']);
+        expect(planned.plan.rows.map((row) => row.displayName)).toEqual(['Pad pad1', 'Pocket pad2', 'Pad pad3']);
+    });
+
+    it('cascade deletes in one commit and clears an indirectly selected feature', () => {
+        const store = new CadDocumentStore();
+        store.createDocument('test');
+        store.addBody('Body 1');
+        store.addFeature(feature('pad1', 'pad'));
+        store.addFeature(feature('pad2', 'pocket', ['pad1']));
+        store.addFeature(feature('pad3', 'pad', ['pad2']));
+        store.addFeature(feature('other', 'pad'));
+        store.selectFeature('pad3');
+        const revision = store.revision;
+        const result = store.deleteFeature('pad1', 'cascade');
+        expect(result.success).toBe(true);
+        expect(store.revision).toBe(revision + 1);
+        expect(store.document?.features.map((f) => f.id)).toEqual(['other']);
+        expect(store.selection.selectedFeatureId).toBeUndefined();
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.features.map((f) => f.id)).toEqual(['pad1', 'pad2', 'pad3', 'other']);
+        expect(store.redo().success).toBe(true);
+        expect(store.document?.features.map((f) => f.id)).toEqual(['other']);
+    });
+
+    it('keeps an unrelated selection through a cascade delete', () => {
+        const store = new CadDocumentStore();
+        store.createDocument('test');
+        store.addBody('Body 1');
+        store.addFeature(feature('pad1', 'pad'));
+        store.addFeature(feature('pad2', 'pocket', ['pad1']));
+        store.addFeature(feature('other', 'pad'));
+        store.selectFeature('other');
+        expect(store.deleteFeature('pad1', 'cascade').success).toBe(true);
+        expect(store.selection.selectedFeatureId).toBe('other');
+    });
 });
 
 describe('rename validation', () => {
@@ -3592,6 +3656,109 @@ describe('undo/redo history', () => {
         expect(store.redo().success).toBe(true);
         expect(store.document?.bodies).toHaveLength(1);
     });
+
+    it('labels body creation and feature creation as separate steps', () => {
+        const store = historyStore();
+        expect(store.nextUndoDescription).toBeUndefined();
+        expect(store.nextRedoDescription).toBeUndefined();
+        store.addBody('Body 1');
+        expect(store.nextUndoDescription).toBe('Create body Body 1');
+        store.addFeature(feature('pad1', 'pad'));
+        expect(store.nextUndoDescription).toBe('Create Pad pad1');
+        expect(store.undo().success).toBe(true);
+        expect(store.nextUndoDescription).toBe('Create body Body 1');
+        expect(store.nextRedoDescription).toBe('Create Pad pad1');
+        expect(store.undo().success).toBe(true);
+        expect(store.nextUndoDescription).toBeUndefined();
+        expect(store.nextRedoDescription).toBe('Create body Body 1');
+    });
+
+    it('transfers the same action description through undo and redo', () => {
+        const store = historyStore();
+        store.setParameter('width', 10);
+        store.setParameter('height', 5);
+        expect(store.nextUndoDescription).toBe('Change parameter height');
+        expect(store.undo().success).toBe(true);
+        expect(store.nextUndoDescription).toBe('Change parameter width');
+        expect(store.nextRedoDescription).toBe('Change parameter height');
+        expect(store.undo().success).toBe(true);
+        expect(store.redo().success).toBe(true);
+        expect(store.nextUndoDescription).toBe('Change parameter width');
+        expect(store.nextRedoDescription).toBe('Change parameter height');
+        expect(store.redo().success).toBe(true);
+        expect(store.nextUndoDescription).toBe('Change parameter height');
+        expect(store.nextRedoDescription).toBeUndefined();
+    });
+
+    it('does not rewrite an earlier label when a feature is renamed', () => {
+        const store = historyStore();
+        store.addBody('Body 1');
+        store.addFeature({ ...feature('pad1', 'pad'), name: 'Bracket' });
+        expect(store.nextUndoDescription).toBe('Create Pad Bracket');
+        store.renameFeature('pad1', 'Housing');
+        expect(store.nextUndoDescription).toBe('Rename Pad Bracket');
+        expect(store.undo().success).toBe(true);
+        expect(store.nextUndoDescription).toBe('Create Pad Bracket');
+        expect(store.nextRedoDescription).toBe('Rename Pad Bracket');
+    });
+
+    it('drops the redo label on a new mutation and keeps labels on failed edits and save', () => {
+        const store = historyStore();
+        store.setParameter('width', 10);
+        store.setParameter('width', 20);
+        expect(store.undo().success).toBe(true);
+        expect(store.nextRedoDescription).toBe('Change parameter width');
+        const failed = store.deleteFeature('missing');
+        expect(failed.success).toBe(false);
+        expect(store.nextRedoDescription).toBe('Change parameter width');
+        store.markSaved();
+        expect(store.nextRedoDescription).toBe('Change parameter width');
+        store.setParameter('height', 3);
+        expect(store.nextRedoDescription).toBeUndefined();
+        expect(store.nextUndoDescription).toBe('Change parameter height');
+    });
+
+    it('labels a cascading delete with the root and dependent count as one step', () => {
+        const store = historyStore();
+        store.createDocument('test');
+        store.addBody('Body 1');
+        store.addFeature({ ...feature('pad1', 'pad'), name: 'A' });
+        store.addFeature({ ...feature('pad2', 'pocket', ['pad1']), name: 'B' });
+        store.addFeature({ ...feature('pad3', 'pad', ['pad2']), name: 'C' });
+        expect(store.deleteFeature('pad1', 'cascade').success).toBe(true);
+        expect(store.nextUndoDescription).toBe('Delete Pad A and 2 dependents');
+        expect(store.undo().success).toBe(true);
+        expect(store.nextRedoDescription).toBe('Delete Pad A and 2 dependents');
+        expect(store.document?.features).toHaveLength(3);
+    });
+
+    it('labels suppression, sketch edits, and generic commits generically', () => {
+        const store = historyStore();
+        store.addBody('Body 1');
+        store.upsertSketch({ ...sketch('s1'), name: 'Profile' });
+        expect(store.nextUndoDescription).toBe('Create sketch Profile');
+        store.upsertSketch({ ...sketch('s1'), name: 'Profile' });
+        expect(store.nextUndoDescription).toBe('Edit sketch Profile');
+        store.addFeature(feature('pad1', 'pad', [], 's1'));
+        store.setFeatureSuppressed('pad1', true);
+        expect(store.nextUndoDescription).toBe('Suppress Pad pad1');
+        store.setFeatureSuppressed('pad1', false);
+        expect(store.nextUndoDescription).toBe('Unsuppress Pad pad1');
+    });
+
+    it('resets labels on create and load', () => {
+        const store = historyStore();
+        store.setParameter('width', 10);
+        expect(store.undo().success).toBe(true);
+        expect(store.nextRedoDescription).toBeDefined();
+        store.createDocument('fresh');
+        expect(store.nextUndoDescription).toBeUndefined();
+        expect(store.nextRedoDescription).toBeUndefined();
+        store.setParameter('width', 10);
+        store.loadDocument(minimalDoc());
+        expect(store.nextUndoDescription).toBeUndefined();
+        expect(store.nextRedoDescription).toBeUndefined();
+    });
 });
 
 describe('edit revision', () => {
@@ -3868,5 +4035,56 @@ describe('CadDocumentStore template documents', () => {
         expect(store.canRedo).toBe(false);
         expect(store.uri).toBeUndefined();
         expect(store.revision).toBe(revisionBefore + 1);
+    });
+});
+
+describe('addFeatureWithNewBody', () => {
+    const padDraft = (id: string): Omit<FeatureDef, 'body'> => ({
+        id,
+        name: id,
+        type: 'pad',
+        params: { length: 1 },
+        suppressed: false,
+        dependsOn: []
+    });
+
+    it('commits the body and feature as two undo entries and applies only the new body label', () => {
+        const store = new CadDocumentStore();
+        expect(store.loadDocument(minimalDoc({ bodies: [{ id: 'body-1', name: 'Fuel', label: 'fuel' }] })).success).toBe(true);
+        store.markSaved();
+        const result = store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad-new'));
+        expect(result.success).toBe(true);
+        const bodyId = result.success && result.value !== undefined ? result.value.bodyId : '';
+        const body = store.document?.bodies.find((entry) => entry.id === bodyId);
+        expect(body?.label).toBe('pad_1');
+        expect(store.document?.bodies.find((entry) => entry.id === 'body-1')?.label).toBe('fuel');
+        expect(store.document?.features.map((entry) => entry.id)).toEqual(['pad-new']);
+
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.features).toHaveLength(0);
+        expect(store.document?.bodies.some((entry) => entry.id === bodyId)).toBe(true);
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.bodies.map((entry) => entry.id)).toEqual(['body-1']);
+    });
+
+    it('leaves document, selection, dirty state, revision and undo history untouched on refusal', () => {
+        const store = new CadDocumentStore();
+        expect(store.loadDocument(minimalDoc()).success).toBe(true);
+        expect(store.addFeature(feature('pad1', 'pad')).success).toBe(true);
+        store.markSaved();
+        const beforeDocument = JSON.stringify(store.document);
+        const beforeRevision = store.revision;
+        const beforeSelection = store.selection;
+
+        const refused = store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad1'));
+        expect(refused.success).toBe(false);
+        expect(JSON.stringify(store.document)).toBe(beforeDocument);
+        expect(store.revision).toBe(beforeRevision);
+        expect(store.dirty).toBe(false);
+        expect(store.selection).toEqual(beforeSelection);
+        // The refused creation added no undo step: one Undo restores the prior state.
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.features).toHaveLength(0);
+        expect(store.document?.bodies.map((entry) => entry.id)).toEqual(['body-1']);
     });
 });

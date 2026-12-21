@@ -376,25 +376,27 @@ export function CadCommandSearch(props: CadCommandSearchProps): React.ReactEleme
                                     </span>
                                     <span className="cad-command-search-group">{action.group}</span>
                                 </button>
-                                <Tooltip content={pinLabel} position="left">
-                                    <button
-                                        type="button"
-                                        className="cad-command-search-pin"
-                                        tabIndex={action === active ? 0 : -1}
-                                        aria-pressed={!!action.pinned}
-                                        aria-label={`${pinLabel} — ${action.label}`}
-                                        onClick={() => {
-                                            setActiveId(action.id);
-                                            props.onTogglePin(action.id);
-                                            focusInput();
-                                        }}
-                                    >
-                                        <span
-                                            className={`codicon ${action.pinned ? 'codicon-pinned' : 'codicon-pin'}`}
-                                            aria-hidden="true"
-                                        />
-                                    </button>
-                                </Tooltip>
+                                {action.transient !== true && (
+                                    <Tooltip content={pinLabel} position="left">
+                                        <button
+                                            type="button"
+                                            className="cad-command-search-pin"
+                                            tabIndex={action === active ? 0 : -1}
+                                            aria-pressed={!!action.pinned}
+                                            aria-label={`${pinLabel} — ${action.label}`}
+                                            onClick={() => {
+                                                setActiveId(action.id);
+                                                props.onTogglePin(action.id);
+                                                focusInput();
+                                            }}
+                                        >
+                                            <span
+                                                className={`codicon ${action.pinned ? 'codicon-pinned' : 'codicon-pin'}`}
+                                                aria-hidden="true"
+                                            />
+                                        </button>
+                                    </Tooltip>
+                                )}
                             </div>
                         </React.Fragment>
                     );

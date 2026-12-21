@@ -98,6 +98,16 @@ import { FirstSolidDocument, firstSolidStep } from './first-solid-guide';
 import { CadDocumentStore, createSketchId, computeDependsOn, getAssemblySection, uniqueFeatureId } from '../../document/cad-document-store';
 import type { DocumentMutationResult } from '../../document/cad-document-store';
 import { CadDocumentSaveService } from '../../document/cad-document-save-service';
+import { RecentModelsService } from '../../document/recent-models-service';
+import { RepeatTargetState, type RepeatTarget } from '../../repeat-target';
+import {
+    canonicalRecentModelUri,
+    recentModelFileName,
+    recentModelFormat,
+    recentModelFormatLabel,
+    recentModelParentPath,
+    type RecentModelEntry
+} from '../../document/recent-models';
 import {
     MemoryResultCache,
     PartialRebuildTracker,
@@ -239,6 +249,36 @@ import {
 } from './measure-tool';
 import { edgeRadius } from './radius-fit';
 import { clampExplodeFactor, planGroupedExplodeOffsets, type ExplodeGroupCentroid } from './explode-view';
+import {
+    EXPLODE_MEASURE_PIN_DISABLED_REASON,
+    EXPLODE_MEASURE_WARNING,
+    canPinMeasurement,
+    classifyMeasurementExplode,
+    explodeMeasureTransition,
+    explodeMeasureWarningVisible,
+    isExplodedFactor,
+    isMeasurementAnnotationVisible,
+    normalizeExplodeFactor,
+    withAssembledCaptures,
+    withExplodeCapture,
+    withoutExplodeCapture,
+    type ExplodeCaptureFactors
+} from './explode-measure';
+import {
+    SELECTION_FILTER_MODES,
+    allowsBoxSelection,
+    decideSelectionClick,
+    decideSelectionEscape,
+    groupBodySelectionSolidIds,
+    hasTessellationVertexData,
+    pickBestSelectionCandidate,
+    selectionCandidateTieBreakId,
+    selectionDetailStatusLabel,
+    selectionModeAvailability,
+    type SelectionClickHit,
+    type SelectionDetail,
+    type SelectionFilterMode
+} from './selection-filter';
 import { visibleCurveIds, type CurvePathUser } from './curve-visibility';
 import { computeClipPlanes } from './clip-planes';
 import { headerRegionTarget, useDraggablePanel } from './draggable-panel';
@@ -482,6 +522,9 @@ export class CadViewportWidget extends ReactWidget {
     @inject(CadDocumentSaveService)
     protected readonly documentSaveService: CadDocumentSaveService;
 
+    @inject(RecentModelsService)
+    protected readonly recentModelsService: RecentModelsService;
+
     @inject(FestimMeshExportService)
     protected readonly festimMeshExportService: FestimMeshExportService;
 
@@ -570,6 +613,12 @@ export class CadViewportWidget extends ReactWidget {
     private partialJobCounter = 0;
     /** One fallback warning per viewport instance, not per rebuild. */
     private partialFallbackWarned = false;
+    /** Inline failure for the last recent-model activation (missing/inaccessible file). */
+    private recentOpenError?: { readonly uri: string; readonly message: string };
+    /** The welcome row that owns the current open, from resolution through installation. */
+    private openingRecentUri?: string;
+    /** Window-local last successful creation target (never persisted, no arguments). */
+    private readonly repeatTargetState = new RepeatTargetState();
 
     /** True while the datum picker is waiting for the user to choose a plane. */
     sketchSetupVisible = false;
@@ -2404,26 +2453,31 @@ export class CadViewportWidget extends ReactWidget {
         }
     }
 
-    protected readonly handleEditFeature = (id: string, params: FeatureParams): void => {
-        // Pad submits a complete draft. Returning to Sketch normal or Blind removes optional keys.
-        const isPad = this.featureCreationType === 'pad';
-        const result = isPad
+    protected readonly handleEditFeature = (id: string, params: FeatureParams): boolean => {
+        // Pad (and the standalone Pocket/Revolve/Groove/Fillet/Chamfer
+        // editors) submit a complete draft: returning to Sketch normal or a
+        // blind end removes optional keys instead of shallow-merging stale ones.
+        const type = this.featureCreationType;
+        const exact =
+            type === 'pad' || type === 'pocket' || type === 'revolve' || type === 'groove' || type === 'fillet' || type === 'chamfer';
+        const result = exact
             ? this.documentStore.replaceFeatureParamsBatch([{ id, params }])
             : this.documentStore.updateFeatureParams(id, params);
         if (!result.success) {
             this.messageService.error(result.error || 'Failed to update feature.');
-            return;
+            return false;
         }
-        if (isPad && this.documentStore.selection.selectedFeatureId !== id) {
+        if (type === 'pad' && this.documentStore.selection.selectedFeatureId !== id) {
             this.documentStore.selectFeature(id);
         }
         this.scheduleDocumentRebuild([id]);
+        return true;
     };
 
-    protected readonly handleAddFeature = (type: FeatureType, params: FeatureParams): void => {
+    protected readonly handleAddFeature = (type: FeatureType, params: FeatureParams): boolean => {
         const doc = this.documentStore.document;
         if (doc === undefined) {
-            return;
+            return false;
         }
         const paramsRecord = params as Record<string, unknown>;
 
@@ -2436,7 +2490,7 @@ export class CadViewportWidget extends ReactWidget {
         const sketchId = sketchFree ? undefined : this.documentStore.selection.selectedSketchId;
         if (!sketchFree && sketchId === undefined) {
             this.messageService.warn('Select a closed sketch before adding a solid feature.');
-            return;
+            return false;
         }
 
         let bodyId: string | undefined;
@@ -2458,44 +2512,35 @@ export class CadViewportWidget extends ReactWidget {
         // A subtractive primitive cuts its target body, so it cannot start one.
         if (type === 'primitive' && paramsRecord.subtractive === true && bodyId === undefined) {
             this.messageService.warn('A subtractive primitive needs an existing target body.');
-            return;
+            return false;
         }
+        // Defer body creation until the feature draft is ready: the store
+        // validates body + feature together before committing anything, so a
+        // refused creation never leaves a stray body or undo entry behind.
+        let newBody: { readonly name: string; readonly label?: string } | undefined;
         if (bodyId === undefined && isAdditive) {
-            // Create a new body for the additive feature.
-            const label = typeof paramsRecord.label === 'string' ? paramsRecord.label : undefined;
-            const bodyResult = this.documentStore.addBody(`${type} ${doc.bodies.length + 1}`, label);
-            if (!bodyResult.success) {
-                this.messageService.error(bodyResult.error || 'Failed to create body.');
-                return;
-            }
-            bodyId = bodyResult.value;
+            newBody = {
+                name: `${type} ${doc.bodies.length + 1}`,
+                label: typeof paramsRecord.label === 'string' ? paramsRecord.label : undefined
+            };
         } else if (bodyId === undefined && (type === 'pocket' || type === 'groove' || type === 'translate')) {
             this.messageService.warn(`${type} requires an existing body.`);
-            return;
+            return false;
         } else if (bodyId === undefined && isPatternOrMirrorOrHole) {
             this.messageService.warn(`${type} requires an existing body.`);
-            return;
+            return false;
         }
 
-        if (bodyId === undefined) {
+        if (bodyId === undefined && newBody === undefined) {
             this.messageService.error('No target body selected for the feature.');
-            return;
+            return false;
         }
 
-        // Apply body label from the dialog when an existing body is reused.
-        if (!isBoolean && typeof paramsRecord.label === 'string' && paramsRecord.label.length > 0) {
-            const body = doc.bodies.find((b) => b.id === bodyId);
-            if (body !== undefined && body.label !== paramsRecord.label) {
-                const labelResult = this.documentStore.setBodyLabel(bodyId, paramsRecord.label);
-                if (!labelResult.success) {
-                    this.messageService.error(labelResult.error || 'Failed to set body label.');
-                    return;
-                }
-            }
-        }
-
+        // Never overwrite an existing body's saved label from feature creation;
+        // a new body receives its label from addFeatureWithNewBody/addBody.
+        const dependencyBodyId = bodyId ?? '';
         let dependsOn: string[] = [];
-        if (isBoolean) {
+        if (isBoolean && bodyId !== undefined) {
             const toolBodies = Array.isArray(paramsRecord.toolBodies) ? (paramsRecord.toolBodies as string[]) : [];
             const deps = new Set<string>();
             const targetTip = this.resolveBodyTipFeature(bodyId);
@@ -2511,13 +2556,13 @@ export class CadViewportWidget extends ReactWidget {
             dependsOn = [...deps];
         } else {
             const deps = new Set<string>();
-            const implied = computeDependsOn(type, bodyId, doc.features);
+            const implied = newBody === undefined ? computeDependsOn(type, dependencyBodyId, doc.features) : undefined;
             if (implied !== undefined) {
                 deps.add(implied);
             }
             if ((type === 'pocket' || type === 'groove' || isPatternOrMirrorOrHole) && deps.size === 0) {
                 this.messageService.warn(`${type} requires a prior solid feature on the selected body.`);
-                return;
+                return false;
             }
             if (isPatternOrMirrorOrHole && typeof paramsRecord.source === 'string' && paramsRecord.source.length > 0) {
                 deps.add(paramsRecord.source);
@@ -2530,7 +2575,7 @@ export class CadViewportWidget extends ReactWidget {
                     }
                 }
             }
-            if (type === 'defeature') {
+            if (type === 'defeature' && bodyId !== undefined) {
                 // computeDependsOn does not chain defeatures; depend on the tip.
                 const tip = this.resolveBodyTipFeature(bodyId);
                 if (tip !== undefined) {
@@ -2547,22 +2592,38 @@ export class CadViewportWidget extends ReactWidget {
             }
         }
 
-        const feature: FeatureDef = {
+        const featureDraft: Omit<FeatureDef, 'body'> = {
             id: uniqueFeatureId(doc),
             name: `${type} ${doc.features.length + 1}`,
             type,
-            body: bodyId,
             sketchId,
             params: featureParams as FeatureParams,
             suppressed: false,
             dependsOn
         };
-        const result = this.documentStore.addFeature(feature);
-        if (!result.success) {
-            this.messageService.error(result.error || 'Failed to add feature.');
-            return;
+        let feature: FeatureDef;
+        if (newBody !== undefined) {
+            const created = this.documentStore.addFeatureWithNewBody(newBody.name, newBody.label, featureDraft);
+            if (!created.success || created.value === undefined) {
+                this.messageService.error(created.error || 'Failed to add feature.');
+                return false;
+            }
+            feature = { ...featureDraft, body: created.value.bodyId };
+        } else {
+            feature = { ...featureDraft, body: bodyId as string };
+            const result = this.documentStore.addFeature(feature);
+            if (!result.success) {
+                this.messageService.error(result.error || 'Failed to add feature.');
+                return false;
+            }
         }
+        // Only an accepted creation updates the repeat target, named by the
+        // actual feature type-to-command mapping; cancelled/failed dialogs,
+        // saves, imports and edits never replace the previous target.
+        this.repeatTargetState.recordFeature(type, this.documentStore.documentEpoch);
+        this.update();
         this.scheduleDocumentRebuild([feature.id]);
+        return true;
     };
 
     protected readonly handleEditSketch = (sketchId: string): void => {
@@ -3152,7 +3213,23 @@ export class CadViewportWidget extends ReactWidget {
                 this.update();
             })
         );
+        this.toDispose.push(Disposable.create(() => this.repeatTargetState.clear()));
         this.toDispose.push(this.contextActions.onDidChange(() => this.update()));
+        this.toDispose.push(
+            Disposable.create(
+                this.recentModelsService?.onChange(() => {
+                    // A workspace switch also removes the old rows.
+                    const entries = this.recentModelsService.entries;
+                    if (this.openingRecentUri && !entries.some((entry) => entry.uri === this.openingRecentUri)) {
+                        this.cancelRecentOpen();
+                    }
+                    if (this.recentOpenError && !entries.some((entry) => entry.uri === this.recentOpenError?.uri)) {
+                        this.recentOpenError = undefined;
+                    }
+                    this.update();
+                })
+            )
+        );
         this.toDispose.push(this.askAiService.onDidChange(() => void this.refreshAskAiActions()));
         void this.refreshAskAiActions();
         // Display precision is a rendering-only preference: re-render the React
@@ -3197,6 +3274,8 @@ export class CadViewportWidget extends ReactWidget {
      */
     protected override onAfterAttach(msg: Message): void {
         super.onAfterAttach(msg);
+        // Hydrate recent models lazily; a failed or slow read never blocks the welcome card.
+        void this.recentModelsService?.hydrate();
         // The New Document command creates and attaches this widget, then
         // immediately opens the template picker. Defer one turn so that flow
         // can set `templatePickerOpen` and skip restoring the previous model
@@ -3238,8 +3317,12 @@ export class CadViewportWidget extends ReactWidget {
      * flash over the new empty document.
      */
     private clearViewportModel(): void {
+        this.beginModelOpen();
+        this.resetViewportModel();
+    }
+
+    private resetViewportModel(): void {
         this.resetSketchSavePromptState();
-        this.documentOpenGeneration++;
         this.viewportGeneration++;
         this.rebuildToken++;
         this.rebuildPending = false;
@@ -3409,6 +3492,7 @@ export class CadViewportWidget extends ReactWidget {
         const result = await this.documentSaveService.save({ forceDialog });
         if (result.ok) {
             this.unsavedSketchWarningShown = false;
+            this.recordRecentModel(result.uri);
             this.messageService.info(`Saved ${new URI(result.uri).path.base}`);
             return;
         }
@@ -4208,6 +4292,9 @@ export class CadViewportWidget extends ReactWidget {
     private activeDocumentEpoch?: number;
 
     private onDocumentChange(): void {
+        // Model replacement clears the repeat target; undo within the same
+        // document keeps it.
+        this.repeatTargetState.syncDocumentEpoch(this.documentStore.documentEpoch);
         if (this.failedFeatures && this.failedFeatures.revision !== this.documentStore.revision) {
             this.failedFeatures = undefined;
         }
@@ -4412,39 +4499,86 @@ export class CadViewportWidget extends ReactWidget {
     }
 
     /**
+     * Start a top-level model open and return its arbitration token. Every
+     * subsequent open (recent model, dialog, open handler) bumps the same
+     * generation; a delayed load checks {@link isModelOpenCurrent} before
+     * installing its model or surfacing an error.
+     */
+    public beginModelOpen(): number {
+        this.openingRecentUri = undefined;
+        this.recentOpenError = undefined;
+        return ++this.documentOpenGeneration;
+    }
+
+    /** Whether an open token still owns the current model selection. */
+    public isModelOpenCurrent(token: number): boolean {
+        return token === this.documentOpenGeneration;
+    }
+
+    /**
+     * Record one canonical model URI in the workspace-scoped recent list.
+     * Ordinary automatic saves during a rebuild must not reorder history:
+     * recording an entry already at the front is a no-op.
+     */
+    public recordRecentModel(uri: string): void {
+        const canonical = canonicalRecentModelUri(uri);
+        if (canonical === undefined || this.recentModelsService === undefined) {
+            return;
+        }
+        if (this.recentModelsService.entries[0]?.uri === canonical) {
+            return;
+        }
+        void this.recentModelsService.record(canonical);
+    }
+
+    /**
      * Open a CAD model script, STEP file, or `.nuke-cad` document chosen from
      * the Open dialog.
      */
     protected async openModelFromDialog(): Promise<void> {
+        // Only a confirmed choice takes ownership. Cancel leaves the in-flight open intact.
+        const generation = this.documentOpenGeneration;
         const uri = await this.fileDialogService.showOpenDialog({
             title: 'Open CAD Model',
             canSelectFiles: true,
             canSelectFolders: false,
             canSelectMany: false,
             filters: {
-                'CAD Models': ['py', 'step', 'stp', 'nuke-cad']
+                'CAD Models': ['py', 'step', 'stp', 'brep', 'nuke-cad']
             }
         });
-        if (!uri) {
-            return;
+        if (uri && this.isModelOpenCurrent(generation)) {
+            await this.openResolvedModelUri(uri);
         }
+    }
 
+    /**
+     * Shared open path for one already-resolved model URI (dialog, recent
+     * models). Native documents go through the generation-guarded document
+     * open; STEP/BREP/script follow the explicit CAD open behavior, honoring
+     * the script sandbox preference with no unsandboxed fallback on sandbox
+     * failure. Returns true when a model was accepted/installed.
+     */
+    public async openResolvedModelUri(uri: URI, generation = this.beginModelOpen()): Promise<boolean> {
+        if (!this.isModelOpenCurrent(generation)) {
+            return false;
+        }
         const filePath = uri.path.toString();
         const ext = uri.path.ext.toLowerCase();
 
         if (ext === '.nuke-cad') {
-            await this.openDocumentModel(uri, filePath);
-            return;
+            return this.openDocumentModel(uri, filePath, generation);
         }
 
         if (ext === '.py' && this.preferences['nukeCad.scriptAuthoringEnabled'] === true) {
             this.setLoading(true, 'Building CAD geometry in the sandbox...');
             try {
-                await this.openSandboxedScriptFromDialog(filePath);
+                return await this.openSandboxedScriptFromDialog(filePath, uri, generation);
             } finally {
-                this.setLoading(false);
+                if (generation === this.documentOpenGeneration) {
+                    this.setLoading(false);
+                }
             }
-            return;
         }
 
         const sourceType: 'script' | 'step' = ext === '.py' ? 'script' : 'step';
@@ -4459,6 +4593,9 @@ export class CadViewportWidget extends ReactWidget {
                 exportDagmc: sourceType === 'script' ? undefined : false,
                 exportMesh: sourceType === 'script' ? undefined : false
             });
+            if (generation !== this.documentOpenGeneration) {
+                return false;
+            }
             if (result.success) {
                 this.stateManager.setModel({
                     scriptPath: filePath,
@@ -4466,37 +4603,115 @@ export class CadViewportWidget extends ReactWidget {
                     manifest: result.regionManifest
                 });
                 this.buildWarnings = result.warnings ?? [];
+                this.recordRecentModel(uri.toString());
                 this.messageService.info(`Loaded ${result.solidCount ?? 0} solids, ${result.triangleCount ?? 0} triangles`);
-            } else {
-                const message = result.error || 'Failed to load CAD model.';
-                this.buildError = message;
-                this.messageService.error(message);
+                return true;
             }
+            const message = result.error || 'Failed to load CAD model.';
+            this.buildError = message;
+            this.messageService.error(message);
+            return false;
         } catch (error) {
+            if (generation !== this.documentOpenGeneration) {
+                return false;
+            }
             const message = error instanceof Error ? error.message : String(error);
             this.buildError = message;
             this.messageService.error(message);
+            return false;
         } finally {
+            if (generation === this.documentOpenGeneration) {
+                this.setLoading(false);
+            }
+        }
+    }
+
+    /**
+     * Explicit activation of a recent model row: only from the no-document
+     * welcome, resolves the file once, then routes through the shared CAD open.
+     * A missing/inaccessible file shows an inline status with Retry and Remove
+     * while keeping the entry; a model opened elsewhere during the request wins.
+     */
+    protected async handleOpenRecentModel(uriString: string): Promise<void> {
+        if (this.documentStore.hasDocument || this.stateManager.model !== undefined || (this.loading && !this.openingRecentUri)) {
+            return;
+        }
+        // Claim the selection before resolving. A previous build may finish while
+        // the new file is still being checked, even if that check ultimately fails.
+        const generation = this.beginModelOpen();
+        this.openingRecentUri = uriString;
+        this.setLoading(true, 'Checking model file…');
+        try {
+            const uri = new URI(uriString);
+            const stat = await this.fileService.resolve(uri);
+            if (!this.isModelOpenCurrent(generation) || this.documentStore.hasDocument || this.stateManager.model !== undefined) {
+                return;
+            }
+            if (stat.isDirectory) {
+                throw new Error('Choose a model file, not a folder.');
+            }
+            const accepted = await this.openResolvedModelUri(uri, generation);
+            if (!accepted && this.isModelOpenCurrent(generation)) {
+                this.recentOpenError = { uri: uriString, message: this.buildError ?? 'Could not open this model.' };
+            }
+        } catch (error) {
+            if (this.isModelOpenCurrent(generation) && !this.documentStore.hasDocument && this.stateManager.model === undefined) {
+                const message = error instanceof Error && error.message.length > 0 ? error.message : 'The file is missing or inaccessible.';
+                this.recentOpenError = { uri: uriString, message };
+            }
+        } finally {
+            if (this.isModelOpenCurrent(generation)) {
+                this.openingRecentUri = undefined;
+                this.setLoading(false);
+            }
+        }
+    }
+
+    private cancelRecentOpen(): void {
+        if (this.openingRecentUri && !this.documentStore.hasDocument && this.stateManager.model === undefined) {
+            this.beginModelOpen();
             this.setLoading(false);
         }
     }
 
-    private async openSandboxedScriptFromDialog(filePath: string): Promise<void> {
+    protected readonly handleRemoveRecentModel = (uri: string): void => {
+        if (this.openingRecentUri === uri) {
+            this.cancelRecentOpen();
+        }
+        if (this.recentOpenError?.uri === uri) {
+            this.recentOpenError = undefined;
+        }
+        void this.recentModelsService?.remove(uri);
+    };
+
+    protected readonly handleClearRecentModels = (): void => {
+        this.cancelRecentOpen();
+        this.recentOpenError = undefined;
+        void this.recentModelsService?.clear();
+    };
+
+    private async openSandboxedScriptFromDialog(filePath: string, uri: URI, generation: number): Promise<boolean> {
         let status: Awaited<ReturnType<NukeCadBackendService['getScriptSandboxStatus']>>;
         try {
             status = await this.backendService.getScriptSandboxStatus();
         } catch (error) {
+            if (generation !== this.documentOpenGeneration) {
+                return false;
+            }
             const message = `The bubblewrap script sandbox could not be probed: ${error instanceof Error ? error.message : String(error)}`;
             this.buildError = message;
             this.messageService.error(message);
-            return;
+            return false;
+        }
+        if (generation !== this.documentOpenGeneration) {
+            return false;
         }
         if (!status.available) {
             const reason = status.reason !== undefined && status.reason.length > 0 ? ` ${status.reason}` : '';
             const message = `Script authoring is enabled, but the bubblewrap sandbox is unavailable; this script cannot be opened unsandboxed.${reason}`;
             this.buildError = message;
             this.messageService.error(message);
-            return;
+            return false;
         }
         const roots = this.workspaceService.tryGetRoots().map((root) => root.resource.path.toString());
         const workspaceRoot = roots
@@ -4507,11 +4722,14 @@ export class CadViewportWidget extends ReactWidget {
             const message = 'The CAD script is outside every workspace root.';
             this.buildError = message;
             this.messageService.error(message);
-            return;
+            return false;
         }
         const outputDirectory = path.join(workspaceRoot, '.nuke-ide', 'ai', 'cad-scripts', `open-${globalThis.crypto.randomUUID()}`, 'out');
         try {
             await this.fileService.createFolder(new URI(outputDirectory), { fromUserGesture: false }).catch(() => undefined);
+            if (!this.isModelOpenCurrent(generation)) {
+                return false;
+            }
             const result = await this.backendService.buildSandboxedScript({
                 scriptPath: filePath,
                 workspaceRoot,
@@ -4523,11 +4741,14 @@ export class CadViewportWidget extends ReactWidget {
                 fileSizeLimitMb: 512,
                 jobId: `cad-ai-script-open-${globalThis.crypto.randomUUID()}`
             });
+            if (generation !== this.documentOpenGeneration) {
+                return false;
+            }
             if (!result.success) {
                 const message = result.error || 'The sandboxed CAD script build failed.';
                 this.buildError = message;
                 this.messageService.error(message);
-                return;
+                return false;
             }
             const geometry = sandboxedGeometryResult(result);
             this.stateManager.setModel({
@@ -4537,37 +4758,45 @@ export class CadViewportWidget extends ReactWidget {
                 sandboxed: true
             });
             this.buildWarnings = geometry.warnings ?? [];
+            this.recordRecentModel(uri.toString());
             this.messageService.info(`Loaded ${geometry.solidCount ?? 0} solids, ${geometry.triangleCount ?? 0} triangles`);
+            return true;
         } catch (error) {
+            if (generation !== this.documentOpenGeneration) {
+                return false;
+            }
             const message = error instanceof Error ? error.message : String(error);
             this.buildError = message;
             this.messageService.error(message);
+            return false;
         }
     }
 
-    private async openDocumentModel(uri: URI, filePath: string): Promise<void> {
+    private async openDocumentModel(uri: URI, filePath: string, generation = this.beginModelOpen()): Promise<boolean> {
         // Opening another file supersedes any load or rebuild still in flight.
         // Clear the previous viewport before the first await, then keep a
         // generation token so a slower read cannot load an older document
         // over the newer one.
-        this.clearViewportModel();
-        const generation = this.documentOpenGeneration;
+        this.resetViewportModel();
         this.setLoading(true, 'Loading CAD document...');
         try {
             const content = await this.fileService.read(uri);
             if (generation !== this.documentOpenGeneration) {
-                return;
+                return false;
             }
             const json = JSON.parse(content.value.toString()) as unknown;
             const result = this.documentStore.loadDocument(json);
             if (!result.success) {
                 this.buildError = result.error || 'Failed to load .nuke-cad document.';
                 this.messageService.error(this.buildError);
-                return;
+                return false;
             }
             this.resetSketchSavePromptState();
             this.documentStore.setUri(uri.toString());
             this.documentStore.markSaved();
+            // The load is accepted: record the recent entry once (before the
+            // build, so a later feature build error does not hide the file).
+            this.recordRecentModel(uri.toString());
             // Opening a document always builds, in both rebuild modes.
             this.buildStale = false;
             this.rebuildTracker.reset();
@@ -4576,19 +4805,21 @@ export class CadViewportWidget extends ReactWidget {
             this.invalidateTessellation();
             const doc = this.documentStore.document;
             if (doc !== undefined && (await this.tryOpenFastPath(uri, filePath, doc, generation))) {
-                return;
+                return true;
             }
             if (generation !== this.documentOpenGeneration) {
-                return;
+                return false;
             }
             await this.rebuildDocument(true);
+            return true;
         } catch (error) {
             if (generation !== this.documentOpenGeneration) {
-                return;
+                return false;
             }
             const message = error instanceof Error ? error.message : String(error);
             this.buildError = message;
             this.messageService.error(message);
+            return false;
         } finally {
             if (generation === this.documentOpenGeneration) {
                 this.setLoading(false);
@@ -4706,6 +4937,12 @@ export class CadViewportWidget extends ReactWidget {
                 subscribeHiddenSolids={this.subscribeHiddenSolids}
                 subscribeThemeChange={this.subscribeThemeChange}
                 onOpenModel={() => this.openModelFromDialog()}
+                recentModels={this.recentModelsService?.entries ?? []}
+                openingRecentUri={this.stateManager.model === undefined ? this.openingRecentUri : undefined}
+                recentOpenError={this.recentOpenError}
+                onOpenRecentModel={(uri) => void this.handleOpenRecentModel(uri)}
+                onRemoveRecentModel={this.handleRemoveRecentModel}
+                onClearRecentModels={this.handleClearRecentModels}
                 onImportCad={() => void this.handleImportCad()}
                 onImportCadBody={() => void this.handleImportCadBody()}
                 onCreateW7xGenerator={() => void this.createW7xGenerator()}
@@ -4741,6 +4978,11 @@ export class CadViewportWidget extends ReactWidget {
                 onCancelTemplatePicker={this.handleCancelTemplatePicker}
                 onSaveDocument={this.handleSaveDocument}
                 onRebuildDocument={this.handleRebuildDocument}
+                repeatTarget={this.repeatTargetState.target}
+                onClearCommandHistory={() => {
+                    this.repeatTargetState.clear();
+                    this.update();
+                }}
                 onControllerReady={this.handleControllerReady}
                 onCameraApiReady={this.handleCameraApiReady}
                 onStartSketchSetup={this.startSketchSetup}
@@ -4907,6 +5149,15 @@ interface CadViewportComponentProps {
     readonly subscribeHiddenSolids: (listener: (ids: readonly number[]) => void) => Disposable;
     readonly subscribeThemeChange: (listener: () => void) => Disposable;
     readonly onOpenModel: () => void;
+    /** Workspace-scoped recent models (newest first) for the no-document welcome card. */
+    readonly repeatTarget?: RepeatTarget;
+    readonly onClearCommandHistory: () => void;
+    readonly recentModels: readonly RecentModelEntry[];
+    readonly openingRecentUri?: string;
+    readonly recentOpenError?: { readonly uri: string; readonly message: string };
+    readonly onOpenRecentModel: (uri: string) => void;
+    readonly onRemoveRecentModel: (uri: string) => void;
+    readonly onClearRecentModels: () => void;
     /** Import a STEP/STP/IGES/IGS/BREP file as an assembly instance in a saved document. */
     readonly onImportCad: () => void;
     /** Import a STEP/STP/IGES/IGS/BREP file as editable body feature(s). */
@@ -5071,6 +5322,13 @@ interface StartModelLauncherProps {
     readonly onOpenModel: () => void;
     readonly onImportCad: () => void;
     readonly onImportCadBody: () => void;
+    /** Recent models (no-document welcome only; newest first). */
+    readonly recentModels?: readonly RecentModelEntry[];
+    readonly openingRecentUri?: string;
+    readonly recentOpenError?: { readonly uri: string; readonly message: string };
+    readonly onOpenRecentModel?: (uri: string) => void;
+    readonly onRemoveRecentModel?: (uri: string) => void;
+    readonly onClearRecentModels?: () => void;
 }
 
 interface SketchSavePromptProps {
@@ -5112,6 +5370,45 @@ function SketchSavePrompt(props: SketchSavePromptProps): React.ReactElement {
 
 /** Shared launcher for the no-document welcome and the empty-document state. */
 function StartModelLauncher(props: StartModelLauncherProps): React.ReactElement {
+    const recents = props.recentModels ?? [];
+    const [confirmScriptUri, setConfirmScriptUri] = React.useState<string | undefined>(undefined);
+    const openRecent = (uri: string): void => {
+        if (recentModelFormat(uri) === 'script') {
+            setConfirmScriptUri(uri);
+        } else {
+            setConfirmScriptUri(undefined);
+            props.onOpenRecentModel?.(uri);
+        }
+    };
+    React.useEffect(() => {
+        if (confirmScriptUri && !recents.some((entry) => entry.uri === confirmScriptUri)) {
+            setConfirmScriptUri(undefined);
+        }
+    }, [recents, confirmScriptUri]);
+    const listRef = React.useRef<HTMLDivElement>(null);
+    const openButtonRef = React.useRef<HTMLButtonElement>(null);
+    const pendingFocusIndexRef = React.useRef<number | undefined>(undefined);
+
+    React.useEffect(() => {
+        if (pendingFocusIndexRef.current === undefined) {
+            return;
+        }
+        const index = pendingFocusIndexRef.current;
+        pendingFocusIndexRef.current = undefined;
+        const rows = listRef.current?.querySelectorAll<HTMLButtonElement>('.cad-viewport-recent-open');
+        if (rows !== undefined && rows.length > 0) {
+            rows[Math.min(index, rows.length - 1)].focus();
+        } else {
+            openButtonRef.current?.focus();
+        }
+    }, [recents.length]);
+
+    const decodedPath = (uri: string): string => {
+        const parent = recentModelParentPath(uri);
+        const file = recentModelFileName(uri);
+        return parent.length > 0 ? `${parent}/${file}` : file;
+    };
+
     return (
         <div className={`cad-viewport-start-model ${props.variant}`}>
             <div className="cad-viewport-document-empty-header">
@@ -5125,7 +5422,7 @@ function StartModelLauncher(props: StartModelLauncherProps): React.ReactElement 
                 </div>
             </div>
             <div className="cad-viewport-document-empty-actions">
-                <button className="cad-viewport-document-empty-primary" onClick={props.onPrimary}>
+                <button className="cad-viewport-document-empty-primary" disabled={!!props.openingRecentUri} onClick={props.onPrimary}>
                     <span className="cad-viewport-document-empty-primary-icon" aria-hidden="true">
                         <span className={`codicon codicon-${props.primaryIcon}`} />
                     </span>
@@ -5136,21 +5433,33 @@ function StartModelLauncher(props: StartModelLauncherProps): React.ReactElement 
                     <span className="codicon codicon-chevron-right cad-viewport-document-empty-chevron" aria-hidden="true" />
                 </button>
                 <div className="cad-viewport-document-empty-secondary">
-                    <button className="cad-viewport-document-empty-action open-cad-model-button" onClick={props.onOpenModel}>
+                    <button
+                        ref={openButtonRef}
+                        className="cad-viewport-document-empty-action open-cad-model-button"
+                        onClick={props.onOpenModel}
+                    >
                         <span className="codicon codicon-folder-opened cad-viewport-document-empty-action-icon" aria-hidden="true" />
                         <span className="cad-viewport-document-empty-action-copy">
                             <span className="cad-viewport-document-empty-action-label">Open CAD Model…</span>
                             <span className="cad-viewport-document-empty-action-desc">.nuke-cad, .py, .step, .brep</span>
                         </span>
                     </button>
-                    <button className="cad-viewport-document-empty-action import-cad-assembly-button" onClick={props.onImportCad}>
+                    <button
+                        className="cad-viewport-document-empty-action import-cad-assembly-button"
+                        disabled={!!props.openingRecentUri}
+                        onClick={props.onImportCad}
+                    >
                         <span className="codicon codicon-cloud-upload cad-viewport-document-empty-action-icon" aria-hidden="true" />
                         <span className="cad-viewport-document-empty-action-copy">
                             <span className="cad-viewport-document-empty-action-label">Import CAD…</span>
                             <span className="cad-viewport-document-empty-action-desc">Place a STEP/IGES/BREP as an assembly</span>
                         </span>
                     </button>
-                    <button className="cad-viewport-document-empty-action import-cad-body-button" onClick={props.onImportCadBody}>
+                    <button
+                        className="cad-viewport-document-empty-action import-cad-body-button"
+                        disabled={!!props.openingRecentUri}
+                        onClick={props.onImportCadBody}
+                    >
                         <span className="codicon codicon-file-symlink-file cad-viewport-document-empty-action-icon" aria-hidden="true" />
                         <span className="cad-viewport-document-empty-action-copy">
                             <span className="cad-viewport-document-empty-action-label">Import CAD as Body…</span>
@@ -5159,6 +5468,105 @@ function StartModelLauncher(props: StartModelLauncherProps): React.ReactElement 
                     </button>
                 </div>
             </div>
+            {recents.length > 0 && (
+                <div className="cad-viewport-recent-models" role="region" aria-label="Recent models">
+                    <div className="cad-viewport-recent-header">
+                        <span className="cad-viewport-recent-title">Recent models</span>
+                        <button
+                            type="button"
+                            className="theia-button secondary cad-viewport-recent-clear"
+                            onClick={() => props.onClearRecentModels?.()}
+                        >
+                            Clear recent models
+                        </button>
+                    </div>
+                    <div className="cad-viewport-recent-list" ref={listRef}>
+                        {recents.map((entry, index) => {
+                            const fileName = recentModelFileName(entry.uri);
+                            const parent = recentModelParentPath(entry.uri);
+                            const formatLabel = recentModelFormatLabel(entry.uri) ?? 'Model';
+                            const fullPath = decodedPath(entry.uri);
+                            const opening = entry.uri === props.openingRecentUri;
+                            return (
+                                <div key={entry.uri} className="cad-viewport-recent-row">
+                                    <Tooltip content={fullPath} stretch>
+                                        <button
+                                            type="button"
+                                            className="cad-viewport-recent-open"
+                                            aria-label={`Open ${fileName} — ${fullPath} (${formatLabel})`}
+                                            disabled={opening}
+                                            onClick={() => openRecent(entry.uri)}
+                                        >
+                                            <span className="cad-viewport-recent-name">{fileName}</span>
+                                            <span className="cad-viewport-recent-parent">{parent}</span>
+                                            <span className="cad-viewport-recent-format">
+                                                {opening ? <span role="status">Opening…</span> : formatLabel}
+                                            </span>
+                                        </button>
+                                    </Tooltip>
+                                    <Tooltip content="Remove from recent" position="left">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary cad-viewport-recent-remove"
+                                            aria-label={`Remove ${fileName} from recent`}
+                                            onClick={() => {
+                                                pendingFocusIndexRef.current = index;
+                                                props.onRemoveRecentModel?.(entry.uri);
+                                            }}
+                                        >
+                                            <span className="codicon codicon-close" />
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+            {confirmScriptUri !== undefined && recents.some((entry) => entry.uri === confirmScriptUri) && (
+                <div className="cad-viewport-recent-confirm" role="alertdialog" aria-label="Open Python CAD model">
+                    <span>Opening {decodedPath(confirmScriptUri)} runs its Python script. Only continue if you trust this file.</span>
+                    <div className="cad-viewport-recent-confirm-actions">
+                        <button type="button" className="theia-button secondary" onClick={() => setConfirmScriptUri(undefined)}>
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            className="theia-button"
+                            onClick={() => {
+                                const uri = confirmScriptUri;
+                                setConfirmScriptUri(undefined);
+                                props.onOpenRecentModel?.(uri);
+                            }}
+                        >
+                            Open and Run Script
+                        </button>
+                    </div>
+                </div>
+            )}
+            {props.recentOpenError !== undefined && !confirmScriptUri && (
+                <div className="cad-viewport-recent-error" role="alert">
+                    <span className="cad-viewport-recent-error-text">
+                        {recentModelFileName(props.recentOpenError.uri)}: {props.recentOpenError.message}
+                    </span>
+                    <div className="cad-viewport-recent-error-actions">
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            onClick={() => props.recentOpenError && openRecent(props.recentOpenError.uri)}
+                        >
+                            Retry
+                        </button>
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            onClick={() => props.onRemoveRecentModel?.(props.recentOpenError?.uri ?? '')}
+                        >
+                            Remove from recent
+                        </button>
+                    </div>
+                </div>
+            )}
             <div className="cad-viewport-document-empty-hint">
                 <span className="codicon codicon-info" aria-hidden="true" />
                 <span>{props.hint}</span>
@@ -5172,8 +5580,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const [controller, setController] = React.useState<SketchModeController | undefined>();
     const [shadingMode, setShadingMode] = React.useState<ShadingMode>('shaded');
     const [ghostOpacity, setGhostOpacity] = React.useState(DEFAULT_GHOST_OPACITY);
-    /** Single bottom-bar popover: the shading and section cards share one anchor slot. */
-    const [openPopover, setOpenPopover] = React.useState<'shading' | 'section' | undefined>(undefined);
+    /** Single bottom-bar popover: the shading, section and select cards share one anchor slot. */
+    const [openPopover, setOpenPopover] = React.useState<'shading' | 'section' | 'select' | undefined>(undefined);
     const [sectionAxis, setSectionAxis] = React.useState<SectionAxis>('z');
     const [sectionFlip, setSectionFlip] = React.useState(false);
     const [sectionFraction, setSectionFraction] = React.useState(DEFAULT_SECTION_FRACTION);
@@ -5186,6 +5594,34 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const [measureVertex, setMeasureVertex] = React.useState<MeasurePoint3D | undefined>();
     const [measureListOpen, setMeasureListOpen] = React.useState(false);
     const [explodeFactor, setExplodeFactor] = React.useState(0);
+    /** Viewport-only capture factors (measurement id → explode factor at capture); never serialized. */
+    const [measureCaptures, setMeasureCaptures] = React.useState<ExplodeCaptureFactors>(() => new Map());
+    const measureCapturesRef = React.useRef<ExplodeCaptureFactors>(measureCaptures);
+    measureCapturesRef.current = measureCaptures;
+    const explodeFactorRef = React.useRef(0);
+    explodeFactorRef.current = explodeFactor;
+    /** One-shot notice after an explode change cleared pending picks. */
+    const [measureViewNotice, setMeasureViewNotice] = React.useState<string | undefined>(undefined);
+    /** Ordinary-selection filter: model-local view state, never persisted to the document. */
+    const [selectionFilter, setSelectionFilter] = React.useState<SelectionFilterMode>('auto');
+    const selectionFilterRef = React.useRef<SelectionFilterMode>('auto');
+    selectionFilterRef.current = selectionFilter;
+    /** Transient picked-item detail from the viewport (one geometry generation). */
+    const [selectionDetail, setSelectionDetail] = React.useState<SelectionDetail | undefined>(undefined);
+    const [selectionNotice, setSelectionNotice] = React.useState<string | undefined>(undefined);
+    const hasVertexSelectionData = React.useMemo(
+        () => props.tessData !== undefined && hasTessellationVertexData(props.tessData.solids),
+        [props.tessData]
+    );
+    const handleSelectionDetailChange = React.useCallback((detail: SelectionDetail | undefined, notice?: string): void => {
+        setSelectionDetail(detail);
+        setSelectionNotice(notice);
+    }, []);
+    const changeSelectionFilter = React.useCallback((mode: SelectionFilterMode): void => {
+        setSelectionFilter(mode);
+        setSelectionDetail(undefined);
+        setSelectionNotice(undefined);
+    }, []);
     // The sketch view temporarily unmounts the assembly panel. Keep the user's choice for this document.
     const [assemblyPanel, setAssemblyPanel] = React.useState<{ epoch: number; collapsed: boolean }>();
     const documentEpoch = props.documentStore.documentEpoch;
@@ -5255,6 +5691,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         updateMeasureState?: (state: MeasureViewState) => void;
         setMeasurementDecimals?: (decimals: MeasurementDecimals) => void;
         setAutoDimensionEnabled?: (enabled: boolean) => void;
+        setSelectionFilterMode?: (mode: SelectionFilterMode) => void;
     }>({});
 
     /** Active standard view name for the shared badge (`User` after orbiting, `Top` after snapping). */
@@ -5304,7 +5741,34 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         clearMeasurePendings();
         setMeasureActive(false);
         setMeasureListOpen(false);
+        setMeasureViewNotice(undefined);
     }, [clearMeasurePendings]);
+
+    /**
+     * Common exploded-view transition for the slider, context-menu reset and
+     * warning-strip reset. Actual factor changes invalidate partially picked
+     * points (never combining points from two transforms) and clear hover
+     * feedback in the scene; a reset leaves the active tool ready to measure.
+     */
+    const changeExplodeFactor = React.useCallback(
+        (next: number): void => {
+            const clamped = normalizeExplodeFactor(next);
+            const previous = explodeFactorRef.current;
+            const hasPending = measurePendingRef.current !== undefined || measureVertexRef.current !== undefined;
+            const transition = explodeMeasureTransition(previous, clamped, hasPending);
+            if (transition.clearPendingPoints) {
+                clearMeasurePendings();
+            }
+            if (transition.announcement !== undefined) {
+                setMeasureViewNotice(transition.announcement);
+            }
+            if (transition.factorChanged) {
+                explodeFactorRef.current = clamped;
+                setExplodeFactor(clamped);
+            }
+        },
+        [clearMeasurePendings]
+    );
 
     // Read at click time without becoming a dependency of handleMeasurePoint:
     // the capture mode decides which lifecycle bucket a segment lands in.
@@ -5315,6 +5779,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
 
     const handleMeasurePoint = React.useCallback(
         (point: MeasurePoint3D): void => {
+            setMeasureViewNotice(undefined);
             const tool = sketchModeRef.current === 'sketch' ? 'distance' : measureToolRef.current;
             if (tool === 'angle') {
                 if (measurePendingRef.current === undefined) {
@@ -5332,7 +5797,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 clearMeasurePendings();
                 // A degenerate (zero-length) leg yields NaN; never commit a bogus angle.
                 if (Number.isFinite(measureAngle(a, b, point))) {
-                    setMeasurements((prev) => [...prev, createMeasureAngle(nextMeasureId(), 'model3d', a, b, point)]);
+                    const angle = createMeasureAngle(nextMeasureId(), 'model3d', a, b, point);
+                    setMeasurements((prev) => [...prev, angle]);
+                    setMeasureCaptures((prev) => withExplodeCapture(prev, angle.id, explodeFactorRef.current));
                 }
                 return;
             }
@@ -5345,17 +5812,24 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             clearMeasurePendings();
             const segment = createMeasureSegment(nextMeasureId(), sketchModeRef.current, pending, point);
             setMeasurements((prev) => [...prev, segment]);
+            if (segment.kind === 'model3d') {
+                setMeasureCaptures((prev) => withExplodeCapture(prev, segment.id, explodeFactorRef.current));
+            }
         },
         [clearMeasurePendings]
     );
 
     const handleMeasureRadius = React.useCallback((center: MeasurePoint3D, radius: number): void => {
-        setMeasurements((prev) => [...prev, createMeasureRadius(nextMeasureId(), center, radius)]);
+        setMeasureViewNotice(undefined);
+        const measurement = createMeasureRadius(nextMeasureId(), center, radius);
+        setMeasurements((prev) => [...prev, measurement]);
+        setMeasureCaptures((prev) => withExplodeCapture(prev, measurement.id, explodeFactorRef.current));
     }, []);
 
     const handleMeasureToolChange = React.useCallback(
         (tool: MeasureToolMode): void => {
             clearMeasurePendings();
+            setMeasureViewNotice(undefined);
             setMeasureTool(tool);
         },
         [clearMeasurePendings]
@@ -5364,6 +5838,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const handleToggleMeasure = React.useCallback((): void => {
         measurePendingRef.current = undefined;
         setMeasurePending(undefined);
+        setMeasureViewNotice(undefined);
         setMeasureActive((prev) => !prev);
     }, []);
 
@@ -5371,14 +5846,15 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const handleStartMeasureTool = React.useCallback(
         (tool: MeasureToolMode): void => {
             clearMeasurePendings();
+            setMeasureViewNotice(undefined);
             setMeasureTool(tool);
             setMeasureActive(true);
         },
         [clearMeasurePendings]
     );
 
-    /** Context-menu entry: reassemble an exploded model. */
-    const handleResetExplode = React.useCallback((): void => setExplodeFactor(0), []);
+    /** Context-menu, warning-strip and popover reset: reassemble an exploded model. */
+    const handleResetExplode = React.useCallback((): void => changeExplodeFactor(0), [changeExplodeFactor]);
 
     const handleToggleMeasureList = React.useCallback((): void => {
         setMeasureListOpen((prev) => !prev);
@@ -5387,6 +5863,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const handleMeasureDelete = React.useCallback(
         (id: string): void => {
             setMeasurements((prev) => prev.filter((segment) => segment.id !== id));
+            setMeasureCaptures((prev) => withoutExplodeCapture(prev, id));
             // Deleting a pinned row unpins it too, or it would re-render on
             // the next rebuild. Unpinned ids simply miss in the store.
             props.documentStore.removeMeasurement(id);
@@ -5396,6 +5873,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
 
     const handleMeasureClear = React.useCallback((): void => {
         setMeasurements([]);
+        setMeasureCaptures(new Map());
+        setMeasureViewNotice(undefined);
         // Clear All removes the saved block entries as well, or pinned rows
         // would re-render on the next rebuild.
         for (const saved of props.documentStore.document?.measurements ?? []) {
@@ -5416,6 +5895,10 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         (id: string): void => {
             const measurement = measurementsRef.current.find((entry) => entry.id === id);
             if (measurement === undefined || measurement.kind !== 'model3d') {
+                return;
+            }
+            // Exploded-view readings are temporary: never save them as model dimensions.
+            if (!canPinMeasurement(measureCapturesRef.current, id)) {
                 return;
             }
             const draft = toSavedMeasurement(measurement);
@@ -5439,15 +5922,31 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     );
 
     React.useEffect(() => {
+        // Canvas annotations track the positions they were measured at: a
+        // reading captured at a different explode factor stays in the list
+        // (with its caption) but its misleading annotation is suppressed.
+        const visibleMeasurements = measurements.filter(
+            (entry) => entry.kind !== 'model3d' || isMeasurementAnnotationVisible(measureCaptures, entry.id, explodeFactor)
+        );
         viewportApi.current.updateMeasureState?.({
             active: measureActive,
             mode: measureMode,
             tool: activeMeasureTool,
-            measurements,
+            measurements: visibleMeasurements,
             pending: measurePending,
             pendingVertex: measureVertex
         });
-    }, [measureActive, measureMode, activeMeasureTool, measurements, measurePending, measureVertex, controller]);
+    }, [
+        measureActive,
+        measureMode,
+        activeMeasureTool,
+        measurements,
+        measureCaptures,
+        explodeFactor,
+        measurePending,
+        measureVertex,
+        controller
+    ]);
 
     React.useEffect(() => {
         if (shadingMode === 'edgesOnly') {
@@ -5479,12 +5978,44 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         // re-render with their saved ids. The explode factor moves with the
         // same rebuild, so it resets too.
         clearMeasurePendings();
-        setMeasurements(restoreSavedMeasurements(props.documentStore.document?.measurements));
-        setExplodeFactor(0);
+        const restored = restoreSavedMeasurements(props.documentStore.document?.measurements);
+        setMeasurements(restored);
+        setMeasureCaptures(
+            withAssembledCaptures(
+                new Map(),
+                restored.filter((entry) => entry.kind === 'model3d').map((entry) => entry.id)
+            )
+        );
+        setMeasureViewNotice(undefined);
+        changeExplodeFactor(0);
         // The document is read (not subscribed) here: a pin/unpin commit must
         // not re-run this effect, or it would wipe the unpinned session list.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [props.tessData, clearMeasurePendings]);
+
+    // Selection filter is local to the current model: a document switch resets
+    // to Auto; a rebuild clears the transient picked detail but keeps the mode.
+    React.useEffect(() => {
+        setSelectionFilter('auto');
+        setSelectionDetail(undefined);
+        setSelectionNotice(undefined);
+    }, [documentEpoch]);
+
+    React.useEffect(() => {
+        setSelectionDetail(undefined);
+        setSelectionNotice(undefined);
+    }, [props.tessData]);
+
+    React.useEffect(() => {
+        if (selectionFilter === 'vertex' && !hasVertexSelectionData) {
+            setSelectionFilter('auto');
+            setSelectionNotice('Vertex data unavailable');
+        }
+    }, [selectionFilter, hasVertexSelectionData]);
+
+    React.useEffect(() => {
+        viewportApi.current.setSelectionFilterMode?.(selectionFilter);
+    }, [selectionFilter, controller]);
 
     const modeMeasurements = measurements.filter((measurement) => measurement.kind === measureMode);
 
@@ -5563,7 +6094,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 props.getNukeAiActions,
                 props.onExecuteContextAction,
                 handleViewCubeUpdate,
-                handleViewNameChange
+                handleViewNameChange,
+                selectionFilterRef.current,
+                handleSelectionDetailChange
             );
             if (disposed) {
                 api.cleanup();
@@ -5597,6 +6130,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.updateMeasureState = api.updateMeasureState;
             viewportApi.current.setMeasurementDecimals = api.setMeasurementDecimals;
             viewportApi.current.setAutoDimensionEnabled = api.setAutoDimensionEnabled;
+            viewportApi.current.setSelectionFilterMode = api.setSelectionFilterMode;
             props.onCameraApiReady({ getCameraState: api.getCameraState, setCameraState: api.setCameraState });
             api.setFacePickMode(props.facePickMode);
             api.setDressUpPickMode(props.dressUpPickMode);
@@ -5640,6 +6174,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.updateMeasureState = undefined;
             viewportApi.current.setMeasurementDecimals = undefined;
             viewportApi.current.setAutoDimensionEnabled = undefined;
+            viewportApi.current.setSelectionFilterMode = undefined;
             props.onCameraApiReady(undefined);
             cleanup?.();
         };
@@ -5922,6 +6457,28 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             </div>
         ) : undefined;
 
+    // Exploded-view measurement warning: shown while Explode is above zero and
+    // 3D readings exist or the tool is open. Never resets or removes anything
+    // without an explicit click; the reset returns the model to assembled.
+    const model3dMeasurementCount = measurements.filter((entry) => entry.kind === 'model3d').length;
+    const showExplodeMeasureWarning = explodeMeasureWarningVisible(explodeFactor, {
+        measurementCount: model3dMeasurementCount,
+        measureActive: measureActive && measureMode === 'model3d'
+    });
+    const explodeMeasureBanner = showExplodeMeasureWarning ? (
+        <div className="cad-viewport-warning-strip cad-viewport-explode-measure-warning" role="status">
+            <div className="cad-viewport-warning-header">
+                <span className="codicon codicon-warning" />
+                <span className="cad-viewport-explode-measure-message">{EXPLODE_MEASURE_WARNING}</span>
+                <Tooltip content="Return the model to its assembled position" position="left">
+                    <button className="theia-button secondary cad-viewport-explode-reset" onClick={handleResetExplode}>
+                        Reset Explode
+                    </button>
+                </Tooltip>
+            </div>
+        </div>
+    ) : undefined;
+
     const designStudy = props.documentStore.document?.designStudy;
     const designStudyBanner = designStudy !== undefined ? <W7xDesignStudyBanner study={designStudy} /> : undefined;
     const scriptAuthoringBanner =
@@ -5941,17 +6498,21 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         scriptAuthoringBanner !== undefined ||
         errorBanner !== undefined ||
         warningStrip !== undefined ||
-        staleBanner !== undefined ? (
+        staleBanner !== undefined ||
+        explodeMeasureBanner !== undefined ? (
             <div className="cad-viewport-banners">
                 {designStudyBanner}
                 {scriptAuthoringBanner}
                 {errorBanner}
                 {warningStrip}
                 {staleBanner}
+                {explodeMeasureBanner}
             </div>
         ) : undefined;
 
-    if (props.loading && props.tessData === undefined) {
+    // Keep recent rows reachable until a model is accepted. Other loads retain the full overlay.
+    const openingRecent = props.openingRecentUri !== undefined && !props.documentStore.hasDocument;
+    if (props.loading && props.tessData === undefined && !openingRecent) {
         return (
             <div ref={containerRef} tabIndex={-1} className="cad-viewport loading">
                 {banners}
@@ -5961,7 +6522,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     }
 
     const documentEmpty = props.tessData === undefined && props.documentStore.hasDocument && !props.loading && !sketchActive;
-    const noDocument = props.tessData === undefined && !props.documentStore.hasDocument && !props.loading;
+    const noDocument = props.tessData === undefined && !props.documentStore.hasDocument;
     // New Sketch can create the document before the viewport controller's lazy
     // chunk has loaded. Show progress instead of a dead-looking empty document;
     // the datum picker mounts as soon as the controller publishes.
@@ -5985,6 +6546,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             dressUpPickMode={props.dressUpPickMode}
             holePickMode={props.holePickMode}
             shortcutBar={shortcutBar}
+            navigationStyle={props.navigationStyle}
+            repeatTarget={props.repeatTarget}
+            onClearCommandHistory={props.onClearCommandHistory}
             sketchAutoDimension={props.sketchAutoDimension}
             ribbonLabels={props.ribbonLabels}
             ribbonPins={props.ribbonPins}
@@ -6164,7 +6728,29 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             : measurePending === undefined
               ? 'Measure: click the first point'
               : 'Measure: click the second point (Enter/Esc ends the tool)';
+    const selectionOwnerBodyId =
+        selectionDetail !== undefined
+            ? props.tessData?.solids.find((solid) => solid.solidId === selectionDetail.solidId)?.bodyId
+            : undefined;
+    const selectionOwnerBody =
+        selectionOwnerBodyId !== undefined
+            ? props.documentStore.document?.bodies.find((body) => body.id === selectionOwnerBodyId)
+            : undefined;
+    const selectionDetailText =
+        selectionDetail !== undefined
+            ? selectionDetailStatusLabel(selectionDetail, selectionOwnerBody?.name ?? selectionOwnerBodyId)
+            : undefined;
+    const selectionModeHint =
+        selectionFilter === 'auto'
+            ? undefined
+            : selectionFilter === 'body'
+              ? 'Body select: click a body · Ctrl/Cmd adds · box selects'
+              : `${selectionFilter[0].toUpperCase()}${selectionFilter.slice(1)} select: single pick · box selection off`;
     const statusHints = [
+        measureViewNotice,
+        selectionDetailText,
+        selectionModeHint,
+        selectionNotice,
         shadingMode === 'edgesOnly' ? 'Edges-only: face/solid picking disabled' : undefined,
         props.sectionActive ? `Section: ${sectionLabel} — Esc to exit` : undefined,
         props.ghostPreview ? `Candidate preview: ${props.ghostPreview.changedSolidIds.length} changed solid(s)` : undefined,
@@ -6179,6 +6765,25 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         props.tessData !== undefined && !sketchActive && !props.loading ? (
             <>
                 <ViewerNavBar ref={navRef} onAction={handleViewerNavAction}>
+                    <Tooltip
+                        content={`Selection filter: ${selectionFilter[0].toUpperCase()}${selectionFilter.slice(1)} — choose what clicks pick`}
+                        position="left"
+                    >
+                        <button
+                            className={`theia-button secondary cad-viewport-nav-button cad-viewport-select-trigger ${selectionFilter !== 'auto' ? 'active' : ''}`}
+                            aria-label={`Selection filter: ${selectionFilter[0].toUpperCase()}${selectionFilter.slice(1)}`}
+                            aria-haspopup="menu"
+                            aria-expanded={openPopover === 'select'}
+                            onClick={() => setOpenPopover(openPopover === 'select' ? undefined : 'select')}
+                        >
+                            <span className="codicon codicon-target" aria-hidden="true" />
+                            <span className="cad-viewport-select-label">
+                                {selectionFilter[0].toUpperCase()}
+                                {selectionFilter.slice(1)}
+                            </span>
+                        </button>
+                    </Tooltip>
+                    <span className="cad-viewport-nav-divider" />
                     <Tooltip content={`Shading: ${activeShading.label}`} position="left">
                         <button
                             className={`theia-button secondary cad-viewport-nav-button ${shadingMode !== 'shaded' ? 'active' : ''}`}
@@ -6209,12 +6814,65 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                                 max={100}
                                 step={1}
                                 value={Math.round(explodeFactor * 100)}
-                                onChange={(event) => setExplodeFactor(Number(event.target.value) / 100)}
+                                onChange={(event) => changeExplodeFactor(Number(event.target.value) / 100)}
                             />
                             <span className="cad-viewport-explode-value">{Math.round(explodeFactor * 100)}%</span>
                         </label>
                     </Tooltip>
                 </ViewerNavBar>
+                {openPopover === 'select' && (
+                    <div
+                        className="cad-viewport-popover cad-viewport-nav-popover cad-viewport-select-popover"
+                        role="menu"
+                        aria-label="Selection filter"
+                    >
+                        {SELECTION_FILTER_MODES.map((mode) => {
+                            const availability = selectionModeAvailability(mode, { hasVertexData: hasVertexSelectionData });
+                            const label = `${mode[0].toUpperCase()}${mode.slice(1)}`;
+                            const active = mode === selectionFilter;
+                            const reason = availability.available ? undefined : (availability.reason ?? 'Unavailable');
+                            return (
+                                <Tooltip key={mode} content={reason ?? `${label} selection`} position="left">
+                                    <button
+                                        className={`cad-viewport-shading-item cad-viewport-select-item${active ? ' active' : ''}`}
+                                        role="menuitemradio"
+                                        aria-checked={active}
+                                        aria-label={reason !== undefined ? `${label} — ${reason}` : `Select ${label}`}
+                                        disabled={!availability.available}
+                                        aria-disabled={!availability.available}
+                                        onClick={() => {
+                                            if (!availability.available) {
+                                                return;
+                                            }
+                                            changeSelectionFilter(mode);
+                                            setOpenPopover(undefined);
+                                        }}
+                                    >
+                                        <span
+                                            className={`codicon codicon-check cad-viewport-select-check${active ? '' : ' hidden'}`}
+                                            aria-hidden="true"
+                                        />
+                                        <span className="cad-viewport-shading-label">{label}</span>
+                                        {reason !== undefined && <span className="cad-viewport-select-reason">{reason}</span>}
+                                    </button>
+                                </Tooltip>
+                            );
+                        })}
+                        {selectionFilter !== 'auto' && (
+                            <div className="cad-viewport-select-reset">
+                                <button
+                                    className="theia-button secondary cad-viewport-select-reset-button"
+                                    onClick={() => {
+                                        changeSelectionFilter('auto');
+                                        setOpenPopover(undefined);
+                                    }}
+                                >
+                                    Reset to Auto
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
                 {openPopover === 'shading' && (
                     <div className="cad-viewport-popover cad-viewport-nav-popover">
                         {SHADING_MODES.map((mode) => (
@@ -6328,6 +6986,10 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             angleDecimals={props.angleDecimals}
             pinnedIds={new Set((props.documentStore.document?.measurements ?? []).map((saved) => saved.id))}
             canPin={measureMode === 'model3d' && props.documentStore.hasDocument}
+            captures={measureCaptures}
+            explodeFactor={explodeFactor}
+            showExplodeWarning={isExplodedFactor(explodeFactor)}
+            onResetExplode={handleResetExplode}
             onToolChange={handleMeasureToolChange}
             onPin={handleMeasurePin}
             onUnpin={handleMeasureUnpin}
@@ -6360,7 +7022,6 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             <div ref={containerRef} tabIndex={-1} className="cad-viewport empty">
                 {banners}
                 {setupPendingOverlay}
-                {props.loading && <NukeLoadingOverlay message={props.loadingMessage} />}
                 <LoadingAnimations />
                 <div className="cad-viewport-empty-wrapper">
                     <StartModelLauncher
@@ -6375,6 +7036,12 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                         onOpenModel={props.onOpenModel}
                         onImportCad={props.onImportCad}
                         onImportCadBody={props.onImportCadBody}
+                        recentModels={props.recentModels}
+                        openingRecentUri={props.openingRecentUri}
+                        recentOpenError={props.recentOpenError}
+                        onOpenRecentModel={props.onOpenRecentModel}
+                        onRemoveRecentModel={props.onRemoveRecentModel}
+                        onClearRecentModels={props.onClearRecentModels}
                     />
                 </div>
                 {sketchOverlay}
@@ -6550,6 +7217,13 @@ interface MeasureListPopoverProps {
     readonly pinnedIds: ReadonlySet<string>;
     /** Pin buttons render only for pinnable rows (model3d documents only). */
     readonly canPin: boolean;
+    /** Viewport-only capture factors (measurement id → explode factor at capture). */
+    readonly captures: ExplodeCaptureFactors;
+    /** Current normalized explode factor. */
+    readonly explodeFactor: number;
+    /** Show the exploded-position warning and its reset action in the panel. */
+    readonly showExplodeWarning: boolean;
+    readonly onResetExplode: () => void;
     readonly onToolChange: (tool: MeasureToolMode) => void;
     readonly onPin: (id: string) => void;
     readonly onUnpin: (id: string) => void;
@@ -6614,48 +7288,76 @@ function MeasureListPopover(props: MeasureListPopoverProps): React.ReactElement 
                     ))}
                 </div>
             )}
+            {props.showExplodeWarning && (
+                <div className="cad-measure-explode-warning" role="status">
+                    <span className="cad-measure-explode-warning-text">{EXPLODE_MEASURE_WARNING}</span>
+                    <button className="theia-button secondary cad-measure-explode-reset" onClick={props.onResetExplode}>
+                        Reset Explode
+                    </button>
+                </div>
+            )}
             {props.measurements.length === 0 ? (
                 <div className="cad-measure-empty">{modeHint}</div>
             ) : (
                 <div className="cad-measure-list">
-                    {props.measurements.map((measurement) => (
-                        <div key={measurement.id} className="cad-measure-row">
-                            <span className="cad-measure-value">
-                                {formatMeasurementValue(measurement, {
-                                    length: props.lengthDecimals,
-                                    angle: props.angleDecimals
-                                })}
-                            </span>
-                            {props.canPin &&
-                                (props.pinnedIds.has(measurement.id) ? (
-                                    <Tooltip content="Unpin measurement (stop saving it in the document)" position="left">
-                                        <button
-                                            className="theia-button secondary cad-measure-row-remove"
-                                            onClick={() => props.onUnpin(measurement.id)}
-                                        >
-                                            <span className="codicon codicon-pinned" />
-                                        </button>
-                                    </Tooltip>
-                                ) : (
-                                    <Tooltip content="Pin measurement (save it in the document)" position="left">
-                                        <button
-                                            className="theia-button secondary cad-measure-row-remove"
-                                            onClick={() => props.onPin(measurement.id)}
-                                        >
-                                            <span className="codicon codicon-pin" />
-                                        </button>
-                                    </Tooltip>
-                                ))}
-                            <Tooltip content="Delete measurement" position="left">
-                                <button
-                                    className="theia-button secondary cad-measure-row-remove"
-                                    onClick={() => props.onDelete(measurement.id)}
-                                >
-                                    <span className="codicon codicon-close" />
-                                </button>
-                            </Tooltip>
-                        </div>
-                    ))}
+                    {props.measurements.map((measurement) => {
+                        const classification = classifyMeasurementExplode(props.captures, measurement.id, props.explodeFactor);
+                        const showMeta = classification.state === 'exploded' || !classification.matchesCurrentFactor;
+                        return (
+                            <div key={measurement.id} className="cad-measure-row">
+                                <span className="cad-measure-value">
+                                    {formatMeasurementValue(measurement, {
+                                        length: props.lengthDecimals,
+                                        angle: props.angleDecimals
+                                    })}
+                                    {showMeta && (
+                                        <span className={`cad-measure-row-meta${classification.state === 'exploded' ? ' exploded' : ''}`}>
+                                            {classification.detailText}
+                                        </span>
+                                    )}
+                                </span>
+                                {props.canPin &&
+                                    (props.pinnedIds.has(measurement.id) ? (
+                                        <Tooltip content="Unpin measurement (stop saving it in the document)" position="left">
+                                            <button
+                                                className="theia-button secondary cad-measure-row-remove"
+                                                onClick={() => props.onUnpin(measurement.id)}
+                                            >
+                                                <span className="codicon codicon-pinned" />
+                                            </button>
+                                        </Tooltip>
+                                    ) : classification.canPin ? (
+                                        <Tooltip content="Pin measurement (save it in the document)" position="left">
+                                            <button
+                                                className="theia-button secondary cad-measure-row-remove"
+                                                onClick={() => props.onPin(measurement.id)}
+                                            >
+                                                <span className="codicon codicon-pin" />
+                                            </button>
+                                        </Tooltip>
+                                    ) : (
+                                        <Tooltip content={EXPLODE_MEASURE_PIN_DISABLED_REASON} position="left">
+                                            <button
+                                                className="theia-button secondary cad-measure-row-remove disabled"
+                                                aria-disabled="true"
+                                                aria-label={EXPLODE_MEASURE_PIN_DISABLED_REASON}
+                                                onClick={() => props.onPin(measurement.id)}
+                                            >
+                                                <span className="codicon codicon-pin" />
+                                            </button>
+                                        </Tooltip>
+                                    ))}
+                                <Tooltip content="Delete measurement" position="left">
+                                    <button
+                                        className="theia-button secondary cad-measure-row-remove"
+                                        onClick={() => props.onDelete(measurement.id)}
+                                    >
+                                        <span className="codicon codicon-close" />
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        );
+                    })}
                 </div>
             )}
             <div className="cad-measure-footer">
@@ -6711,6 +7413,7 @@ interface ViewportApi {
     readonly updateMeasureState: (state: MeasureViewState) => void;
     readonly setMeasurementDecimals: (decimals: MeasurementDecimals) => void;
     readonly setAutoDimensionEnabled: (enabled: boolean) => void;
+    readonly setSelectionFilterMode: (mode: SelectionFilterMode) => void;
 }
 
 function initViewport(
@@ -6786,7 +7489,9 @@ function initViewport(
     getNukeAiActions: () => readonly NukeContextAction[],
     onExecuteContextAction: (commandId: string) => void,
     onViewCubeUpdate: (quaternion: readonly [number, number, number, number]) => void,
-    onViewNameChange: (name: string) => void
+    onViewNameChange: (name: string) => void,
+    initialSelectionFilter: SelectionFilterMode,
+    onSelectionDetailChange: (detail: SelectionDetail | undefined, notice?: string) => void
 ): ViewportApi {
     const width = container.clientWidth || 400;
     const height = container.clientHeight || 300;
@@ -7014,6 +7719,319 @@ function initViewport(
     faceHighlighter.attach(modelGroup);
     const edgeHighlighter = new EdgeHighlighter(highlightColor);
     edgeHighlighter.attach(modelGroup);
+
+    // ---------------------------------------------------------------------
+    // Ordinary-selection filters (transient viewport state, one generation).
+    // Auto keeps the baseline click/Alt/Select Other/toggle/box behavior;
+    // explicit modes pick one kind only and never write document state.
+    // Tool pick modes always outrank ordinary filters.
+    // ---------------------------------------------------------------------
+    const EDGE_PICK_TOLERANCE_PX = 8;
+    const VERTEX_PICK_TOLERANCE_PX = 10;
+    let selectionFilterMode: SelectionFilterMode = initialSelectionFilter;
+    let selectionGeneration = 0;
+    let activeSelectionDetail: SelectionDetail | undefined;
+    let selectionHoverEdge: THREE.Line | undefined;
+    let selectionHoverVertex: MeasurePoint3D | undefined;
+    let selectionSelectedVertex: MeasurePoint3D | undefined;
+    let selectionExpectedSelection: CadSelection | undefined;
+    const vertexSelectionGeometry = new THREE.SphereGeometry(1, 16, 12);
+    const vertexSelectionMaterial = new THREE.MeshBasicMaterial({
+        color: highlightColor,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.95
+    });
+    const vertexSelectionMarker = new THREE.Mesh(vertexSelectionGeometry, vertexSelectionMaterial);
+    vertexSelectionMarker.name = 'cad-selection-vertex-marker';
+    vertexSelectionMarker.renderOrder = 1002;
+    vertexSelectionMarker.visible = false;
+    scene.add(vertexSelectionMarker);
+
+    /** Any tool pick mode is active; ordinary selection filters are suspended. */
+    const selectionToolActive = (): boolean =>
+        controller?.isActive === true ||
+        activeFacePickMode !== undefined ||
+        activeDressUpPickMode !== undefined ||
+        activeHolePickMode ||
+        activeCurvePickMode ||
+        activeBooleanToolPickMode ||
+        activeDrawingDimensionPickMode ||
+        activeConnectorPickMode ||
+        measureState.active;
+
+    const instanceIdForSolid = (solidId: number): string | undefined =>
+        currentTessData?.faces.find((face) => face.solidId === solidId && face.instanceId !== undefined)?.instanceId;
+
+    const bodySelectionSolids = () =>
+        (currentTessData?.solids ?? []).map((solid) => ({
+            solidId: solid.solidId,
+            occurrenceId: instanceIdForSolid(solid.solidId),
+            bodyId: solid.bodyId
+        }));
+
+    const worldPerPixelAt = (point: THREE.Vector3, height: number): number => {
+        const cam = controller.getActiveCamera();
+        const ortho = cam as unknown as { isOrthographicCamera?: boolean };
+        if (ortho.isOrthographicCamera === true) {
+            const orthoCam = cam as THREE.OrthographicCamera;
+            return (orthoCam.top - orthoCam.bottom) / Math.max(height, 1);
+        }
+        const perspective = cam as THREE.PerspectiveCamera;
+        const distance = Math.max(cam.position.distanceTo(point), 1e-6);
+        return (2 * Math.tan(((perspective.fov ?? 45) * Math.PI) / 360) * distance) / Math.max(height, 1);
+    };
+
+    const tmpProjected = new THREE.Vector3();
+    const tmpCameraSpace = new THREE.Vector3();
+    const projectWorldPoint = (
+        world: THREE.Vector3,
+        viewProjection: THREE.Matrix4,
+        cam: THREE.Camera,
+        width: number,
+        height: number
+    ): { x: number; y: number } | undefined => {
+        tmpCameraSpace.copy(world).applyMatrix4(cam.matrixWorldInverse);
+        // Behind the camera the projection flips; drop such points.
+        if (tmpCameraSpace.z >= 0) {
+            return undefined;
+        }
+        tmpProjected.copy(world).applyMatrix4(viewProjection);
+        return { x: ((tmpProjected.x + 1) / 2) * width, y: ((1 - tmpProjected.y) / 2) * height };
+    };
+
+    /** Nearest visible face ray distance at the pointer, for depth occlusion of edges/vertices. */
+    const nearestFaceDistanceAt = (ndc: { x: number; y: number }): number => {
+        if (shading === 'edgesOnly') {
+            return Number.POSITIVE_INFINITY;
+        }
+        const cam = controller.getActiveCamera();
+        const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, cam, 1);
+        return candidates.length > 0 ? candidates[0].distance : Number.POSITIVE_INFINITY;
+    };
+
+    interface PickedEdgeCandidate {
+        readonly hit: SelectionClickHit;
+        readonly line: THREE.Line;
+        readonly point: THREE.Vector3;
+    }
+
+    const pickEdgeAtPointer = (clientX: number, clientY: number): PickedEdgeCandidate | undefined => {
+        if (selectionToolActive() || currentTessData === undefined) {
+            return undefined;
+        }
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) {
+            return undefined;
+        }
+        const cam = controller.getActiveCamera();
+        const ndc = pointerToNdc(clientX, clientY, rect);
+        raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), cam);
+        cam.updateMatrixWorld();
+        cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+        const viewProjection = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+        const px = clientX - rect.left;
+        const py = clientY - rect.top;
+        const faceDistance = nearestFaceDistanceAt(ndc);
+        type EdgeCandidate = PickedEdgeCandidate & { readonly distancePx: number; readonly depth: number; readonly tieBreakId: string };
+        const candidates: EdgeCandidate[] = [];
+        for (const line of pickableEdgeLines()) {
+            const attribute = line.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+            if (attribute === undefined || attribute.count < 2) {
+                continue;
+            }
+            line.updateWorldMatrix(true, false);
+            let prevScreen: { x: number; y: number } | undefined;
+            let prevWorld: THREE.Vector3 | undefined;
+            for (let i = 0; i < attribute.count; i++) {
+                const world = new THREE.Vector3().fromBufferAttribute(attribute, i).applyMatrix4(line.matrixWorld);
+                const screen = projectWorldPoint(world, viewProjection, cam, rect.width, rect.height);
+                if (screen !== undefined && prevScreen !== undefined && prevWorld !== undefined) {
+                    const dx = screen.x - prevScreen.x;
+                    const dy = screen.y - prevScreen.y;
+                    const lengthSq = dx * dx + dy * dy;
+                    const t = lengthSq > 0 ? Math.max(0, Math.min(1, ((px - prevScreen.x) * dx + (py - prevScreen.y) * dy) / lengthSq)) : 0;
+                    const distancePx = Math.hypot(px - (prevScreen.x + t * dx), py - (prevScreen.y + t * dy));
+                    if (distancePx <= EDGE_PICK_TOLERANCE_PX) {
+                        const closest = prevWorld.clone().lerp(world, t);
+                        const depth = raycaster.ray.origin.distanceTo(closest);
+                        const occlusionTolerance = worldPerPixelAt(closest, rect.height) * 2;
+                        if (depth <= faceDistance + occlusionTolerance) {
+                            const solidId = line.userData.solidId as number;
+                            const edgeId = line.userData.edgeId as number;
+                            const occurrenceId = instanceIdForSolid(solidId);
+                            candidates.push({
+                                hit: { solidId, kind: 'edge', localId: edgeId, occurrenceId },
+                                line,
+                                point: closest,
+                                distancePx,
+                                depth,
+                                tieBreakId: selectionCandidateTieBreakId(solidId, 'edge', edgeId, occurrenceId)
+                            });
+                        }
+                    }
+                }
+                prevScreen = screen;
+                prevWorld = world;
+            }
+        }
+        return pickBestSelectionCandidate(candidates);
+    };
+
+    interface PickedVertexCandidate {
+        readonly hit: SelectionClickHit;
+        readonly point: THREE.Vector3;
+    }
+
+    const pickVertexAtPointer = (clientX: number, clientY: number): PickedVertexCandidate | undefined => {
+        if (selectionToolActive() || currentTessData === undefined || !hasTessellationVertexData(currentTessData.solids)) {
+            return undefined;
+        }
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) {
+            return undefined;
+        }
+        const cam = controller.getActiveCamera();
+        const ndc = pointerToNdc(clientX, clientY, rect);
+        raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), cam);
+        cam.updateMatrixWorld();
+        cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+        const viewProjection = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+        const px = clientX - rect.left;
+        const py = clientY - rect.top;
+        const faceDistance = nearestFaceDistanceAt(ndc);
+        type VertexCandidate = PickedVertexCandidate & { readonly distancePx: number; readonly depth: number; readonly tieBreakId: string };
+        const candidates: VertexCandidate[] = [];
+        for (const solid of currentTessData.solids) {
+            if (hiddenSolidIds.has(solid.solidId)) {
+                continue;
+            }
+            const vertices = solid.vertices;
+            if (vertices === undefined || vertices.length < 3) {
+                continue;
+            }
+            const mesh = meshes.find((candidate) => candidate.userData.solidId === solid.solidId);
+            if (mesh === undefined) {
+                continue;
+            }
+            mesh.updateWorldMatrix(true, false);
+            const occurrenceId = instanceIdForSolid(solid.solidId);
+            for (let i = 0; i + 2 < vertices.length; i += 3) {
+                const world = new THREE.Vector3(vertices[i], vertices[i + 1], vertices[i + 2]).applyMatrix4(mesh.matrixWorld);
+                const screen = projectWorldPoint(world, viewProjection, cam, rect.width, rect.height);
+                if (screen === undefined) {
+                    continue;
+                }
+                const distancePx = Math.hypot(px - screen.x, py - screen.y);
+                if (distancePx > VERTEX_PICK_TOLERANCE_PX) {
+                    continue;
+                }
+                const depth = raycaster.ray.origin.distanceTo(world);
+                const occlusionTolerance = worldPerPixelAt(world, rect.height) * 2;
+                if (depth > faceDistance + occlusionTolerance) {
+                    continue;
+                }
+                const vertexId = i / 3 + 1;
+                candidates.push({
+                    hit: { solidId: solid.solidId, kind: 'vertex', localId: vertexId, occurrenceId },
+                    point: world,
+                    distancePx,
+                    depth,
+                    tieBreakId: selectionCandidateTieBreakId(solid.solidId, 'vertex', vertexId, occurrenceId)
+                });
+            }
+        }
+        return pickBestSelectionCandidate(candidates);
+    };
+
+    const updateVertexSelectionMarker = (): void => {
+        const point = selectionHoverVertex ?? selectionSelectedVertex;
+        if (selectionFilterMode !== 'vertex' || selectionToolActive() || point === undefined) {
+            vertexSelectionMarker.visible = false;
+            return;
+        }
+        const rect = renderer.domElement.getBoundingClientRect();
+        const world = new THREE.Vector3(point[0], point[1], point[2]);
+        vertexSelectionMarker.position.copy(world);
+        const scale = worldPerPixelAt(world, rect.height) * 6;
+        vertexSelectionMarker.scale.setScalar(Math.max(scale, 1e-5));
+        vertexSelectionMarker.visible = true;
+    };
+
+    const selectedEdgeLine = (): THREE.Line | undefined => {
+        if (activeSelectionDetail?.kind !== 'edge') {
+            return undefined;
+        }
+        return edgeLines.find(
+            (line) => line.userData.solidId === activeSelectionDetail?.solidId && line.userData.edgeId === activeSelectionDetail?.localId
+        );
+    };
+
+    const applySelectionDetailHighlight = (): void => {
+        if (!selectionToolActive()) {
+            if (selectionFilterMode === 'edge') {
+                const next = selectionHoverEdge ?? selectedEdgeLine();
+                if (next !== undefined) {
+                    edgeHighlighter.highlight(next);
+                } else {
+                    edgeHighlighter.clear();
+                }
+            } else {
+                edgeHighlighter.clear();
+            }
+        }
+        updateVertexSelectionMarker();
+    };
+
+    const clearActiveSelectionDetail = (notify = true): void => {
+        activeSelectionDetail = undefined;
+        selectionHoverEdge = undefined;
+        selectionHoverVertex = undefined;
+        selectionSelectedVertex = undefined;
+        vertexSelectionMarker.visible = false;
+        if (!selectionToolActive()) {
+            edgeHighlighter.clear();
+        }
+        if (notify) {
+            onSelectionDetailChange(undefined);
+        }
+    };
+
+    const applyPickedDetail = (
+        detail: SelectionDetail,
+        options: { readonly line?: THREE.Line; readonly vertexPoint?: MeasurePoint3D; readonly additive?: boolean }
+    ): void => {
+        activeSelectionDetail = detail;
+        selectionHoverEdge = undefined;
+        selectionHoverVertex = undefined;
+        selectionSelectedVertex = options.vertexPoint;
+        documentStore.selectCurve(undefined);
+        let nextSelection: CadSelection;
+        if (detail.kind === 'solid') {
+            const grouped = groupBodySelectionSolidIds(detail.solidId, bodySelectionSolids(), hiddenSolidIds);
+            const group = grouped.length > 0 ? grouped : [detail.solidId];
+            if (options.additive === true) {
+                const currentIds = currentSelection.solidIds ?? (currentSelection.solidId !== undefined ? [currentSelection.solidId] : []);
+                const allPresent = group.every((id) => currentIds.includes(id));
+                const nextIds = allPresent ? currentIds.filter((id) => !group.includes(id)) : [...new Set([...currentIds, ...group])];
+                nextSelection = nextIds.length === 0 ? {} : { solidId: nextIds[0], solidIds: nextIds };
+            } else {
+                nextSelection = { solidId: group[0], solidIds: group };
+            }
+        } else if (detail.kind === 'face') {
+            nextSelection = { solidId: detail.solidId, faceId: detail.localId };
+        } else {
+            // Edge/vertex detail keeps the owning solid without a face id so
+            // stale face selections never linger across kinds.
+            nextSelection = { solidId: detail.solidId };
+        }
+        selectionExpectedSelection = nextSelection;
+        onSelect(nextSelection);
+        selectionHoverEdge = options.line;
+        applySelectionDetailHighlight();
+        onSelectionDetailChange(detail);
+        renderScene();
+    };
 
     // Shared materials: one instance per shading role instead of one per face
     // mesh (hundreds at tokamak scale). Selection highlight is a material swap
@@ -7934,6 +8952,11 @@ function initViewport(
     };
 
     const buildModel = (data?: TessData): void => {
+        // A rebuild is a new geometry generation: transient picked details
+        // never survive it (their ids are positional).
+        selectionGeneration += 1;
+        selectionExpectedSelection = undefined;
+        clearActiveSelectionDetail(true);
         closeViewportOverlays();
         const t0 = PROFILE_TESSELLATION_LOAD ? performance.now() : 0;
         currentTessData = data;
@@ -8476,7 +9499,14 @@ function initViewport(
         activeConnectorPickMode ||
         measureState.active;
     const onBoxSelectPointerDown = (event: PointerEvent): void => {
-        if (event.button !== 0 || (!event.ctrlKey && !event.metaKey) || boxSelectPickModesActive()) {
+        // Precise modes (face/edge/vertex) suppress the ordinary box gesture;
+        // Body and Auto keep it. A modifier never silently selects whole solids.
+        if (
+            event.button !== 0 ||
+            (!event.ctrlKey && !event.metaKey) ||
+            boxSelectPickModesActive() ||
+            !allowsBoxSelection(selectionFilterMode)
+        ) {
             return;
         }
         const rect = renderer.domElement.getBoundingClientRect();
@@ -8693,6 +9723,84 @@ function initViewport(
             }
             return;
         }
+        if (selectionFilterMode !== 'auto') {
+            // Explicit selection filter: one precise kind only. Tool pick modes
+            // returned above, so ordinary selection owns this click.
+            documentStore.selectCurve(undefined);
+            const hasVertexData = currentTessData !== undefined && hasTessellationVertexData(currentTessData.solids);
+            const additive = selectionFilterMode === 'body' && (event.ctrlKey || event.metaKey);
+            let hit: SelectionClickHit | undefined;
+            let pickedLine: THREE.Line | undefined;
+            let pickedVertex: MeasurePoint3D | undefined;
+            if (selectionFilterMode === 'body') {
+                const faceHit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+                if (faceHit !== undefined) {
+                    const occurrenceId = instanceIdForSolid(faceHit.solidId);
+                    hit = { solidId: faceHit.solidId, kind: 'solid', localId: faceHit.solidId, occurrenceId };
+                }
+            } else if (selectionFilterMode === 'face') {
+                if (event.altKey) {
+                    const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, camera);
+                    if (candidates.length > 1) {
+                        const currentIndex = candidates.findIndex(
+                            (candidate) =>
+                                candidate.solidId === activeSelectionDetail?.solidId && candidate.faceId === activeSelectionDetail?.localId
+                        );
+                        const next = candidates[(currentIndex + 1) % candidates.length];
+                        hit = {
+                            solidId: next.solidId,
+                            kind: 'face',
+                            localId: next.faceId,
+                            occurrenceId: instanceIdForSolid(next.solidId)
+                        };
+                    }
+                }
+                if (hit === undefined) {
+                    const faceHit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+                    if (faceHit !== undefined) {
+                        hit = {
+                            solidId: faceHit.solidId,
+                            kind: 'face',
+                            localId: faceHit.faceId,
+                            occurrenceId: instanceIdForSolid(faceHit.solidId)
+                        };
+                    }
+                }
+            } else if (selectionFilterMode === 'edge') {
+                const picked = pickEdgeAtPointer(event.clientX, event.clientY);
+                if (picked !== undefined) {
+                    hit = picked.hit;
+                    pickedLine = picked.line;
+                    pickedVertex = undefined;
+                }
+            } else if (selectionFilterMode === 'vertex') {
+                const picked = pickVertexAtPointer(event.clientX, event.clientY);
+                if (picked !== undefined) {
+                    hit = picked.hit;
+                    pickedVertex = [picked.point.x, picked.point.y, picked.point.z];
+                }
+            }
+            const decision = decideSelectionClick({
+                mode: selectionFilterMode,
+                generation: selectionGeneration,
+                additive,
+                toolActive: false,
+                hit,
+                hasVertexData
+            });
+            if (decision.action === 'select-detail') {
+                applyPickedDetail(decision.detail, { line: pickedLine, vertexPoint: pickedVertex, additive });
+            } else if (decision.action === 'clear-selection') {
+                clearActiveSelectionDetail(false);
+                selectionExpectedSelection = {};
+                onSelect({});
+                onSelectionDetailChange(undefined);
+                renderScene();
+            } else if (decision.action === 'unavailable') {
+                onSelectionDetailChange(undefined, decision.reason);
+            }
+            return;
+        }
         // Alt+click cycles overlapping faces without any pick, measure, or
         // sketch mode active (all of those returned above). One or zero
         // candidates fall through to the normal click path. Ctrl/Cmd additive
@@ -8879,6 +9987,35 @@ function initViewport(
                 faceHighlighter.clear();
             }
             renderScene();
+            return;
+        }
+        // Explicit Edge/Vertex filters: hover highlight/marker only for the
+        // active candidate; Back edges behind visible faces are rejected by
+        // the depth check inside the picker.
+        if (selectionFilterMode === 'edge') {
+            const nextLine = pickEdgeAtPointer(event.clientX, event.clientY)?.line;
+            if (nextLine !== selectionHoverEdge) {
+                selectionHoverEdge = nextLine;
+                applySelectionDetailHighlight();
+                renderScene();
+            }
+            return;
+        }
+        if (selectionFilterMode === 'vertex') {
+            const picked = pickVertexAtPointer(event.clientX, event.clientY);
+            const next: MeasurePoint3D | undefined = picked !== undefined ? [picked.point.x, picked.point.y, picked.point.z] : undefined;
+            const changed =
+                next === undefined
+                    ? selectionHoverVertex !== undefined
+                    : selectionHoverVertex === undefined ||
+                      selectionHoverVertex[0] !== next[0] ||
+                      selectionHoverVertex[1] !== next[1] ||
+                      selectionHoverVertex[2] !== next[2];
+            if (changed) {
+                selectionHoverVertex = next;
+                applySelectionDetailHighlight();
+                renderScene();
+            }
         }
     };
     renderer.domElement.addEventListener('pointermove', onPickPointerMove);
@@ -8979,8 +10116,12 @@ function initViewport(
             const pickable = pickableMeshes();
             const hit = raycastFace(pickable, raycaster, ndc, camera);
             // Every distinct face under the pointer feeds Select Other; the
-            // nearest one is the normal menu's solid/feature target.
-            const candidates = raycastFaceCandidates(pickable, raycaster, ndc, camera);
+            // nearest one is the normal menu's solid/feature target. Select
+            // Other is a face picker: it belongs to Auto and Face modes only.
+            const candidates =
+                selectionFilterMode === 'auto' || selectionFilterMode === 'face'
+                    ? raycastFaceCandidates(pickable, raycaster, ndc, camera)
+                    : [];
             contextMenuCandidates = candidates;
             // Attribution: instance → feature via the source body id
             // (`body:<bodyId>` same-document parts); plain faces use bodyId.
@@ -9185,7 +10326,9 @@ function initViewport(
     // propagate to Theia.
     // Search owns its keys even when focus moves from the input to a pin or Clear recent.
     const viewportHasFocus = (): boolean =>
-        container.contains(document.activeElement) && !document.activeElement?.closest('.cad-command-search-popover');
+        container.contains(document.activeElement) &&
+        !document.activeElement?.closest('.cad-command-search-popover') &&
+        !document.activeElement?.closest('.cad-shortcut-reference-panel');
     const onContainerPointerDown = (event: PointerEvent): void => {
         const target = event.target;
         if (target instanceof Element && target.closest('button, input, select, textarea, a[href], [tabindex]')) {
@@ -9197,6 +10340,11 @@ function initViewport(
 
     const onKeyDown = (event: KeyboardEvent): void => {
         if (!viewportHasFocus()) {
+            return;
+        }
+        // The shortcut reference panel owns its keys: typed keys must never
+        // dispatch CAD actions and Escape closes the panel first.
+        if (event.target instanceof Element && event.target.closest('.cad-shortcut-reference-panel') !== null) {
             return;
         }
         if (activeDressUpPickMode !== undefined) {
@@ -9275,6 +10423,34 @@ function initViewport(
             }
             return;
         }
+        // A picked selection-filter detail (edge/vertex/body/face) is cleared
+        // before any lower-priority Escape handler: overlays still own their
+        // own Escape through the guard below.
+        if (
+            event.key === 'Escape' &&
+            !controller.isActive &&
+            !measureState.active &&
+            decideSelectionEscape(activeSelectionDetail) === 'clear-detail' &&
+            container.querySelector(
+                '.cad-viewport-context-menu, .cad-select-other-menu, .cad-shortcut-bar, .cad-command-search-popover, [role="dialog"]'
+            ) === null
+        ) {
+            const target = event.target;
+            const isTextField =
+                target instanceof HTMLInputElement ||
+                target instanceof HTMLTextAreaElement ||
+                target instanceof HTMLSelectElement ||
+                (target instanceof HTMLElement && target.isContentEditable);
+            if (!isTextField) {
+                event.preventDefault();
+                event.stopPropagation();
+                clearActiveSelectionDetail(true);
+                selectionExpectedSelection = {};
+                onClearSelection();
+                renderScene();
+                return;
+            }
+        }
         // Document-mode Escape clears the selection. It sits after the pick and
         // measure branches (they return above) but before the sketch-session
         // block below, so it never takes Escape from an active tool. Section
@@ -9331,7 +10507,14 @@ function initViewport(
                 target instanceof HTMLTextAreaElement ||
                 target instanceof HTMLSelectElement ||
                 (target instanceof HTMLElement && target.isContentEditable);
-            if (!isTextField && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+            if (
+                !isTextField &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                !event.shiftKey &&
+                container.querySelector('.cad-shortcut-reference-panel, .cad-command-search-popover') === null
+            ) {
                 event.preventDefault();
                 const mode = controller.isActive ? 'sketch' : 'document';
                 onShortcutBarRequest(mode, { ...lastPointerPosition });
@@ -9443,6 +10626,9 @@ function initViewport(
         if (target instanceof HTMLElement && target.closest('.cad-viewport-context-menu') !== null) {
             return;
         }
+        if (target instanceof HTMLElement && target.closest('.cad-shortcut-reference-panel') !== null) {
+            return;
+        }
         if (controller.isActive) {
             // The sketch context menu advertises F for Fit Sketch; the
             // document-only guard must not swallow it in sketch mode.
@@ -9472,7 +10658,9 @@ function initViewport(
         if (
             event.key !== 'Tab' ||
             (event.target instanceof Element &&
-                event.target.closest('.cad-viewport-error-banner, .cad-first-solid-guide, .cad-sketch-datum-picker'))
+                event.target.closest(
+                    '.cad-viewport-error-banner, .cad-first-solid-guide, .cad-sketch-datum-picker, .cad-shortcut-reference-panel'
+                ))
         ) {
             return;
         }
@@ -9512,8 +10700,8 @@ function initViewport(
         if (event.key !== 'Escape') {
             return;
         }
-        if (container.querySelector('.cad-command-search-popover') !== null) {
-            // The popover's own capture handler closes it and stops the event;
+        if (container.querySelector('.cad-command-search-popover, .cad-shortcut-reference-panel') !== null) {
+            // The overlay's own capture handler closes it and stops the event;
             // never exit section mode on the same press.
             return;
         }
@@ -9547,7 +10735,22 @@ function initViewport(
     window.addEventListener('keydown', onSectionEscapeKey, true);
 
     // Fires immediately with the current selection, then on every change.
+    // Any external writer (outline, Feature Tree, BOM, selectRegions) clears
+    // transient picked detail; only the viewport's own just-issued selection
+    // keeps its detail alive.
     const selectionDisposable = subscribeSelection((selection) => {
+        if (activeSelectionDetail !== undefined) {
+            const expected = selectionExpectedSelection;
+            selectionExpectedSelection = undefined;
+            const same =
+                expected !== undefined &&
+                expected.solidId === selection.solidId &&
+                expected.faceId === selection.faceId &&
+                JSON.stringify(expected.solidIds ?? []) === JSON.stringify(selection.solidIds ?? []);
+            if (!same) {
+                clearActiveSelectionDetail(true);
+            }
+        }
         currentSelection = selection;
         applyHighlight();
     });
@@ -9563,6 +10766,9 @@ function initViewport(
     // applyShading re-applies visibility and re-renders.
     const hiddenSolidsDisposable = subscribeHiddenSolids((ids) => {
         hiddenSolidIds = new Set(ids);
+        if (activeSelectionDetail !== undefined && hiddenSolidIds.has(activeSelectionDetail.solidId)) {
+            clearActiveSelectionDetail(true);
+        }
         applyShading();
     });
 
@@ -9629,6 +10835,10 @@ function initViewport(
             if (mode === undefined) {
                 faceHighlighter.clear();
             }
+            // Tool pick ended: the ordinary filter's hover/selection highlight
+            // returns if the prior mode is still valid; while a tool is active
+            // the marker hides.
+            applySelectionDetailHighlight();
             renderScene();
         },
         setDressUpPickMode: (mode) => {
@@ -9637,6 +10847,7 @@ function initViewport(
                 faceHighlighter.clear();
                 edgeHighlighter.clear();
             }
+            applySelectionDetailHighlight();
             renderScene();
         },
         setHolePickMode: (active) => {
@@ -9644,6 +10855,7 @@ function initViewport(
             if (!active) {
                 faceHighlighter.clear();
             }
+            applySelectionDetailHighlight();
             renderScene();
         },
         setCurvePickMode: (active) => {
@@ -9652,6 +10864,7 @@ function initViewport(
                 curvePickHoverId = undefined;
                 applyCurveHighlight();
             }
+            applySelectionDetailHighlight();
             renderScene();
         },
         setBooleanToolPickMode: (active) => {
@@ -9659,6 +10872,7 @@ function initViewport(
             if (!active) {
                 faceHighlighter.clear();
             }
+            applySelectionDetailHighlight();
             renderScene();
         },
         setDrawingDimensionPickMode: (active) => {
@@ -9666,6 +10880,7 @@ function initViewport(
             if (!active) {
                 edgeHighlighter.clear();
             }
+            applySelectionDetailHighlight();
             renderScene();
         },
         setConnectorPickMode: (active) => {
@@ -9673,6 +10888,17 @@ function initViewport(
             if (!active) {
                 faceHighlighter.clear();
             }
+            applySelectionDetailHighlight();
+            renderScene();
+        },
+        setSelectionFilterMode: (mode) => {
+            if (selectionFilterMode === mode) {
+                return;
+            }
+            selectionFilterMode = mode;
+            selectionExpectedSelection = undefined;
+            clearActiveSelectionDetail(true);
+            applySelectionDetailHighlight();
             renderScene();
         },
         setConnectorTriads,
@@ -9691,7 +10917,13 @@ function initViewport(
         setNavigationStyle,
         setSection,
         setExplodeFactor: (factor) => {
-            explodeFactor = clampExplodeFactor(factor);
+            const next = clampExplodeFactor(factor);
+            if (next !== explodeFactor) {
+                // A view transform change invalidates hover feedback over the
+                // old positions; pending picks are cleared by the React host.
+                measureHover = undefined;
+            }
+            explodeFactor = next;
             applyExplode();
             renderScene();
         },
@@ -9706,6 +10938,9 @@ function initViewport(
             if (!state.active) {
                 measureHover = undefined;
                 edgeHighlighter.clear();
+                applySelectionDetailHighlight();
+            } else {
+                updateVertexSelectionMarker();
             }
             syncMeasureObjects();
             renderScene();
@@ -9721,6 +10956,9 @@ function initViewport(
             container.classList.remove('cad-viewport-gradient');
             measureLabelLayer.remove();
             scene.remove(measureGroup);
+            scene.remove(vertexSelectionMarker);
+            vertexSelectionGeometry.dispose();
+            vertexSelectionMaterial.dispose();
             for (const visual of measureVisuals.values()) {
                 if (visual.type === 'segment') {
                     visual.line.geometry.dispose();

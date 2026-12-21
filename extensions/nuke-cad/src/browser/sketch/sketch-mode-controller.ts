@@ -93,6 +93,20 @@ const LABEL_HIT_RADIUS_PX = 12;
 /** Maximum number of sketch snapshots kept for undo (older entries drop first). */
 const SKETCH_HISTORY_LIMIT = 50;
 
+/** Fallback sketch history label for checkpoints without an action name. */
+export const DEFAULT_SKETCH_HISTORY_DESCRIPTION = 'Edit sketch';
+
+/** One sketch undo/redo entry: a serialized snapshot plus its action name. */
+interface SketchHistoryEntry {
+    readonly snapshot: string;
+    readonly description: string;
+}
+
+function normalizeSketchHistoryDescription(description: string | undefined): string {
+    const normalized = (description ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return normalized.length > 0 ? normalized : DEFAULT_SKETCH_HISTORY_DESCRIPTION;
+}
+
 /** Constraint-tool kinds that require a numeric value from the user. */
 const VALUE_CONSTRAINTS: ReadonlySet<ConstraintToolKind> = new Set(['distance', 'distanceX', 'distanceY', 'radius', 'angle']);
 
@@ -189,9 +203,9 @@ export class SketchModeController {
     private readonly labelUserOffsets = new Map<string, [number, number]>();
     private panState?: { startCamera: THREE.OrthographicCamera; startPointer: Point2 };
     /** Serialized SketchDef snapshots captured before committed mutations. */
-    private readonly undoHistory: string[] = [];
+    private readonly undoHistory: SketchHistoryEntry[] = [];
     /** Snapshots undone from the current state, restored by redo. */
-    private readonly redoHistory: string[] = [];
+    private readonly redoHistory: SketchHistoryEntry[] = [];
     private historyBusy = false;
     /** Optional viewport hook that rebuilds projected external geometry. */
     private externalRefsChangedHandler?: (sketchId: string) => void;
@@ -377,25 +391,41 @@ export class SketchModeController {
         return this.session !== undefined && !this.historyBusy && this.redoHistory.length > 0;
     }
 
+    /** Action the next sketch undo would reverse, when one is available. */
+    get nextUndoDescription(): string | undefined {
+        return this.canUndo() ? this.undoHistory[this.undoHistory.length - 1].description : undefined;
+    }
+
+    /** Action the next sketch redo would reapply, when one is available. */
+    get nextRedoDescription(): string | undefined {
+        return this.canRedo() ? this.redoHistory[this.redoHistory.length - 1].description : undefined;
+    }
+
     /**
      * Capture the current sketch state before a committed mutation.
      *
      * Called by the controller's own gesture/constraint paths and by the
      * overlay before it mutates the session directly (dimensions, parameters,
-     * transforms, carbon copy, external refs, redundant cleanup). A checkpoint
-     * identical to the stack top is ignored so cancelled gestures do not add
-     * duplicate undo steps; any checkpoint still clears the redo stack.
+     * transforms, carbon copy, external refs, redundant cleanup). `label`
+     * names the action the following mutation performs, for the next
+     * undo/redo description; unlabeled checkpoints fall back to
+     * {@link DEFAULT_SKETCH_HISTORY_DESCRIPTION}. A checkpoint identical to
+     * the stack top is ignored entirely — same payload, no relabeling of the
+     * previous successful gesture, and the redo stack survives — so
+     * cancelled or no-op gestures never rewrite history. A distinct
+     * snapshot clears the redo stack.
      */
-    checkpoint(): void {
+    checkpoint(label?: string): void {
         if (this.session === undefined || this.historyBusy) {
             return;
         }
         const snapshot = JSON.stringify(this.session.toSketchDef());
-        if (this.undoHistory[this.undoHistory.length - 1] !== snapshot) {
-            this.undoHistory.push(snapshot);
-            if (this.undoHistory.length > SKETCH_HISTORY_LIMIT) {
-                this.undoHistory.shift();
-            }
+        if (this.undoHistory[this.undoHistory.length - 1]?.snapshot === snapshot) {
+            return;
+        }
+        this.undoHistory.push({ snapshot, description: normalizeSketchHistoryDescription(label) });
+        if (this.undoHistory.length > SKETCH_HISTORY_LIMIT) {
+            this.undoHistory.shift();
         }
         this.redoHistory.length = 0;
         this.emitChange();
@@ -410,9 +440,9 @@ export class SketchModeController {
         const current = JSON.stringify(this.session.toSketchDef());
         this.historyBusy = true;
         try {
-            await this.restoreSnapshot(JSON.parse(target) as SketchDef);
+            await this.restoreSnapshot(JSON.parse(target.snapshot) as SketchDef);
             this.undoHistory.pop();
-            this.redoHistory.push(current);
+            this.redoHistory.push({ snapshot: current, description: target.description });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             console.error('[SketchMode] undo failed:', error);
@@ -432,9 +462,9 @@ export class SketchModeController {
         const current = JSON.stringify(this.session.toSketchDef());
         this.historyBusy = true;
         try {
-            await this.restoreSnapshot(JSON.parse(target) as SketchDef);
+            await this.restoreSnapshot(JSON.parse(target.snapshot) as SketchDef);
             this.redoHistory.pop();
-            this.undoHistory.push(current);
+            this.undoHistory.push({ snapshot: current, description: target.description });
             if (this.undoHistory.length > SKETCH_HISTORY_LIMIT) {
                 this.undoHistory.shift();
             }
@@ -584,7 +614,7 @@ export class SketchModeController {
             targetIds = [state.primitiveId];
             kind = 'radius';
         }
-        this.checkpoint();
+        this.checkpoint('Add dimension');
         const result = await this.session.addConstraint(kind, targetIds, value, {
             direction: kind === 'distance' ? 'point-point' : undefined
         });
@@ -621,7 +651,7 @@ export class SketchModeController {
         if (this.selectedDimensionId === undefined || this.session === undefined) {
             return;
         }
-        this.checkpoint();
+        this.checkpoint('Delete dimension');
         await this.session.deleteDimension(this.selectedDimensionId);
         this.selectedDimensionId = undefined;
     }
@@ -1199,8 +1229,8 @@ export class SketchModeController {
         if (this.session === undefined || this.selectedIds.size === 0) {
             return;
         }
-        this.checkpoint();
         const value = !this.construction;
+        this.checkpoint(value ? 'Mark construction geometry' : 'Mark normal geometry');
         for (const id of this.selectedIds) {
             await this.session.setConstruction(id, value);
         }
@@ -1232,7 +1262,7 @@ export class SketchModeController {
                 this.messageService?.error('Select a primitive for block.');
                 return;
             }
-            this.checkpoint();
+            this.checkpoint('Block primitives');
             const blockResult = await this.session.blockPrimitives([...targetIds]);
             if (!blockResult.success) {
                 this.messageService?.error(blockResult.error ?? 'Failed to block the selection.');
@@ -1250,7 +1280,7 @@ export class SketchModeController {
             this.emitChange();
             return;
         }
-        this.checkpoint();
+        this.checkpoint(`Add ${kind} constraint`);
         // distanceX/distanceY returned above through the value branch, so the
         // remaining kinds are canonical persisted ConstraintKinds.
         const result = await this.session.addConstraint(kind as ConstraintKind, [...targetIds]);
@@ -1265,7 +1295,7 @@ export class SketchModeController {
         if (this.session === undefined) {
             return;
         }
-        this.checkpoint();
+        this.checkpoint(construction ? 'Mark construction geometry' : 'Mark normal geometry');
         for (const id of ids) {
             await this.session.setConstruction(id, construction);
         }
@@ -1283,7 +1313,7 @@ export class SketchModeController {
             this.emitChange();
             return;
         }
-        this.checkpoint();
+        this.checkpoint(options?.diameter === true ? 'Add diameter dimension' : `Add ${kind} constraint`);
         // Axis-locked distance tools arm the canonical distance constraint
         // with a signed horizontal/vertical direction (dimension kinds
         // distanceH/distanceV), matching the solver's signed convention.
@@ -1310,7 +1340,7 @@ export class SketchModeController {
         if (this.session === undefined) {
             return;
         }
-        this.checkpoint();
+        this.checkpoint(ids.length === 1 ? 'Delete sketch entity' : `Delete ${ids.length} sketch entities`);
         for (const id of ids) {
             await this.session.deletePrimitive(id);
             this.selectedIds.delete(id);
@@ -1449,7 +1479,7 @@ export class SketchModeController {
             if (pointId !== undefined) {
                 // Grabbing an endpoint/center also selects the owning primitive(s)
                 // so a press (even without movement) gives visible feedback.
-                this.checkpoint();
+                this.checkpoint('Move sketch entity');
                 this.selectOwnedPrimitives(pointId, multiSelect);
                 this.clearHoverHighlight();
                 this.drag = { pointIds: [pointId] };
@@ -1498,7 +1528,7 @@ export class SketchModeController {
             // One snapshot per gesture: the first click of a staged entity
             // (line/circle/arc/slot/...) captures, later clicks do not.
             if (!this.session.isInProgress()) {
-                this.checkpoint();
+                this.checkpoint('Draw sketch entity');
             }
             try {
                 await this.session.click(snapped);
@@ -1633,7 +1663,7 @@ export class SketchModeController {
             return;
         }
 
-        this.checkpoint();
+        this.checkpoint(this.constraintInput.kind === 'block' ? 'Block primitives' : `Add ${this.constraintInput.kind} constraint`);
         if (this.constraintInput.kind === 'block') {
             const blockResult = await this.session.blockPrimitives(targetIds);
             if (blockResult.success) {

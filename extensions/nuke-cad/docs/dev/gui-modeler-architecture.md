@@ -244,3 +244,5 @@ The PlaneGCS library is LGPL-2.0-or-later. The browser app bundles the WASM thro
 `dataurl` loader; `src/browser/sketch/planegcs-wasm-url.ts` resolves the emitted
 URL with `require('@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm')`.
 Vitest runs in Node and uses the package's default Node wasm resolution.
+
+- Named history, Repeat and recent models: document history entries carry action descriptions (`nextUndoDescription`/`nextRedoDescription`, same accessors on `SketchModeController`), formatted for Undo/Redo by `formatCadHistoryLabel`. `RepeatTargetState` on the viewport host stores the last accepted repeat-eligible creation command and document epoch only; Repeat resolves against the live command registry (transient search action plus Q-bar button) and clears on epoch change, disposal or explicit command-history clear. `RecentModelsService` persists a bounded canonical-URI list in workspace-scoped Theia storage, is hydrated lazily without blocking the welcome card, and is recorded only at accepted open/save boundaries; the no-document welcome renders it with script confirmation, per-row removal/clear and inline missing-file recovery.

@@ -42,11 +42,17 @@ import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { CommandService } from '@theia/core/lib/common/command';
-import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { NukeCadCommands } from '../../commands';
 import { CadDocumentStore, getAssemblySection, type AssemblySection } from '../../document/cad-document-store';
+import {
+    cadFeatureDisplayName,
+    isFeatureDeleteConfirmationStale,
+    type FeatureDeleteConfirmationSnapshot,
+    type FeatureDeletePlan,
+    type FeatureDeletePlanRow
+} from '../../document/feature-delete-plan';
 import { validateAssemblyDocument } from '../../../common/assembly-document';
 import { NukeCadStateManager } from '../../state/nuke-cad-state-manager';
 import {
@@ -61,7 +67,7 @@ import {
 import { type FeatureResult } from '../../../common/nuke-cad-protocol';
 import { type DocumentSelection } from '../../document/cad-document-store';
 import { type TopologyRef } from '../../../common/topology-refs';
-import { NukeEmptyState, NukeSearchInput, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeDialog, NukeEmptyState, NukeSearchInput, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip, useTooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { CurveDialog } from './curve-dialog';
 import { featureTreeCommand, featureTreeIcon } from './feature-tree-model';
@@ -69,28 +75,48 @@ import { FeatureActionsMenu } from './feature-actions-menu';
 import { filterFeatureTree, type FeatureTreeRows, type FeatureTreeStatusFilter } from './feature-tree-filter';
 import './feature-tree.css';
 
-/**
- * Input feature ids a pattern/mirror/lattice feature consumes (`source`).
- *
- * Mirrors `getPatternSourceIds` in the document store for the single-source
- * types: linearPattern/circularPattern/mirror name their replicated solid in
- * `source`, and lattice names its grid source the same way. The
- * cascade-delete prompt follows this edge exactly like `dependsOn`, so
- * deleting a source offers to delete its lattices too.
- */
-function getSourceFeatureIds(feature: FeatureDef): string[] {
-    const source = (feature.params as Record<string, unknown>).source;
-    return typeof source === 'string' && source.length > 0 ? [source] : [];
+/** Message shown when a delete confirmation no longer matches the live document. */
+export const FEATURE_DELETE_STALE_MESSAGE = 'The model changed. Review the features again.';
+
+/** Snapshot captured when a cascade-delete confirmation opens. */
+interface FeatureDeleteDialogState {
+    readonly plan: FeatureDeletePlan;
+    readonly snapshot: FeatureDeleteConfirmationSnapshot;
+    readonly busy: boolean;
 }
 
-function collectDependentFeatureIds(doc: NukeCadDocument, id: string): string[] {
-    const dependents: string[] = [];
-    for (const feature of doc.features) {
-        if (feature.dependsOn.includes(id) || getSourceFeatureIds(feature).includes(id)) {
-            dependents.push(feature.id);
+/** One-shot focus request applied after a dialog closes. */
+interface FeatureTreeFocusRequest {
+    readonly id: string;
+    readonly token: number;
+}
+
+/**
+ * Nearest feature to `rootId` that survives a cascade removal, in document
+ * order: the next surviving feature after the root, else the previous one.
+ */
+function nearestSurvivingFeatureId(doc: NukeCadDocument, removedIds: ReadonlySet<string>, rootId: string): string | undefined {
+    const features = doc.features;
+    const rootIndex = features.findIndex((feature) => feature.id === rootId);
+    if (rootIndex < 0) {
+        return undefined;
+    }
+    for (let index = rootIndex + 1; index < features.length; index++) {
+        if (!removedIds.has(features[index].id)) {
+            return features[index].id;
         }
     }
-    return dependents;
+    for (let index = rootIndex - 1; index >= 0; index--) {
+        if (!removedIds.has(features[index].id)) {
+            return features[index].id;
+        }
+    }
+    return undefined;
+}
+
+/** Compact display form of a feature id; the full id stays in the tooltip. */
+function shortFeatureId(id: string): string {
+    return id.length <= 16 ? id : `${id.slice(0, 10)}…${id.slice(-4)}`;
 }
 
 @injectable()
@@ -149,14 +175,49 @@ export class CadFeatureTreeWidget extends ReactWidget {
         this.stateManager.setSelection({ solidId: solidIds[0], solidIds });
     }
 
-    private revealRequest?: { id: string; epoch: number };
+    private revealRequest?: { kind: 'feature' | 'sketch' | 'curve'; id: string; epoch: number };
+    private deleteDialog?: FeatureDeleteDialogState;
+    private focusFeatureRequest?: FeatureTreeFocusRequest;
+    private focusFeatureToken = 0;
 
     /** An explicit viewport reveal may target the already selected feature. */
     revealFeature(id: string): void {
-        if (this.documentStore.document?.features.some((feature) => feature.id === id)) {
-            this.revealRequest = { id, epoch: this.documentStore.documentEpoch };
-            this.update();
+        this.revealTarget({ kind: 'feature', id });
+    }
+
+    /**
+     * Typed reveal by object kind and stable id (never display name or row
+     * index). Missing targets explain and refresh the list instead of
+     * selecting another row. Selecting the target rides the normal store/tree
+     * handlers; a sketch without rendered geometry still reveals its row.
+     */
+    revealTarget(target: { readonly kind: 'feature' | 'sketch' | 'curve'; readonly id: string }): void {
+        const doc = this.documentStore.document;
+        if (doc === undefined) {
+            return;
         }
+        const exists =
+            target.kind === 'feature'
+                ? doc.features.some((feature) => feature.id === target.id)
+                : target.kind === 'sketch'
+                  ? doc.sketches.some((sketch) => sketch.id === target.id)
+                  : doc.curves.some((curve) => curve.id === target.id);
+        if (!exists) {
+            this.revealRequest = undefined;
+            this.messageService.warn('That item is no longer in the document.');
+            this.update();
+            return;
+        }
+        this.revealRequest = { kind: target.kind, id: target.id, epoch: this.documentStore.documentEpoch };
+        if (target.kind === 'sketch') {
+            this.documentStore.selectSketch(target.id);
+        } else if (target.kind === 'curve') {
+            this.documentStore.selectCurve(target.id);
+        } else {
+            this.documentStore.selectFeature(target.id);
+            this.highlightBodyInViewport(doc.features.find((feature) => feature.id === target.id)?.body);
+        }
+        this.update();
     }
 
     protected render(): React.ReactNode {
@@ -164,6 +225,10 @@ export class CadFeatureTreeWidget extends ReactWidget {
             <CadFeatureTreeComponent
                 key={this.documentStore.documentEpoch}
                 reveal={this.revealRequest?.epoch === this.documentStore.documentEpoch ? this.revealRequest : undefined}
+                deleteDialog={this.deleteDialog}
+                focusFeature={this.focusFeatureRequest}
+                onCancelDelete={() => this.cancelDeleteFeature()}
+                onConfirmDelete={() => void this.confirmDeleteFeature()}
                 document={this.documentStore.document}
                 selection={this.documentStore.selection}
                 featureResults={this.documentStore.featureResults}
@@ -246,32 +311,78 @@ export class CadFeatureTreeWidget extends ReactWidget {
         }
     }
 
-    private async handleDeleteFeature(id: string): Promise<void> {
-        const doc = this.documentStore.document;
-        if (doc === undefined) {
+    private handleDeleteFeature(id: string): void {
+        if (this.deleteDialog !== undefined) {
             return;
         }
-        const dependentIds = collectDependentFeatureIds(doc, id);
-        if (dependentIds.length > 0) {
-            const confirmed = await new ConfirmDialog({
-                title: 'Delete dependent features?',
-                msg: `Delete feature '${id}' and ${dependentIds.length} dependent feature${
-                    dependentIds.length === 1 ? '' : 's'
-                }? This cannot be undone.`,
-                ok: 'Delete all'
-            }).open();
-            if (!confirmed) {
-                return;
-            }
-            const result = this.documentStore.deleteFeature(id, 'cascade');
+        const planned = this.documentStore.planFeatureDelete(id);
+        if (!planned.ok) {
+            this.messageService.error(planned.error || 'Failed to delete feature.');
+            return;
+        }
+        if (planned.plan.dependentCount === 0) {
+            const result = this.documentStore.deleteFeature(id, 'error');
             if (!result.success) {
                 this.messageService.error(result.error || 'Failed to delete feature.');
             }
             return;
         }
-        const result = this.documentStore.deleteFeature(id, 'error');
+        this.deleteDialog = {
+            plan: planned.plan,
+            snapshot: {
+                rootId: planned.plan.rootId,
+                documentEpoch: this.documentStore.documentEpoch,
+                revision: this.documentStore.revision
+            },
+            busy: false
+        };
+        this.update();
+    }
+
+    private cancelDeleteFeature(): void {
+        const dialog = this.deleteDialog;
+        if (dialog === undefined || dialog.busy) {
+            return;
+        }
+        this.deleteDialog = undefined;
+        this.focusFeatureRequest = { id: dialog.plan.rootId, token: ++this.focusFeatureToken };
+        this.update();
+    }
+
+    private async confirmDeleteFeature(): Promise<void> {
+        const dialog = this.deleteDialog;
+        if (dialog === undefined || dialog.busy) {
+            return;
+        }
+        // Mark busy before the first await so a second click cannot submit twice.
+        this.deleteDialog = { ...dialog, busy: true };
+        this.update();
+        await Promise.resolve();
+        if (this.deleteDialog === undefined) {
+            return;
+        }
+        const current: FeatureDeleteConfirmationSnapshot = {
+            rootId: dialog.plan.rootId,
+            documentEpoch: this.documentStore.documentEpoch,
+            revision: this.documentStore.revision
+        };
+        if (isFeatureDeleteConfirmationStale(dialog.snapshot, current)) {
+            this.deleteDialog = undefined;
+            this.focusFeatureRequest = { id: dialog.plan.rootId, token: ++this.focusFeatureToken };
+            this.messageService.warn(FEATURE_DELETE_STALE_MESSAGE);
+            this.update();
+            return;
+        }
+        const documentBefore = this.documentStore.document;
+        const removalIds = new Set(dialog.plan.removalIds);
+        const survivingId =
+            documentBefore === undefined ? undefined : nearestSurvivingFeatureId(documentBefore, removalIds, dialog.plan.rootId);
+        this.deleteDialog = undefined;
+        this.focusFeatureRequest = { id: survivingId ?? dialog.plan.rootId, token: ++this.focusFeatureToken };
+        const result = this.documentStore.deleteFeature(dialog.plan.rootId, 'cascade');
         if (!result.success) {
             this.messageService.error(result.error || 'Failed to delete feature.');
+            this.update();
         }
     }
 
@@ -349,7 +460,11 @@ export class CadFeatureTreeWidget extends ReactWidget {
 }
 
 interface CadFeatureTreeComponentProps {
-    readonly reveal?: { readonly id: string };
+    readonly reveal?: { readonly kind: 'feature' | 'sketch' | 'curve'; readonly id: string };
+    readonly deleteDialog?: FeatureDeleteDialogState;
+    readonly focusFeature?: FeatureTreeFocusRequest;
+    readonly onCancelDelete: () => void;
+    readonly onConfirmDelete: () => void;
     readonly document?: NukeCadDocument;
     readonly selection: DocumentSelection;
     readonly featureResults: ReadonlyMap<string, FeatureResult>;
@@ -434,27 +549,91 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
         setFilteredCollapsed([]);
     };
 
-    // Selection alone never changes the results. Only a new explicit reveal may bypass a filter.
+    // Selection alone never changes the results. Only a new explicit reveal may
+    // pause a filtering view (without clearing the stored filters) and expand
+    // the target's section.
     React.useLayoutEffect(() => {
         if (!props.reveal) {
             return;
         }
-        const { id } = props.reveal;
-        setPaused(filtered && !rows?.features.some((feature) => feature.id === id));
+        const { kind, id } = props.reveal;
+        const inFilteredRows =
+            kind === 'feature'
+                ? rows?.features.some((feature) => feature.id === id)
+                : kind === 'sketch'
+                  ? rows?.sketches.some((sketch) => sketch.id === id)
+                  : rows?.curves.some((curve) => curve.id === id);
+        setPaused(filtered && inFilteredRows !== true);
+        const sectionTitle = kind === 'feature' ? 'Features' : kind === 'sketch' ? 'Sketches' : 'Curves';
         const expand = filtered ? setFilteredCollapsed : setCollapsed;
-        expand((current) => current.filter((name) => name !== 'Features'));
-        setPendingReveal(id);
+        expand((current) => current.filter((name) => name !== sectionTitle));
+        setPendingReveal(`${kind}:${id}`);
     }, [props.reveal]);
 
     React.useLayoutEffect(() => {
         if (pendingReveal !== undefined) {
-            const elements = panel.current?.querySelectorAll<HTMLElement>('.feature-tree-row[data-feature-id]');
-            const target = Array.from(elements ?? []).find((element) => element.dataset.featureId === pendingReveal);
+            const [kind, ...idParts] = pendingReveal.split(':');
+            const id = idParts.join(':');
+            const selector =
+                kind === 'sketch'
+                    ? '.feature-tree-row.sketch[data-sketch-id]'
+                    : kind === 'curve'
+                      ? '.feature-tree-row.curve[data-curve-id]'
+                      : '.feature-tree-row.feature[data-feature-id]';
+            const elements = panel.current?.querySelectorAll<HTMLElement>(selector);
+            const target = Array.from(elements ?? []).find((element) =>
+                kind === 'sketch'
+                    ? element.dataset.sketchId === id
+                    : kind === 'curve'
+                      ? element.dataset.curveId === id
+                      : element.dataset.featureId === id
+            );
             target?.scrollIntoView({ block: 'nearest' });
             target?.focus({ preventScroll: true });
             setPendingReveal(undefined);
         }
     }, [pendingReveal]);
+
+    // Return focus after a delete confirmation closes, without disturbing an
+    // active tree filter: prefer the requested row, then the nearest visible
+    // feature row in document order, then any tree focus target.
+    React.useLayoutEffect(() => {
+        const focusRequest = props.focusFeature;
+        if (focusRequest === undefined) {
+            return;
+        }
+        const container = panel.current;
+        if (container === null) {
+            return;
+        }
+        const rows = Array.from(container.querySelectorAll<HTMLElement>('.feature-tree-row[data-feature-id]'));
+        let target = rows.find((element) => element.dataset.featureId === focusRequest.id);
+        if (target === undefined && doc !== undefined) {
+            const order = new Map(doc.features.map((feature, index) => [feature.id, index]));
+            const requestedIndex = order.get(focusRequest.id) ?? order.size;
+            let best: { element: HTMLElement; distance: number; after: boolean } | undefined;
+            for (const row of rows) {
+                const index = order.get(row.dataset.featureId ?? '');
+                if (index === undefined) {
+                    continue;
+                }
+                const distance = Math.abs(index - requestedIndex);
+                const after = index >= requestedIndex;
+                if (best === undefined || distance < best.distance || (distance === best.distance && after && !best.after)) {
+                    best = { element: row, distance, after };
+                }
+            }
+            target = best?.element;
+        }
+        if (target === undefined) {
+            target =
+                container.querySelector<HTMLElement>('.feature-tree-row[tabindex], .category-header-main, input[type=search]') ?? undefined;
+        }
+        if (target !== undefined) {
+            target.scrollIntoView({ block: 'nearest' });
+            target.focus({ preventScroll: true });
+        }
+    }, [props.focusFeature?.token]);
 
     const [renamingId, setRenamingId] = React.useState<string | undefined>();
     const [curveDialog, setCurveDialog] = React.useState<
@@ -732,7 +911,112 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
                     }}
                 />
             )}
+            {props.deleteDialog !== undefined && (
+                <FeatureDeleteDialog
+                    plan={props.deleteDialog.plan}
+                    busy={props.deleteDialog.busy}
+                    onCancel={props.onCancelDelete}
+                    onConfirm={props.onConfirmDelete}
+                />
+            )}
         </div>
+    );
+}
+
+interface FeatureDeleteDialogProps {
+    readonly plan: FeatureDeletePlan;
+    readonly busy: boolean;
+    readonly onCancel: () => void;
+    readonly onConfirm: () => void;
+}
+
+/**
+ * Cascade-delete confirmation: the requested root is listed separately, then
+ * every dependent in document order with its direct cause. Cancel takes the
+ * initial focus; the destructive action is visually distinct and disabled
+ * while a confirmation is already submitting.
+ */
+function FeatureDeleteDialog(props: FeatureDeleteDialogProps): React.ReactElement {
+    const { plan } = props;
+    const root = plan.rows.find((row) => row.isRoot);
+    const dependents = plan.rows.filter((row) => !row.isRoot);
+    const count = plan.totalCount;
+    const label = `Delete ${count} feature${count === 1 ? '' : 's'}`;
+    return (
+        <NukeDialog
+            title={`${label}?`}
+            onClose={props.busy ? undefined : props.onCancel}
+            className="cad-feature-delete-dialog"
+            maxWidth={460}
+            footer={
+                <>
+                    <button
+                        type="button"
+                        className="theia-button secondary feature-delete-cancel-button"
+                        data-nuke-dialog-initial-focus={true}
+                        disabled={props.busy}
+                        onClick={props.onCancel}
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        className="theia-button feature-delete-confirm-button"
+                        disabled={props.busy}
+                        onClick={props.onConfirm}
+                    >
+                        {label}
+                    </button>
+                </>
+            }
+        >
+            {root !== undefined && (
+                <section className="feature-delete-section" aria-label="Selected feature">
+                    <h3 className="feature-delete-section-title">Selected feature</h3>
+                    <ul className="feature-delete-list">
+                        <FeatureDeleteRow row={root} />
+                    </ul>
+                </section>
+            )}
+            {dependents.length > 0 && (
+                <section className="feature-delete-section" aria-label="Dependent features">
+                    <h3 className="feature-delete-section-title">{`Dependent feature${dependents.length === 1 ? '' : 's'}`}</h3>
+                    <ul className="feature-delete-list feature-delete-dependent-list">
+                        {dependents.map((row) => (
+                            <FeatureDeleteRow key={row.id} row={row} />
+                        ))}
+                    </ul>
+                </section>
+            )}
+            <p className="feature-delete-undo-note">Undo restores these features in this document.</p>
+        </NukeDialog>
+    );
+}
+
+function FeatureDeleteRow(props: { readonly row: FeatureDeletePlanRow }): React.ReactElement {
+    const { row } = props;
+    return (
+        <li className="feature-delete-row" data-feature-id={row.id}>
+            <div className="feature-delete-row-main">
+                <span className="feature-delete-row-name">{row.name}</span>
+                <span className="feature-delete-row-type">{row.typeLabel}</span>
+                <Tooltip content={`Feature ID: ${row.id}`} position="top">
+                    <span className="feature-delete-row-id" aria-label={`Feature ID ${row.id}`}>
+                        {shortFeatureId(row.id)}
+                    </span>
+                </Tooltip>
+            </div>
+            {row.causes.length > 0 && (
+                <div className="feature-delete-row-causes">
+                    {row.causes.map((cause) => (
+                        <span key={cause.parentId} className="feature-delete-cause">
+                            {`Uses ${cadFeatureDisplayName({ name: cause.parentName, type: cause.parentType })}`}
+                        </span>
+                    ))}
+                </div>
+            )}
+            {row.suppressed && <span className="feature-delete-suppressed">Suppressed</span>}
+        </li>
     );
 }
 
@@ -870,6 +1154,7 @@ function SketchRow(props: SketchRowProps): React.ReactElement {
         <>
             <div
                 className={`feature-tree-row sketch${props.selected ? ' selected' : ''}`}
+                data-sketch-id={props.sketch.id}
                 role="button"
                 tabIndex={0}
                 onClick={props.onSelect}
@@ -1065,6 +1350,7 @@ function CurveRow(props: CurveRowProps): React.ReactElement {
         <>
             <div
                 className={`feature-tree-row curve${props.selected ? ' selected' : ''}`}
+                data-curve-id={props.curve.id}
                 role="button"
                 tabIndex={0}
                 onClick={props.onSelect}

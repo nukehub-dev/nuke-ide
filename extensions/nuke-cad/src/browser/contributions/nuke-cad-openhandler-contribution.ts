@@ -114,10 +114,14 @@ export class NukeCadOpenHandler implements OpenHandler {
         }
 
         const sourceType: 'script' | 'step' = ext === '.py' ? 'script' : 'step';
+        // Share the viewport's open arbitration so a slower open handler build
+        // cannot overwrite a newer selection. Test doubles may omit the token API.
+        const openToken = widget.beginModelOpen?.();
+        const isCurrent = (): boolean => openToken === undefined || widget.isModelOpenCurrent?.(openToken) !== false;
         widget.setLoading(true, sourceType === 'step' ? 'Importing STEP file...' : 'Building CAD geometry...');
         try {
             if (ext === '.py' && this.preferences['nukeCad.scriptAuthoringEnabled'] === true) {
-                await this.openSandboxedScript(filePath, widget);
+                await this.openSandboxedScript(filePath, widget, uri, isCurrent);
                 return;
             }
             const result = await this.backendService.buildGeometry({
@@ -126,19 +130,28 @@ export class NukeCadOpenHandler implements OpenHandler {
                 exportDagmc: sourceType === 'script' ? undefined : false,
                 exportMesh: sourceType === 'script' ? undefined : false
             });
+            if (!isCurrent()) {
+                return;
+            }
             if (result.success) {
                 this.stateManager.setModel({ scriptPath: filePath, result, manifest: result.regionManifest });
+                widget.recordRecentModel?.(uri.toString());
             } else {
                 widget.showBuildError(result.error || 'Failed to load CAD model.');
                 this.messageService.error(result.error || 'Failed to load CAD model.');
                 console.error('[NukeCad] Open handler failed:', result.output);
             }
         } catch (error) {
+            if (!isCurrent()) {
+                return;
+            }
             const message = error instanceof Error ? error.message : String(error);
             widget.showBuildError(message);
             this.messageService.error(message);
         } finally {
-            widget.setLoading(false);
+            if (isCurrent()) {
+                widget.setLoading(false);
+            }
         }
     }
 
@@ -146,14 +159,25 @@ export class NukeCadOpenHandler implements OpenHandler {
      * Open a Python script through the bubblewrap sandbox when script
      * authoring is enabled. There is no unsandboxed fallback.
      */
-    protected async openSandboxedScript(filePath: string, widget: CadViewportWidget): Promise<void> {
+    protected async openSandboxedScript(
+        filePath: string,
+        widget: CadViewportWidget,
+        uri: URI,
+        isCurrent: () => boolean = () => true
+    ): Promise<void> {
         let status: Awaited<ReturnType<NukeCadBackendService['getScriptSandboxStatus']>>;
         try {
             status = await this.backendService.getScriptSandboxStatus();
         } catch (error) {
+            if (!isCurrent()) {
+                return;
+            }
             const message = `The bubblewrap script sandbox could not be probed: ${error instanceof Error ? error.message : String(error)}`;
             widget.showBuildError(message);
             this.messageService.error(message);
+            return;
+        }
+        if (!isCurrent()) {
             return;
         }
         if (!status.available) {
@@ -184,6 +208,9 @@ export class NukeCadOpenHandler implements OpenHandler {
                 fileSizeLimitMb: 512,
                 jobId: `cad-ai-script-open-${globalThis.crypto.randomUUID()}`
             });
+            if (!isCurrent()) {
+                return;
+            }
             if (!result.success) {
                 const message = result.error || 'The sandboxed CAD script build failed.';
                 widget.showBuildError(message);
@@ -197,7 +224,11 @@ export class NukeCadOpenHandler implements OpenHandler {
                 manifest: geometry.regionManifest,
                 sandboxed: true
             });
+            widget.recordRecentModel?.(uri.toString());
         } catch (error) {
+            if (!isCurrent()) {
+                return;
+            }
             const message = error instanceof Error ? error.message : String(error);
             widget.showBuildError(message);
             this.messageService.error(message);

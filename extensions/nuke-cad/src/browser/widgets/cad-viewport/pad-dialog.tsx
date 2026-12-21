@@ -94,7 +94,7 @@ export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement
         if (editFeature) {
             props.onEditFeature?.(editFeature.id, result.params);
         } else {
-            const params = { ...result.params, bodyId: bodyId || undefined, label };
+            const params = { ...result.params, bodyId: bodyId || undefined, ...(bodyId === '' ? { label } : {}) };
             props.onConfirm('pad', params);
         }
     };
@@ -140,7 +140,7 @@ export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement
                         />
                     )}
                 </NukeFormRow>
-                {!editFeature && (
+                {!editFeature && bodyId === '' && (
                     <NukeFormRow label="Body label" className="cad-feature-dialog-row">
                         <input
                             type="text"

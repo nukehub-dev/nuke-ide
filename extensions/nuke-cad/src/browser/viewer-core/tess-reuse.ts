@@ -89,14 +89,60 @@ export interface ParsedTessCurve {
     readonly positions: Float32Array;
 }
 
-/** Per-solid inspection metadata (counts + mass properties, no geometry). */
+/**
+ * Per-solid inspection metadata (counts + mass properties, no face/edge
+ * geometry). `vertices` is the one geometry buffer kept on the meta: the
+ * solid's unique topological vertices as XYZ triplets (`vertexCount * 3`
+ * entries) in the same frame as the face positions. It is present only when
+ * the payload carried a per-solid `vertices` array (possibly empty); older
+ * payloads leave it undefined and report `vertexCount: 0`.
+ */
 export interface ParsedTessSolidMeta {
     readonly solidId: number;
     readonly bodyId?: string;
     readonly faceCount: number;
     readonly edgeCount: number;
     readonly triangleCount: number;
+    /** Valid vertex triples parsed for this solid (0 for legacy payloads). */
+    readonly vertexCount?: number;
+    /** XYZ triplets of the solid's topological vertices, when the payload carries them. */
+    readonly vertices?: Float32Array;
     readonly properties?: TessSolidProperties;
+}
+
+/** One topological vertex flattened across solids, for pick indexes. */
+export interface ParsedTessVertex {
+    /** 1-based per-solid vertex id (position in the solid's vertex list). */
+    readonly vertexId: number;
+    readonly solidId: number;
+    readonly bodyId?: string;
+    readonly position: readonly [number, number, number];
+}
+
+/**
+ * Flatten the per-solid vertex buffers into pick-ready vertices.
+ *
+ * Solids without vertex data (legacy payloads) contribute nothing. Vertex
+ * ids are 1-based positions within each solid's own list, matching the
+ * per-solid `faceId`/`edgeId` numbering.
+ */
+export function flattenTessVertices(data: ParsedTessData): ParsedTessVertex[] {
+    const vertices: ParsedTessVertex[] = [];
+    for (const solid of data.solids) {
+        const positions = solid.vertices;
+        if (positions === undefined) {
+            continue;
+        }
+        for (let i = 0; i + 2 < positions.length; i += 3) {
+            vertices.push({
+                vertexId: i / 3 + 1,
+                solidId: solid.solidId,
+                bodyId: solid.bodyId,
+                position: [positions[i], positions[i + 1], positions[i + 2]]
+            });
+        }
+    }
+    return vertices;
 }
 
 /** Transfer-friendly parsed tessellation payload. */
@@ -133,6 +179,7 @@ interface RawTessSolid {
     readonly bodyId?: unknown;
     readonly faces?: unknown;
     readonly edges?: unknown;
+    readonly vertices?: unknown;
     readonly properties?: unknown;
 }
 
@@ -158,6 +205,32 @@ function toPositions(points: unknown, what: string): { positions: Float32Array; 
         positions[i * 3 + 2] = Number(point[2]);
     }
     return { positions, count: points.length };
+}
+
+/**
+ * Parse one solid's optional flat vertex list (`[x, y, z, ...]`).
+ *
+ * Vertex data is optional, so unlike faces/edges a malformed field never
+ * fails the whole payload: a missing or non-array field yields `undefined`
+ * (indistinguishable from a legacy payload), an empty array yields a present
+ * but empty buffer, a trailing incomplete triple is dropped, and triples
+ * holding a non-finite coordinate are filtered out. Surviving vertex ids are
+ * positional in the parsed buffer.
+ */
+function toVertexPositions(rawVertices: unknown): Float32Array | undefined {
+    if (!Array.isArray(rawVertices)) {
+        return undefined;
+    }
+    const valid: number[] = [];
+    for (let i = 0; i + 2 < rawVertices.length; i += 3) {
+        const x = Number(rawVertices[i]);
+        const y = Number(rawVertices[i + 1]);
+        const z = Number(rawVertices[i + 2]);
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+            valid.push(x, y, z);
+        }
+    }
+    return new Float32Array(valid);
 }
 
 /**
@@ -229,12 +302,15 @@ export function parseTessellationText(text: string): ParsedTessData {
                 positions: pointData.positions
             });
         });
+        const vertexPositions = toVertexPositions(solid.vertices);
         solids.push({
             solidId,
             bodyId,
             faceCount: solidFaces.length,
             edgeCount: solidEdges.length,
             triangleCount,
+            vertexCount: vertexPositions === undefined ? 0 : vertexPositions.length / 3,
+            ...(vertexPositions !== undefined ? { vertices: vertexPositions } : {}),
             properties: solid.properties as TessSolidProperties | undefined
         });
     });
@@ -277,6 +353,11 @@ export function collectTransferables(data: ParsedTessData): Transferable[] {
     }
     for (const curve of data.curves) {
         buffers.push(curve.positions.buffer as ArrayBuffer);
+    }
+    for (const solid of data.solids) {
+        if (solid.vertices !== undefined) {
+            buffers.push(solid.vertices.buffer as ArrayBuffer);
+        }
     }
     return buffers;
 }

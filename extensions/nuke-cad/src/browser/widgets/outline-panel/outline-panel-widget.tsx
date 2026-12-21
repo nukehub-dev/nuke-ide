@@ -95,6 +95,13 @@ import {
     formatBomCsv,
     type ParamSortKey
 } from './param-table';
+import {
+    buildParamUsageSummary,
+    formatParamUsageSummary,
+    formatParamUseCount,
+    isParamUsageRevealTargetInDocument,
+    type ParamUsageRevealTarget
+} from './param-usage-model';
 import { NukeCheckbox, NukeEmptyState, NukeSelect, NukeSwitch } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip, useTooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { materialColor } from 'nuke-essentials/lib/theme/browser/material-colors';
@@ -308,6 +315,8 @@ export class CadOutlinePanelWidget extends ReactWidget {
                 document={this.documentStore.document}
                 assembly={this.documentStore.document !== undefined ? getAssemblySection(this.documentStore.document) : undefined}
                 namedViews={this.documentStore.document?.views ?? []}
+                documentEpoch={this.documentStore.documentEpoch}
+                onRevealParamUsageTarget={(target) => void this.commandService.executeCommand(NukeCadCommands.OPEN_FEATURE_TREE.id, target)}
                 manifestExists={this.manifestExists}
                 manifestFileName={this.manifestFileName}
                 onSelect={(solidId, additive) => this.handleSelect(solidId, additive)}
@@ -631,6 +640,10 @@ interface CadOutlinePanelComponentProps {
     readonly hiddenSolidIds: readonly number[];
     /** Open `.nuke-cad` document, when the model was built from one (enables the fuse auto-fix). */
     readonly document?: NukeCadDocument;
+    /** Document identity epoch: parameter-usage expansion is scoped to one document. */
+    readonly documentEpoch: number;
+    /** Reveal one parameter-use target in the Feature Tree (typed kind + stable id). */
+    readonly onRevealParamUsageTarget: (target: ParamUsageRevealTarget) => void;
     /** Saved named views from the open document (display-only camera poses). */
     readonly namedViews: readonly SavedNamedView[];
     /** Assembly section through the optional assembly channel (absent = single-part). */
@@ -971,6 +984,8 @@ function CadOutlinePanelComponent(props: CadOutlinePanelComponentProps): React.R
                     {props.document !== undefined && (
                         <ParametersSection
                             document={props.document}
+                            documentEpoch={props.documentEpoch}
+                            onRevealParamUsageTarget={props.onRevealParamUsageTarget}
                             onAddParameter={props.onAddParameter}
                             onSetParameter={props.onSetParameter}
                             onRemoveParameter={props.onRemoveParameter}
@@ -1509,6 +1524,8 @@ function NamedViewsSection(props: NamedViewsSectionProps): React.ReactElement {
 
 interface ParametersSectionProps {
     readonly document: NukeCadDocument;
+    readonly documentEpoch: number;
+    readonly onRevealParamUsageTarget: (target: ParamUsageRevealTarget) => void;
     readonly onAddParameter: (name: string, text: string) => { success: boolean; error?: string };
     readonly onSetParameter: (name: string, text: string) => Promise<{ success: boolean; error?: string }>;
     readonly onRemoveParameter: (name: string) => { success: boolean; error?: string };
@@ -1522,6 +1539,98 @@ const PARAM_COLUMNS: ReadonlyArray<{ readonly key: ParamSortKey; readonly label:
     { key: 'value', label: 'Value' },
     { key: 'usedBy', label: 'Used by' }
 ];
+
+interface ParamUsageDetailProps {
+    readonly id: string;
+    readonly name: string;
+    readonly usage: ParameterUsage;
+    readonly document: NukeCadDocument;
+    readonly onClose: () => void;
+    readonly onReveal: (target: ParamUsageRevealTarget) => void;
+}
+
+/**
+ * Inline expandable parameter-use list beneath one Parameters row: grouped by
+ * sketch, curve and downstream feature, each group offering a pure reveal of
+ * its tree row. Opening or revealing never edits, solves, commits or rebuilds.
+ */
+function ParamUsageDetail(props: ParamUsageDetailProps): React.ReactElement {
+    const summary = React.useMemo(() => buildParamUsageSummary(props.usage.usedBy), [props.usage]);
+    const closeRef = React.useRef<HTMLButtonElement | null>(null);
+
+    React.useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape') {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            props.onClose();
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [props.onClose]);
+
+    return (
+        <div id={props.id} className="param-usage-detail" role="region" aria-label={`Uses of parameter '${props.name}'`}>
+            <div className="param-usage-header">
+                <span className="param-usage-title">
+                    {props.name} — {formatParamUsageSummary(summary)}
+                </span>
+                <Tooltip content="Close parameter uses" position="left">
+                    <button
+                        ref={closeRef}
+                        type="button"
+                        className="theia-button secondary outline-row-action"
+                        aria-label="Close parameter uses"
+                        onClick={props.onClose}
+                    >
+                        <span className="codicon codicon-close" />
+                    </button>
+                </Tooltip>
+            </div>
+            <ul className="param-usage-list">
+                {summary.groups.map((group) => {
+                    const inDocument = isParamUsageRevealTargetInDocument(group.target, props.document);
+                    const headingId = `${props.id}-${group.target.kind}-${group.target.id}`;
+                    return (
+                        <li key={`${group.target.kind}:${group.target.id}`} className="param-usage-group" aria-labelledby={headingId}>
+                            <div className="param-usage-group-head">
+                                <span id={headingId} className="param-usage-group-label">
+                                    {group.heading}
+                                </span>
+                                {inDocument ? (
+                                    <Tooltip content="Show in Feature Tree">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary param-usage-reveal"
+                                            onClick={() => props.onReveal(group.target)}
+                                        >
+                                            Show in Feature Tree
+                                        </button>
+                                    </Tooltip>
+                                ) : (
+                                    <Tooltip content="This item is no longer in the document">
+                                        <button type="button" className="theia-button secondary param-usage-reveal" disabled>
+                                            Show in Feature Tree
+                                        </button>
+                                    </Tooltip>
+                                )}
+                            </div>
+                            <ul className="param-usage-details">
+                                {group.details.map((detail, index) => (
+                                    <li key={index} className={`param-usage-detail-line kind-${detail.kind}`}>
+                                        {detail.text}
+                                    </li>
+                                ))}
+                            </ul>
+                        </li>
+                    );
+                })}
+            </ul>
+        </div>
+    );
+}
 
 /**
  * Parameters spreadsheet section: sortable `{name, value, unit, used-by}`
@@ -1548,6 +1657,10 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     const [newText, setNewText] = React.useState('');
     const [formError, setFormError] = React.useState<string | undefined>(undefined);
     const [busy, setBusy] = React.useState(false);
+    // Parameter-use expansion: at most one row, scoped to (name, document epoch) so a
+    // document switch can never attach the detail to a same-named row elsewhere.
+    const [expanded, setExpanded] = React.useState<{ readonly name: string; readonly epoch: number } | undefined>(undefined);
+    const usageTriggerRefs = React.useRef(new Map<string, HTMLButtonElement>());
 
     const usages: readonly ParameterUsage[] = React.useMemo(() => collectParameterUsages(props.document), [props.document]);
     const configurationRows = React.useMemo(
@@ -1556,6 +1669,31 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     );
     const unit = props.document.units ?? '—';
     const rows = React.useMemo(() => [...usages].sort((a, b) => compareParamRows(a, b, sort.key, sort.descending)), [usages, sort]);
+
+    React.useEffect(() => {
+        if (expanded === undefined) {
+            return;
+        }
+        if (expanded.epoch !== props.documentEpoch) {
+            setExpanded(undefined);
+            return;
+        }
+        const row = usages.find((usage) => usage.name === expanded.name);
+        if (row === undefined || row.usedBy.length === 0) {
+            setExpanded(undefined);
+        }
+    }, [expanded, props.documentEpoch, usages]);
+
+    const closeUsageDetail = (restoreFocus: boolean): void => {
+        if (expanded === undefined) {
+            return;
+        }
+        const name = expanded.name;
+        setExpanded(undefined);
+        if (restoreFocus) {
+            usageTriggerRefs.current.get(name)?.focus();
+        }
+    };
 
     const handleSort = (key: ParamSortKey): void => {
         setSort((previous) => ({ key, descending: previous.key === key ? !previous.descending : false }));
@@ -1690,58 +1828,108 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                         <span className="param-table-th unit">Unit</span>
                         <span className="param-table-th actions" />
                     </div>
-                    {rows.map((row) => (
-                        <div key={row.name} className="param-table-tr">
-                            <Tooltip content={row.name} stretch>
-                                <span className="param-table-cell name">{row.name}</span>
-                            </Tooltip>
-                            {editingName === row.name ? (
-                                <span className="param-table-cell value editing">
-                                    <input
-                                        className="param-input"
-                                        // eslint-disable-next-line jsx-a11y/no-autofocus
-                                        autoFocus
-                                        disabled={busy}
-                                        value={editText}
-                                        onChange={(e) => setEditText(e.target.value)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                                commitEdit(row.name);
-                                            } else if (e.key === 'Escape') {
-                                                cancelEdit();
+                    {rows.map((row) => {
+                        const expandedHere = expanded !== undefined && expanded.epoch === props.documentEpoch && expanded.name === row.name;
+                        const detailId = `param-usage-detail-${row.name}`;
+                        return (
+                            <React.Fragment key={row.name}>
+                                <div className="param-table-tr">
+                                    <Tooltip content={row.name} stretch>
+                                        <span className="param-table-cell name">{row.name}</span>
+                                    </Tooltip>
+                                    {editingName === row.name ? (
+                                        <span className="param-table-cell value editing">
+                                            <input
+                                                className="param-input"
+                                                // eslint-disable-next-line jsx-a11y/no-autofocus
+                                                autoFocus
+                                                disabled={busy}
+                                                value={editText}
+                                                onChange={(e) => setEditText(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        commitEdit(row.name);
+                                                    } else if (e.key === 'Escape') {
+                                                        cancelEdit();
+                                                    }
+                                                }}
+                                            />
+                                        </span>
+                                    ) : (
+                                        <Tooltip content="Click to edit (numbers or expressions over the other parameters)" stretch>
+                                            <span className="param-table-cell value editable" onClick={() => beginEdit(row)}>
+                                                {String(row.value)}
+                                            </span>
+                                        </Tooltip>
+                                    )}
+                                    {row.usedBy.length === 0 ? (
+                                        <Tooltip content={describeParamUsage(row)} stretch>
+                                            <span className="param-table-cell used-by">—</span>
+                                        </Tooltip>
+                                    ) : (
+                                        <span className="param-table-cell used-by">
+                                            <Tooltip content={describeParamUsage(row)} stretch>
+                                                <button
+                                                    type="button"
+                                                    className="param-usage-trigger"
+                                                    ref={(element) => {
+                                                        if (element !== null) {
+                                                            usageTriggerRefs.current.set(row.name, element);
+                                                        } else {
+                                                            usageTriggerRefs.current.delete(row.name);
+                                                        }
+                                                    }}
+                                                    aria-expanded={expandedHere}
+                                                    aria-controls={expandedHere ? detailId : undefined}
+                                                    disabled={busy}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        if (expandedHere) {
+                                                            closeUsageDetail(false);
+                                                        } else {
+                                                            setExpanded({ name: row.name, epoch: props.documentEpoch });
+                                                        }
+                                                    }}
+                                                >
+                                                    {formatParamUseCount(row.usedBy.length)}
+                                                </button>
+                                            </Tooltip>
+                                        </span>
+                                    )}
+                                    <span className="param-table-cell unit">{unit}</span>
+                                    <span className="param-table-cell actions">
+                                        <Tooltip content={`Delete parameter '${row.name}'`} position="left">
+                                            <button
+                                                className="theia-button secondary outline-row-action"
+                                                disabled={busy}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleRemove(row.name);
+                                                }}
+                                            >
+                                                <span className="codicon codicon-close" />
+                                            </button>
+                                        </Tooltip>
+                                    </span>
+                                </div>
+                                {expandedHere && (
+                                    <ParamUsageDetail
+                                        id={detailId}
+                                        name={row.name}
+                                        usage={row}
+                                        document={props.document}
+                                        onClose={() => closeUsageDetail(true)}
+                                        onReveal={(target) => {
+                                            if (busy) {
+                                                return;
                                             }
+                                            props.onRevealParamUsageTarget(target);
                                         }}
                                     />
-                                </span>
-                            ) : (
-                                <Tooltip content="Click to edit (numbers or expressions over the other parameters)" stretch>
-                                    <span className="param-table-cell value editable" onClick={() => beginEdit(row)}>
-                                        {String(row.value)}
-                                    </span>
-                                </Tooltip>
-                            )}
-                            <Tooltip content={describeParamUsage(row)} stretch>
-                                <span className="param-table-cell used-by">
-                                    {row.usedBy.length === 0 ? '—' : `${row.usedBy.length} use${row.usedBy.length === 1 ? '' : 's'}`}
-                                </span>
-                            </Tooltip>
-                            <span className="param-table-cell unit">{unit}</span>
-                            <span className="param-table-cell actions">
-                                <Tooltip content={`Delete parameter '${row.name}'`} position="left">
-                                    <button
-                                        className="theia-button secondary outline-row-action"
-                                        disabled={busy}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleRemove(row.name);
-                                        }}
-                                    >
-                                        <span className="codicon codicon-close" />
-                                    </button>
-                                </Tooltip>
-                            </span>
-                        </div>
-                    ))}
+                                )}
+                            </React.Fragment>
+                        );
+                    })}
                     {rows.length === 0 && <div className="param-table-empty">No document parameters yet — add one below.</div>}
                     {editingName !== undefined && editError !== undefined && (
                         <div className="param-error" role="alert">

@@ -519,3 +519,118 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* Cascade-delete confirmation dialog. */
+.cad-feature-delete-dialog .feature-delete-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cad-feature-delete-dialog .feature-delete-section-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-feature-delete-dialog .feature-delete-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.cad-feature-delete-dialog .feature-delete-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+    background: var(--theia-editor-background);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cad-feature-delete-dialog .feature-delete-row-main {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cad-feature-delete-dialog .feature-delete-row-name {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cad-feature-delete-dialog .feature-delete-row-type {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 8px;
+    color: var(--theia-badge-foreground);
+    background: var(--theia-badge-background);
+    white-space: nowrap;
+}
+
+.cad-feature-delete-dialog .feature-delete-row-id {
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.cad-feature-delete-dialog .feature-delete-row-causes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-feature-delete-dialog .feature-delete-cause {
+    overflow-wrap: anywhere;
+}
+
+.cad-feature-delete-dialog .feature-delete-suppressed {
+    align-self: flex-start;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 8px;
+    color: var(--theia-descriptionForeground);
+    background: var(--theia-badge-background);
+}
+
+.cad-feature-delete-dialog .feature-delete-undo-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-feature-delete-dialog .feature-delete-confirm-button {
+    background-color: var(--theia-inputValidation-errorBorder, var(--theia-errorForeground, #d32f2f));
+    border: 1px solid var(--theia-inputValidation-errorBorder, var(--theia-errorForeground, #d32f2f));
+    color: var(--theia-button-foreground, #ffffff);
+}
+
+.cad-feature-delete-dialog .feature-delete-confirm-button:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--theia-inputValidation-errorBorder, var(--theia-errorForeground, #d32f2f)), black 12%);
+    border-color: color-mix(in srgb, var(--theia-inputValidation-errorBorder, var(--theia-errorForeground, #d32f2f)), black 12%);
+}
+
+.cad-feature-delete-dialog .feature-delete-confirm-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}

@@ -142,6 +142,40 @@ describe('SketchModeController inspection', () => {
         expect(controller.getDiagnosticHighlight()).toBeUndefined();
     });
 
+    it('pairs a checkpoint label with its snapshot through undo and redo', async () => {
+        session.setTool('point');
+        controller.checkpoint('Add point');
+        await session.click({ x: 20, y: 20 });
+        expect(controller.nextUndoDescription).toBe('Add point');
+        expect(controller.nextRedoDescription).toBeUndefined();
+        await controller.undo();
+        expect(controller.nextUndoDescription).toBeUndefined();
+        expect(controller.nextRedoDescription).toBe('Add point');
+        await controller.redo();
+        expect(controller.nextUndoDescription).toBe('Add point');
+        expect(controller.nextRedoDescription).toBeUndefined();
+    });
+
+    it('does not relabel a successful gesture on a duplicate checkpoint', async () => {
+        session.setTool('point');
+        controller.checkpoint('Add point');
+        controller.checkpoint('Cancelled gesture');
+        expect(controller.nextUndoDescription).toBe('Add point');
+        await session.click({ x: 20, y: 20 });
+        // A checkpoint of the unchanged post-gesture state followed by a
+        // differently labelled duplicate keeps the second gesture's label.
+        controller.checkpoint('Move point');
+        controller.checkpoint('Cancelled gesture');
+        expect(controller.nextUndoDescription).toBe('Move point');
+    });
+
+    it('falls back to a generic label for unlabeled checkpoints', async () => {
+        session.setTool('point');
+        controller.checkpoint();
+        await session.click({ x: 20, y: 20 });
+        expect(controller.nextUndoDescription).toBe('Edit sketch');
+    });
+
     it('cancels a pending value first, then clears both selection sets with one Escape', async () => {
         controller.selectPrimitiveForContextMenu(points[0]);
         await controller.applyConstraintToTargets('distance', points.slice(0, 2));

@@ -19,7 +19,7 @@ test('sketch suggestions use the selected entities and diagnostics highlight ind
     const action = (name: string) => suggestions.getByRole('button', { name, exact: true });
     const status = viewport.locator('.cad-sketch-status-line');
     const click = (x: number, y: number, add = false) => viewport.click({ position: { x, y }, modifiers: add ? ['Control'] : [] });
-    const undo = viewport.locator('.cad-sketch-toolbar').getByRole('button', { name: 'Undo', exact: true });
+    const undo = viewport.locator('.cad-sketch-toolbar').getByRole('button', { name: /^Undo( |$)/ });
     await page.keyboard.press('l');
     await click(390, 300);
     await click(750, 360);
@@ -59,7 +59,9 @@ test('sketch suggestions use the selected entities and diagnostics highlight ind
     await expect(action('Length')).toBeDisabled();
     await viewport.screenshot({ path: testInfo.outputPath('length.png') });
     // Add a conflicting length through the manual menu, which permits a second dimension.
-    await viewport.click({ position: { x: 528, y: 340 }, button: 'right' });
+    // Right-click on the drawn line (390,300)-(750,360); the 12 px snap radius
+    // only hits the line when the pointer stays on it.
+    await viewport.click({ position: { x: 528, y: 323 }, button: 'right' });
     await viewport
         .locator('.cad-sketch-context-menu .cad-viewport-context-menu-item', { hasText: 'Add Length Dimension' })
         .click({ timeout: 5000 });

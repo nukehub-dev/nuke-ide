@@ -58,6 +58,7 @@ import { bindNukeCadPreferences, NukeCadPreferences } from './nuke-cad-preferenc
 import { NukeCadStateManager } from './state/nuke-cad-state-manager';
 import { CadDocumentStore } from './document/cad-document-store';
 import { CadDocumentSaveService } from './document/cad-document-save-service';
+import { RecentModelsService } from './document/recent-models-service';
 import { FestimMeshExportService } from './mesh/festim-mesh-export-service';
 import { NukeCadCommandContribution } from './contributions/nuke-cad-command-contribution';
 import { NukeCadToolsContribution } from './contributions/nuke-cad-tools-contribution';
@@ -77,6 +78,7 @@ export default new ContainerModule((bind) => {
     bind(NukeCadStateManager).toSelf().inSingletonScope();
     bind(CadDocumentStore).toSelf().inSingletonScope();
     bind(CadDocumentSaveService).toSelf().inSingletonScope();
+    bind(RecentModelsService).toSelf().inSingletonScope();
     bind(FestimMeshExportService).toSelf().inSingletonScope();
     bind(NukeCadActiveWidgetProvider)
         .toDynamicValue((ctx) => ctx.container.get(ApplicationShell) as unknown as NukeCadActiveWidgetProvider)

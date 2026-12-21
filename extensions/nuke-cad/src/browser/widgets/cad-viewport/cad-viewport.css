@@ -1928,7 +1928,13 @@
     cursor: pointer;
 }
 
-.cad-viewport-document-empty-primary:hover {
+.cad-viewport-document-empty-actions button:disabled,
+.cad-viewport-recent-open:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
+.cad-viewport-document-empty-primary:enabled:hover {
     background: var(--theia-button-hoverBackground);
 }
 
@@ -2019,7 +2025,7 @@
     cursor: pointer;
 }
 
-.cad-viewport-document-empty-action:hover {
+.cad-viewport-document-empty-action:enabled:hover {
     border-color: var(--theia-focusBorder);
     background: var(--theia-list-hoverBackground);
 }
@@ -2048,6 +2054,146 @@
 
 .cad-viewport-document-empty-hint .codicon {
     font-size: 13px;
+}
+
+/* Recent models on the no-document welcome card: bounded scrollable list,
+   truncated paths with full accessible text, per-row removal and clear. */
+.cad-viewport-recent-models {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.cad-viewport-recent-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cad-viewport-recent-title {
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-viewport-recent-clear {
+    margin: 0;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-viewport-recent-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 156px;
+    overflow-y: auto;
+    gap: 2px;
+}
+
+.cad-viewport-recent-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.cad-viewport-recent-open {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cad-viewport-recent-open:enabled:hover {
+    background: var(--theia-list-hoverBackground);
+    border-color: var(--theia-panel-border);
+}
+
+.cad-viewport-recent-open:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.cad-viewport-recent-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cad-viewport-recent-parent {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-viewport-recent-format {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    white-space: nowrap;
+}
+
+.cad-viewport-recent-remove {
+    flex-shrink: 0;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+.cad-viewport-recent-confirm,
+.cad-viewport-recent-error {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-editorWarning-foreground);
+    border-radius: 4px;
+    background: var(--theia-inputValidation-warningBackground, var(--theia-editorWidget-background));
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size0);
+    overflow-wrap: anywhere;
+}
+
+.cad-viewport-recent-error {
+    border-color: var(--theia-editorError-foreground);
+    background: var(--theia-inputValidation-errorBackground, var(--theia-editorWidget-background));
+}
+
+.cad-viewport-recent-confirm-actions,
+.cad-viewport-recent-error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.cad-viewport-recent-confirm-actions .theia-button,
+.cad-viewport-recent-error-actions .theia-button {
+    margin: 0;
+    padding: 2px 8px;
+    font-size: var(--theia-ui-font-size0);
 }
 
 @container (max-width: 480px) {
@@ -2714,6 +2860,68 @@
 .cad-pad-hint {
     display: block;
     margin-top: 6px;
+}
+
+/* Standalone Pocket / Revolve / Fillet / Chamfer editors (Pad layout rules
+   above are shared; these keep their footer status, edge list and pick
+   controls usable at 320 px and in a scrolled dialog body). */
+.cad-feature-editor-footer-status {
+    flex: 1 1 100%;
+    min-width: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-feature-editor-notice {
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-feature-editor-edge-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cad-feature-editor-edge-row {
+    min-width: 0;
+}
+
+.cad-feature-editor-edge-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    line-height: 1;
+}
+
+.cad-feature-editor-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.cad-feature-editor-pick.active {
+    color: var(--theia-focusBorder);
+}
+
+.cad-feature-editor-limit,
+.cad-feature-editor-diagram {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cad-feature-editor-hint,
+.cad-feature-editor-disclosure {
+    min-width: 0;
+}
+
+.cad-feature-editor-preview {
+    flex-wrap: wrap;
 }
 
 /* Per-body Appearance dialog (shell + rows from NukeDialog/NukeFormRow) */
@@ -3500,6 +3708,51 @@
     color: var(--theia-focusBorder);
 }
 
+/* Selection-filter trigger: compact at narrow panes (mode text hides behind an
+   accessible name), full label at normal width. */
+.cad-viewport-select-trigger {
+    gap: 4px;
+}
+
+.cad-viewport-select-label {
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1;
+}
+
+@container (max-width: 520px) {
+    .cad-viewport-select-label {
+        display: none;
+    }
+}
+
+.cad-viewport-select-item:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.cad-viewport-select-check.hidden {
+    visibility: hidden;
+}
+
+.cad-viewport-select-reason {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    white-space: nowrap;
+}
+
+.cad-viewport-select-reset {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.cad-viewport-select-reset-button {
+    width: 100%;
+    margin: 0;
+    padding: 2px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
 .cad-viewport-nav-divider {
     width: 1px;
     height: 16px;
@@ -3704,6 +3957,136 @@
     text-align: center;
 }
 
+/* Searchable keyboard-shortcut reference (document + sketch modes): one
+   draggable panel, scrollable results, fluid at 320 px. */
+.cad-shortcut-reference-panel {
+    top: 120px;
+    left: 56px;
+    z-index: 24;
+    width: min(380px, calc(100% - 16px));
+    max-height: calc(100% - 144px);
+    display: flex;
+}
+
+.cad-shortcut-reference-panel > .nuke-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: 100%;
+    width: 100%;
+}
+
+.cad-shortcut-reference-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    padding: 8px;
+    overflow: hidden;
+}
+
+.cad-shortcut-reference-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.cad-shortcut-reference-search {
+    flex: 1;
+    min-width: 150px;
+}
+
+.cad-shortcut-reference-scope {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.cad-shortcut-reference-scope-button {
+    margin: 0;
+    padding: 2px 6px;
+    font-size: var(--theia-ui-font-size0);
+    white-space: nowrap;
+}
+
+.cad-shortcut-reference-scope-button.active {
+    color: var(--theia-focusBorder);
+}
+
+.cad-shortcut-reference-context {
+    margin: 0;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-shortcut-reference-results {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.cad-shortcut-reference-section {
+    margin: 0;
+}
+
+.cad-shortcut-reference-row {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 6px;
+    text-align: left;
+}
+
+.cad-shortcut-reference-row > :last-child {
+    text-align: left;
+}
+
+.cad-shortcut-reference-key {
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.cad-shortcut-reference-action {
+    flex: 1;
+    min-width: 120px;
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.cad-shortcut-reference-scope-note {
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-shortcut-reference-kind,
+.cad-shortcut-reference-badge {
+    flex-shrink: 0;
+    padding: 0 4px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 3px;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    white-space: nowrap;
+}
+
+.cad-shortcut-reference-empty {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size1);
+}
+
+.cad-shortcut-reference-clear {
+    margin: 0;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+    white-space: nowrap;
+}
+
 /* Measure tool overlays */
 
 .cad-measure-label-layer {
@@ -3872,6 +4255,71 @@
     font-size: var(--theia-ui-font-size0);
     color: var(--theia-descriptionForeground);
     text-align: right;
+}
+
+/* Exploded-view measurement clarity: the warning strip/panel row exposes a
+   one-click Reset Explode; exploded rows keep their capture percentage and
+   cannot be pinned. */
+.cad-viewport-explode-measure-warning {
+    max-width: min(440px, calc(100% - 16px));
+}
+
+.cad-viewport-explode-measure-warning .cad-viewport-warning-header {
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.cad-viewport-explode-measure-message {
+    flex: 1;
+    min-width: 160px;
+    font-size: var(--theia-ui-font-size1);
+    color: var(--theia-foreground);
+}
+
+.cad-viewport-explode-reset {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 2px 8px;
+    font-size: var(--theia-ui-font-size0);
+    white-space: nowrap;
+}
+
+.cad-measure-explode-warning {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 4px;
+    padding: 4px 6px;
+    border: 1px solid var(--theia-editorWarning-foreground);
+    border-radius: 4px;
+    background: var(--theia-inputValidation-warningBackground, var(--theia-editorWidget-background));
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.cad-measure-explode-reset {
+    align-self: flex-start;
+    margin: 0;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-measure-row-meta {
+    display: block;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    font-variant-numeric: normal;
+    white-space: normal;
+}
+
+.cad-measure-row-meta.exploded {
+    color: var(--theia-editorWarning-foreground);
+}
+
+.cad-measure-row-remove.disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 /* Context shortcut bar (Q) */

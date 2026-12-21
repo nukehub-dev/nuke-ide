@@ -77,6 +77,24 @@ describe('CAD command shortcuts in search', () => {
         ]);
     });
 
+    it('leads the blank-query command page with a transient action without displacing favorites or recents', () => {
+        const repeat: CadCommandSearchAction = {
+            ...action('repeatLastFeature', 'Repeat Fillet', 'Repeat', 'Repeat'),
+            transient: true
+        };
+        const actions = [ACTIONS[0], { ...ACTIONS[1], pinned: true }, ACTIONS[2], ACTIONS[3], repeat];
+        const rows = cadCommandSearchRows(actions, '', ['chamfer', 'fillet']);
+        expect(rows.map((row) => [row.heading, row.action.id])).toEqual([
+            ['Favorites', 'fillet'],
+            ['Recent', 'chamfer'],
+            ['Commands', 'newDocument'],
+            [undefined, 'exportPython'],
+            [undefined, 'repeatLastFeature']
+        ]);
+        // Transient actions rank through the ordinary typed query too.
+        expect(cadCommandSearchRows(actions, 'repeat', []).map((row) => row.action.id)).toEqual(['repeatLastFeature']);
+    });
+
     it('keeps ordinary query ordering and can pin commands beyond the default page', () => {
         const actions = Array.from({ length: 16 }, (_, index) => ({
             ...action(String(index), 'Command ' + index, 'Document'),

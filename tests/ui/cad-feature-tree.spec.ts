@@ -146,7 +146,7 @@ test('Feature Tree keeps filters, selection and viewport reveal independent', as
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await expect(features).toHaveCount(2);
     await expect(features.last()).toBeFocused();
-    await viewport.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+    await viewport.getByRole('button', { name: /^Undo( |$)/ }).click();
     await expect(fuel.locator('.feature-tree-label')).toHaveText('Pellet');
     const severe = errors.filter((error) => !error.includes('l10n') && !error.includes('localization bundles'));
     expect(severe, severe.join('\n')).toEqual([]);

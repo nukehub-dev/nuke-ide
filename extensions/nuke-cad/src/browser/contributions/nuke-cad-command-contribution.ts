@@ -323,13 +323,27 @@ export class NukeCadCommandContribution implements CommandContribution {
         });
 
         commands.registerCommand(NukeCadCommands.OPEN_FEATURE_TREE, {
-            execute: async (featureId?: string) => {
+            execute: async (target?: string | { readonly kind?: string; readonly id?: string }) => {
                 const epoch = this.documentStore.documentEpoch;
                 const widget = await this.widgetManager.getOrCreateWidget<CadFeatureTreeWidget>(CadFeatureTreeWidget.ID);
                 await this.shell.addWidget(widget, { area: 'right' });
                 await this.shell.activateWidget(widget.id);
-                if (typeof featureId === 'string' && epoch === this.documentStore.documentEpoch) {
-                    widget.revealFeature(featureId);
+                if (epoch !== this.documentStore.documentEpoch) {
+                    return;
+                }
+                // Existing callers pass a feature id string; typed callers
+                // (parameter usage navigation) pass { kind, id }. Identity is
+                // kind + stable id, never a display name or row index.
+                if (typeof target === 'string') {
+                    widget.revealFeature(target);
+                    return;
+                }
+                if (
+                    target !== undefined &&
+                    typeof target.id === 'string' &&
+                    (target.kind === 'feature' || target.kind === 'sketch' || target.kind === 'curve')
+                ) {
+                    widget.revealTarget({ kind: target.kind, id: target.id });
                 }
             }
         });

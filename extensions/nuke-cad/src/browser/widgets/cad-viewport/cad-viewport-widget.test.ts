@@ -1692,4 +1692,189 @@ describe('CadViewportWidget document open arbitration', () => {
         expect(widget.rebuildDocument).toHaveBeenCalledTimes(1);
         expect(widget.setLoading).not.toHaveBeenLastCalledWith(true);
     });
+
+    const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+        let resolve!: (value: T) => void;
+        const promise = new Promise<T>((done) => {
+            resolve = done;
+        });
+        return { promise, resolve };
+    };
+
+    function makeOpenWidget(options: {
+        readonly build?: (scriptPath: string) => Promise<GeometryBuildResult>;
+        readonly resolve?: (uri: URI) => Promise<{ isDirectory: boolean }>;
+        readonly document?: unknown;
+    }): any {
+        // Use the real loading lifecycle. Mocking setLoading hides races between
+        // the visible welcome rows and a build that has already started.
+        const widget = new widgetModule.CadViewportWidget();
+        Object.assign(widget, {
+            stateManager: { setModel: vi.fn(), model: undefined },
+            recentModelsService: { entries: [], remove: vi.fn(), clear: vi.fn(), record: vi.fn() },
+            messageService: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+            preferences: { 'nukeCad.scriptAuthoringEnabled': false },
+            backendService: {
+                buildGeometry: vi.fn((request: { scriptPath: string }) =>
+                    options.build !== undefined
+                        ? options.build(request.scriptPath)
+                        : Promise.resolve({ success: true, scriptPath: request.scriptPath } as GeometryBuildResult)
+                )
+            },
+            fileService: {
+                resolve: vi.fn((uri: URI) =>
+                    options.resolve !== undefined ? options.resolve(uri) : Promise.resolve({ isDirectory: false })
+                )
+            },
+            update: vi.fn(),
+            documentStore: {
+                hasDocument: options.document !== undefined,
+                document: options.document
+            }
+        });
+        return widget;
+    }
+
+    it('discards a slower built model after a newer STEP open wins', async () => {
+        const buildA = deferred<GeometryBuildResult>();
+        const buildB = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({
+            build: (scriptPath) => (scriptPath.endsWith('/a.step') ? buildA.promise : buildB.promise)
+        });
+        const openA = widget.openResolvedModelUri(new URI('file:///tmp/a.step'));
+        const openB = widget.openResolvedModelUri(new URI('file:///tmp/b.step'));
+        buildB.resolve({ success: true, solidCount: 1, scriptPath: '/tmp/b.step' });
+        await expect(openB).resolves.toBe(true);
+        buildA.resolve({ success: true, solidCount: 2, scriptPath: '/tmp/a.step' });
+        await expect(openA).resolves.toBe(false);
+        expect(widget.stateManager.setModel).toHaveBeenCalledTimes(1);
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+    });
+
+    it('ignores a delayed recent activation that resolves after a newer one was selected', async () => {
+        const resolveA = deferred<{ isDirectory: boolean }>();
+        const widget = makeOpenWidget({
+            resolve: (uri) => (uri.toString().endsWith('/a.step') ? resolveA.promise : Promise.resolve({ isDirectory: false }))
+        });
+        const openA = widget.handleOpenRecentModel('file:///tmp/a.step');
+        const openB = widget.handleOpenRecentModel('file:///tmp/b.step');
+        await openB;
+        resolveA.resolve({ isDirectory: false });
+        await openA;
+        expect(widget.stateManager.setModel).toHaveBeenCalledTimes(1);
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+        expect(widget.recentOpenError).toBeUndefined();
+    });
+
+    it('never lets a slower recent-model build overwrite a newer recent selection', async () => {
+        const buildA = deferred<GeometryBuildResult>();
+        const buildB = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({
+            build: (scriptPath) => (scriptPath.endsWith('/a.step') ? buildA.promise : buildB.promise)
+        });
+        const openA = widget.handleOpenRecentModel('file:///tmp/a.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledTimes(1));
+        const openB = widget.handleOpenRecentModel('file:///tmp/b.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledTimes(2));
+        buildB.resolve({ success: true, solidCount: 1, scriptPath: '/tmp/b.step' });
+        await openB;
+        buildA.resolve({ success: true, solidCount: 2, scriptPath: '/tmp/a.step' });
+        await openA;
+        expect(widget.stateManager.setModel).toHaveBeenCalledTimes(1);
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+        expect(widget.recentOpenError).toBeUndefined();
+    });
+
+    it('discards a previous build even if the newer file is still resolving and ultimately fails', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const stat = deferred<{ isDirectory: boolean }>();
+        const widget = makeOpenWidget({
+            build: () => build.promise,
+            resolve: (uri) => (uri.toString().endsWith('/b.step') ? stat.promise : Promise.resolve({ isDirectory: false }))
+        });
+        const first = widget.handleOpenRecentModel('file:///tmp/a.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledOnce());
+        expect(widget.loading).toBe(true);
+        const second = widget.handleOpenRecentModel('file:///tmp/b.step');
+        build.resolve({ success: true, scriptPath: '/tmp/a.step' });
+        await first;
+        expect(widget.stateManager.setModel).not.toHaveBeenCalled();
+        expect(widget.recentModelsService.record).not.toHaveBeenCalled();
+        expect(widget.loading).toBe(true);
+        expect(widget.recentOpenError).toBeUndefined();
+        stat.resolve({ isDirectory: true });
+        await second;
+        expect(widget.loading).toBe(false);
+        expect(widget.recentOpenError?.uri).toBe('file:///tmp/b.step');
+    });
+
+    it.each(['remove', 'clear'])('ignores a pending file check after %s', async (action) => {
+        const stat = deferred<{ isDirectory: boolean }>();
+        const widget = makeOpenWidget({ resolve: () => stat.promise });
+        const open = widget.handleOpenRecentModel('file:///tmp/a.step');
+        if (action === 'remove') {
+            widget.handleRemoveRecentModel('file:///tmp/a.step');
+        } else {
+            widget.handleClearRecentModels();
+        }
+        expect(widget.loading).toBe(false);
+        stat.resolve({ isDirectory: false });
+        await open;
+        expect(widget.backendService.buildGeometry).not.toHaveBeenCalled();
+        expect(widget.recentOpenError).toBeUndefined();
+    });
+
+    it('cancels only the removed row and ignores its late build error', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({ build: () => build.promise });
+        const open = widget.handleOpenRecentModel('file:///tmp/a.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledOnce());
+        widget.handleRemoveRecentModel('file:///tmp/b.step');
+        expect(widget.loading).toBe(true);
+        widget.handleRemoveRecentModel('file:///tmp/a.step');
+        expect(widget.loading).toBe(false);
+        build.resolve({ success: false, error: 'stale build' });
+        await open;
+        expect(widget.messageService.error).not.toHaveBeenCalled();
+        expect(widget.recentOpenError).toBeUndefined();
+        expect(widget.buildError).toBeUndefined();
+    });
+
+    it('keeps a pending build alive and clears loading after cancelling the file picker', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({ build: () => build.promise });
+        widget.fileDialogService = { showOpenDialog: vi.fn().mockResolvedValue(undefined) };
+        const open = widget.openResolvedModelUri(new URI('file:///tmp/a.step'));
+        await widget.openModelFromDialog();
+        expect(widget.loading).toBe(true);
+        build.resolve({ success: true, scriptPath: '/tmp/a.step' });
+        await expect(open).resolves.toBe(true);
+        expect(widget.loading).toBe(false);
+        expect(widget.stateManager.setModel).toHaveBeenCalledOnce();
+    });
+
+    it('ignores a stale dialog result after a newer selection', async () => {
+        const choice = deferred<URI>();
+        const widget = makeOpenWidget({});
+        widget.fileDialogService = { showOpenDialog: () => choice.promise };
+        const dialog = widget.openModelFromDialog();
+        await widget.handleOpenRecentModel('file:///tmp/b.step');
+        choice.resolve(new URI('file:///tmp/a.step'));
+        await dialog;
+        expect(widget.backendService.buildGeometry).toHaveBeenCalledOnce();
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+    });
+
+    it('does not interrupt an unrelated open or show a stale failure when history is cleared', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({ build: () => build.promise });
+        const open = widget.openResolvedModelUri(new URI('file:///tmp/a.step'));
+        await widget.handleOpenRecentModel('file:///tmp/b.step');
+        widget.handleClearRecentModels();
+        expect(widget.loading).toBe(true);
+        expect(widget.fileService.resolve).not.toHaveBeenCalled();
+        build.resolve({ success: true, scriptPath: '/tmp/a.step' });
+        await expect(open).resolves.toBe(true);
+        expect(widget.loading).toBe(false);
+    });
 });

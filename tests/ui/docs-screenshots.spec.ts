@@ -501,12 +501,17 @@ test.describe('docs screenshots', () => {
         if (!viewportBox) {
             throw new Error('CAD viewport has no bounding box.');
         }
+        // Draw with snapping off so the vertices land exactly on the click
+        // coordinates; the snap toggle is restored before the capture.
+        const snapToggle = viewport.getByRole('button', { name: 'Snapping', exact: true });
+        await snapToggle.click();
         await page.keyboard.press('r');
         await page.mouse.click(viewportBox.x + 560, viewportBox.y + 390);
         const guide = viewport.locator('.cad-sketch-status-line').getByRole('status');
         await expect(guide).toContainText('Click the opposite corner');
         await page.mouse.click(viewportBox.x + 820, viewportBox.y + 560);
         await expect(guide).toContainText('Click the first corner');
+        await snapToggle.click();
         await page.keyboard.press('s');
         await page.mouse.click(viewportBox.x + 690, viewportBox.y + 390);
         await expect(viewport.getByRole('group', { name: 'Suggested constraints' })).toContainText('Length');

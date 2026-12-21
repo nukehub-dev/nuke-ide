@@ -210,8 +210,10 @@ test('sketch undo/redo steps through geometry and keeps toolbar state in sync', 
     await expect(viewport.locator('.cad-sketch-finish-button')).toBeVisible({ timeout: 30_000 });
 
     const sketchToolbar = viewport.locator('.cad-sketch-toolbar').first();
-    const undoButton = sketchToolbar.getByRole('button', { name: 'Undo', exact: true });
-    const redoButton = sketchToolbar.getByRole('button', { name: 'Redo', exact: true });
+    // Accessible names carry the next action (e.g. "Undo Add line") when the
+    // history has a step; the short icon caption stays Undo/Redo.
+    const undoButton = sketchToolbar.getByRole('button', { name: /^Undo( |$)/ });
+    const redoButton = sketchToolbar.getByRole('button', { name: /^Redo( |$)/ });
     const selectionBadge = viewport.locator('.cad-sketch-status-badge').filter({ hasText: /^\d+ selected$/ });
 
     // An empty sketch has nothing to undo or redo.

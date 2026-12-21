@@ -9,7 +9,7 @@ import { collectErrors, waitForWorkbench, runCommand, closeAllEditors } from './
  *    spinner out of the flex container).
  */
 
-test.setTimeout(120_000);
+test.setTimeout(240_000);
 
 test('CAD Viewport empty state is centered and readable', async ({ page }) => {
     const errors = collectErrors(page);
@@ -477,11 +477,12 @@ test('Q shortcut bar opens in sketch mode and closes on Escape', async ({ page }
     await datumPicker.locator('button', { hasText: 'Start Sketch' }).first().click();
     await expect(viewport.locator('.cad-sketch-finish-button')).toBeVisible({ timeout: 30_000 });
 
-    // Focus the viewport container and open the sketch shortcut bar.
+    // Focus the viewport container and open the sketch shortcut bar. Click a
+    // free canvas spot away from the sketch tool palette on the left.
     await viewport
         .locator('canvas')
         .first()
-        .click({ position: { x: 200, y: 200 } });
+        .click({ position: { x: 600, y: 400 } });
     await viewport.focus();
     await page.waitForTimeout(100);
     await page.keyboard.press('q');
@@ -595,7 +596,8 @@ async function openFileByQuickOpen(page: Page, name: string, waitForClose = true
     await expect(input).toBeVisible({ timeout: 10_000 });
     await input.fill(name);
     const row = page.locator('.quick-input-widget .monaco-list-row', { hasText: name }).first();
-    await expect(row).toBeVisible({ timeout: 30_000 });
+    // The first Quick Open query warms the workspace index and can be slow.
+    await expect(row).toBeVisible({ timeout: 120_000 });
     await row.click();
     if (waitForClose) {
         await expect(input).toBeHidden();

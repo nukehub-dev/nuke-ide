@@ -4,6 +4,10 @@ Nuke CAD has two authoring modes: script-based `.py` files and GUI-edited
 `.nuke-cad` documents. This guide covers scripts and STEP imports; the
 [GUI parametric modeler guide](gui-modeler.md) covers the document workflow.
 
+Reopen earlier work from the welcome card's **Recent models** list for the
+current workspace. While a row shows **Opening…**, you can select another
+model. Python models ask for confirmation each time, including on **Retry**.
+
 For a ready-made starting point, run **New CAD Document** and pick the
 **Pincell** parametric component, one of the six primitives (box, cylinder,
 tube, sphere, cone, or plate with hole), one of the five mechanical starters

@@ -114,7 +114,7 @@ test('Pad corrects invalid fields, previews a rectangle and edits it in one undo
     await expect(length).toHaveValue('6');
     await length.fill('7');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-    await toolbar.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+    await toolbar.getByRole('button', { name: /^Undo( |$)/ }).click();
     await edit.click();
     await expect(length).toHaveValue('6');
     await page.keyboard.press('Escape');
