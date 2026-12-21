@@ -31,8 +31,8 @@
  *
  * Filters the shared CAD command registry (including the menu-only tails) and
  * runs the chosen action on Enter/click. Disabled rows stay listed, state why
- * they cannot run, and are inert. Escape and Tab close the popover and consume
- * the key so the viewport/Theia handlers do not also react. The launcher sits
+ * they cannot run, and are inert. Escape closes the popover. Tab reaches
+ * the history and pin controls before leaving the popover. The launcher sits
  * bottom-left, outside the document toolbar, so a dense ribbon never pushes a
  * section under the trigger; the popover is absolutely positioned against the
  * viewport overlay — never portaled.
@@ -43,16 +43,48 @@
 import * as React from '@theia/core/shared/react';
 import { NukeSearchInput } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
-import { filterCadCommandActions, type CadCommandSearchAction } from './cad-command-search-model';
+import { CAD_COMMAND_IDS } from '../../cad-command-registry';
+import { cadCommandSearchRows, recentCadCommandIds, type CadCommandSearchAction } from './cad-command-search-model';
 
-export interface CadCommandSearchProps {
-    readonly open: boolean;
+const historyKey = 'nuke-cad.recentCommands';
+
+/** The toolbar unmounts during sketching. Keep IDs for this window through those transitions. */
+export function useRecentCadCommands() {
+    const [ids, setIds] = React.useState<string[]>(() => {
+        try {
+            return recentCadCommandIds(JSON.parse(window.sessionStorage.getItem(historyKey) ?? '[]'), CAD_COMMAND_IDS);
+        } catch {
+            return [];
+        }
+    });
+    const update = (next: string[]): void => {
+        setIds(next);
+        try {
+            if (next.length) {
+                window.sessionStorage.setItem(historyKey, JSON.stringify(next));
+            } else {
+                window.sessionStorage.removeItem(historyKey);
+            }
+        } catch {
+            // Storage can be unavailable. The current toolbar still has its in-memory history.
+        }
+    };
+    return { ids, remember: (id: string) => update(recentCadCommandIds([id, ...ids], CAD_COMMAND_IDS)), clear: () => update([]) };
+}
+
+interface CommandListProps {
     readonly actions: readonly CadCommandSearchAction[];
+    readonly recentIds: readonly string[];
+    readonly onClearRecent: () => void;
+    readonly onTogglePin: (id: string) => void;
+}
+
+export interface CadCommandSearchProps extends CommandListProps {
+    readonly open: boolean;
     readonly onClose: () => void;
 }
 
-export interface CadCommandSearchLauncherProps {
-    readonly actions: readonly CadCommandSearchAction[];
+export interface CadCommandSearchLauncherProps extends CommandListProps {
     /** A task panel/dialog/pick mode owns the keyboard: `/` and the popover stay inert. */
     readonly blocked: boolean;
     /** Optional controls rendered in the same floating pill row, for example the NukeAI menu. */
@@ -127,6 +159,12 @@ export function CadCommandSearchLauncher(props: CadCommandSearchLauncherProps): 
                         aria-haspopup="dialog"
                         aria-expanded={open}
                         {...{ [CAD_COMMAND_SEARCH_TRIGGER_ATTRIBUTE]: '' }}
+                        onMouseDown={(event) => {
+                            // Keep focus inside the card until the toggle click closes it.
+                            if (open) {
+                                event.preventDefault();
+                            }
+                        }}
                         onClick={() => setOpen((current) => !current)}
                     >
                         <span className="codicon codicon-search" />
@@ -138,20 +176,39 @@ export function CadCommandSearchLauncher(props: CadCommandSearchLauncherProps): 
                 </Tooltip>
                 {props.children}
             </div>
-            <CadCommandSearch open={open} actions={props.actions} onClose={close} />
+            <CadCommandSearch
+                open={open}
+                actions={props.actions}
+                recentIds={props.recentIds}
+                onClearRecent={props.onClearRecent}
+                onTogglePin={props.onTogglePin}
+                onClose={close}
+            />
         </>
     );
 }
 
 export function CadCommandSearch(props: CadCommandSearchProps): React.ReactElement | null {
     const [query, setQuery] = React.useState('');
-    const [activeIndex, setActiveIndex] = React.useState(0);
+    const [activeId, setActiveId] = React.useState<string>();
     const rootRef = React.useRef<HTMLDivElement>(null);
-
-    const matches = React.useMemo(() => filterCadCommandActions(props.actions, query), [props.actions, query]);
-    // Queries can shrink the list under a stale index; clamp instead of
-    // resetting on every filter pass so arrow navigation stays predictable.
-    const active = matches.length === 0 ? undefined : matches[Math.min(activeIndex, matches.length - 1)];
+    const focusInput = (): void => rootRef.current?.querySelector<HTMLInputElement>('.nuke-search-input-field')?.focus();
+    const matches = React.useMemo(
+        () => (props.open ? cadCommandSearchRows(props.actions, query, props.recentIds) : []),
+        [props.open, props.actions, query, props.recentIds]
+    );
+    const index = Math.max(
+        0,
+        matches.findIndex((row) => row.action.id === activeId)
+    );
+    const active = matches[index]?.action;
+    React.useLayoutEffect(() => {
+        if (index === 0) {
+            rootRef.current?.querySelector('.cad-command-search-results')?.scrollTo(0, 0);
+        } else {
+            rootRef.current?.querySelector('.cad-command-search-item.active')?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [index, active?.id]);
 
     const runAction = React.useCallback(
         (action: CadCommandSearchAction | undefined): void => {
@@ -179,8 +236,8 @@ export function CadCommandSearch(props: CadCommandSearchProps): React.ReactEleme
             return;
         }
         setQuery('');
-        setActiveIndex(0);
-        rootRef.current?.querySelector<HTMLInputElement>('.nuke-search-input-field')?.focus();
+        setActiveId(undefined);
+        focusInput();
     }, [props.open]);
 
     // Window CAPTURE phase: claim navigation/Enter/Escape/Tab before the
@@ -190,15 +247,21 @@ export function CadCommandSearch(props: CadCommandSearchProps): React.ReactEleme
             return undefined;
         }
         const onKeyDown = (event: KeyboardEvent): void => {
+            if (!(event.target instanceof Node && rootRef.current?.contains(event.target))) {
+                return;
+            }
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
                 props.onClose();
+                rootRef.current?.closest('.cad-viewport')?.querySelector<HTMLButtonElement>('.cad-command-search-trigger')?.focus();
                 return;
             }
             if (event.key === 'Tab') {
                 event.stopPropagation();
-                props.onClose();
+                return;
+            }
+            if (!(event.target instanceof HTMLInputElement)) {
                 return;
             }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -208,10 +271,7 @@ export function CadCommandSearch(props: CadCommandSearchProps): React.ReactEleme
                 event.preventDefault();
                 event.stopPropagation();
                 const delta = event.key === 'ArrowDown' ? 1 : -1;
-                setActiveIndex((current) => {
-                    const base = Math.min(current, matches.length - 1);
-                    return (base + delta + matches.length) % matches.length;
-                });
+                setActiveId(matches[(index + delta + matches.length) % matches.length].action.id);
                 return;
             }
             if (event.key === 'Enter') {
@@ -227,7 +287,7 @@ export function CadCommandSearch(props: CadCommandSearchProps): React.ReactEleme
         };
         window.addEventListener('keydown', onKeyDown, true);
         return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [props.open, props.onClose, matches, active, runAction]);
+    }, [props.open, props.onClose, matches, index, active, runAction]);
 
     // Pointerdown outside the card closes it; the toolbar trigger is excluded
     // because its own click toggles (closing on pointerdown first would make the
@@ -255,43 +315,90 @@ export function CadCommandSearch(props: CadCommandSearchProps): React.ReactEleme
     }
 
     return (
-        <div ref={rootRef} className="cad-command-search-popover" role="dialog" aria-label="Search CAD commands">
-            <NukeSearchInput
-                value={query}
-                onChange={(value) => {
-                    setQuery(value);
-                    setActiveIndex(0);
-                }}
-                placeholder="Search CAD commands…"
-                ariaLabel="Search CAD commands"
-                className="cad-command-search-input"
-            />
-            <div className="cad-command-search-results" role="listbox" aria-label="CAD commands">
-                {matches.length === 0 ? (
-                    <div className="cad-command-search-empty">No matching commands</div>
-                ) : (
-                    matches.map((action, index) => (
-                        <button
-                            key={action.id}
-                            type="button"
-                            role="option"
-                            aria-selected={action === active}
-                            className={`cad-command-search-item${action === active ? ' active' : ''}`}
-                            disabled={action.disabled === true}
-                            onMouseEnter={() => setActiveIndex(index)}
-                            onClick={() => runAction(action)}
-                        >
-                            <span className={`codicon ${action.icon} cad-command-search-icon`} />
-                            <span className="cad-command-search-text">
-                                <span className="cad-command-search-label">{action.label}</span>
-                                {action.disabled === true && action.disabledReason !== undefined && (
-                                    <span className="cad-command-search-reason">{action.disabledReason}</span>
-                                )}
-                            </span>
-                            <span className="cad-command-search-group">{action.group}</span>
-                        </button>
-                    ))
+        <div
+            ref={rootRef}
+            className="cad-command-search-popover"
+            role="dialog"
+            aria-label="Search CAD commands"
+            onBlur={(event) => {
+                if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) {
+                    props.onClose();
+                }
+            }}
+        >
+            <div className="cad-command-search-header">
+                <NukeSearchInput
+                    value={query}
+                    onChange={(value) => {
+                        setQuery(value);
+                        setActiveId(undefined);
+                    }}
+                    placeholder="Search CAD commands…"
+                    ariaLabel="Search CAD commands"
+                    className="cad-command-search-input"
+                />
+                {!query.trim() && props.recentIds.length > 0 && (
+                    <button
+                        type="button"
+                        className="cad-command-search-clear"
+                        onClick={() => {
+                            setActiveId(undefined);
+                            props.onClearRecent();
+                            focusInput();
+                        }}
+                    >
+                        Clear recent
+                    </button>
                 )}
+            </div>
+            <div className="cad-command-search-results" role="group" aria-label="CAD commands">
+                {matches.length === 0 && <div className="cad-command-search-empty">No matching commands</div>}
+                {matches.map(({ action, heading }) => {
+                    const pinLabel = action.pinned ? 'Unpin from toolbar' : 'Pin to toolbar';
+                    return (
+                        <React.Fragment key={action.id}>
+                            {heading && <div className="cad-command-search-heading">{heading}</div>}
+                            <div className="cad-command-search-row" onMouseMove={() => setActiveId(action.id)}>
+                                <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    aria-current={action === active}
+                                    className={`cad-command-search-item${action === active ? ' active' : ''}`}
+                                    disabled={action.disabled === true}
+                                    onClick={() => runAction(action)}
+                                >
+                                    <span className={`codicon ${action.icon} cad-command-search-icon`} aria-hidden="true" />
+                                    <span className="cad-command-search-text">
+                                        <span className="cad-command-search-label">{action.label}</span>
+                                        {action.disabled === true && action.disabledReason !== undefined && (
+                                            <span className="cad-command-search-reason">{action.disabledReason}</span>
+                                        )}
+                                    </span>
+                                    <span className="cad-command-search-group">{action.group}</span>
+                                </button>
+                                <Tooltip content={pinLabel} position="left">
+                                    <button
+                                        type="button"
+                                        className="cad-command-search-pin"
+                                        tabIndex={action === active ? 0 : -1}
+                                        aria-pressed={!!action.pinned}
+                                        aria-label={`${pinLabel} — ${action.label}`}
+                                        onClick={() => {
+                                            setActiveId(action.id);
+                                            props.onTogglePin(action.id);
+                                            focusInput();
+                                        }}
+                                    >
+                                        <span
+                                            className={`codicon ${action.pinned ? 'codicon-pinned' : 'codicon-pin'}`}
+                                            aria-hidden="true"
+                                        />
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        </React.Fragment>
+                    );
+                })}
             </div>
         </div>
     );

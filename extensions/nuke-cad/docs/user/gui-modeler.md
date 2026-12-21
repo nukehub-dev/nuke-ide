@@ -185,18 +185,24 @@ IGES imports read the file's length unit: a new document adopts it, and a
 mismatch against declared document units scales the geometry by the exact
 factor (reported in the import message).
 
-**Command search** floats over the bottom-left of the canvas as a **Search** pill
-(magnifier + `/` keycap), outside the document toolbar so a dense ribbon never
-covers it. Click it or press `/` in the viewport to filter every toolbar action —
-including the ones that normally live in a section's caret menu — by name,
-short label, or section caption. An empty field lists the first actions in
-ribbon order. Use `↑`/`↓` and `Enter` (or click a row) to run the highlighted
-command; disabled commands stay listed, cannot run, and show the same reason in
-a muted line under the row (for example, **Pad** asks you to select a sketch
-first). `Esc` or `Tab` closes the search without clearing the current
-selection. The `/` shortcut works in document mode only, never while typing in
-a field and never while a task panel, feature dialog, pick mode, measure
-session, or shortcut bar owns the keys.
+Click **Search** at the bottom left of the canvas or press `/` in document mode.
+The shortcut stays out of the way while you type or use a task panel, feature
+dialog, pick mode, measurement tool or shortcut bar.
+
+With the field empty, **Favorites** shows your pinned commands in ribbon order.
+**Recent** shows the last five distinct commands you ran from search, the ribbon
+or its menus in this window, most recent first. A favorite appears only once.
+Choose **Clear recent** to erase the history and keep your pins.
+
+Type a name, short label or section name to search all ribbon commands,
+including those in menus. Use `↑` and `↓` to highlight a result, then press
+`Enter` or click the command to run it. Disabled commands explain what you
+need to do first. For example, **Pad** needs a selected sketch. You can still
+pin a disabled command.
+
+Use `Tab` to reach the field controls and the highlighted command's pin.
+Tabbing out closes search. Press `Esc` to return to **Search** without
+clearing your selection.
 
 Disabled toolbar actions stay visible and explain themselves: hover a disabled
 button for `<action> — <reason>`, or open its section's caret menu to read that
@@ -210,10 +216,11 @@ section menus. In the smallest panes, some names shorten (for example,
 Turn off **Show text under ribbon icons** (`nukeCad.ribbonLabels`) to keep
 compact icons even in a wide pane.
 
-Use the pin button next to a row to **Pin to toolbar** (render
-it inline in that section) or **Unpin from toolbar** (return it to the menu).
-Pins persist in `nukeCad.ribbonPins`; a section renders at most eight inline
-buttons, defaults included.
+Use **Pin to toolbar** in search or a section menu to add a command to
+**Favorites** and show it inline when space allows. **Unpin from toolbar**
+removes it from Favorites. Default buttons stay on the ribbon. Pins persist
+in `nukeCad.ribbonPins`. Each section shows up to eight inline buttons,
+including defaults.
 
 ### Ask AI and context
 

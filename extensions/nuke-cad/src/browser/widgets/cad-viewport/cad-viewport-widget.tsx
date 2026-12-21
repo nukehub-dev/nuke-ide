@@ -9183,7 +9183,9 @@ function initViewport(
     // visible. Capture on window runs before document capture; the handlers
     // keep their focus and text-field guards, and keys they don't claim still
     // propagate to Theia.
-    const viewportHasFocus = (): boolean => container.contains(document.activeElement);
+    // Search owns its keys even when focus moves from the input to a pin or Clear recent.
+    const viewportHasFocus = (): boolean =>
+        container.contains(document.activeElement) && !document.activeElement?.closest('.cad-command-search-popover');
     const onContainerPointerDown = (event: PointerEvent): void => {
         const target = event.target;
         if (target instanceof Element && target.closest('button, input, select, textarea, a[href], [tabindex]')) {

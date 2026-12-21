@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Solver Diagnostics explains conflicts and redundancies and highlights individual constraints without changing your selection.
 - nuke-cad: Build errors let you find a failed feature in the tree or edit its parameters even when other solids still render.
 - nuke-cad: An optional first-solid guide walks you through drawing a rectangle, saving the sketch and building a box with Pad.
+- nuke-cad: Command search shows pinned favorites and recent commands. Pin a result or clear your history directly in search.
 
 ### Changed
 

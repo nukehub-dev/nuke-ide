@@ -181,6 +181,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   approximate. Creation is card-only: there is no before-model, so it never opens the review panel or publishes a ghost.
   Script apply is reachable only from the panel, which keeps the approval nonce out of the view.
   See `docs/dev/ai-capabilities.md`.
+- Command search shares ribbon pins for favorites. Keep only recent command IDs in window session storage
+  and resolve actions from the current registry. See `docs/dev/viewport-outline.md`.
 - Viewport: purpose-built three.js widget (active-camera rule, scene-scaled
   `clip-planes.ts` near/far, `ViewerNavBar` children, scoped keys with capture phase,
   floating bottom-left command-search launcher (`/`) over the shared `cad-command-registry.ts` table

@@ -2407,9 +2407,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    width: 340px;
+    box-sizing: border-box;
+    width: 396px;
     max-width: calc(100% - 16px);
-    max-height: min(320px, calc(100% - 60px));
+    max-height: min(404px, calc(100% - var(--nuke-cad-toolbar-bottom, 64px) - 56px));
     padding: 8px;
     border: 1px solid var(--theia-panel-border);
     border-radius: 6px;
@@ -2418,6 +2419,59 @@
         0 4px 6px rgba(0, 0, 0, 0.1),
         0 2px 4px rgba(0, 0, 0, 0.06);
     pointer-events: auto;
+}
+
+.cad-command-search-header,
+.cad-command-search-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.cad-command-search-header {
+    flex: none;
+}
+
+.cad-command-search-heading {
+    padding: 7px 8px 3px;
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-command-search-heading:not(:first-child) {
+    border-top: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
+    margin-top: 4px;
+}
+
+.cad-command-search-pin,
+.cad-command-search-clear {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    padding: 5px;
+    border-radius: 4px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    cursor: pointer;
+}
+
+.cad-command-search-pin[aria-pressed='true'],
+.cad-command-search-clear {
+    color: var(--theia-textLink-foreground);
+}
+
+.cad-command-search-pin:hover,
+.cad-command-search-clear:hover {
+    background: var(--theia-toolbar-hoverBackground);
+}
+
+.cad-command-search-popover button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
 }
 
 .cad-command-search-results {
@@ -2432,7 +2486,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 100%;
+    flex: 1;
     min-width: 0;
     margin-left: 0;
     padding: 4px 8px;
@@ -2452,7 +2506,7 @@
 }
 
 .cad-command-search-item:disabled {
-    opacity: 0.5;
+    color: var(--theia-descriptionForeground);
     cursor: not-allowed;
 }
 
@@ -2471,9 +2525,8 @@
 
 .cad-command-search-label {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .cad-command-search-reason {
@@ -2488,6 +2541,12 @@
     color: var(--theia-descriptionForeground);
     font-size: var(--theia-ui-font-size0);
     white-space: nowrap;
+}
+
+@container (max-width: 330px) {
+    .cad-command-search-group {
+        display: none;
+    }
 }
 
 .cad-command-search-empty {

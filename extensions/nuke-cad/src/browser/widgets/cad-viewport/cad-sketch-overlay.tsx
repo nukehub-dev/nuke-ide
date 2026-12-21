@@ -104,7 +104,7 @@ import { toggleBooleanToolBody } from './boolean-pick';
 import { PadDialog } from './pad-dialog';
 import { sketchToolHint } from './sketch-tool-hint';
 import { FirstSolidDrawing } from './first-solid-guide';
-import { CadCommandSearchLauncher } from './cad-command-search';
+import { CadCommandSearchLauncher, useRecentCadCommands } from './cad-command-search';
 import { type CadCommandSearchAction } from './cad-command-search-model';
 import { buildSketchConstraintSuggestions } from './sketch-constraint-suggestions';
 import { sketchDiagnosticDetails, type SketchDiagnosticKind } from '../../sketch/sketch-diagnostic-details';
@@ -1833,7 +1833,16 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         onToggleMeasure: props.onToggleMeasure,
         onToggleMeasureList: props.onToggleMeasureList
     };
-    const commands = buildCadCommands(commandContext, commandHandlers);
+    const recent = useRecentCadCommands();
+    const commands = buildCadCommands(commandContext, commandHandlers).map((command) => ({
+        ...command,
+        run: () => {
+            if (command.isEnabled(commandContext)) {
+                recent.remember(command.id);
+                command.run();
+            }
+        }
+    }));
     const isCommandEnabled = (command: CadCommandSpec): boolean => command.isEnabled(commandContext);
     const commandDisabledReason = (command: CadCommandSpec): string | undefined =>
         isCommandEnabled(command) ? undefined : command.disabledReason?.(commandContext);
@@ -1905,6 +1914,7 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         disabled: !isCommandEnabled(command),
         disabledReason: commandDisabledReason(command),
         group: cadCommandGroupLabel(command.group),
+        pinned: pinnedIds.has(command.id),
         onClick: command.run
     }));
     const contextActions = props.getNukeAiActions();
@@ -1959,7 +1969,13 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                     </NukeRibbon>
                 </div>
             </div>
-            <CadCommandSearchLauncher actions={searchActions} blocked={props.searchShortcutBlocked}>
+            <CadCommandSearchLauncher
+                actions={searchActions}
+                recentIds={recent.ids}
+                onClearRecent={recent.clear}
+                onTogglePin={props.onToggleRibbonPin}
+                blocked={props.searchShortcutBlocked}
+            >
                 <NukeAskAiMenu
                     className="cad-command-search-nuke-ai-actions"
                     actions={aiActions}

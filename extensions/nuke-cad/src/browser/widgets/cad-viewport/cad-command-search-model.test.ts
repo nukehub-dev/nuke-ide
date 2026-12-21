@@ -26,7 +26,13 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
-import { CAD_COMMAND_SEARCH_MAX_RESULTS, filterCadCommandActions, type CadCommandSearchAction } from './cad-command-search-model';
+import {
+    CAD_COMMAND_SEARCH_MAX_RESULTS,
+    filterCadCommandActions,
+    cadCommandSearchRows,
+    recentCadCommandIds,
+    type CadCommandSearchAction
+} from './cad-command-search-model';
 
 const action = (id: string, label: string, group: string, shortLabel?: string): CadCommandSearchAction => ({
     id,
@@ -43,6 +49,47 @@ const ACTIONS: readonly CadCommandSearchAction[] = [
     action('chamfer', 'Chamfer', 'Dress-up'),
     action('exportPython', 'Export as Python', 'Document')
 ];
+
+describe('CAD command shortcuts in search', () => {
+    it('keeps the latest five distinct known commands and ignores malformed history', () => {
+        const known = new Set(['a', 'b', 'c', 'd', 'e', 'f']);
+        expect(recentCadCommandIds(['c', 'a', null, 'old', 'b', 'c', 'd', 'e', 'f'], known)).toEqual(['c', 'a', 'b', 'd', 'e']);
+        expect(recentCadCommandIds({ command: 'a' }, known)).toEqual([]);
+    });
+
+    it('resolves favorites and history from live actions once, ignoring unavailable commands', () => {
+        const fillet = { ...ACTIONS[1], pinned: true };
+        const chamfer = { ...ACTIONS[2], disabled: true, disabledReason: 'Create a body first.' };
+        const actions = [ACTIONS[0], fillet, chamfer, ACTIONS[3]];
+        const rows = cadCommandSearchRows(actions, '  ', ['unavailable', 'chamfer', 'fillet', 'exportPython']);
+        expect(rows.map((row) => [row.heading, row.action.id])).toEqual([
+            ['Favorites', 'fillet'],
+            ['Recent', 'chamfer'],
+            [undefined, 'exportPython'],
+            ['Commands', 'newDocument']
+        ]);
+        expect(rows[1].action).toBe(chamfer);
+        expect(cadCommandSearchRows(actions, '', []).map((row) => row.action.id)).toEqual([
+            'fillet',
+            'newDocument',
+            'chamfer',
+            'exportPython'
+        ]);
+    });
+
+    it('keeps ordinary query ordering and can pin commands beyond the default page', () => {
+        const actions = Array.from({ length: 16 }, (_, index) => ({
+            ...action(String(index), 'Command ' + index, 'Document'),
+            pinned: index === 15
+        }));
+        const blank = cadCommandSearchRows(actions, '', ['14', '13', '15']);
+        expect(blank.slice(0, 4).map((row) => row.action.id)).toEqual(['15', '14', '13', '0']);
+        expect(cadCommandSearchRows(actions, 'command', ['14']).map((row) => row.action)).toEqual(
+            actions.slice(0, CAD_COMMAND_SEARCH_MAX_RESULTS)
+        );
+        expect(cadCommandSearchRows(actions, 'nonsense', ['15'])).toEqual([]);
+    });
+});
 
 describe('filterCadCommandActions', () => {
     it('matches label, short label, and group case-insensitively', () => {
