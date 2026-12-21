@@ -1023,6 +1023,105 @@
     justify-content: flex-end;
 }
 
+.cad-first-solid-option {
+    display: grid;
+    gap: 6px;
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+}
+
+.cad-first-solid-option [role='status'] {
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-first-solid-guide {
+    position: absolute;
+    z-index: 16;
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+    box-sizing: border-box;
+    width: min(340px, calc(100% - 24px));
+    left: 50%;
+    top: calc(50% + var(--nuke-cad-toolbar-bottom, 64px) / 2);
+    transform: translate(-50%, -50%);
+    padding: 14px 16px;
+    border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
+    border-radius: 8px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+    box-shadow: var(--nuke-shadow-md);
+    overflow-wrap: anywhere;
+}
+
+.cad-sketch-overlay > .cad-first-solid-guide {
+    top: 64px;
+    right: 8px;
+    left: auto;
+    transform: none;
+    width: min(236px, 48%);
+    padding: 10px 12px;
+    gap: 6px;
+}
+
+.cad-first-solid-guide.complete {
+    top: calc(var(--nuke-cad-toolbar-bottom, 64px) + 12px);
+    transform: translateX(-50%);
+}
+
+.cad-first-solid-header {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-first-solid-header > span {
+    border-left: 3px solid var(--theia-focusBorder);
+    padding-left: 6px;
+    font-weight: 600;
+}
+
+.cad-first-solid-dismiss {
+    background: none;
+    border: none;
+    padding: 2px;
+    color: var(--theia-textLink-foreground);
+    cursor: pointer;
+}
+
+.cad-first-solid-dismiss:hover {
+    text-decoration: underline;
+}
+
+.cad-first-solid-guide [role='status'] > strong {
+    display: block;
+    font-size: var(--theia-ui-font-size2);
+    margin-bottom: 3px;
+}
+
+.cad-first-solid-guide .theia-button {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+@container (max-width: 610px) {
+    .cad-sketch-overlay > .cad-first-solid-guide {
+        top: 112px;
+    }
+    .cad-sketch-datum-picker {
+        right: 8px;
+        max-width: calc(100% - 46px);
+    }
+}
+
 /*
  * Owns the top-center chrome slot (the Finish Sketch pill moved to the
  * top-right anchor); the sketch toolbar's default spot starts below this row.

@@ -19,6 +19,26 @@ Studio the same way you would a script build.
 
 ## Creating a `.nuke-cad` document
 
+### Build your first solid
+
+1. Run **New CAD Document** and choose **Empty document**. In **Create Sketch**,
+   leave **XY** selected, check **Guide me through my first solid** and choose
+   **Start Sketch**.
+2. Choose **Rectangle** in the guide or press `R`. Click two opposite corners
+   on the grid, then choose **Finish Sketch**. If you finish before drawing
+   the rectangle, choose **Edit Sketch** in the guide to reopen the same sketch.
+3. In **Sketch saved in memory**, choose **Save…** and pick a name and location.
+   **Not now** keeps your sketch in memory. Choose **Save document…** in
+   the guide when you're ready.
+4. Choose **Open Pad**. The guide selects your sketch for you. Enter a positive
+   **Length**, keep **Sketch normal** and choose **Create**. In manual rebuild
+   mode, choose **Rebuild**. Once the solid appears, choose **Done**.
+
+**Skip guide** closes the instructions and keeps your work. The guide is
+optional each time you start a blank model.
+
+### Choosing a starting point
+
 1. Run **New CAD Document** from the Command Palette or the Nuke Tools sidebar
    (`CAD → Geometry`).
 2. In **New Document**, type a name or keyword, or use **Blank**, **Components**

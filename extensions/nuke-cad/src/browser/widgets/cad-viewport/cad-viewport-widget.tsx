@@ -94,6 +94,7 @@ import { ensureNukeCadExtension } from './cad-save-path';
 import { documentRelativeAssemblyPart, importedPartStorage, projectPartPath } from './cad-import-path';
 import { CadSketchOverlay, type DatumDraft } from './cad-sketch-overlay';
 import { DocumentTemplatePicker } from './document-template-picker';
+import { FirstSolidDocument, firstSolidStep } from './first-solid-guide';
 import { CadDocumentStore, createSketchId, computeDependsOn, getAssemblySection, uniqueFeatureId } from '../../document/cad-document-store';
 import type { DocumentMutationResult } from '../../document/cad-document-store';
 import { CadDocumentSaveService } from '../../document/cad-document-save-service';
@@ -3836,7 +3837,11 @@ export class CadViewportWidget extends ReactWidget {
                 this.rebuildTracker.succeed();
                 this.buildStale = false;
                 this.stateManager.setModel({ scriptPath: filePath, result, manifest: result.regionManifest });
-                this.messageService.info(`CAD rebuild: ${result.solidCount ?? 0} solids, ${result.triangleCount ?? 0} triangles`);
+                const solids = result.solidCount ?? 0;
+                const triangles = result.triangleCount ?? 0;
+                this.messageService.info(
+                    `CAD rebuild: ${solids} solid${solids === 1 ? '' : 's'}, ${triangles} triangle${triangles === 1 ? '' : 's'}`
+                );
                 if (rows.length === 0) {
                     await this.cacheSuccessfulBuild(doc, result);
                 }
@@ -5069,6 +5074,7 @@ interface StartModelLauncherProps {
 }
 
 interface SketchSavePromptProps {
+    readonly guided: boolean;
     readonly onSave: () => void;
     readonly onNotNow: () => void;
 }
@@ -5095,7 +5101,11 @@ function SketchSavePrompt(props: SketchSavePromptProps): React.ReactElement {
                 </>
             }
         >
-            <div>Save the document to build the model. The sketch is already in the document.</div>
+            {props.guided ? (
+                <div>First solid · 3 of 4. Choose Save… to name your document. Next, use Pad to give the sketch depth.</div>
+            ) : (
+                <div>Save the document to build the model. The sketch is already in the document.</div>
+            )}
         </NukeDialog>
     );
 }
@@ -5179,6 +5189,10 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     // The sketch view temporarily unmounts the assembly panel. Keep the user's choice for this document.
     const [assemblyPanel, setAssemblyPanel] = React.useState<{ epoch: number; collapsed: boolean }>();
     const documentEpoch = props.documentStore.documentEpoch;
+    const [guideEpoch, setGuideEpoch] = React.useState<number>();
+    const guideStep = firstSolidStep(props.documentStore, guideEpoch, props.buildStale, !!props.tessData?.solids.length);
+    const guided = guideStep !== undefined && guideStep !== 'offer';
+    const dismissGuide = (): void => setGuideEpoch(undefined);
     const [shortcutBar, setShortcutBar] = React.useState<
         { readonly mode: 'document' | 'sketch'; readonly anchor: { readonly x: number; readonly y: number } } | undefined
     >(undefined);
@@ -5960,6 +5974,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         <CadSketchOverlay
             controller={controller}
             documentStore={props.documentStore}
+            onStartGuide={guideStep === 'offer' ? () => setGuideEpoch(documentEpoch) : undefined}
+            onDismissGuide={guided ? dismissGuide : undefined}
             messageService={props.messageService}
             setupVisible={props.sketchSetupVisible}
             featureCreationType={props.featureCreationType}
@@ -6052,7 +6068,24 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
 
     const sketchSavePrompt =
         props.sketchSavePromptOpen && props.documentStore.hasDocument ? (
-            <SketchSavePrompt onSave={props.onSketchSavePromptSave} onNotNow={props.onSketchSavePromptNotNow} />
+            <SketchSavePrompt
+                guided={guideStep === 'save'}
+                onSave={props.onSketchSavePromptSave}
+                onNotNow={props.onSketchSavePromptNotNow}
+            />
+        ) : undefined;
+
+    const guideCard =
+        guided && !sketchActive && !sketchSavePrompt && !props.featureCreationType && !props.loading && !errorBanner ? (
+            <FirstSolidDocument
+                step={guideStep}
+                store={props.documentStore}
+                onDismiss={dismissGuide}
+                onSave={props.onSaveDocument}
+                onRebuild={props.onRebuildDocument}
+                onEditSketch={props.onEditSketch}
+                onPad={() => props.onStartFeatureCreation('pad')}
+            />
         ) : undefined;
 
     const importBodyDialog =
@@ -6362,7 +6395,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 {banners}
                 {setupPendingOverlay}
                 {props.loading && <NukeLoadingOverlay message={props.loadingMessage} />}
-                {!failures && (
+                {guideCard}
+                {!failures && (!guided || guideStep === 'pending') && (
                     <div className="cad-viewport-empty-wrapper">
                         <StartModelLauncher
                             variant="cad-viewport-document-empty"
@@ -6397,6 +6431,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             {props.loading && <NukeLoadingOverlay message={props.loadingMessage} />}
             {setupPendingOverlay}
             {navCluster}
+            {guideCard}
             {viewCube}
             {viewBadge}
             {measureListPopover}
@@ -9432,7 +9467,11 @@ function initViewport(
         if (!viewportHasFocus()) {
             return;
         }
-        if (event.key !== 'Tab' || (event.target instanceof Element && event.target.closest('.cad-viewport-error-banner'))) {
+        if (
+            event.key !== 'Tab' ||
+            (event.target instanceof Element &&
+                event.target.closest('.cad-viewport-error-banner, .cad-first-solid-guide, .cad-sketch-datum-picker'))
+        ) {
             return;
         }
         if (

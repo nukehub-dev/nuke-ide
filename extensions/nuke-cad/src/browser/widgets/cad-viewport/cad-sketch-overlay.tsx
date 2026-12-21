@@ -103,6 +103,7 @@ import { type DressUpPickMode } from './dress-up-pick';
 import { toggleBooleanToolBody } from './boolean-pick';
 import { PadDialog } from './pad-dialog';
 import { sketchToolHint } from './sketch-tool-hint';
+import { FirstSolidDrawing } from './first-solid-guide';
 import { CadCommandSearchLauncher } from './cad-command-search';
 import { type CadCommandSearchAction } from './cad-command-search-model';
 import { buildSketchConstraintSuggestions } from './sketch-constraint-suggestions';
@@ -148,6 +149,8 @@ interface CadSketchOverlayProps {
     readonly documentStore: CadDocumentStore;
     readonly messageService: MessageService;
     readonly setupVisible: boolean;
+    readonly onStartGuide?: () => void;
+    readonly onDismissGuide?: () => void;
     readonly featureCreationType?: FeatureType;
     readonly featureCreationBodyId?: string;
     readonly editFeature?: FeatureDef;
@@ -758,6 +761,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         >
             {setupVisible && !active && (
                 <DatumPicker
+                    onStartGuide={props.onStartGuide}
                     datumKind={datumKind}
                     offset={offset}
                     facePickMode={facePickMode}
@@ -896,6 +900,9 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
 
             {active && (
                 <>
+                    {props.onDismissGuide && showGuide && !paramsOpen && !diagnosticsOpen && (
+                        <FirstSolidDrawing controller={controller} session={session} onDismiss={props.onDismissGuide} />
+                    )}
                     <div className="cad-sketch-finish-anchor">
                         {documentStore.dirty && (
                             <Tooltip content="Unsaved changes" position="top">
@@ -1315,6 +1322,7 @@ function datumPointDistance(a: CurvePoint, b: CurvePoint): number {
 }
 
 interface DatumPickerProps {
+    onStartGuide?: () => void;
     datumKind: DatumKind;
     offset: string;
     facePickMode?: 'sketchDatum' | 'externalGeometry';
@@ -1333,6 +1341,13 @@ interface DatumPickerProps {
 }
 
 function DatumPicker(props: DatumPickerProps): React.ReactElement {
+    const [guided, setGuided] = React.useState(false);
+    const startSketch = (): void => {
+        if (guided) {
+            props.onStartGuide?.();
+        }
+        props.onEnter();
+    };
     const picking = props.facePickMode === 'sketchDatum';
     const title = props.sketchEditing ? 'Edit Sketch' : 'Create Sketch';
     const [formKind, setFormKind] = React.useState<DatumFormKind>(props.datumKind);
@@ -1553,7 +1568,7 @@ function DatumPicker(props: DatumPickerProps): React.ReactElement {
                                     if (isExtended) {
                                         startExtended();
                                     } else {
-                                        props.onEnter();
+                                        startSketch();
                                     }
                                 } else if (e.key === 'Escape') {
                                     props.onCancel();
@@ -1562,6 +1577,18 @@ function DatumPicker(props: DatumPickerProps): React.ReactElement {
                         />
                     </label>
                     {datumError !== undefined && <div className="cad-feature-dialog-error">{datumError}</div>}
+                    {props.onStartGuide && !isExtended && (
+                        <div className="cad-first-solid-option">
+                            <NukeCheckbox checked={guided} onChange={setGuided}>
+                                Guide me through my first solid
+                            </NukeCheckbox>
+                            {guided && (
+                                <div role="status">
+                                    1 of 4 · Choose a plane and click Start Sketch. You’ll draw a rectangle and turn it into a box.
+                                </div>
+                            )}
+                        </div>
+                    )}
                     <div className="cad-sketch-datum-actions">
                         <button className="theia-button secondary" onClick={props.onCancel}>
                             Cancel
@@ -1572,7 +1599,7 @@ function DatumPicker(props: DatumPickerProps): React.ReactElement {
                                 if (isExtended) {
                                     startExtended();
                                 } else {
-                                    props.onEnter();
+                                    startSketch();
                                 }
                             }}
                         >

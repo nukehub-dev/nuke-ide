@@ -59,6 +59,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   copies. The fixture remains the single source of truth.
 - New Document filters blank presets, illustrated components and examples locally in registry order.
   Preserve search, category and focus across the external STEP choice. See `docs/dev/document-templates.md`.
+- The first-solid guide is opt-in for blank documents. Keep progress local to the viewport and current
+  document. Skipping must preserve geometry, selection and undo history. See `docs/dev/viewport-outline.md`.
 - Component templates: `src/common/component-templates/` (`index.ts` public API, family
   modules, `sketch-builders.ts`; `component-templates.ts` re-exports). Primitive, mechanical, and
   nuclear entries are fixture-backed from `tests/e2e/assets/gui_<id>.nuke-cad`. Pattern counts use
