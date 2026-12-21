@@ -507,6 +507,10 @@ test.describe('docs screenshots', () => {
         await expect(guide).toContainText('Click the opposite corner');
         await page.mouse.click(viewportBox.x + 820, viewportBox.y + 560);
         await expect(guide).toContainText('Click the first corner');
+        await page.keyboard.press('s');
+        await page.mouse.click(viewportBox.x + 690, viewportBox.y + 390);
+        await expect(viewport.getByRole('group', { name: 'Suggested constraints' })).toContainText('Length');
+        await page.mouse.move(10, 10);
         await capture(page, 'cad-sketch', viewport);
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     });

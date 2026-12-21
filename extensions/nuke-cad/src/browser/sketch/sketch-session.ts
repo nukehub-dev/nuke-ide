@@ -129,6 +129,24 @@ function cloneTopologyRef(ref: TopologyRef): TopologyRef {
 /** Sketch primitive as exposed by the session, including the construction flag. */
 export type SketchPrimitive = SolverSketchPrimitive & { construction: boolean };
 
+/** Point IDs fixed by the Block tool for a single primitive. */
+export function ownedPointIds(primitive: SketchPrimitive): string[] {
+    switch (primitive.type) {
+        case 'point':
+            return [primitive.id];
+        case 'line':
+            return [primitive.p1Id, primitive.p2Id];
+        case 'circle':
+            return [primitive.centerId];
+        case 'arc':
+            return [primitive.centerId, primitive.startId, primitive.endId];
+        case 'ellipse':
+            return [primitive.centerId, primitive.focus1Id];
+        case 'bspline':
+            return [...primitive.poleIds];
+    }
+}
+
 /** Tools supported by the sketch session. */
 export type SketchTool =
     | 'select'
@@ -5179,7 +5197,7 @@ export class SketchSession {
         value?: number | string,
         options?: AddConstraintOptions
     ): Promise<AddConstraintResult> {
-        // The relation popover passes ids in selection order; point-on-object
+        // Selection actions can pass ids in either order. Point-on-object
         // needs the point first, so normalize before validating.
         if (kind === 'pointOnObject' && targetIds.length === 2) {
             const firstType = this.primitives.get(targetIds[0])?.type;
@@ -5839,7 +5857,7 @@ export class SketchSession {
             if (primitive === undefined) {
                 return { success: false, error: `Unknown primitive '${id}'` };
             }
-            for (const pointId of SketchSession.ownedPointIds(primitive)) {
+            for (const pointId of ownedPointIds(primitive)) {
                 owned.add(pointId);
             }
         }
@@ -5862,23 +5880,6 @@ export class SketchSession {
         await this.commit([]);
         this.emitChange();
         return { success: true, constraintIds: created };
-    }
-
-    private static ownedPointIds(primitive: SketchPrimitive): string[] {
-        switch (primitive.type) {
-            case 'point':
-                return [primitive.id];
-            case 'line':
-                return [primitive.p1Id, primitive.p2Id];
-            case 'circle':
-                return [primitive.centerId];
-            case 'arc':
-                return [primitive.centerId, primitive.startId, primitive.endId];
-            case 'ellipse':
-                return [primitive.centerId, primitive.focus1Id];
-            case 'bspline':
-                return [...primitive.poleIds];
-        }
     }
 
     /**

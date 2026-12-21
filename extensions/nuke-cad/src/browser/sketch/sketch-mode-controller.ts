@@ -46,6 +46,7 @@ import {
     type SketchStatus,
     type ConstraintRecord
 } from './sketch-session';
+import type { SketchDiagnosticKind } from './sketch-diagnostic-details';
 import { PlanegcsSketchSolver, type SketchPrimitive, type SketchPoint } from '../../common/sketch-solver';
 import { getPlanegcsWasmUrl } from './planegcs-wasm-url';
 import { sharedEllipsePolyline, sharedBSplinePolyline } from '../../common/sketch-curves';
@@ -79,6 +80,8 @@ export interface DimensionLabel {
     x: number;
     y: number;
     selected: boolean;
+    /** Solver inspection is independent of selection and editing. */
+    highlighted?: boolean;
 
     /** True when the user dragged the label to a persistent screen-space spot. */
     pinned: boolean;
@@ -131,6 +134,7 @@ interface ThemeColors {
     constrained: THREE.Color;
     underConstrained: THREE.Color;
     conflict: THREE.Color;
+    warning: THREE.Color;
     preview: THREE.Color;
     snap: THREE.Color;
     grid: THREE.Color;
@@ -170,8 +174,12 @@ export class SketchModeController {
     /** Pending auto-dimension state after creating a line/circle/arc. */
     private autoDimensionState?: { primitiveId: string; kind: 'line' | 'circle' | 'arc'; screenX: number; screenY: number };
     private autoDimensionEnabled = false;
-    /** Pending two-entity constraint popover state. */
-    private constraintPopover?: { idA: string; idB: string; screenX: number; screenY: number };
+    private diagnosticHighlight?: {
+        kind: SketchDiagnosticKind;
+        id?: string;
+        targetIds: Set<string>;
+        constraintIds: Set<string>;
+    };
     /** Last pointer position in screen coordinates, used to anchor transient popovers. */
     private lastClientPosition?: { x: number; y: number };
     /** Primitive id currently shown with the subtle hover highlight (Select tool only). */
@@ -501,21 +509,19 @@ export class SketchModeController {
         this.selectedIds.clear();
         this.selectedIds.add(id);
         this.selectedDimensionId = undefined;
-        this.constraintPopover = undefined;
         this.syncSessionSelection();
         this.renderSelection();
         this.renderDimensions();
         this.emitChange();
     }
 
-    /** Clear the primitive/dimension selection and any transient relation popover. */
+    /** Clear the primitive and dimension selection. */
     clearSelection(): void {
-        if (this.selectedIds.size === 0 && this.selectedDimensionId === undefined && this.constraintPopover === undefined) {
+        if (this.selectedIds.size === 0 && this.selectedDimensionId === undefined) {
             return;
         }
         this.selectedIds.clear();
         this.selectedDimensionId = undefined;
-        this.constraintPopover = undefined;
         this.syncSessionSelection();
         this.renderSelection();
         this.renderDimensions();
@@ -593,34 +599,6 @@ export class SketchModeController {
     cancelAutoDimension(): void {
         if (this.autoDimensionState !== undefined) {
             this.autoDimensionState = undefined;
-            this.emitChange();
-        }
-    }
-
-    /** Active two-entity constraint popover state, if any. */
-    getConstraintPopover(): { idA: string; idB: string; screenX: number; screenY: number } | undefined {
-        return this.constraintPopover;
-    }
-
-    /** Apply a relation from the constraint context popover. */
-    async applyConstraintPopover(kind: ConstraintKind): Promise<void> {
-        const popover = this.constraintPopover;
-        if (popover === undefined || this.session === undefined) {
-            return;
-        }
-        this.checkpoint();
-        const result = await this.session.addConstraint(kind, [popover.idA, popover.idB]);
-        this.constraintPopover = undefined;
-        if (!result.success) {
-            this.messageService?.error(result.error ?? 'Failed to apply constraint.');
-        }
-        this.emitChange();
-    }
-
-    /** Dismiss the constraint context popover without applying a relation. */
-    dismissConstraintPopover(): void {
-        if (this.constraintPopover !== undefined) {
-            this.constraintPopover = undefined;
             this.emitChange();
         }
     }
@@ -711,6 +689,7 @@ export class SketchModeController {
                 x,
                 y,
                 selected: dimension.id === this.selectedDimensionId,
+                highlighted: this.diagnosticHighlight?.constraintIds.has(dimension.constraintId),
                 pinned: userOffset !== undefined
             });
         }
@@ -1018,7 +997,6 @@ export class SketchModeController {
         this.selectedDimensionId =
             previousDimensionId !== undefined && restored.getDimension(previousDimensionId) !== undefined ? previousDimensionId : undefined;
         this.constraintInput = undefined;
-        this.constraintPopover = undefined;
         this.autoDimensionState = undefined;
         this.drag = undefined;
         this.dragFramePending = false;
@@ -1071,6 +1049,7 @@ export class SketchModeController {
     }
 
     private unbindSession(): void {
+        this.diagnosticHighlight = undefined;
         if (this.sessionChangeUnsubscribe !== undefined) {
             this.sessionChangeUnsubscribe();
             this.sessionChangeUnsubscribe = undefined;
@@ -1081,6 +1060,7 @@ export class SketchModeController {
         if (this.session === undefined) {
             return;
         }
+        this.diagnosticHighlight = undefined;
         this.status = this.session.getStatus();
         this.renderSketch();
         this.emitChange();
@@ -1235,7 +1215,7 @@ export class SketchModeController {
     }
 
     /**
-     * Apply a constraint to explicit targets (sketch context menu).
+     * Apply a constraint to explicit targets from the toolbar or context menu.
      *
      * Relational constraints commit immediately; value constraints seed the
      * existing constraint value box so the user only supplies the number.
@@ -1335,7 +1315,6 @@ export class SketchModeController {
             await this.session.deletePrimitive(id);
             this.selectedIds.delete(id);
         }
-        this.constraintPopover = undefined;
         this.syncSessionSelection();
         this.renderSelection();
         this.renderDimensions();
@@ -1453,7 +1432,7 @@ export class SketchModeController {
                 this.selectedDimensionId = labelId;
                 this.selectedIds.clear();
                 this.autoDimensionState = undefined;
-                this.constraintPopover = undefined;
+                this.syncSessionSelection();
                 this.renderSelection();
                 this.labelDrag = {
                     dimensionId: labelId,
@@ -1561,7 +1540,6 @@ export class SketchModeController {
             screenX: this.lastClientPosition.x,
             screenY: this.lastClientPosition.y
         };
-        this.constraintPopover = undefined;
         this.emitChange();
     }
 
@@ -1580,7 +1558,7 @@ export class SketchModeController {
 
     /**
      * Escape key handler, in priority order:
-     * 1. dismiss transient overlay states (auto-dimension, constraint popover),
+     * 1. dismiss the auto-dimension input,
      * 2. cancel the in-progress entity or constraint pick,
      * 3. clear the selection,
      * 4. fall back to the Select tool so Esc always leads back to a known state.
@@ -1590,21 +1568,13 @@ export class SketchModeController {
             this.cancelAutoDimension();
             return;
         }
-        if (this.constraintPopover !== undefined) {
-            this.dismissConstraintPopover();
-            return;
-        }
         if (this.constraintInput !== undefined || this.session?.isInProgress() === true) {
             this.cancel();
             return;
         }
+        this.clearDiagnosticHighlight();
         if (this.selectedIds.size > 0 || this.selectedDimensionId !== undefined) {
-            this.selectedIds.clear();
-            this.selectedDimensionId = undefined;
-            this.constraintPopover = undefined;
-            this.renderSelection();
-            this.renderDimensions();
-            this.emitChange();
+            this.clearSelection();
             return;
         }
         if (this.session !== undefined && this.session.getTool() !== 'select') {
@@ -1629,23 +1599,8 @@ export class SketchModeController {
             this.selectedIds.add(targetId);
         }
         this.syncSessionSelection();
-        this.updateConstraintPopover(multiSelect);
         this.renderSelection();
         this.emitChange();
-    }
-
-    private updateConstraintPopover(multiSelect: boolean): void {
-        if (!multiSelect || this.selectedIds.size !== 2) {
-            this.constraintPopover = undefined;
-            return;
-        }
-        const [idA, idB] = [...this.selectedIds];
-        this.constraintPopover = {
-            idA,
-            idB,
-            screenX: this.lastClientPosition?.x ?? 0,
-            screenY: this.lastClientPosition?.y ?? 0
-        };
     }
 
     private async handleConstraintClick(snap: SnapResult, _shiftKey: boolean): Promise<void> {
@@ -1743,7 +1698,7 @@ export class SketchModeController {
                 this.selectedIds.add(id);
             }
         }
-        this.updateConstraintPopover(multiSelect);
+        this.syncSessionSelection();
         this.renderSelection();
         this.renderDimensions();
         this.emitChange();
@@ -2401,12 +2356,14 @@ export class SketchModeController {
         if (this.session === undefined) {
             return;
         }
-        for (const id of this.selectedIds) {
+        const diagnostic = this.diagnosticHighlight;
+        const visibleIds = diagnostic ? new Set([...this.selectedIds, ...diagnostic.targetIds]) : this.selectedIds;
+        for (const id of visibleIds) {
             const primitive = this.session.getPrimitive(id);
             if (primitive === undefined) {
                 continue;
             }
-            const color = this.themeColors.selected;
+            const color = diagnostic?.targetIds.has(id) ? this.diagnosticColor() : this.themeColors.selected;
             const z = 0.004;
             if (primitive.type === 'point') {
                 const geometry = new THREE.BufferGeometry();
@@ -2476,9 +2433,14 @@ export class SketchModeController {
         const z = 0.005;
         for (const dimension of this.session.getDimensions()) {
             const lines = this.buildDimensionLines(dimension, z);
+            const highlighted = this.diagnosticHighlight?.constraintIds.has(dimension.constraintId);
             for (const geometry of lines) {
                 const material = new THREE.LineBasicMaterial({
-                    color: dimension.id === this.selectedDimensionId ? this.themeColors.selected : color
+                    color: highlighted
+                        ? this.diagnosticColor()
+                        : dimension.id === this.selectedDimensionId
+                          ? this.themeColors.selected
+                          : color
                 });
                 this.dimensionGroup.add(new THREE.Line(geometry, material));
             }
@@ -2670,11 +2632,18 @@ export class SketchModeController {
         };
     }
 
+    private diagnosticColor(): THREE.Color {
+        return this.diagnosticHighlight?.kind === 'conflicting' ? this.themeColors.conflict : this.themeColors.warning;
+    }
+
     private primitiveColor(primitive: SketchPrimitive & { construction: boolean }, isSelected: boolean): THREE.Color {
+        if (this.diagnosticHighlight?.targetIds.has(primitive.id)) {
+            return this.diagnosticColor();
+        }
         if (isSelected) {
             return this.themeColors.selected;
         }
-        if (primitive.construction) {
+        if (this.diagnosticHighlight || primitive.construction) {
             return this.themeColors.construction;
         }
         if (this.status.conflicting.length > 0) {
@@ -2694,6 +2663,7 @@ export class SketchModeController {
             constrained: this.readColor('--theia-foreground', '#cccccc'),
             underConstrained: this.readColor('--theia-editorInfo-foreground', '#1a85ff'),
             conflict: this.readColor('--theia-editorError-foreground', '#f48771'),
+            warning: this.readColor('--theia-editorWarning-foreground', '#cca700'),
             preview: this.readColor('--theia-editorInfo-foreground', '#1a85ff'),
             snap: this.readColor('--theia-focusBorder', '#007fd4'),
             grid: this.readColor('--theia-descriptionForeground', '#3c3c3c')
@@ -2734,23 +2704,53 @@ export class SketchModeController {
         attribute.needsUpdate = true;
     }
 
-    /** Highlight conflicting or redundant constraints by selecting their primitives. */
-    highlightDiagnostics(kind: 'conflicting' | 'redundant'): void {
-        if (this.session === undefined) {
+    /** Inspect a single solver finding or a whole group without changing the targets of Delete or transform tools. */
+    highlightDiagnostics(kind: SketchDiagnosticKind, id?: string): void {
+        const session = this.session;
+        if (!session) {
             return;
         }
-        const ids = kind === 'conflicting' ? this.status.conflicting : this.status.redundant;
-        this.selectedIds.clear();
-        for (const constraintId of ids) {
-            const record = this.session.getConstraints().find((c) => c.id === constraintId);
-            if (record !== undefined) {
-                for (const id of record.targetIds) {
-                    this.selectedIds.add(id);
+        const reported = new Set(this.status[kind]);
+        const constraintIds = new Set<string>();
+        const targetIds = new Set<string>();
+        for (const record of session.getConstraints()) {
+            if (!reported.has(record.id) || (id !== undefined && record.id !== id)) {
+                continue;
+            }
+            const targets = record.targetIds.map((target) => session.getPrimitive(target));
+            if (!targets.every((target) => target !== undefined)) {
+                continue;
+            }
+            constraintIds.add(record.id);
+            for (const target of targets) {
+                targetIds.add(target.id);
+                // WebGL often draws one-pixel strokes. Emphasize line endpoints as well.
+                if (target.type === 'line') {
+                    targetIds.add(target.p1Id);
+                    targetIds.add(target.p2Id);
                 }
             }
         }
-        this.renderSelection();
+        if (targetIds.size === 0) {
+            this.clearDiagnosticHighlight();
+            return;
+        }
+        this.diagnosticHighlight = { kind, id, targetIds, constraintIds };
+        this.renderSketch();
         this.emitChange();
+    }
+
+    getDiagnosticHighlight(): { kind: SketchDiagnosticKind; id?: string } | undefined {
+        const highlight = this.diagnosticHighlight;
+        return highlight && { kind: highlight.kind, id: highlight.id };
+    }
+
+    clearDiagnosticHighlight(): void {
+        if (this.diagnosticHighlight) {
+            this.diagnosticHighlight = undefined;
+            this.renderSketch();
+            this.emitChange();
+        }
     }
 
     /** Return constraints whose target ids intersect the current selection. */

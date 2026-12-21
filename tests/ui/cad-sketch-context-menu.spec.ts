@@ -42,7 +42,10 @@ test('sketch context menu is selection-aware and the dirty dot clears Finish Ske
         expect(pill, 'finish button has no bounding box').not.toBeNull();
         expect(bar, 'constraint bar has no bounding box').not.toBeNull();
         expect(dot!.x + dot!.width).toBeLessThanOrEqual(pill!.x);
-        expect(dot!.x).toBeGreaterThanOrEqual(bar!.x + bar!.width);
+        // In a narrow pane the whole bar moves below Finish Sketch and its dirty marker.
+        for (const control of [dot!, pill!]) {
+            expect(bar!.x + bar!.width <= control.x || bar!.y >= control.y + control.height).toBe(true);
+        }
     };
     await assertDotClear();
 

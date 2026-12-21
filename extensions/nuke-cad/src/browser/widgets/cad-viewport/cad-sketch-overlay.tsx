@@ -105,7 +105,8 @@ import { PadDialog } from './pad-dialog';
 import { sketchToolHint } from './sketch-tool-hint';
 import { CadCommandSearchLauncher } from './cad-command-search';
 import { type CadCommandSearchAction } from './cad-command-search-model';
-import { validRelations, type SketchEntityType } from './constraint-relations';
+import { buildSketchConstraintSuggestions } from './sketch-constraint-suggestions';
+import { sketchDiagnosticDetails, type SketchDiagnosticKind } from '../../sketch/sketch-diagnostic-details';
 import {
     validateSweepPipeDraft,
     validateLoftDraft,
@@ -579,6 +580,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         if (!active) {
             resetParamsPosition();
             resetDiagnosticsPosition();
+            setDiagnosticsOpen(false);
             resetExternalRefsPosition();
             resetShortcutsPosition();
         }
@@ -683,10 +685,14 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     const refCounts = countReferenceResults(relevantRefs);
     const snapSummary = controller.isSnapEnabled() ? `Snap ${controller.getSnapRadiusPx()}px` : 'Snap off';
     const gridEnabled = controller.isGridEnabled();
-    const guide =
-        active && session && !constraintInput && !facePickMode && !measureActive && !controller.getAutoDimensionInput()
-            ? sketchToolHint(session, selectionCount)
+    const showGuide =
+        active && session !== undefined && !constraintInput && !facePickMode && !measureActive && !controller.getAutoDimensionInput();
+    const selection =
+        showGuide && tool === 'select' && selectionCount > 0 && !editingDimension
+            ? buildSketchConstraintSuggestions(controller.getSelectedPrimitives(), session.getConstraints())
             : undefined;
+    const suggested = selection?.suggestions.length ? selection : undefined;
+    const guide = showGuide ? (selection?.guidance ?? sketchToolHint(session, selectionCount)) : undefined;
     const toolLabel = guide && TOOLS.find((entry) => entry.tool === tool)?.label;
     const hintParts = buildHintParts(status, refCounts, guide);
     const hintText = hintTextOf(hintParts);
@@ -695,7 +701,28 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         status.conflicting.length > 0 || status.redundant.length > 0 || refCounts.ambiguous > 0 || refCounts.unmatched > 0;
 
     const hintsTooltip = useTooltip(hintText, 'top');
-    const diagnosticsTooltip = useTooltip('Open solver diagnostics', 'top');
+    const diagnosticsButton = React.useRef<HTMLButtonElement>(null);
+    React.useEffect(() => {
+        if (diagnosticsOpen) {
+            const panel = diagnosticsButton.current?.closest('.cad-sketch-overlay')?.querySelector('.cad-sketch-diagnostics-popover');
+            const target =
+                panel?.querySelector<HTMLButtonElement>('.cad-sketch-diagnostic:enabled') ??
+                panel?.querySelector<HTMLButtonElement>('.nuke-panel-close');
+            target?.focus();
+        }
+    }, [diagnosticsOpen]);
+    const closeDiagnostics = (): void => {
+        controller.clearDiagnosticHighlight();
+        setDiagnosticsOpen(false);
+        diagnosticsButton.current?.focus();
+    };
+    const toggleDiagnostics = (): void => {
+        if (diagnosticsOpen) {
+            closeDiagnostics();
+        } else if (hasDiagnostics) {
+            setDiagnosticsOpen(true);
+        }
+    };
 
     const removeRedundantConstraints = async (): Promise<void> => {
         const liveSession = controller.getSession();
@@ -715,7 +742,20 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
 
     const FeatureEditor = featureCreationType === 'pad' ? PadDialog : FeatureCreationDialog;
     return (
-        <div className="cad-sketch-overlay">
+        <div
+            className="cad-sketch-overlay"
+            onKeyDown={(event) => {
+                if (
+                    diagnosticsOpen &&
+                    event.key === 'Escape' &&
+                    (event.target as Element).closest('.cad-sketch-diagnostics-popover, .cad-sketch-review')
+                ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeDiagnostics();
+                }
+            }}
+        >
             {setupVisible && !active && (
                 <DatumPicker
                     datumKind={datumKind}
@@ -891,37 +931,69 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     />
 
                     <div className="cad-sketch-constraint-bar">
-                        <span className="cad-sketch-constraint-label">Constrain</span>
-                        <div className="cad-sketch-constraint-chips" role="group" aria-label="Sketch constraints">
-                            {PRIMARY_CONSTRAINT_CHIPS.map(({ kind, label, glyph }) => {
-                                const chipActive = constraintInput?.kind === kind;
-                                return (
-                                    <Tooltip key={kind} content={label} position="bottom">
-                                        <button
-                                            type="button"
-                                            className={`theia-button secondary cad-sketch-constraint-chip ${chipActive ? 'active' : ''}`}
-                                            aria-label={label}
-                                            aria-pressed={chipActive}
-                                            onClick={() => {
-                                                if (chipActive) {
-                                                    controller.cancel();
-                                                } else {
-                                                    controller.startConstraint(kind);
-                                                }
-                                            }}
-                                        >
-                                            <span className="cad-sketch-constraint-glyph" aria-hidden="true">
-                                                {glyph}
-                                            </span>
-                                        </button>
-                                    </Tooltip>
-                                );
-                            })}
-                        </div>
+                        {suggested ? (
+                            <>
+                                <span className="cad-sketch-selection-label">{suggested.selectionLabel}</span>
+                                <div className="cad-sketch-suggestions" role="group" aria-label="Suggested constraints">
+                                    {suggested.suggestions.map(({ kind, label, targetIds, disabledReason }) => (
+                                        <Tooltip key={kind} content={disabledReason ?? `${label} for this selection`} position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary cad-sketch-suggestion"
+                                                aria-disabled={!!disabledReason}
+                                                aria-description={disabledReason}
+                                                onClick={() => {
+                                                    if (!disabledReason) {
+                                                        void controller.applyConstraintToTargets(kind, targetIds).catch((error) => {
+                                                            messageService?.warn(
+                                                                `Could not apply ${label}: ${error instanceof Error ? error.message : String(error)}`
+                                                            );
+                                                        });
+                                                    }
+                                                }}
+                                            >
+                                                {disabledReason && <span aria-hidden="true" className="codicon codicon-check" />}
+                                                {label}
+                                            </button>
+                                        </Tooltip>
+                                    ))}
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <span className="cad-sketch-constraint-label">Constrain</span>
+                                <div className="cad-sketch-constraint-chips" role="group" aria-label="Sketch constraints">
+                                    {PRIMARY_CONSTRAINT_CHIPS.map(({ kind, label, glyph }) => {
+                                        const chipActive = constraintInput?.kind === kind;
+                                        return (
+                                            <Tooltip key={kind} content={label} position="bottom">
+                                                <button
+                                                    type="button"
+                                                    className={`theia-button secondary cad-sketch-constraint-chip ${chipActive ? 'active' : ''}`}
+                                                    aria-label={label}
+                                                    aria-pressed={chipActive}
+                                                    onClick={() => {
+                                                        if (chipActive) {
+                                                            controller.cancel();
+                                                        } else {
+                                                            controller.startConstraint(kind);
+                                                        }
+                                                    }}
+                                                >
+                                                    <span className="cad-sketch-constraint-glyph" aria-hidden="true">
+                                                        {glyph}
+                                                    </span>
+                                                </button>
+                                            </Tooltip>
+                                        );
+                                    })}
+                                </div>
+                            </>
+                        )}
                         <NukeSelect
                             className="cad-sketch-constraint-more"
-                            ariaLabel="More constraints"
-                            placeholder="More"
+                            ariaLabel={suggested ? 'All constraints' : 'More constraints'}
+                            placeholder={suggested ? 'All…' : 'More'}
                             value={
                                 constraintInput !== undefined &&
                                 MORE_CONSTRAINT_OPTIONS.some((option) => option.kind === constraintInput.kind)
@@ -930,6 +1002,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                             }
                             options={[
                                 { value: '', label: 'None' },
+                                ...(suggested ? PRIMARY_CONSTRAINT_CHIPS.map(({ kind, label }) => ({ value: kind, label })) : []),
                                 ...MORE_CONSTRAINT_OPTIONS.map((option) => ({ value: option.kind, label: option.label }))
                             ]}
                             onChange={(value) => {
@@ -1038,7 +1111,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     {dimensionLabels.map((label) => (
                         <div
                             key={label.id}
-                            className={`cad-sketch-dimension-label ${label.selected ? 'selected' : ''} ${label.pinned ? 'pinned' : ''}`}
+                            className={`cad-sketch-dimension-label ${label.selected ? 'selected' : ''} ${label.pinned ? 'pinned' : ''} ${label.highlighted ? 'highlighted' : ''}`}
                             style={{ left: label.x, top: label.y }}
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -1066,8 +1139,6 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         />
                     )}
 
-                    <ConstraintContextPopover controller={controller} />
-
                     {paramsOpen && session !== undefined && (
                         <ParametersPanel
                             drag={paramsDrag}
@@ -1084,27 +1155,22 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         />
                     )}
 
-                    {diagnosticsOpen && (
+                    {diagnosticsOpen && session && (
                         <DiagnosticsPopover
                             drag={diagnosticsDrag}
                             status={status}
-                            constraints={session?.getConstraints() ?? []}
+                            session={session}
+                            controller={controller}
                             referenceResults={relevantRefs}
-                            onHighlight={(kind) => controller.highlightDiagnostics(kind)}
                             onRemoveRedundant={() => void removeRedundantConstraints()}
-                            onClose={() => setDiagnosticsOpen(false)}
+                            onClose={closeDiagnostics}
                         />
                     )}
                 </>
             )}
 
             {active && (
-                <div
-                    className={`cad-sketch-status-line ${hasDiagnostics ? 'has-diagnostics' : ''}`}
-                    onClick={() => hasDiagnostics && setDiagnosticsOpen(!diagnosticsOpen)}
-                    onMouseEnter={hasDiagnostics ? diagnosticsTooltip.onMouseEnter : undefined}
-                    onMouseLeave={hasDiagnostics ? diagnosticsTooltip.onMouseLeave : undefined}
-                >
+                <div className={`cad-sketch-status-line ${hasDiagnostics ? 'has-diagnostics' : ''}`} onClick={toggleDiagnostics}>
                     <span
                         className="cad-sketch-status-hints"
                         role="status"
@@ -1119,6 +1185,21 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         )}
                     </span>
                     <span className="cad-sketch-status-badges">
+                        {(hasDiagnostics || diagnosticsOpen) && (
+                            <button
+                                type="button"
+                                ref={diagnosticsButton}
+                                className="theia-button secondary cad-sketch-review"
+                                aria-expanded={diagnosticsOpen}
+                                aria-label="Solver diagnostics"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    toggleDiagnostics();
+                                }}
+                            >
+                                Diagnostics
+                            </button>
+                        )}
                         {status.conflicting.length > 0 && (
                             <Tooltip
                                 content={`${status.conflicting.length} conflicting constraint${status.conflicting.length === 1 ? '' : 's'}`}
@@ -1178,7 +1259,6 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         </Tooltip>
                     </span>
                     {hintsTooltip.tooltipElement}
-                    {diagnosticsTooltip.tooltipElement}
                 </div>
             )}
         </div>
@@ -2819,7 +2899,7 @@ function SketchShortcutsPopover(props: SketchShortcutsPopoverProps): React.React
                 </div>
                 <div className="cad-sketch-shortcuts-row">
                     <span className="cad-sketch-shortcuts-key">Ctrl+Click</span>
-                    <span>Multi-select; two entities opens relation popover</span>
+                    <span>Multi-select to see suggested constraints</span>
                 </div>
                 <div className="cad-sketch-shortcuts-row">
                     <span className="cad-sketch-shortcuts-key">Drag</span>
@@ -6385,16 +6465,26 @@ function ParametersPanel(props: ParametersPanelProps): React.ReactElement {
 interface DiagnosticsPopoverProps {
     drag: DraggablePanelApi;
     status: SketchStatus;
-    constraints: Array<{ id: string; kind: ConstraintKind; targetIds: string[] }>;
+    session: SketchSession;
+    controller: SketchModeController;
     referenceResults: import('../../../common/nuke-cad-protocol').ReferenceResolutionResult[];
-    onHighlight: (kind: 'conflicting' | 'redundant') => void;
     onRemoveRedundant: () => void;
     onClose: () => void;
 }
 
 function DiagnosticsPopover(props: DiagnosticsPopoverProps): React.ReactElement {
-    const { status, constraints, referenceResults, onHighlight, onRemoveRedundant, onClose } = props;
-    const findConstraint = (id: string) => constraints.find((c) => c.id === id);
+    const { status, controller, session, referenceResults, onRemoveRedundant, onClose } = props;
+    const constraints = session.getConstraints();
+    const primitives = session.getPrimitives();
+    const active = controller.getDiagnosticHighlight();
+    const isHighlighted = (kind: SketchDiagnosticKind, id?: string) => active?.kind === kind && active.id === id;
+    const highlight = (kind: SketchDiagnosticKind, id?: string): void => {
+        if (isHighlighted(kind, id)) {
+            controller.clearDiagnosticHighlight();
+        } else {
+            controller.highlightDiagnostics(kind, id);
+        }
+    };
     const refCounts = countReferenceResults(referenceResults);
 
     return (
@@ -6433,56 +6523,65 @@ function DiagnosticsPopover(props: DiagnosticsPopoverProps): React.ReactElement 
                         ))}
                 </div>
             )}
-            {status.conflicting.length > 0 && (
-                <div className="cad-sketch-diagnostics-section">
-                    <div className="cad-sketch-diagnostics-title">
-                        Conflicting ({status.conflicting.length})
-                        <button className="theia-button secondary" onClick={() => onHighlight('conflicting')}>
-                            Highlight
-                        </button>
+            {(['conflicting', 'redundant'] as const).map((kind) => {
+                const ids = status[kind];
+                if (!ids.length) return null;
+                const entries = ids.map((id) => ({ id, ...sketchDiagnosticDetails(id, kind, constraints, primitives) }));
+                return (
+                    <div key={kind} className="cad-sketch-diagnostics-section">
+                        <div className="cad-sketch-diagnostics-title">
+                            {kind === 'conflicting' ? 'Conflicting' : 'Redundant'} ({ids.length})
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                aria-label={`Highlight all ${kind} constraints`}
+                                aria-pressed={isHighlighted(kind)}
+                                disabled={!entries.some((entry) => entry.canHighlight)}
+                                onClick={() => highlight(kind)}
+                            >
+                                Highlight all
+                            </button>
+                        </div>
+                        {entries.map(({ id, label, targets, explanation, canHighlight }) => (
+                            <button
+                                type="button"
+                                key={id}
+                                className="cad-sketch-diagnostic"
+                                aria-pressed={isHighlighted(kind, id)}
+                                disabled={!canHighlight}
+                                onClick={() => highlight(kind, id)}
+                            >
+                                <span className="cad-sketch-diagnostic-title">
+                                    <strong>{label}</strong>
+                                    <span>{id}</span>
+                                </span>
+                                <span>{targets}</span>
+                                <span className="cad-sketch-diagnostic-hint">{explanation}</span>
+                                {canHighlight && (
+                                    <span className="cad-sketch-diagnostic-action">
+                                        {isHighlighted(kind, id) ? 'Clear highlight' : 'Highlight geometry'}
+                                    </span>
+                                )}
+                            </button>
+                        ))}
                     </div>
-                    {status.conflicting.map((id) => (
-                        <DiagnosticRow key={id} id={id} constraint={findConstraint(id)} />
-                    ))}
-                </div>
-            )}
-            {status.redundant.length > 0 && (
-                <div className="cad-sketch-diagnostics-section">
-                    <div className="cad-sketch-diagnostics-title">
-                        Redundant ({status.redundant.length})
-                        <button className="theia-button secondary" onClick={() => onHighlight('redundant')}>
-                            Highlight
-                        </button>
-                    </div>
-                    {status.redundant.map((id) => (
-                        <DiagnosticRow key={id} id={id} constraint={findConstraint(id)} />
-                    ))}
-                </div>
-            )}
+                );
+            })}
             {status.conflicting.length === 0 &&
                 status.redundant.length === 0 &&
                 refCounts.matched === 0 &&
                 refCounts.ambiguous === 0 &&
                 refCounts.unmatched === 0 && <div className="cad-sketch-diagnostics-empty">No diagnostics to report.</div>}
-            <div className="cad-sketch-diagnostics-section">
-                <Tooltip content="Delete every redundant constraint from the sketch" position="top">
-                    <button className="theia-button secondary" onClick={onRemoveRedundant}>
-                        Remove redundants ({status.redundant.length})
-                    </button>
-                </Tooltip>
-            </div>
+            {status.redundant.length > 0 && (
+                <div className="cad-sketch-diagnostics-section">
+                    <Tooltip content="Delete every redundant constraint from the sketch" position="top">
+                        <button className="theia-button secondary" onClick={onRemoveRedundant}>
+                            Remove redundants ({status.redundant.length})
+                        </button>
+                    </Tooltip>
+                </div>
+            )}
         </DraggableNukePanel>
-    );
-}
-
-function DiagnosticRow(props: { id: string; constraint?: { kind: ConstraintKind; targetIds: string[] } }): React.ReactElement {
-    const { id, constraint } = props;
-    return (
-        <div className="cad-sketch-diagnostics-row">
-            <span className="cad-sketch-diagnostics-id">{id}</span>
-            <span className="cad-sketch-diagnostics-kind">{constraint?.kind ?? 'unknown'}</span>
-            <span className="cad-sketch-diagnostics-targets">{constraint?.targetIds.join(', ') ?? ''}</span>
-        </div>
     );
 }
 
@@ -6708,93 +6807,6 @@ function AutoDimensionInput(props: AutoDimensionInputProps): React.ReactElement 
             </button>
         </div>
     );
-}
-
-interface ConstraintContextPopoverProps {
-    readonly controller: SketchModeController;
-}
-
-function ConstraintContextPopover(props: ConstraintContextPopoverProps): React.ReactElement | null {
-    const { controller } = props;
-    const popover = controller.getConstraintPopover();
-    const session = controller.getSession();
-
-    if (popover === undefined || session === undefined) {
-        return null;
-    }
-
-    const primitiveA = session.getPrimitive(popover.idA);
-    const primitiveB = session.getPrimitive(popover.idB);
-    if (primitiveA === undefined || primitiveB === undefined) {
-        return null;
-    }
-
-    const typeA = primitiveTypeToEntityType(primitiveA.type);
-    const typeB = primitiveTypeToEntityType(primitiveB.type);
-    if (typeA === undefined || typeB === undefined) {
-        return null;
-    }
-
-    const relations = validRelations(typeA, typeB);
-    if (relations.length === 0) {
-        return null;
-    }
-
-    const relationLabels: Record<ConstraintKind, string> = {
-        coincident: 'Coincident',
-        fix: 'Fix',
-        horizontal: 'Horizontal',
-        vertical: 'Vertical',
-        parallel: 'Parallel',
-        perpendicular: 'Perpendicular',
-        tangent: 'Tangent',
-        equal: 'Equal',
-        concentric: 'Concentric',
-        distance: 'Distance',
-        angle: 'Angle',
-        radius: 'Radius',
-        symmetry: 'Symmetry',
-        pointOnObject: 'Point on Object'
-    };
-
-    return (
-        <div
-            className="cad-sketch-constraint-popover"
-            style={{ left: popover.screenX, top: popover.screenY }}
-            onPointerDown={(e) => e.stopPropagation()}
-        >
-            {relations.map((kind) => (
-                <button
-                    key={kind}
-                    className="theia-button secondary cad-sketch-constraint-popover-item"
-                    onClick={() => {
-                        void controller.applyConstraintPopover(kind);
-                    }}
-                >
-                    {relationLabels[kind]}
-                </button>
-            ))}
-        </div>
-    );
-}
-
-function primitiveTypeToEntityType(type: string): SketchEntityType | undefined {
-    if (type === 'point') {
-        return 'point';
-    }
-    if (type === 'line') {
-        return 'line';
-    }
-    if (type === 'circle') {
-        return 'circle';
-    }
-    if (type === 'arc') {
-        return 'arc';
-    }
-    // Ellipses and B-splines relate to other entities only through their
-    // point primitives (center, focus, poles); the curve itself has no
-    // relations.
-    return undefined;
 }
 
 interface ContextShortcutBarProps {

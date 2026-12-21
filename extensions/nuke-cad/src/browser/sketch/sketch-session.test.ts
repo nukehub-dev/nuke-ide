@@ -1432,7 +1432,7 @@ describe('SketchSession', () => {
             expect(rejected.success).toBe(false);
         });
 
-        it('accepts either pick order (relation popover passes selection order)', async () => {
+        it('accepts either point-on-object pick order', async () => {
             for (const order of ['point-first', 'curve-first'] as const) {
                 const session = await makeSession('line');
                 await session.click({ x: 0, y: 0 });

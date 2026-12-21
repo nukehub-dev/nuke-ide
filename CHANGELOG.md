@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - nuke-cad: Search the Feature Tree by name, type or material and filter features by build status or suppression.
+- nuke-cad: Solver Diagnostics explains conflicts and redundancies and highlights individual constraints without changing your selection.
+- nuke-cad: Build errors let you find a failed feature in the tree or edit its parameters even when other solids still render.
 
 ### Changed
 
@@ -19,11 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Feature rows keep Edit visible and group other actions in a keyboard-accessible menu so names fit in narrow panels.
 - nuke-cad: Pad shows the extrusion extent, highlights invalid fields and reports preview progress beside the controls.
 - nuke-cad: Empty assemblies start with a compact Add Instance button, leaving more space for the model.
+- nuke-cad: Select sketch geometry to see named constraint suggestions in the top bar, with checks for relations already applied.
 
 ### Fixed
 
 - nuke-cad: Find in Feature Tree reveals collapsed or filtered features and lets you return to your results.
 - nuke-cad: The Feature Tree shows the Built checkmark for geometry restored from the cache.
+- nuke-cad: Editing a Pad now clears the previous axis, end limits and draft angle when you reset those options.
 - nuke-cad: Icons now line up with their labels on dialog and assembly buttons, including Save and Cancel.
 - nuke-cad: Changing a feature draft or switching documents prevents an outdated preview from replacing the current one.
 

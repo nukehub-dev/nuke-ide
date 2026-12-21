@@ -344,8 +344,27 @@ it opens it in the CAD viewport by default.
   **Finish Sketch** pill at the top-right does the same. The blue dot beside
   the pill marks unsaved document changes.
 
+### Recovering from a build error
+
+If a feature fails, the viewport shows its name and the builder's explanation.
+Check this list even when part of the model is visible. Other bodies may have
+built successfully.
+
+- Choose **Find in Feature Tree** to select the failed row. If a filter hides
+  it, choose **Return to results** afterward to restore your search.
+- Choose **Edit** to reopen the feature's parameters. For example, if a Pad's
+  direction conflicts with the sketch plane, set **Direction** to **Sketch
+  normal** and choose **Save**. In manual rebuild mode, click **Rebuild**.
+- Imported features offer **Find in Feature Tree** only. For a broken face
+  or edge reference, use the row's [reference repair](#reference-repair) badge.
+
+Errors without a matching feature show details only. Use **Dismiss build error**
+to close the list. A new build reports any remaining failures.
+
+### Build warnings
+
 Build warnings (for example, intentional cross-body overlaps in assemblies)
-appear as a compact badge at the top-left of the viewport, below the document
+appear as a compact badge near the top of the viewport, below the document
 toolbar when one is open. Click **N build warnings** to open the full list in a
 popover; click the count again, click elsewhere, or press `Escape` to close it.
 The badge never stretches or covers the sketch constraint bar or **Finish
@@ -360,7 +379,7 @@ modified to force an export.
 
 ## Sketch mode walkthrough
 
-![CAD sketch mode with the floating sketch toolbar, constraint bar, grid, and solver status line](images/sketch-mode.png)
+![A selected rectangle edge with suggested constraints, the sketch toolbar, grid and solver status](images/sketch-mode.png)
 
 _Choose a tool in the floating palette, then follow the prompt at the bottom of the sketch. The top bar applies constraints. The badges show degrees of freedom, snap radius, and grid state._
 
@@ -429,7 +448,6 @@ viewport has focus):
 - **Polygon** (`Y`) — center and vertex clicks (`M` cycles sides 3–12);
   **Arc Slot** (`U`) — center, start, end, and width clicks.
 - Rectangle modes (`M` while drawing): corner, center, or rounded.
-- The diagnostics popover offers **Remove redundants** in one click.
 
 ### Transform selection
 
@@ -457,19 +475,23 @@ The status line's snap and grid badges mirror both toggles (for example
 
 ### Constrain the sketch
 
-The constraint bar at the top-center of the viewport has icon chips for the
-most-used constraints — Coincident, Horizontal, Vertical, Parallel,
-Perpendicular, Tangent, Equal, Distance, Radius, and Angle — plus a **More**
-dropdown for Fix, Concentric, Symmetry, Point on Object, Distance X,
-Distance Y, and Block. Click a chip to start that constraint; click the
-active chip again, choose **None** in the **More** dropdown, or start another
-constraint to cancel. The bar shows how many primitives it still needs, for
-example `2 / 2 selected`.
+Choose **Select** (`S`) and click a line. The top bar offers **Horizontal**,
+**Vertical**, **Length** and **Block**. Hold `Ctrl` (or `Cmd` on macOS) and
+click a second line to see **Parallel**, **Perpendicular** and **Equal**.
+**Angle** is available when the lines share an endpoint. Check the status
+line for guidance if the combination you want is missing.
 
-The primary chips are Coincident, Horizontal, Vertical, Parallel,
-Perpendicular, Tangent, Equal, Distance, Radius, and Angle. **More** exposes
-Fix, Concentric, Symmetry, Point on Object, Distance X, Distance Y, and
-Block.
+Selecting geometry only shows suggestions. Choose a named relation to apply
+it to the selection, or a dimension to enter its value. A checkmark identifies
+a constraint already applied to those targets. Choose **All…** to start a
+constraint manually and pick its targets. Press `Escape` to clear a selection.
+
+With no selection, the top bar shows chips for Coincident, Horizontal,
+Vertical, Parallel, Perpendicular, Tangent, Equal, Distance, Radius and Angle.
+**More** holds Fix, Concentric, Symmetry, Point on Object, Distance X,
+Distance Y and Block. Click a chip to start picking. The counter shows how
+many targets you have picked. Click the active chip again, choose **None**
+in **More**, or press `Escape` to cancel.
 
 Most constraints are applied by selecting the required number of primitives.
 `distance`, `radius`, and `angle` additionally ask for a numeric value or
@@ -482,8 +504,8 @@ back to **More** otherwise.
 
 - **Right-click menu** — right-click a sketch entity to see only the
   constraints that fit the current selection: Horizontal/Vertical and **Add
-  Length Dimension…** on a line, Parallel/Perpendicular/Equal and **Add Angle
-  Dimension…** on two lines, Tangent on a line and circle/arc, Concentric/
+  Length Dimension…** on a line, Parallel/Perpendicular/Equal on two lines,
+  **Add Angle Dimension…** on lines sharing an endpoint, Tangent on a line and circle/arc, Concentric/
   Equal/Tangent on two curves, Coincident and **Add Distance Dimension…** (plus
   the signed **Add Distance X/Y Dimension…**) on two points, Point on Object
   on a point plus curve, Fix on a point, and Block on any single primitive. The
@@ -543,12 +565,6 @@ A few shortcuts speed up repetitive drawing and feature creation:
   Hole). Click an item
   to execute and close the bar; press `Escape` or move the pointer outside the
   viewport to close without action.
-- **Constraint relation popover** — in sketch mode, hold `Ctrl` and click a
-  second entity to select exactly two primitives. A popover appears at the
-  cursor listing the geometric relations valid for that pair (for example,
-  parallel/perpendicular/equal for two lines, tangent for a line and a circle).
-  Click a relation to apply it; the popover closes on `Escape`, click-away, or
-  when the selection changes to anything other than two entities.
 - **Auto-dimension on creation** — enable `nukeCad.sketchAutoDimension` in
   preferences. When active, finishing a line, circle, or 3-point arc opens a
   small inline input near the cursor. Type a value or parameter name and press
@@ -587,11 +603,19 @@ auto-constraints, and reference warnings. A failed gesture replaces the
 prompt with a warning. The solver badges show
 conflicting and redundant constraint counts when present, the remaining
 degrees of freedom (`12 DOF`) or **Fully constrained**, and the snap/grid
-state. Click the line when diagnostics exist to open the **Solver Diagnostics**
-popover and see which constraints are conflicting, redundant, or partially
-redundant. The diagnostics also flag missing coincident constraints on
-touching endpoints, open profile vertices, and whether the sketch is fully
-constrained.
+state. When an issue appears, choose **Diagnostics** or click the status line
+to open **Solver Diagnostics**.
+
+- **Conflicting** constraints cannot all be satisfied together. Review the
+  listed requirements and the dimensions on the same geometry. If two
+  distances disagree, click a dimension label to edit its value or clear
+  **Driving** to use it as a measurement.
+- **Redundant** constraints repeat a requirement that is already satisfied.
+  **Remove redundants** removes the redundant set in one undoable step.
+- Choose **Highlight geometry** on a row to locate its targets, or
+  **Highlight all** for a group. Your editing selection stays intact. Choose
+  the highlighted row again or close the panel to clear the highlight.
+- **References** lists ambiguous or unmatched external geometry when present.
 
 - **Pan**: middle-drag or Shift+left-drag.
 - **Zoom**: mouse wheel around the cursor.

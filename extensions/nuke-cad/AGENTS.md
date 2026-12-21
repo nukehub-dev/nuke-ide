@@ -68,6 +68,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   importer (pinned exact, WASM fallback documented); curve-level constraints stay
   lines/circles/arcs, ellipses/B-splines take point-level ones; evaluation lives in
   `sketch-curves.ts`. See `docs/dev/sketch.md`.
+- Sketch suggestions and the context menu share target rules. Require explicit activation and keep
+  diagnostic highlights independent of editing selection and undo history. See `docs/dev/sketch.md`.
 - Sketch UI is three layers (`sketch-session.ts`, `sketch-mode-controller.ts`,
   `cad-sketch-overlay.tsx`) with session-scoped snap (default 12px, Snap + Radius S/M/L),
   a controller-owned grid toggle, a top-center constraint chip bar plus a **More**
@@ -104,7 +106,7 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   helix, optional `subtractive`); pad/pocket take a draft (`angle`) taper and revolve/groove accept up-to ends
   like pad. Debounced previews build producers standalone and pull full chains for modifiers.
   See `docs/dev/features-patterns.md`.
-- Pad uses the same validated draft for preview and save. Discard obsolete preview results
+- Pad previews and saves the same complete draft, replacing prior parameters on edit. Discard obsolete preview results
   after parsing and clear feature drafts on document replacement. See `docs/dev/features-patterns.md`.
 - Overlap policy: same-body additive checks plus disjoint-skip → parallel-fuse →
   sequential-fallback for pattern instances (touching = intersecting; the W7X wall is
@@ -221,6 +223,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   See `docs/dev/viewport-outline.md`.
 - Feature Tree filters are document-local view state. Explicit viewport reveals may pause
   filters. Keep reordering disabled until filters clear. See `docs/dev/viewport-outline.md`.
+- Build error actions require an unambiguous failed feature ID from the current document revision.
+  Keep unstructured diagnostics read-only. See `docs/dev/viewport-outline.md`.
 - Curves (`points`/`parametric`/`fourier` via `expression.ts` + units, closed-repeat
   convention, `curve_builder.py` wires), drawings (additive block, HLR
   `drawing_service.py`, SVG + optional DXF, fingerprint dimensions,

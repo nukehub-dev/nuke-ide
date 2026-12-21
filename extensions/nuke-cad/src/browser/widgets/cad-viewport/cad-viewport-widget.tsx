@@ -288,7 +288,9 @@ import { faceReuseKey, planFaceReuse, type ParsedTessCurve, type ParsedTessData 
 import { parseTessellationAsync } from './tess-parse-client';
 import { NukeContextAction, NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
 import { attributeBodyToFeature, buildViewportContextMenu, openContextMenu, openViewportContextMenu } from './viewport-context-menu';
-import { buildSketchContextMenu, type SketchContextMenuAction, type SketchContextTarget } from './sketch-context-menu';
+import { buildSketchContextMenu, type SketchContextMenuAction } from './sketch-context-menu';
+import { sketchContextTargets } from './sketch-constraint-suggestions';
+import { buildFailures, type BuildFailure } from './build-failures';
 import { buildSelectOtherRows, openSelectOtherMenu } from './select-other-menu';
 import './cad-viewport.css';
 import './cad-icons.css';
@@ -516,6 +518,7 @@ export class CadViewportWidget extends ReactWidget {
     private loading = false;
     private loadingMessage = 'Loading CAD model...';
     private buildError?: string;
+    private failedFeatures?: FailedFeatures;
     /** Neutral prompt actions resolved for the document toolbar. */
     private askAiActions: readonly NukeAskAiActionLike[] = [];
     /** Drops late prompt-action resolutions after a newer context change. */
@@ -932,6 +935,7 @@ export class CadViewportWidget extends ReactWidget {
 
     protected readonly dismissBuildError = (): void => {
         this.buildError = undefined;
+        this.failedFeatures = undefined;
         this.update();
     };
 
@@ -2400,10 +2404,17 @@ export class CadViewportWidget extends ReactWidget {
     }
 
     protected readonly handleEditFeature = (id: string, params: FeatureParams): void => {
-        const result = this.documentStore.updateFeatureParams(id, params);
+        // Pad submits a complete draft. Returning to Sketch normal or Blind removes optional keys.
+        const isPad = this.featureCreationType === 'pad';
+        const result = isPad
+            ? this.documentStore.replaceFeatureParamsBatch([{ id, params }])
+            : this.documentStore.updateFeatureParams(id, params);
         if (!result.success) {
             this.messageService.error(result.error || 'Failed to update feature.');
             return;
+        }
+        if (isPad && this.documentStore.selection.selectedFeatureId !== id) {
+            this.documentStore.selectFeature(id);
         }
         this.scheduleDocumentRebuild([id]);
     };
@@ -3250,6 +3261,7 @@ export class CadViewportWidget extends ReactWidget {
         this.loading = false;
         this.tessLoadInFlight = false;
         this.buildError = undefined;
+        this.failedFeatures = undefined;
         this.buildWarnings = [];
         this.rebuildTracker.reset();
         this.update();
@@ -3733,6 +3745,7 @@ export class CadViewportWidget extends ReactWidget {
         // A real rebuild supersedes any candidate preview for the old model.
         this.ghostPreviewService?.clear();
         const doc = this.documentStore.document;
+        const revision = this.documentStore.revision;
         if (doc === undefined) {
             this.messageService.warn('No CAD document is active.');
             return;
@@ -3812,16 +3825,25 @@ export class CadViewportWidget extends ReactWidget {
             this.documentStore.setProjectedPrimitives(result.projectedPrimitives);
             this.documentStore.setReferenceResults(result.referenceResults ?? []);
             this.buildWarnings = result.warnings ?? [];
+            const rows = buildFailures(doc.features, result.featureResults ?? []);
+            const failures = rows.length > 0 && revision === this.documentStore.revision ? { revision, rows } : undefined;
+            if (rows.length > 0) {
+                // The in-memory tessellation alone cannot restore failed feature diagnostics.
+                this.resultCache.delete(cacheKeyForDocument(this.documentStore.uri, doc.name));
+            }
             if (result.success) {
+                this.failedFeatures = failures;
                 this.rebuildTracker.succeed();
                 this.buildStale = false;
                 this.stateManager.setModel({ scriptPath: filePath, result, manifest: result.regionManifest });
                 this.messageService.info(`CAD rebuild: ${result.solidCount ?? 0} solids, ${result.triangleCount ?? 0} triangles`);
-                await this.cacheSuccessfulBuild(doc, result);
+                if (rows.length === 0) {
+                    await this.cacheSuccessfulBuild(doc, result);
+                }
             } else {
                 const message = result.error || 'Document rebuild failed.';
                 this.rebuildTracker.fail(message, attempted);
-                this.showBuildError(message);
+                this.showBuildError(message, failures);
                 this.messageService.error(message);
             }
         } catch (error) {
@@ -4181,6 +4203,9 @@ export class CadViewportWidget extends ReactWidget {
     private activeDocumentEpoch?: number;
 
     private onDocumentChange(): void {
+        if (this.failedFeatures && this.failedFeatures.revision !== this.documentStore.revision) {
+            this.failedFeatures = undefined;
+        }
         if (this.activeDocumentEpoch !== this.documentStore.documentEpoch || !this.documentStore.hasDocument) {
             this.activeDocumentEpoch = this.documentStore.documentEpoch;
             if (this.featureCreationType !== undefined || this.previewTessData !== undefined) {
@@ -4243,6 +4268,7 @@ export class CadViewportWidget extends ReactWidget {
             this.tessLoadInFlight = false;
             this.loadingMessage = message;
             this.buildError = undefined;
+            this.failedFeatures = undefined;
             this.buildWarnings = [];
         }
         // Callers clear their own spinner when the build resolves, but the
@@ -4256,10 +4282,11 @@ export class CadViewportWidget extends ReactWidget {
     }
 
     /** Surface a build failure as a dismissible banner inside the viewport. */
-    showBuildError(message: string): void {
+    showBuildError(message: string, failures?: FailedFeatures): void {
         this.tessLoadInFlight = false;
         this.loading = false;
         this.buildError = message;
+        this.failedFeatures = failures;
         this.uiContext?.setBuildStatus('failed');
         this.update();
     }
@@ -4306,6 +4333,7 @@ export class CadViewportWidget extends ReactWidget {
                 this.tessLoadInFlight = false;
                 this.loading = false;
                 this.buildError = err instanceof Error ? err.message : String(err);
+                this.failedFeatures = undefined;
                 this.update();
             }
         });
@@ -4620,6 +4648,7 @@ export class CadViewportWidget extends ReactWidget {
                 loadingMessage={this.loadingMessage}
                 tessData={this.tessData}
                 error={this.buildError}
+                failedFeatures={this.failedFeatures}
                 warnings={this.buildWarnings}
                 sketchSetupVisible={this.sketchSetupVisible}
                 sketchEditing={this.editingSketchId !== undefined}
@@ -4797,11 +4826,17 @@ export class CadViewportWidget extends ReactWidget {
     };
 }
 
+interface FailedFeatures {
+    readonly revision: number;
+    readonly rows: readonly BuildFailure[];
+}
+
 interface CadViewportComponentProps {
     readonly loading: boolean;
     readonly loadingMessage: string;
     readonly tessData?: TessData;
     readonly error?: string;
+    readonly failedFeatures?: FailedFeatures;
     readonly warnings: readonly string[];
     readonly sketchSetupVisible: boolean;
     readonly sketchEditing: boolean;
@@ -5772,17 +5807,58 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         return () => observer.disconnect();
     }, [props.tessData, sketchActive, props.loading]);
 
-    const errorBanner = props.error ? (
-        <div className="cad-viewport-error-banner">
-            <span className="codicon codicon-error" />
-            <span className="cad-viewport-error-message">{props.error}</span>
-            <Tooltip content="Dismiss" position="left">
-                <button className="theia-button secondary cad-viewport-error-dismiss" onClick={props.onDismissError}>
-                    <span className="codicon codicon-close" />
-                </button>
-            </Tooltip>
-        </div>
-    ) : undefined;
+    const failures = sketchActive ? undefined : props.failedFeatures?.rows;
+    const actOnFailure = (id: string, action: (featureId: string) => void): void => {
+        if (props.failedFeatures?.revision === props.documentStore.revision) {
+            action(id);
+        }
+    };
+    const errorBanner =
+        props.error || failures ? (
+            <div className={`cad-viewport-error-banner${failures ? ' cad-build-failures' : ''}`}>
+                <span className="codicon codicon-error" aria-hidden="true" />
+                <div className="cad-viewport-error-message">
+                    <div role="alert">
+                        {props.error ?? `${failures?.length} feature${failures?.length === 1 ? '' : 's'} failed to build`}
+                    </div>
+                    {failures?.map(({ label, message, target }, index) => (
+                        <div className="cad-build-failure" key={index}>
+                            <strong>{label}</strong>
+                            <div>{message}</div>
+                            {target && (
+                                <div className="cad-build-failure-actions" role="group" aria-label={label}>
+                                    <button
+                                        className="theia-button secondary"
+                                        onClick={() => actOnFailure(target.id, props.onRevealFeature)}
+                                    >
+                                        <span className="codicon codicon-list-tree" aria-hidden="true" />
+                                        Find in Feature Tree
+                                    </button>
+                                    {target.editable && (
+                                        <button
+                                            className="theia-button"
+                                            onClick={() => actOnFailure(target.id, props.onEditFeatureRequest)}
+                                        >
+                                            <span className="codicon codicon-edit" aria-hidden="true" />
+                                            Edit
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    ))}
+                </div>
+                <Tooltip content="Dismiss" position="left">
+                    <button
+                        className="theia-button secondary cad-viewport-error-dismiss"
+                        aria-label="Dismiss build error"
+                        onClick={props.onDismissError}
+                    >
+                        <span className="codicon codicon-close" />
+                    </button>
+                </Tooltip>
+            </div>
+        ) : undefined;
 
     const warningStrip =
         props.warnings.length > 0 ? (
@@ -6286,21 +6362,23 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 {banners}
                 {setupPendingOverlay}
                 {props.loading && <NukeLoadingOverlay message={props.loadingMessage} />}
-                <div className="cad-viewport-empty-wrapper">
-                    <StartModelLauncher
-                        variant="cad-viewport-document-empty"
-                        eyebrow="New document"
-                        message="Sketch a profile, open an existing model, or import CAD geometry."
-                        hint="Sketches start on a datum plane or a planar face."
-                        primaryLabel="Create Sketch"
-                        primaryDescription="Start on a datum plane or a planar face"
-                        primaryIcon="nuke-cad-sketch"
-                        onPrimary={props.onStartSketchSetup}
-                        onOpenModel={props.onOpenModel}
-                        onImportCad={props.onImportCad}
-                        onImportCadBody={props.onImportCadBody}
-                    />
-                </div>
+                {!failures && (
+                    <div className="cad-viewport-empty-wrapper">
+                        <StartModelLauncher
+                            variant="cad-viewport-document-empty"
+                            eyebrow="New document"
+                            message="Sketch a profile, open an existing model, or import CAD geometry."
+                            hint="Sketches start on a datum plane or a planar face."
+                            primaryLabel="Create Sketch"
+                            primaryDescription="Start on a datum plane or a planar face"
+                            primaryIcon="nuke-cad-sketch"
+                            onPrimary={props.onStartSketchSetup}
+                            onOpenModel={props.onOpenModel}
+                            onImportCad={props.onImportCad}
+                            onImportCadBody={props.onImportCadBody}
+                        />
+                    </div>
+                )}
                 {sketchOverlay}
                 {templatePicker}
                 {sketchSavePrompt}
@@ -8808,13 +8886,7 @@ function initViewport(
     const openSketchMenu = (event: MouseEvent): void => {
         const targetId = controller.getContextTargetIdAt(event.clientX, event.clientY);
         controller.selectPrimitiveForContextMenu(targetId);
-        controller.dismissConstraintPopover();
-        const selection: SketchContextTarget[] = controller.getSelectedPrimitives().map((primitive) => ({
-            id: primitive.id,
-            type: primitive.type,
-            construction: primitive.construction,
-            linePointIds: primitive.type === 'line' ? ([primitive.p1Id, primitive.p2Id] as const) : undefined
-        }));
+        const selection = sketchContextTargets(controller.getSelectedPrimitives());
         const rect = container.getBoundingClientRect();
         const menu = openContextMenu(
             container,
@@ -9204,6 +9276,15 @@ function initViewport(
                 onClearSelection();
             }
         }
+        // An open picker or diagnostics panel owns Escape and must not edit the sketch behind it.
+        if (
+            event.target instanceof Element &&
+            event.target.closest(
+                '.cad-sketch-diagnostics-popover, .cad-sketch-review[aria-expanded="true"], .cad-sketch-constraint-bar [role="combobox"][aria-expanded="true"]'
+            )
+        ) {
+            return;
+        }
         // Q shortcut bar: available in both document and sketch mode when no
         // transient tool or text field is active and no modifier is held.
         if (event.key === 'q' || event.key === 'Q') {
@@ -9227,6 +9308,10 @@ function initViewport(
         // The right-click menu owns its own Escape dismissal; do not also clear
         // the sketch selection or delete geometry behind it.
         if (container.querySelector('.cad-viewport-context-menu') !== null) {
+            return;
+        }
+        // Give focused sketch buttons their native keyboard activation.
+        if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button')) {
             return;
         }
         // Text fields (constraint value box, dimension editor, parameters panel)
@@ -9347,7 +9432,7 @@ function initViewport(
         if (!viewportHasFocus()) {
             return;
         }
-        if (event.key !== 'Tab') {
+        if (event.key !== 'Tab' || (event.target instanceof Element && event.target.closest('.cad-viewport-error-banner'))) {
             return;
         }
         if (

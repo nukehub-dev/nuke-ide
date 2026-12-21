@@ -130,6 +130,47 @@
     padding: 2px 6px;
 }
 
+.cad-viewport-error-banner.cad-build-failures {
+    z-index: 16;
+    align-self: center;
+    width: min(100%, 460px);
+    background: var(--theia-editorWidget-background);
+    box-shadow: var(--nuke-shadow-md);
+}
+
+.cad-build-failures .cad-viewport-error-message {
+    min-width: 0;
+    max-height: min(36cqh, 320px);
+    overflow: auto;
+}
+
+/* With no model to obscure, use the space between the ribbon and navigation controls. */
+.cad-viewport.empty .cad-build-failures .cad-viewport-error-message {
+    max-height: max(100px, calc(100cqh - var(--nuke-cad-toolbar-bottom, 64px) - 96px));
+}
+
+.cad-build-failure {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--theia-editorWidget-border);
+    color: var(--theia-foreground);
+}
+
+.cad-build-failure-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.cad-build-failure-actions .theia-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    margin: 0;
+}
+
 /* Compact badge: only the header is in flow, so expanding the list never
    stretches the strip or pushes it into the centered constraint bar. The
    popover is anchored below it (see `.cad-viewport-warning-popover`). */
@@ -1017,6 +1058,46 @@
     text-transform: uppercase;
 }
 
+.cad-sketch-selection-label {
+    color: var(--theia-descriptionForeground);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.cad-sketch-suggestions {
+    display: contents;
+}
+
+.cad-sketch-constraint-bar .cad-sketch-suggestion,
+.cad-sketch-status-line .cad-sketch-review {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 26px;
+    min-width: 0;
+    margin: 0;
+    padding: 0 7px;
+    white-space: nowrap;
+}
+
+.cad-sketch-constraint-bar .cad-sketch-suggestion[aria-disabled='true'] {
+    background: transparent;
+    color: var(--theia-descriptionForeground);
+    cursor: default;
+}
+
+.cad-sketch-suggestion .codicon-check {
+    color: var(--theia-terminal-ansiGreen);
+}
+
+.cad-sketch-constraint-bar .cad-sketch-suggestion:focus-visible,
+.cad-sketch-status-line .cad-sketch-review:focus-visible,
+.cad-sketch-diagnostic:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
 .cad-sketch-constraint-chips {
     display: flex;
     flex: 0 1 auto;
@@ -1092,6 +1173,7 @@
         max-width: none;
     }
 
+    .cad-sketch-selection-label,
     .cad-sketch-constraint-label {
         display: none;
     }
@@ -1130,6 +1212,11 @@
 }
 
 @container (max-width: 330px) {
+    .cad-sketch-constraint-bar:has(.cad-sketch-suggestions) {
+        max-height: 98px;
+        overflow-y: auto;
+    }
+
     .cad-sketch-toolbar {
         --cad-tools-top: 144px;
     }
@@ -1216,6 +1303,14 @@
     flex: 0 0 auto;
     align-items: center;
     gap: 6px;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.cad-sketch-status-line .cad-sketch-review {
+    height: 20px;
+    font-size: var(--theia-ui-font-size0);
+    flex-shrink: 0;
 }
 
 .cad-sketch-status-badge {
@@ -1304,6 +1399,14 @@
 .cad-sketch-dimension-label.selected {
     border-color: var(--theia-focusBorder);
     color: var(--theia-focusBorder);
+}
+
+.cad-sketch-dimension-label.highlighted {
+    z-index: 1;
+    color: var(--theia-list-activeSelectionForeground);
+    background: var(--theia-list-activeSelectionBackground);
+    border-color: var(--theia-focusBorder);
+    box-shadow: 0 0 0 2px var(--theia-focusBorder);
 }
 
 .cad-sketch-dimension-popover {
@@ -1428,10 +1531,68 @@
 }
 
 .cad-sketch-diagnostics-popover {
-    bottom: 40px;
-    left: 8px;
-    min-width: 260px;
-    max-height: 240px;
+    bottom: 46px;
+    right: 8px;
+    width: min(346px, calc(100% - 16px));
+    max-height: min(400px, calc(100% - 150px));
+    z-index: 24;
+}
+
+@container (max-width: 610px) {
+    .cad-sketch-diagnostics-popover {
+        bottom: 74px;
+        max-height: calc(100% - 190px);
+    }
+}
+
+.cad-sketch-diagnostic {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    text-align: left;
+    font: inherit;
+    color: var(--theia-foreground);
+    padding: 8px;
+    background: var(--theia-editor-background);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 5px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.cad-sketch-diagnostic:hover:enabled {
+    background: var(--theia-list-hoverBackground);
+}
+
+.cad-sketch-diagnostic:disabled {
+    cursor: default;
+}
+
+.cad-sketch-diagnostic[aria-pressed='true'],
+.cad-sketch-diagnostics-title button[aria-pressed='true'] {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-list-inactiveSelectionBackground);
+    color: var(--theia-list-inactiveSelectionForeground, var(--theia-foreground));
+}
+
+.cad-sketch-diagnostic-title {
+    display: flex;
+    width: 100%;
+    gap: 8px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+
+.cad-sketch-diagnostic-hint,
+.cad-sketch-diagnostic-title > span {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1.45;
+}
+
+.cad-sketch-diagnostic-action {
+    color: var(--theia-textLink-foreground);
+    font-size: var(--theia-ui-font-size0);
 }
 
 .cad-sketch-diagnostics-section {
@@ -3620,28 +3781,6 @@
     border: 1px solid var(--theia-input-border);
     border-radius: 3px;
     padding: 2px 6px;
-    font-size: var(--theia-ui-font-size1);
-}
-
-/* Constraint context popover */
-.cad-sketch-constraint-popover {
-    position: absolute;
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px;
-    border-radius: 6px;
-    background: var(--theia-editorWidget-background);
-    border: 1px solid var(--theia-panel-border);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-    transform: translate(-50%, 12px);
-    min-width: 120px;
-}
-
-.cad-sketch-constraint-popover-item {
-    justify-content: flex-start;
-    padding: 4px 8px;
     font-size: var(--theia-ui-font-size1);
 }
 
