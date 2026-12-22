@@ -483,6 +483,7 @@ test.describe('docs screenshots', () => {
         await runCommand(page, 'New CAD Document');
         const picker = page.locator('.cad-template-picker').first();
         await expect(picker).toBeVisible({ timeout: 10_000 });
+        await capture(page, 'cad-templates', viewport.locator('.cad-template-dialog'));
         await picker.locator('button', { hasText: 'Empty document' }).first().click();
 
         const datumPicker = viewport.locator('.cad-sketch-datum-picker').first();
@@ -500,11 +501,21 @@ test.describe('docs screenshots', () => {
         if (!viewportBox) {
             throw new Error('CAD viewport has no bounding box.');
         }
+        // Draw with snapping off so the vertices land exactly on the click
+        // coordinates; the snap toggle is restored before the capture.
+        const snapToggle = viewport.getByRole('button', { name: 'Snapping', exact: true });
+        await snapToggle.click();
         await page.keyboard.press('r');
         await page.mouse.click(viewportBox.x + 560, viewportBox.y + 390);
+        const guide = viewport.locator('.cad-sketch-status-line').getByRole('status');
+        await expect(guide).toContainText('Click the opposite corner');
         await page.mouse.click(viewportBox.x + 820, viewportBox.y + 560);
-        await page.waitForTimeout(250);
-        await page.keyboard.press('Escape');
+        await expect(guide).toContainText('Click the first corner');
+        await snapToggle.click();
+        await page.keyboard.press('s');
+        await page.mouse.click(viewportBox.x + 690, viewportBox.y + 390);
+        await expect(viewport.getByRole('group', { name: 'Suggested constraints' })).toContainText('Length');
+        await page.mouse.move(10, 10);
         await capture(page, 'cad-sketch', viewport);
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     });
@@ -543,6 +554,8 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
 
     const viewport = page.locator('.cad-viewport').first();
     await expect(viewport).toBeVisible({ timeout: 60_000 });
+    // The canvas can still show a placeholder before the first build starts.
+    await expect(viewport.locator('.cad-viewport-explode input[type=range]')).toBeVisible({ timeout: 120_000 });
     await expect(viewport.locator('.nuke-loading-overlay')).toBeHidden({ timeout: 180_000 });
     const errorBanner = viewport.locator('.cad-viewport-error-banner');
     await expect(errorBanner).toBeHidden({ timeout: 30_000 });
@@ -553,7 +566,7 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
     }
     const tree = page.locator('.cad-feature-tree-panel').first();
     await expect(tree).toBeVisible({ timeout: 30_000 });
-    const firstFeature = tree.locator('.feature-tree-row.feature').first();
+    const firstFeature = tree.locator('.feature-tree-row.feature.status-built').first();
     await expect(firstFeature).toBeVisible({ timeout: 30_000 });
     await firstFeature.locator('button:has(.codicon-edit)').click();
 

@@ -44,7 +44,6 @@ import { WidgetManager } from '@theia/core/lib/browser';
 import { DiffUris } from '@theia/core/lib/browser/diff-uris';
 import { OpenMCService } from './openmc-service';
 import { OpenMCTallyTreeWidget } from './widgets/statepoint/openmc-tally-tree';
-import { XSPlotWidget } from './widgets/plotting/xs-plot-widget';
 import { OpenMCDepletionCompareWidget } from './widgets/depletion/openmc-depletion-compare-widget';
 import { OpenMCStatepointContribution } from './contributions/openmc-statepoint-contribution';
 import { OpenMCGeometryContribution } from './contributions/openmc-geometry-contribution';
@@ -265,12 +264,7 @@ export class OpenMCContribution implements FrontendApplicationContribution, Open
     }
 
     async initializeLayout(app: FrontendApplication): Promise<void> {
-        // Create sidebar tabs for XS Plot and Tallies without activating them
-        const xsPlotWidget = await this.widgetManager.getOrCreateWidget(XSPlotWidget.ID);
-        if (!xsPlotWidget.isAttached) {
-            app.shell.addWidget(xsPlotWidget, { area: 'main' });
-        }
-
+        // Only Tallies belongs in the initial sidebar. XS Plot is an on-demand editor.
         const talliesWidget = await this.widgetManager.getOrCreateWidget(OpenMCTallyTreeWidget.ID);
         if (!talliesWidget.isAttached) {
             app.shell.addWidget(talliesWidget, { area: 'right' });

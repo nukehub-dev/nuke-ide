@@ -125,27 +125,25 @@ const CONSTRAINT_ICONS: Readonly<Record<ConstraintToolKind, string>> = {
     block: 'codicon-square'
 };
 
-/** Build the right-click menu for the current selection or empty canvas. */
-export function buildSketchContextMenu(input: SketchContextMenuInput): readonly SketchContextMenuItem[] {
-    const selection = dedupe(input.selection);
-    if (input.canvas || selection.length === 0) {
-        return buildCanvasMenu(input.gridEnabled, selection.length > 0);
-    }
-    const items: SketchContextMenuItem[] = [];
+interface SketchConstraintChoice {
+    readonly label: string;
+    readonly action: Extract<SketchContextMenuAction, { kind: 'constraint' | 'valueConstraint' }>;
+}
 
-    const constraint = (kind: ConstraintKind | 'block', targetIds: readonly string[]): SketchContextMenuItem => ({
+/** The toolbar and right-click menu share primitive eligibility, labels and solver target order. */
+export function sketchConstraintChoices(selection: readonly SketchContextTarget[]): readonly SketchConstraintChoice[] {
+    const items: SketchConstraintChoice[] = [];
+
+    const constraint = (kind: ConstraintKind | 'block', targetIds: readonly string[]): SketchConstraintChoice => ({
         label: CONSTRAINT_LABELS[kind],
-        icon: CONSTRAINT_ICONS[kind],
         action: { kind: 'constraint', constraint: kind, targetIds }
     });
     const dimension = (
-        label: string,
         kind: 'distance' | 'distanceX' | 'distanceY' | 'radius' | 'angle',
-        targetIds: readonly string[]
-    ): SketchContextMenuItem => ({
+        targetIds: readonly string[],
+        label = CONSTRAINT_LABELS[kind]
+    ): SketchConstraintChoice => ({
         label,
-        icon: CONSTRAINT_ICONS[kind],
-        separatorAbove: items.length > 0,
         action: { kind: 'valueConstraint', constraint: kind, targetIds }
     });
 
@@ -156,23 +154,21 @@ export function buildSketchContextMenu(input: SketchContextMenuInput): readonly 
         } else if (target.type === 'line') {
             items.push(constraint('horizontal', [target.id]), constraint('vertical', [target.id]));
             if (target.linePointIds !== undefined) {
-                items.push(dimension('Add Length Dimension…', 'distance', target.linePointIds));
+                items.push(dimension('distance', target.linePointIds, 'Length'));
             }
         } else if (isCurve(target.type)) {
-            items.push(dimension('Add Radius Dimension…', 'radius', [target.id]));
+            items.push(dimension('radius', [target.id]));
         }
         // Block freezes any single primitive in place (plain fixes), so it is
         // offered for every single-target selection.
-        if (selection.length === 1) {
-            items.push(constraint('block', [target.id]));
-        }
+        items.push(constraint('block', [target.id]));
     } else if (selection.length === 2) {
         const [a, b] = selection;
         if (a.type === 'point' && b.type === 'point') {
             items.push(constraint('coincident', [a.id, b.id]));
-            items.push(dimension('Add Distance Dimension…', 'distance', [a.id, b.id]));
-            items.push(dimension('Add Distance X Dimension…', 'distanceX', [a.id, b.id]));
-            items.push(dimension('Add Distance Y Dimension…', 'distanceY', [a.id, b.id]));
+            items.push(dimension('distance', [a.id, b.id]));
+            items.push(dimension('distanceX', [a.id, b.id]));
+            items.push(dimension('distanceY', [a.id, b.id]));
         } else if (a.type === 'point' && isCurveOrLine(b.type)) {
             items.push(constraint('pointOnObject', [a.id, b.id]));
         } else if (b.type === 'point' && isCurveOrLine(a.type)) {
@@ -182,7 +178,7 @@ export function buildSketchContextMenu(input: SketchContextMenuInput): readonly 
             // The dimension anchor is the shared endpoint; without one the
             // solver accepts the angle but the label has nowhere to render.
             if (shareEndpoint(a, b)) {
-                items.push(dimension('Add Angle Dimension…', 'angle', [a.id, b.id]));
+                items.push(dimension('angle', [a.id, b.id]));
             }
         } else if (a.type === 'line' && isCurve(b.type)) {
             items.push(constraint('tangent', [a.id, b.id]));
@@ -192,6 +188,22 @@ export function buildSketchContextMenu(input: SketchContextMenuInput): readonly 
             items.push(constraint('concentric', [a.id, b.id]), constraint('equal', [a.id, b.id]), constraint('tangent', [a.id, b.id]));
         }
     }
+
+    return items;
+}
+
+/** Build the right-click menu for the current selection or empty canvas. */
+export function buildSketchContextMenu(input: SketchContextMenuInput): readonly SketchContextMenuItem[] {
+    const selection = uniqueSketchTargets(input.selection);
+    if (input.canvas || selection.length === 0) {
+        return buildCanvasMenu(input.gridEnabled, selection.length > 0);
+    }
+    const items: SketchContextMenuItem[] = sketchConstraintChoices(selection).map(({ label, action }, index) => ({
+        label: action.kind === 'valueConstraint' ? `Add ${label} Dimension…` : label,
+        icon: CONSTRAINT_ICONS[action.constraint],
+        separatorAbove: action.kind === 'valueConstraint' && index > 0,
+        action
+    }));
 
     const ids = selection.map((target) => target.id);
     const allConstruction = selection.every((target) => target.construction);
@@ -244,7 +256,7 @@ function buildCanvasMenu(gridEnabled: boolean, hasSelection: boolean): readonly 
     return items;
 }
 
-function dedupe(selection: readonly SketchContextTarget[]): SketchContextTarget[] {
+export function uniqueSketchTargets<T extends { readonly id: string }>(selection: readonly T[]): T[] {
     const seen = new Set<string>();
     return selection.filter((target) => {
         if (seen.has(target.id)) {

@@ -2,6 +2,10 @@
 
 Nuke Core automatically discovers Python environments across your system and lets you switch, create, and delete them without leaving the IDE.
 
+Environment and package checks run in the background, so you can keep opening files while they finish.
+If a package check takes longer than 30 seconds, Nuke Core stops that check. If an installed package appears
+missing, verify that it imports in the selected environment and retry the check.
+
 ---
 
 ## Supported Environment Types

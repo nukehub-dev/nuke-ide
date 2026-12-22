@@ -4,6 +4,10 @@ Nuke CAD has two authoring modes: script-based `.py` files and GUI-edited
 `.nuke-cad` documents. This guide covers scripts and STEP imports; the
 [GUI parametric modeler guide](gui-modeler.md) covers the document workflow.
 
+Reopen earlier work from the welcome card's **Recent models** list for the
+current workspace. While a row shows **Opening…**, you can select another
+model. Python models ask for confirmation each time, including on **Retry**.
+
 For a ready-made starting point, run **New CAD Document** and pick the
 **Pincell** parametric component, one of the six primitives (box, cylinder,
 tube, sphere, cone, or plate with hole), one of the five mechanical starters
@@ -221,7 +225,19 @@ overlap … but are not merged by a boolean`) carry a **Fuse** button when the
   explicit per-build tolerance still wins.
 - `nukeCad.displayFacetingTolerance` (default `0.01`) controls the coarser
   viewport preview for STEP imports and `.nuke-cad` documents. It never
-  affects DAGMC or FEM exports.
+  affects DAGMC or FEM exports. On automatic display builds, the tolerance is
+  relaxed from the model bounding box to stay near `nukeCad.maxDisplayTriangles`,
+  including the first open of a large STEP file; explicit document display
+  tolerances are kept as written.
+- `nukeCad.keepLocalRecovery` (default `false`, workspace-scoped) keeps local
+  copies of unsaved CAD work in this workspace's device/browser-profile
+  IndexedDB so an interrupted edit or sketch can be recovered after reload.
+  Copies never overwrite source files or enter recent history; the welcome card
+  shows **Recover unsaved work**, and **Recover CAD Drafts** / **Clear CAD
+  Recovery Copies** in the Command Palette manage them explicitly. Turning the
+  setting off asks whether to delete or keep existing copies. Without a
+  workspace or with private/unavailable storage, Save As is the only durable
+  path.
 
 ## Export artifacts
 

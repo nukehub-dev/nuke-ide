@@ -75,7 +75,7 @@ Nuke Core is split into three layers: **Browser (Frontend)**, **Common (Protocol
 | `HealthService`          | Runs diagnostics: Python availability, tool availability (conda, mamba, uv), and optional package checks.                                                                                                                                                                                                        |
 | `StaticFrontendServer`   | `BackendApplicationServer` override that serves the built frontend (`lib/frontend`). Adds `Cache-Control: no-store` to HTML responses so redeploys propagate despite Theia's un-hashed bundle filenames; JS/CSS assets keep ETag revalidation. Must stay the only `BackendApplicationServer` binding in the app. |
 | **Providers**            | Each provider implements the `EnvironmentProvider` interface to discover environments from a specific source. See Provider Pattern below.                                                                                                                                                                        |
-| **Utilities**            | `CondaResolver` finds conda/mamba executables; `UvResolver` finds `uv`; `PythonInfo` inspects a Python executable for version and installed packages; `AsarHelper` converts `app.asar` paths to `app.asar.unpacked` so external processes (e.g. Python scripts) can access files in packaged Electron apps.      |
+| **Utilities**            | `CondaResolver` and `UvResolver` locate tools. `getPythonInfo` reads interpreter metadata. `PackageProbe` checks packages. `AsarHelper` converts `app.asar` paths to `app.asar.unpacked` so external processes (e.g. Python scripts) can access files in packaged Electron apps.                                 |
 
 ### Common (Protocol)
 
@@ -110,10 +110,11 @@ EnvironmentService
 
 ### How Providers Are Aggregated
 
-1. `EnvironmentService.listEnvironments()` calls `list()` on every registered provider.
+1. `EnvironmentService.listEnvironments()` calls `listEnvironments()` on each applicable provider.
 2. Results are merged and deduplicated by `pythonPath`.
 3. Each environment is tagged with `isDeletable`: `true` for user-created venvs and conda envs in `~/.nuke-ide/envs/`, `false` for system/pyenv/poetry/base conda environments.
 4. The selected/configured environment is validated against the aggregated list to detect stale config.
+5. Python detection caches its result only for the configuration generation that started it; `setConfig`/`clearCache` invalidate stale in-flight results.
 
 ---
 
@@ -171,7 +172,9 @@ src/
     │   │   ├── utils/
     │   │   │   ├── conda-resolver.ts   # Find conda / mamba binaries
     │   │   │   ├── uv-resolver.ts      # Find uv binary
-    │   │   │   └── python-info.ts      # Inspect Python versions & packages
+    │   │   │   ├── probe.ts            # Asynchronous discovery commands
+    │   │   │   └── python-info.ts      # Inspect Python versions
+    │   │   ├── package-probe.ts        # Limit and share pending package imports
     │   │   └── environment-service.ts  # Aggregates providers
     │   ├── dependency-install-planner.ts # Pure conda/pip routing plan
     │   ├── package-service.ts          # Command preparation

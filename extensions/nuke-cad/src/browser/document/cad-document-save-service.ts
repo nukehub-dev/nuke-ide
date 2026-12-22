@@ -28,10 +28,12 @@
 /**
  * Save pipeline for the active `.nuke-cad` document.
  *
- * Resolves the destination (an explicit path, the document's current backing
- * file, or a save dialog), writes the store's JSON body, and only then assigns
- * the new URI and clears the dirty flag. A failed write never changes the
- * store's URI, so a retry still targets the correct file.
+ * Saves are serialized per store. Once a destination is resolved, the service
+ * captures the document epoch, revision, URI, and exact JSON payload, then
+ * writes that snapshot. After the write completes it commits the URI and clean
+ * state atomically only if the snapshot still matches the active document; a
+ * stale completed write is reported distinctly and leaves newer edits intact.
+ * Failed and cancelled writes never change the store.
  *
  * @module nuke-cad/browser/document
  */
@@ -40,7 +42,7 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { URI } from '@theia/core/lib/common/uri';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog';
-import { CadDocumentStore } from './cad-document-store';
+import { CadDocumentStore, type DocumentSnapshot } from './cad-document-store';
 import { ensureNukeCadExtension } from '../widgets/cad-viewport/cad-save-path';
 
 /** Options for {@link CadDocumentSaveService.save}. */
@@ -56,10 +58,38 @@ export interface CadDocumentSaveOptions {
 /** Outcome of {@link CadDocumentSaveService.save}. */
 export type CadDocumentSaveResult =
     | { readonly ok: true; readonly uri: string; readonly path: string }
-    | { readonly ok: false; readonly reason: 'no-document' | 'cancelled' | 'error'; readonly message?: string };
+    | { readonly ok: false; readonly reason: 'no-document' | 'cancelled' | 'error'; readonly message?: string }
+    | {
+          readonly ok: false;
+          readonly reason: 'stale';
+          /** True when the file was already written before the snapshot went stale. */
+          readonly written: boolean;
+          readonly message: string;
+          /** Target written when {@link written} is true. */
+          readonly uri?: string;
+          readonly path?: string;
+      };
 
 /** Default title used by the save dialog. */
 export const CAD_DOCUMENT_SAVE_TITLE = 'Save CAD Document';
+
+const saveQueues = new WeakMap<object, Promise<void>>();
+
+function enqueueSaveForStore<T>(store: object, task: () => Promise<T>): Promise<T> {
+    const previous = saveQueues.get(store) ?? Promise.resolve();
+    const result = previous.then(task);
+    const settled = result.then(
+        () => undefined,
+        () => undefined
+    );
+    saveQueues.set(store, settled);
+    void settled.then(() => {
+        if (saveQueues.get(store) === settled) {
+            saveQueues.delete(store);
+        }
+    });
+    return result;
+}
 
 /** Resolves a save destination and writes the active document as JSON. */
 @injectable()
@@ -71,33 +101,90 @@ export class CadDocumentSaveService {
     ) {}
 
     /**
-     * Save the active document.
+     * Save the active document, serialized with other saves for the same store.
      *
-     * The URI is assigned only after the write succeeds; a write failure is
-     * reported as `{ ok: false, reason: 'error' }` and leaves the store
-     * unchanged.
+     * The document intent (epoch, revision and exact JSON) is captured when
+     * `save` is called, so a request queued for model A can never capture a
+     * later model B. The target is resolved inside the serialized task so
+     * queued saves of the same document re-evaluate a URI assigned by an
+     * earlier save. Intent is rechecked after target resolution and before
+     * writing; the atomic store transition rechecks the full snapshot after
+     * the write. A stale completed write returns `{ ok: false, reason: 'stale',
+     * written: true }` without claiming the URI or clearing newer edits.
      */
     async save(options: CadDocumentSaveOptions = {}): Promise<CadDocumentSaveResult> {
-        if (this.store.document === undefined) {
+        const intent = this.store.captureDocumentSnapshot();
+        if (intent === undefined) {
             return { ok: false, reason: 'no-document' };
         }
-        const target = await this.resolveTarget(options);
-        if (target === 'cancelled') {
-            return { ok: false, reason: 'cancelled' };
+        return enqueueSaveForStore(this.store, () => this.saveSerialized(options, intent));
+    }
+
+    /**
+     * Whether the active document still matches the intent captured when the
+     * save was requested. The backing URI is deliberately excluded so queued
+     * saves of the same document can adopt a URI assigned by an earlier save;
+     * epoch, revision and exact JSON must all still match.
+     */
+    protected intentMatches(intent: DocumentSnapshot): boolean {
+        const current = this.store.captureDocumentSnapshot();
+        return (
+            current !== undefined && current.epoch === intent.epoch && current.revision === intent.revision && current.json === intent.json
+        );
+    }
+
+    protected async saveSerialized(options: CadDocumentSaveOptions, intent: DocumentSnapshot): Promise<CadDocumentSaveResult> {
+        if (!this.intentMatches(intent)) {
+            return this.staleWithoutWrite('The document changed before saving; nothing was written.');
         }
-        const json = this.store.toJson();
-        if (json === undefined) {
-            return { ok: false, reason: 'no-document' };
-        }
+        let target: URI;
         try {
-            await this.fileService.write(target, json);
+            const resolved = await this.resolveTarget(options);
+            if (resolved === 'cancelled') {
+                return { ok: false, reason: 'cancelled' };
+            }
+            target = resolved;
         } catch (error) {
             return { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) };
         }
-        const uri = target.toString();
-        this.store.setUri(uri);
-        this.store.markSaved();
-        return { ok: true, uri, path: target.path.toString() };
+
+        if (!this.intentMatches(intent)) {
+            return this.staleWithoutWrite('The document changed while choosing a save target; nothing was written.');
+        }
+        const snapshot = this.store.captureDocumentSnapshot();
+        if (snapshot === undefined) {
+            return this.staleWithoutWrite('The document changed while choosing a save target; nothing was written.');
+        }
+        if (!this.store.isDocumentSnapshotCurrent(snapshot)) {
+            return this.staleWithoutWrite('The document changed before saving; nothing was written.');
+        }
+
+        try {
+            await this.fileService.write(target, snapshot.json);
+        } catch (error) {
+            return { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) };
+        }
+
+        const targetUri = target.toString();
+        const targetPath = target.path.toString();
+        const commit = this.store.commitSavedSnapshot(snapshot, targetUri);
+        if (!commit.success) {
+            const detail =
+                commit.reason === 'no-document' ? 'the document is no longer active' : 'the document changed before the write completed';
+            return {
+                ok: false,
+                reason: 'stale',
+                written: true,
+                uri: targetUri,
+                path: targetPath,
+                message: `Saved ${target.path.base}, but ${detail}. The file contains the earlier snapshot; your newer changes are still unsaved.`
+            };
+        }
+        return { ok: true, uri: targetUri, path: targetPath };
+    }
+
+    protected staleWithoutWrite(message: string): CadDocumentSaveResult {
+        return { ok: false, reason: 'stale', written: false, message };
     }
 
     /** Resolve the destination URI, asking the user when no path is available. */

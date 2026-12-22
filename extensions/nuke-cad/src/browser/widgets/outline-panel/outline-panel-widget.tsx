@@ -65,6 +65,12 @@ import { type DocumentUnits, type NukeCadDocument, type SavedNamedView } from '.
 import { clampDecimals, MAX_DECIMALS } from '../../../common/number-format';
 import { NukeCadStateManager, CadModel, CadSelection, SolidSummary } from '../../state/nuke-cad-state-manager';
 import {
+    describeIsolationStatus,
+    emptyVisibilityState,
+    toVisibilitySnapshot,
+    type SolidVisibilitySnapshot
+} from '../../state/solid-isolation';
+import {
     CadDocumentStore,
     uniqueFeatureId,
     collectParameterUsages,
@@ -95,6 +101,13 @@ import {
     formatBomCsv,
     type ParamSortKey
 } from './param-table';
+import {
+    buildParamUsageSummary,
+    formatParamUsageSummary,
+    formatParamUseCount,
+    isParamUsageRevealTargetInDocument,
+    type ParamUsageRevealTarget
+} from './param-usage-model';
 import { NukeCheckbox, NukeEmptyState, NukeSelect, NukeSwitch } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip, useTooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { materialColor } from 'nuke-essentials/lib/theme/browser/material-colors';
@@ -147,6 +160,7 @@ export class CadOutlinePanelWidget extends ReactWidget {
     private selection: CadSelection = {};
     private summaries: readonly SolidSummary[] = [];
     private hiddenSolidIds: readonly number[] = [];
+    private isolationSnapshot: SolidVisibilitySnapshot = toVisibilitySnapshot(emptyVisibilityState());
     private manifestExists = false;
     /** Monotonically increasing token; stale manifest-existence probes are dropped. */
     private manifestCheckToken = 0;
@@ -167,6 +181,7 @@ export class CadOutlinePanelWidget extends ReactWidget {
         this.selection = this.stateManager.selection;
         this.summaries = this.stateManager.solidSummaries;
         this.hiddenSolidIds = this.stateManager.hiddenSolidIds;
+        this.isolationSnapshot = this.stateManager.visibilitySnapshot;
         this.toDispose.push(this.stateManager.onModelChange(() => this.handleModelChange()));
         // Parameter edits commit through the document store (validation + undo
         // + dirty effects unchanged); re-render so the table and used-by column
@@ -186,8 +201,9 @@ export class CadOutlinePanelWidget extends ReactWidget {
             })
         );
         this.toDispose.push(
-            this.stateManager.onHiddenSolidsChange((ids) => {
-                this.hiddenSolidIds = ids;
+            this.stateManager.onVisibilityChange((snapshot) => {
+                this.isolationSnapshot = snapshot;
+                this.hiddenSolidIds = snapshot.hiddenSolidIds;
                 this.update();
             })
         );
@@ -308,11 +324,20 @@ export class CadOutlinePanelWidget extends ReactWidget {
                 document={this.documentStore.document}
                 assembly={this.documentStore.document !== undefined ? getAssemblySection(this.documentStore.document) : undefined}
                 namedViews={this.documentStore.document?.views ?? []}
+                documentEpoch={this.documentStore.documentEpoch}
+                onRevealParamUsageTarget={(target) => void this.commandService.executeCommand(NukeCadCommands.OPEN_FEATURE_TREE.id, target)}
                 manifestExists={this.manifestExists}
                 manifestFileName={this.manifestFileName}
                 onSelect={(solidId, additive) => this.handleSelect(solidId, additive)}
                 onSelectInstance={(instanceId) => this.handleSelectInstance(instanceId)}
-                onSetHiddenSolids={(ids) => this.stateManager.setHiddenSolidIds(ids)}
+                isolationSnapshot={this.isolationSnapshot}
+                isolationStatusText={describeIsolationStatus(this.isolationSnapshot).statusText}
+                canExitIsolation={this.isolationSnapshot.canExitIsolation}
+                onExitIsolation={() => this.stateManager.exitIsolation()}
+                onHideSolids={(ids) => this.stateManager.hideSolids(ids)}
+                onShowSolids={(ids) => this.stateManager.showSolids(ids)}
+                onIsolateSolids={(ids) => this.stateManager.isolateSolids(ids)}
+                onShowAllSolids={() => this.stateManager.showAllSolids()}
                 onFuseBodies={(bodyA, bodyB) => void this.handleFuseBodies(bodyA, bodyB)}
                 onOpenManifest={() => this.openManifest()}
                 onAddParameter={(name, text) => this.handleAddParameter(name, text)}
@@ -624,13 +649,28 @@ function buildSolidTableRows(model: CadModel | undefined, summaries: readonly So
         }));
 }
 
-interface CadOutlinePanelComponentProps {
+/**
+ * Typed isolation chrome contract shared by the outline component and future
+ * host/status integrations (viewport status action, selection actions).
+ */
+export interface CadOutlineIsolationContract {
+    readonly isolationSnapshot: SolidVisibilitySnapshot;
+    readonly isolationStatusText: string;
+    readonly canExitIsolation: boolean;
+    readonly onExitIsolation: () => void;
+}
+
+interface CadOutlinePanelComponentProps extends CadOutlineIsolationContract {
     readonly model?: CadModel;
     readonly selection: CadSelection;
     readonly summaries: readonly SolidSummary[];
     readonly hiddenSolidIds: readonly number[];
     /** Open `.nuke-cad` document, when the model was built from one (enables the fuse auto-fix). */
     readonly document?: NukeCadDocument;
+    /** Document identity epoch: parameter-usage expansion is scoped to one document. */
+    readonly documentEpoch: number;
+    /** Reveal one parameter-use target in the Feature Tree (typed kind + stable id). */
+    readonly onRevealParamUsageTarget: (target: ParamUsageRevealTarget) => void;
     /** Saved named views from the open document (display-only camera poses). */
     readonly namedViews: readonly SavedNamedView[];
     /** Assembly section through the optional assembly channel (absent = single-part). */
@@ -639,7 +679,10 @@ interface CadOutlinePanelComponentProps {
     readonly manifestFileName: string;
     readonly onSelect: (solidId: number, additive: boolean) => void;
     readonly onSelectInstance: (instanceId: string) => void;
-    readonly onSetHiddenSolids: (ids: readonly number[]) => void;
+    readonly onHideSolids: (ids: readonly number[]) => void;
+    readonly onShowSolids: (ids: readonly number[]) => void;
+    readonly onIsolateSolids: (ids: readonly number[]) => void;
+    readonly onShowAllSolids: () => void;
     readonly onFuseBodies: (bodyA: string, bodyB: string) => void;
     readonly onOpenManifest: () => void;
     /** Spreadsheet mutations; each returns the inline reason on failure (never commits invalid input). */
@@ -757,54 +800,46 @@ function CadOutlinePanelComponent(props: CadOutlinePanelComponentProps): React.R
     const diagnosticGroups = groupDiagnostics(diagnosticWarnings);
     const hiddenIds = props.hiddenSolidIds;
 
-    /** Every solid id the rows map to; the pool the isolate action hides from. */
-    const allMappedSolidIds = React.useMemo(() => {
-        const ids = new Set<number>();
-        for (const row of [...volumeRows, ...surfaceRows]) {
-            for (const solidIndex of row.solidIndices) {
-                ids.add(solidIndex);
-            }
-        }
-        return [...ids];
-    }, [volumeRows, surfaceRows]);
-
     const setRowHidden = (row: OutlineRowData, hidden: boolean): void => {
-        const hiddenSet = new Set(hiddenIds);
-        for (const solidIndex of row.solidIndices) {
-            if (hidden) {
-                hiddenSet.add(solidIndex);
-            } else {
-                hiddenSet.delete(solidIndex);
-            }
+        if (row.solidIndices.length === 0) {
+            return;
         }
-        props.onSetHiddenSolids([...hiddenSet]);
+        if (hidden) {
+            props.onHideSolids(row.solidIndices);
+        } else {
+            props.onShowSolids(row.solidIndices);
+        }
     };
 
     const isolateRow = (row: OutlineRowData): void => {
-        const keep = new Set(row.solidIndices);
-        props.onSetHiddenSolids(allMappedSolidIds.filter((id) => !keep.has(id)));
+        if (row.solidIndices.length === 0) {
+            return;
+        }
+        props.onIsolateSolids(row.solidIndices);
     };
 
     const hideInstanceSolids = (instanceId: string, hidden: boolean): void => {
         const solids = instanceSolidIds(selectorMap, instanceId);
-        const hiddenSet = new Set(hiddenIds);
-        for (const solid of solids) {
-            if (hidden) {
-                hiddenSet.add(solid);
-            } else {
-                hiddenSet.delete(solid);
-            }
+        if (solids.length === 0) {
+            return;
         }
-        props.onSetHiddenSolids([...hiddenSet]);
+        if (hidden) {
+            props.onHideSolids(solids);
+        } else {
+            props.onShowSolids(solids);
+        }
     };
 
     const isolateInstance = (instanceId: string): void => {
-        const keep = new Set(instanceSolidIds(selectorMap, instanceId));
-        props.onSetHiddenSolids(allMappedSolidIds.filter((id) => !keep.has(id)));
+        const solids = instanceSolidIds(selectorMap, instanceId);
+        if (solids.length === 0) {
+            return;
+        }
+        props.onIsolateSolids(solids);
     };
 
     const showAllSolids = (): void => {
-        props.onSetHiddenSolids([]);
+        props.onShowAllSolids();
     };
 
     const isRowHidden = (row: OutlineRowData): boolean =>
@@ -824,9 +859,32 @@ function CadOutlinePanelComponent(props: CadOutlinePanelComponentProps): React.R
                     </div>
                     {model && (
                         <div className="header-actions">
+                            {props.canExitIsolation && (
+                                <Tooltip
+                                    content={
+                                        props.isolationStatusText.length > 0
+                                            ? props.isolationStatusText
+                                            : `Exit isolation (${props.isolationSnapshot.hiddenSolidIds.length} hidden)`
+                                    }
+                                    position="left"
+                                >
+                                    <button
+                                        className="theia-button secondary view-toggle-button outline-exit-isolation-button"
+                                        aria-label="Exit Isolation"
+                                        onClick={props.onExitIsolation}
+                                    >
+                                        <i className="codicon codicon-debug-step-out" aria-hidden="true" />
+                                        <span>Exit Isolation</span>
+                                    </button>
+                                </Tooltip>
+                            )}
                             {hiddenIds.length > 0 && (
                                 <Tooltip content={`Show all solids (${hiddenIds.length} hidden)`} position="left">
-                                    <button className="theia-button secondary view-toggle-button" onClick={showAllSolids}>
+                                    <button
+                                        className="theia-button secondary view-toggle-button"
+                                        aria-label={`Show all solids (${hiddenIds.length} hidden)`}
+                                        onClick={showAllSolids}
+                                    >
                                         <i className="codicon codicon-eye" />
                                     </button>
                                 </Tooltip>
@@ -971,6 +1029,8 @@ function CadOutlinePanelComponent(props: CadOutlinePanelComponentProps): React.R
                     {props.document !== undefined && (
                         <ParametersSection
                             document={props.document}
+                            documentEpoch={props.documentEpoch}
+                            onRevealParamUsageTarget={props.onRevealParamUsageTarget}
                             onAddParameter={props.onAddParameter}
                             onSetParameter={props.onSetParameter}
                             onRemoveParameter={props.onRemoveParameter}
@@ -1509,6 +1569,8 @@ function NamedViewsSection(props: NamedViewsSectionProps): React.ReactElement {
 
 interface ParametersSectionProps {
     readonly document: NukeCadDocument;
+    readonly documentEpoch: number;
+    readonly onRevealParamUsageTarget: (target: ParamUsageRevealTarget) => void;
     readonly onAddParameter: (name: string, text: string) => { success: boolean; error?: string };
     readonly onSetParameter: (name: string, text: string) => Promise<{ success: boolean; error?: string }>;
     readonly onRemoveParameter: (name: string) => { success: boolean; error?: string };
@@ -1522,6 +1584,98 @@ const PARAM_COLUMNS: ReadonlyArray<{ readonly key: ParamSortKey; readonly label:
     { key: 'value', label: 'Value' },
     { key: 'usedBy', label: 'Used by' }
 ];
+
+interface ParamUsageDetailProps {
+    readonly id: string;
+    readonly name: string;
+    readonly usage: ParameterUsage;
+    readonly document: NukeCadDocument;
+    readonly onClose: () => void;
+    readonly onReveal: (target: ParamUsageRevealTarget) => void;
+}
+
+/**
+ * Inline expandable parameter-use list beneath one Parameters row: grouped by
+ * sketch, curve and downstream feature, each group offering a pure reveal of
+ * its tree row. Opening or revealing never edits, solves, commits or rebuilds.
+ */
+function ParamUsageDetail(props: ParamUsageDetailProps): React.ReactElement {
+    const summary = React.useMemo(() => buildParamUsageSummary(props.usage.usedBy), [props.usage]);
+    const closeRef = React.useRef<HTMLButtonElement | null>(null);
+
+    React.useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape') {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            props.onClose();
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [props.onClose]);
+
+    return (
+        <div id={props.id} className="param-usage-detail" role="region" aria-label={`Uses of parameter '${props.name}'`}>
+            <div className="param-usage-header">
+                <span className="param-usage-title">
+                    {props.name} — {formatParamUsageSummary(summary)}
+                </span>
+                <Tooltip content="Close parameter uses" position="left">
+                    <button
+                        ref={closeRef}
+                        type="button"
+                        className="theia-button secondary outline-row-action"
+                        aria-label="Close parameter uses"
+                        onClick={props.onClose}
+                    >
+                        <span className="codicon codicon-close" />
+                    </button>
+                </Tooltip>
+            </div>
+            <ul className="param-usage-list">
+                {summary.groups.map((group) => {
+                    const inDocument = isParamUsageRevealTargetInDocument(group.target, props.document);
+                    const headingId = `${props.id}-${group.target.kind}-${group.target.id}`;
+                    return (
+                        <li key={`${group.target.kind}:${group.target.id}`} className="param-usage-group" aria-labelledby={headingId}>
+                            <div className="param-usage-group-head">
+                                <span id={headingId} className="param-usage-group-label">
+                                    {group.heading}
+                                </span>
+                                {inDocument ? (
+                                    <Tooltip content="Show in Feature Tree">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary param-usage-reveal"
+                                            onClick={() => props.onReveal(group.target)}
+                                        >
+                                            Show in Feature Tree
+                                        </button>
+                                    </Tooltip>
+                                ) : (
+                                    <Tooltip content="This item is no longer in the document">
+                                        <button type="button" className="theia-button secondary param-usage-reveal" disabled>
+                                            Show in Feature Tree
+                                        </button>
+                                    </Tooltip>
+                                )}
+                            </div>
+                            <ul className="param-usage-details">
+                                {group.details.map((detail, index) => (
+                                    <li key={index} className={`param-usage-detail-line kind-${detail.kind}`}>
+                                        {detail.text}
+                                    </li>
+                                ))}
+                            </ul>
+                        </li>
+                    );
+                })}
+            </ul>
+        </div>
+    );
+}
 
 /**
  * Parameters spreadsheet section: sortable `{name, value, unit, used-by}`
@@ -1548,6 +1702,10 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     const [newText, setNewText] = React.useState('');
     const [formError, setFormError] = React.useState<string | undefined>(undefined);
     const [busy, setBusy] = React.useState(false);
+    // Parameter-use expansion: at most one row, scoped to (name, document epoch) so a
+    // document switch can never attach the detail to a same-named row elsewhere.
+    const [expanded, setExpanded] = React.useState<{ readonly name: string; readonly epoch: number } | undefined>(undefined);
+    const usageTriggerRefs = React.useRef(new Map<string, HTMLButtonElement>());
 
     const usages: readonly ParameterUsage[] = React.useMemo(() => collectParameterUsages(props.document), [props.document]);
     const configurationRows = React.useMemo(
@@ -1556,6 +1714,31 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     );
     const unit = props.document.units ?? '—';
     const rows = React.useMemo(() => [...usages].sort((a, b) => compareParamRows(a, b, sort.key, sort.descending)), [usages, sort]);
+
+    React.useEffect(() => {
+        if (expanded === undefined) {
+            return;
+        }
+        if (expanded.epoch !== props.documentEpoch) {
+            setExpanded(undefined);
+            return;
+        }
+        const row = usages.find((usage) => usage.name === expanded.name);
+        if (row === undefined || row.usedBy.length === 0) {
+            setExpanded(undefined);
+        }
+    }, [expanded, props.documentEpoch, usages]);
+
+    const closeUsageDetail = (restoreFocus: boolean): void => {
+        if (expanded === undefined) {
+            return;
+        }
+        const name = expanded.name;
+        setExpanded(undefined);
+        if (restoreFocus) {
+            usageTriggerRefs.current.get(name)?.focus();
+        }
+    };
 
     const handleSort = (key: ParamSortKey): void => {
         setSort((previous) => ({ key, descending: previous.key === key ? !previous.descending : false }));
@@ -1690,58 +1873,108 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                         <span className="param-table-th unit">Unit</span>
                         <span className="param-table-th actions" />
                     </div>
-                    {rows.map((row) => (
-                        <div key={row.name} className="param-table-tr">
-                            <Tooltip content={row.name} stretch>
-                                <span className="param-table-cell name">{row.name}</span>
-                            </Tooltip>
-                            {editingName === row.name ? (
-                                <span className="param-table-cell value editing">
-                                    <input
-                                        className="param-input"
-                                        // eslint-disable-next-line jsx-a11y/no-autofocus
-                                        autoFocus
-                                        disabled={busy}
-                                        value={editText}
-                                        onChange={(e) => setEditText(e.target.value)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                                commitEdit(row.name);
-                                            } else if (e.key === 'Escape') {
-                                                cancelEdit();
+                    {rows.map((row) => {
+                        const expandedHere = expanded !== undefined && expanded.epoch === props.documentEpoch && expanded.name === row.name;
+                        const detailId = `param-usage-detail-${row.name}`;
+                        return (
+                            <React.Fragment key={row.name}>
+                                <div className="param-table-tr">
+                                    <Tooltip content={row.name} stretch>
+                                        <span className="param-table-cell name">{row.name}</span>
+                                    </Tooltip>
+                                    {editingName === row.name ? (
+                                        <span className="param-table-cell value editing">
+                                            <input
+                                                className="param-input"
+                                                // eslint-disable-next-line jsx-a11y/no-autofocus
+                                                autoFocus
+                                                disabled={busy}
+                                                value={editText}
+                                                onChange={(e) => setEditText(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        commitEdit(row.name);
+                                                    } else if (e.key === 'Escape') {
+                                                        cancelEdit();
+                                                    }
+                                                }}
+                                            />
+                                        </span>
+                                    ) : (
+                                        <Tooltip content="Click to edit (numbers or expressions over the other parameters)" stretch>
+                                            <span className="param-table-cell value editable" onClick={() => beginEdit(row)}>
+                                                {String(row.value)}
+                                            </span>
+                                        </Tooltip>
+                                    )}
+                                    {row.usedBy.length === 0 ? (
+                                        <Tooltip content={describeParamUsage(row)} stretch>
+                                            <span className="param-table-cell used-by">—</span>
+                                        </Tooltip>
+                                    ) : (
+                                        <span className="param-table-cell used-by">
+                                            <Tooltip content={describeParamUsage(row)} stretch>
+                                                <button
+                                                    type="button"
+                                                    className="param-usage-trigger"
+                                                    ref={(element) => {
+                                                        if (element !== null) {
+                                                            usageTriggerRefs.current.set(row.name, element);
+                                                        } else {
+                                                            usageTriggerRefs.current.delete(row.name);
+                                                        }
+                                                    }}
+                                                    aria-expanded={expandedHere}
+                                                    aria-controls={expandedHere ? detailId : undefined}
+                                                    disabled={busy}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        if (expandedHere) {
+                                                            closeUsageDetail(false);
+                                                        } else {
+                                                            setExpanded({ name: row.name, epoch: props.documentEpoch });
+                                                        }
+                                                    }}
+                                                >
+                                                    {formatParamUseCount(row.usedBy.length)}
+                                                </button>
+                                            </Tooltip>
+                                        </span>
+                                    )}
+                                    <span className="param-table-cell unit">{unit}</span>
+                                    <span className="param-table-cell actions">
+                                        <Tooltip content={`Delete parameter '${row.name}'`} position="left">
+                                            <button
+                                                className="theia-button secondary outline-row-action"
+                                                disabled={busy}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleRemove(row.name);
+                                                }}
+                                            >
+                                                <span className="codicon codicon-close" />
+                                            </button>
+                                        </Tooltip>
+                                    </span>
+                                </div>
+                                {expandedHere && (
+                                    <ParamUsageDetail
+                                        id={detailId}
+                                        name={row.name}
+                                        usage={row}
+                                        document={props.document}
+                                        onClose={() => closeUsageDetail(true)}
+                                        onReveal={(target) => {
+                                            if (busy) {
+                                                return;
                                             }
+                                            props.onRevealParamUsageTarget(target);
                                         }}
                                     />
-                                </span>
-                            ) : (
-                                <Tooltip content="Click to edit (numbers or expressions over the other parameters)" stretch>
-                                    <span className="param-table-cell value editable" onClick={() => beginEdit(row)}>
-                                        {String(row.value)}
-                                    </span>
-                                </Tooltip>
-                            )}
-                            <Tooltip content={describeParamUsage(row)} stretch>
-                                <span className="param-table-cell used-by">
-                                    {row.usedBy.length === 0 ? '—' : `${row.usedBy.length} use${row.usedBy.length === 1 ? '' : 's'}`}
-                                </span>
-                            </Tooltip>
-                            <span className="param-table-cell unit">{unit}</span>
-                            <span className="param-table-cell actions">
-                                <Tooltip content={`Delete parameter '${row.name}'`} position="left">
-                                    <button
-                                        className="theia-button secondary outline-row-action"
-                                        disabled={busy}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleRemove(row.name);
-                                        }}
-                                    >
-                                        <span className="codicon codicon-close" />
-                                    </button>
-                                </Tooltip>
-                            </span>
-                        </div>
-                    ))}
+                                )}
+                            </React.Fragment>
+                        );
+                    })}
                     {rows.length === 0 && <div className="param-table-empty">No document parameters yet — add one below.</div>}
                     {editingName !== undefined && editError !== undefined && (
                         <div className="param-error" role="alert">

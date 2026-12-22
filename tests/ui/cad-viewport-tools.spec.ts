@@ -241,7 +241,8 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
         { label: 'Measure (distance, angle, radius)', disabled: false, reason: null },
         { label: 'Measurements', disabled: false, reason: null },
         { label: 'Feature Tree', disabled: false, reason: null },
-        { label: 'Model Outline', disabled: false, reason: null }
+        { label: 'Model Outline', disabled: false, reason: null },
+        { label: 'Keyboard Shortcuts', disabled: false, reason: null }
     ]);
 
     // Every feature command opens its own dialog with the right title.
@@ -416,18 +417,18 @@ test('viewport chrome controls drive views, shading, section, explode, and measu
     const hint = viewport.locator('.cad-viewport-shading-hint');
     const canvas = viewport.locator('canvas').first();
     await expect(nav).toBeVisible();
-    await expect(nav.locator('button')).toHaveCount(9);
+    await expect(nav.locator('button')).toHaveCount(10);
     await expect(viewport.locator('.nuke-view-cube-knob')).toHaveCount(6);
     await expect(badge).toHaveText('User view');
 
     // The four standard views update the badge, then fit + zoom change raster.
-    await nav.locator('button', { hasText: 'ISO' }).click();
+    await nav.getByRole('button', { name: 'ISO', exact: true }).click();
     await expect(badge).toHaveText('Iso view');
-    await nav.locator('button', { hasText: 'T' }).click();
+    await nav.getByRole('button', { name: 'T', exact: true }).click();
     await expect(badge).toHaveText('Top view');
-    await nav.locator('button', { hasText: 'F' }).click();
+    await nav.getByRole('button', { name: 'F', exact: true }).click();
     await expect(badge).toHaveText('Front view');
-    await nav.locator('button', { hasText: 'R' }).click();
+    await nav.getByRole('button', { name: 'R', exact: true }).click();
     await expect(badge).toHaveText('Right view');
 
     const fitted = await canvas.screenshot();
@@ -459,8 +460,8 @@ test('viewport chrome controls drive views, shading, section, explode, and measu
     await expect(badge).toHaveText('Bottom view');
 
     // Shading popover: four modes, x-ray ghost slider, opaque restore.
-    const shadingTrigger = nav.locator('.cad-viewport-nav-button').first();
-    const sectionTrigger = nav.locator('.cad-viewport-nav-button').nth(1);
+    const shadingTrigger = nav.locator('.cad-viewport-nav-button:not(.cad-viewport-select-trigger)').first();
+    const sectionTrigger = nav.locator('.cad-viewport-nav-button:not(.cad-viewport-select-trigger)').nth(1);
     const popover = viewport.locator('.cad-viewport-nav-popover');
     await shadingTrigger.click();
     await expect(popover).toBeVisible();

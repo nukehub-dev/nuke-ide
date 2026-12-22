@@ -33,6 +33,7 @@ import contextlib
 import hashlib
 import json
 import math
+import signal
 import sys
 import traceback
 from pathlib import Path
@@ -407,6 +408,21 @@ def _execute_script_child(script_path: str, out_dir: str) -> dict:
 DEFAULT_SCRIPT_TIMEOUT = 120.0
 
 
+def _format_process_termination(returncode: int | None) -> str:
+    """Describe a child exit, naming signals and likely OOM kills."""
+    if returncode is None:
+        return "terminated without an exit code"
+    if returncode < 0:
+        signal_number = -returncode
+        try:
+            signal_name = signal.Signals(signal_number).name
+        except ValueError:
+            signal_name = str(signal_number)
+        oom_hint = " (possibly out of memory / OOM)" if signal_name == "SIGKILL" else ""
+        return f"was killed by signal {signal_name}{oom_hint}"
+    return f"exited with code {returncode}"
+
+
 def _execute_script_isolated(
     script_file: Path, timeout: float = DEFAULT_SCRIPT_TIMEOUT
 ) -> tuple[object | None, dict[str, list[int]], dict | None]:
@@ -470,7 +486,7 @@ def _execute_script_isolated(
                 {
                     "success": False,
                     "error": (
-                        f"Script process exited with code {proc.returncode} "
+                        f"Script process {_format_process_termination(proc.returncode)} "
                         f"without a result:\n{detail}"
                     ),
                     "scriptPath": str(script_file),
@@ -1475,6 +1491,46 @@ def _fuse_solids(shape: object) -> object:
     return fused
 
 
+def _solid_topological_vertices(solid: object) -> list[float]:
+    """Return the solid's unique topological vertices as a flat ``[x, y, z, ...]`` list.
+
+    Vertices come from an OCCT ``TopTools_IndexedMapOfShape`` over
+    ``TopAbs_VERTEX``: the map keys shapes by TShape + Location identity (the
+    same equivalence as ``IsSame``, orientation-insensitive), so a vertex
+    shared by many edges appears once while coincident but topologically
+    distinct vertices (different TShape or Location) stay distinct. Only
+    TopoDS vertices are read — tessellation samples along curved edges (for
+    example the many points of a circular edge's polyline) never become
+    vertices; a full circle contributes only its seam vertex.
+
+    ``BRep_Tool.Pnt`` applies the vertex location, so coordinates land in the
+    same world frame as the face ``nodes`` emitted by
+    :func:`_tessellate_shape`. The list order is the map's insertion order
+    (deterministic for a given shape); the 1-based position in the list is the
+    per-solid vertex id. Non-finite coordinates are dropped.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_VERTEX
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+    from OCP.TopTools import TopTools_IndexedMapOfShape
+
+    vertex_map = TopTools_IndexedMapOfShape()
+    map_shapes = getattr(TopExp, "MapShapes_s", None) or TopExp.MapShapes
+    map_shapes(solid, TopAbs_VERTEX, vertex_map)
+    vertex_cast = getattr(TopoDS, "Vertex_s", None) or TopoDS.Vertex
+    brep_pnt = getattr(BRep_Tool, "Pnt_s", None) or BRep_Tool.Pnt
+
+    flat: list[float] = []
+    for index in range(1, vertex_map.Extent() + 1):
+        vertex = vertex_cast(vertex_map.FindKey(index))
+        pnt = brep_pnt(vertex)
+        x, y, z = float(pnt.X()), float(pnt.Y()), float(pnt.Z())
+        if math.isfinite(x) and math.isfinite(y) and math.isfinite(z):
+            flat.extend((x, y, z))
+    return flat
+
+
 def _tessellate_shape(
     shape: object, tolerance: float, body_ids: list[str] | None = None
 ) -> list[dict]:
@@ -1488,6 +1544,11 @@ def _tessellate_shape(
     centroid, normal/axis/radius) when OCP is available. Each edge entry
     carries a polyline approximation and an edge fingerprint for viewport
     edge picking.
+
+    Each solid entry also carries ``vertices``: the solid's unique
+    topological vertices as a flat ``[x, y, z, ...]`` list in the same frame
+    as the face nodes (see :func:`_solid_topological_vertices`). The field is
+    optional for consumers — older payloads omit it.
 
     When ``body_ids`` is provided (document builds), each solid entry also
     carries the ``bodyId`` of the body that produced it, enabling viewport
@@ -1597,6 +1658,10 @@ def _tessellate_shape(
         if body_id is not None:
             solid_entry["bodyId"] = body_id
         try:
+            solid_entry["vertices"] = _solid_topological_vertices(solid)
+        except Exception:
+            pass
+        try:
             solid_entry["properties"] = _solid_properties(solid)
         except Exception:
             pass
@@ -1647,6 +1712,34 @@ def _bounding_box(shape: object) -> dict[str, list[float]]:
     brep_bnd_lib_add(BRepBndLib, shape, bbox)
     xmin, ymin, zmin, xmax, ymax, zmax = bbox.Get()
     return {"min": [xmin, ymin, zmin], "max": [xmax, ymax, zmax]}
+
+
+def _scale_aware_display_tolerance(
+    tolerance: float,
+    bounding_box: dict[str, list[float]] | None,
+    max_display_triangles: float | None,
+) -> float:
+    """Relax a viewport tolerance for the actual model scale.
+
+    Mirrors ``computeDisplayTolerance`` in the browser so the first open of a
+    large STEP file is bounded even before any prior bounding box is cached.
+    The requested tolerance is a floor; export builds never call this.
+    """
+    if (
+        max_display_triangles is None
+        or not math.isfinite(max_display_triangles)
+        or max_display_triangles <= 0
+    ):
+        return tolerance
+    if bounding_box is None:
+        return tolerance
+    diagonal = math.sqrt(
+        sum((bounding_box["max"][i] - bounding_box["min"][i]) ** 2 for i in range(3))
+    )
+    if not math.isfinite(diagonal) or diagonal <= 0:
+        return tolerance
+    heuristic = (diagonal / math.sqrt(max_display_triangles)) * 0.5
+    return max(tolerance, heuristic)
 
 
 def _solid_properties(solid: object) -> dict[str, Any]:
@@ -1909,6 +2002,7 @@ def _process_shape(
     out_dir: Path,
     stem: str,
     tolerance: float = 0.001,
+    max_display_triangles: float | None = None,
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
@@ -1994,6 +2088,11 @@ def _process_shape(
         "tessCacheHit": False,
         "tessWriteSkipped": False,
     }
+
+    shape_bbox: dict[str, list[float]] | None = None
+    if has_solids and max_display_triangles is not None and not export_dagmc and not export_mesh:
+        shape_bbox = _bounding_box(shape)
+        tolerance = _scale_aware_display_tolerance(tolerance, shape_bbox, max_display_triangles)
 
     # ------------------------------------------------------------------
     # 1. Look up the tessellation cache first. A content-hash hit means the
@@ -2091,8 +2190,8 @@ def _process_shape(
             result["traceback"] = traceback.format_exc()
             return result
 
-    bbox: dict[str, list[float]] | None = None
-    if has_solids:
+    bbox: dict[str, list[float]] | None = shape_bbox
+    if has_solids and bbox is None:
         bbox = _bounding_box(shape)
     for _curve_id, curve_result in curve_results.items():
         curve_bbox = _curve_bounding_box(curve_result["points"])
@@ -2329,6 +2428,7 @@ def import_step_file(
     auto_adjust_tolerance: bool = True,
     include_exterior_sideset: bool = False,
     region_mesh_sizes: dict[str, float] | None = None,
+    max_display_triangles: float | None = None,
 ) -> dict:
     """Import an existing STEP file and write canonical artifacts.
 
@@ -2423,6 +2523,7 @@ def import_step_file(
         out_dir,
         step_file.stem,
         tolerance=tolerance,
+        max_display_triangles=max_display_triangles,
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
@@ -4137,6 +4238,15 @@ def main() -> None:
         help="BRepMesh faceting tolerance (default: 0.001)",
     )
     parser.add_argument(
+        "--max-display-triangles",
+        type=float,
+        default=None,
+        help=(
+            "Viewport triangle budget for STEP imports; relax the display "
+            "tolerance from the loaded shape's bounding box before tessellating"
+        ),
+    )
+    parser.add_argument(
         "--no-auto-tolerance",
         action="store_true",
         help=(
@@ -4251,6 +4361,7 @@ def main() -> None:
             args.script,
             output_dir=args.output_dir,
             tolerance=args.tolerance,
+            max_display_triangles=args.max_display_triangles,
             export_dagmc=args.dagmc and not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=args.mesh and not args.no_mesh,

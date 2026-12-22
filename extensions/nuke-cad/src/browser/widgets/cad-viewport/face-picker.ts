@@ -77,6 +77,23 @@ export interface FacePickCandidate {
     readonly mesh: THREE.Mesh;
 }
 
+/** Structural world-space point shared by pick filters. */
+export interface PickPoint3D {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+}
+
+/** Optional world-space visibility filter for face raycasts. */
+export interface FacePickFilter {
+    /** True when the world-space intersection point is visible/retained. */
+    readonly acceptsPoint: (point: PickPoint3D) => boolean;
+}
+
+function isFinitePoint<T extends PickPoint3D>(point: T | undefined): point is T {
+    return point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+}
+
 /**
  * Build a TopologyRef for a picked face.
  *
@@ -118,37 +135,93 @@ export function pointerToNdc(clientX: number, clientY: number, rect: DOMRect): {
  * ``meshes`` is expected to be the array of per-face meshes built by the
  * viewport; each mesh's ``userData`` must contain ``solidId`` and ``faceId``,
  * and its geometry must correspond to a {@link TessFaceData} entry carrying a
- * fingerprint.
+ * fingerprint. The optional `filter` rejects invisible intersections before
+ * selecting the nearest retained hit; omitting it preserves the original
+ * nearest-intersection path.
  */
 export function raycastFace(
     meshes: readonly THREE.Mesh[],
     raycaster: THREE.Raycaster,
     ndc: { x: number; y: number },
-    camera: THREE.Camera
+    camera: THREE.Camera,
+    filter?: FacePickFilter
 ): FacePickHit | undefined {
     raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
     const intersects = raycaster.intersectObjects([...meshes], false);
     if (intersects.length === 0) {
         return undefined;
     }
-    const first = intersects[0];
-    const object = first.object;
-    const data = object.userData as {
-        solidId?: number;
-        faceId?: number;
-        bodyId?: string;
-        fingerprint?: FaceFingerprint;
-    };
-    if (typeof data.solidId !== 'number' || typeof data.faceId !== 'number') {
+    if (filter === undefined) {
+        // Unsectioned path stays exactly the original nearest-intersection pick.
+        const first = intersects[0];
+        const object = first.object;
+        const data = object.userData as {
+            solidId?: number;
+            faceId?: number;
+            bodyId?: string;
+            fingerprint?: FaceFingerprint;
+        };
+        if (typeof data.solidId !== 'number' || typeof data.faceId !== 'number') {
+            return undefined;
+        }
+        return {
+            solidId: data.solidId,
+            faceId: data.faceId,
+            bodyId: data.bodyId,
+            mesh: object as THREE.Mesh,
+            fingerprint: data.fingerprint,
+            point: first.point.clone()
+        };
+    }
+    let best:
+        | {
+              object: THREE.Object3D;
+              solidId: number;
+              faceId: number;
+              bodyId?: string;
+              fingerprint?: FaceFingerprint;
+              point: THREE.Vector3;
+              distance: number;
+          }
+        | undefined;
+    for (const intersection of intersects) {
+        const object = intersection.object;
+        const data = object.userData as {
+            solidId?: number;
+            faceId?: number;
+            bodyId?: string;
+            fingerprint?: FaceFingerprint;
+        };
+        if (typeof data.solidId !== 'number' || typeof data.faceId !== 'number') {
+            continue;
+        }
+        const point = intersection.point;
+        const distance = intersection.distance;
+        if (!isFinitePoint(point) || !Number.isFinite(distance) || distance < 0 || !filter.acceptsPoint(point)) {
+            continue;
+        }
+        if (best === undefined || distance < best.distance) {
+            best = {
+                object,
+                solidId: data.solidId,
+                faceId: data.faceId,
+                bodyId: data.bodyId,
+                fingerprint: data.fingerprint,
+                point,
+                distance
+            };
+        }
+    }
+    if (best === undefined) {
         return undefined;
     }
     return {
-        solidId: data.solidId,
-        faceId: data.faceId,
-        bodyId: data.bodyId,
-        mesh: object as THREE.Mesh,
-        fingerprint: data.fingerprint,
-        point: first.point.clone()
+        solidId: best.solidId,
+        faceId: best.faceId,
+        bodyId: best.bodyId,
+        mesh: best.object as THREE.Mesh,
+        fingerprint: best.fingerprint,
+        point: best.point.clone()
     };
 }
 
@@ -182,14 +255,17 @@ export function dedupeFaceCandidates(candidates: readonly FacePickCandidate[], l
  *
  * `meshes` is the same pick pool as {@link raycastFace}. Intersections with
  * invalid (missing or non-numeric) `solidId`/`faceId` userData are ignored so a
- * helper mesh can never become a Select Other candidate.
+ * helper mesh can never become a Select Other candidate. The optional `filter`
+ * is applied before deduplication and the `limit` cap, so clipped foreground
+ * hits cannot consume the 16-item candidate budget.
  */
 export function raycastFaceCandidates(
     meshes: readonly THREE.Mesh[],
     raycaster: THREE.Raycaster,
     ndc: { x: number; y: number },
     camera: THREE.Camera,
-    limit = 16
+    limit = 16,
+    filter?: FacePickFilter
 ): FacePickCandidate[] {
     raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
     const intersects = raycaster.intersectObjects([...meshes], false);
@@ -203,6 +279,13 @@ export function raycastFaceCandidates(
         };
         if (typeof data.solidId !== 'number' || typeof data.faceId !== 'number') {
             continue;
+        }
+        if (filter !== undefined) {
+            const point = intersection.point;
+            const distance = intersection.distance;
+            if (!isFinitePoint(point) || !Number.isFinite(distance) || distance < 0 || !filter.acceptsPoint(point)) {
+                continue;
+            }
         }
         candidates.push({
             solidId: data.solidId,
@@ -314,6 +397,13 @@ export class FaceHighlighter {
     clear(): void {
         this.highlighted = undefined;
         this.highlightMesh.visible = false;
+    }
+
+    /** Keep the translucent overlay clipped like the rendered section faces. */
+    setClippingPlanes(planes: readonly THREE.Plane[] | null): void {
+        const material = this.highlightMesh.material as THREE.MeshBasicMaterial;
+        material.clippingPlanes = planes === null ? null : [...planes];
+        material.needsUpdate = true;
     }
 
     /** True when a face is currently highlighted. */

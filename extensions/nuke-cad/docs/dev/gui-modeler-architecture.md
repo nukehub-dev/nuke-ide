@@ -75,7 +75,79 @@ restores them on load.
   saved;
 - rejects destructive operations that would orphan dependents (delete a sketch
   referenced by a feature, delete a feature or body referenced by another
-  feature).
+  feature);
+- commits an additive feature that needs a new body through one
+  `addFeatureWithNewBody` transaction (validated body+feature snapshot, one
+  history entry; Undo removes both, Redo restores IDs);
+- supports guarded snapshots (`captureDocumentSnapshot`,
+  `isDocumentSnapshotCurrent`, `commitSavedSnapshot`) so a stale save cannot
+  claim a URI or clear newer edits, and `closeDocument()` for entering
+  built-model mode.
+
+## Save, replacement and recovery
+
+`cad-document-save-service.ts` serializes saves per store, captures the epoch,
+revision and exact JSON when `save()` is called (before queuing or resolving a
+destination), and rechecks that intent before target resolution and before
+writing; the backing URI is excluded from the intent recheck so a queued save
+of the same document can adopt a URI assigned by an earlier save. The write
+still commits URI/clean state atomically only when the full snapshot is still
+current. Stale completed writes return
+`{ ok: false, reason: 'stale', written: true, uri, path }` while newer edits
+stay dirty; cancelled/failed writes change nothing. `document-replacement.ts`
+owns `CadDocumentReplacementCoordinator` request IDs, source identity rechecks
+and accepted/discarded lifecycle events, plus `prepareNativeDocument`
+(migrate/clone/validate without installing) and `decideSameFileOpen`
+(dirty same-file no-op, saved-before-open refresh). The viewport and open
+handler guard model switches with the shared Save and continue / Discard /
+Cancel and live-session prompts; candidates are validated before any
+replacement and malformed/failed targets preserve the current document. Native
+opens capture the source identity before the viewport's second read (or before
+the replacement prompt) and reject stale confirmed results; AI template
+creation captures source identity before resolving its destination and installs
+through `replaceDocument(..., {expected})`.
+
+`writeAndInstallPreparedDocument` validates component/sample candidates,
+writes the destination JSON first, rechecks the source `{epoch, revision}`, then
+installs atomically with `replaceDocument(..., {uri, dirty:false, expected})`;
+write failures or mid-write edits leave the current model intact, and an
+accepted creation records its URI in Recent Models. Built-model
+STEP/BREP/Python opens capture `{hasDocument, hasModel, epoch, revision}` after
+confirmation and discard a late result if the source changed. Closing the
+viewport while a sketch/feature editor is live requires the same Return/Discard
+decision; headless `meshForFestim` and `selectRegions` return structured errors
+instead of opening replacement dialogs. AI template creation rolls back the
+previous document only while the created document still matches its post-write
+`{epoch, revision, uri, json}` snapshot.
+
+`document/recovery-model.ts` holds versioned decoding/validation, capacity and
+retention policy, draft descriptors/tokens and source/relative-asset warnings;
+`recovery-storage.ts` is the workspace-partitioned IndexedDB adapter (probe,
+serialized puts/deletes, ordered clear tombstones, replaceable in-memory
+adapter for tests); `recovery-service.ts` is the window singleton bound in
+`nuke-cad-frontend-module.ts` and gated by workspace-scoped
+`nukeCad.keepLocalRecovery` (default off). It snapshots committed document JSON
+plus a validated stable sketch envelope on debounced safe points (1 s idle,
+5 s max dirty interval; 8 MiB record, 32 MiB/five drafts per workspace, 7-day
+retention; never silently evicts live/unreviewed drafts), dedupes writes,
+serializes per draft, stamps source versions for changed-file warnings and
+clears only matching persisted revisions on accepted save/close/replacement
+boundaries. Stable sketch snapshots are cached at registration/event time
+(`latestStable`) so capture never reads a live getter after debounce; saving a
+restored copy discards only the exact restored descriptor selector/token (never
+a newer draft for that id), and recovery notifications key on workspace plus
+sorted draft ids and invalid count rather than sequence/updatedAt. Cleanup uses
+storage conditional deletion (`deleteIf`), which compares the validated record
+and deletes it inside one IndexedDB readwrite transaction so a newer checkpoint
+written after token validation survives. Restore
+validates/migrates again, returns a fresh dirty document
+with no URI/history (suggested `Name recovered.nuke-cad`) plus optional sketch
+resume hint, and never deletes the draft or writes/builds/runs anything; the
+viewport applies the normal replacement guard and lets the user Save As
+explicitly. UI: welcome **Recover unsaved work**, **Recover CAD Drafts**
+command/dialog, **Clear CAD Recovery Copies**, explicit per-draft discard and
+turning the preference off asks delete vs keep. Storage unavailable/no
+workspace is reported honestly, with Save As as the durable path.
 
 ## Backend build path
 
@@ -244,3 +316,5 @@ The PlaneGCS library is LGPL-2.0-or-later. The browser app bundles the WASM thro
 `dataurl` loader; `src/browser/sketch/planegcs-wasm-url.ts` resolves the emitted
 URL with `require('@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm')`.
 Vitest runs in Node and uses the package's default Node wasm resolution.
+
+- Named history, Repeat and recent models: document history entries carry action descriptions (`nextUndoDescription`/`nextRedoDescription`, same accessors on `SketchModeController`), formatted for Undo/Redo by `formatCadHistoryLabel`. `RepeatTargetState` on the viewport host stores the last accepted repeat-eligible creation command and document epoch only; Repeat resolves against the live command registry (transient search action plus Q-bar button) and clears on epoch change, disposal or explicit command-history clear. `RecentModelsService` persists a bounded canonical-URI list in workspace-scoped Theia storage, is hydrated lazily without blocking the welcome card, and is recorded only at accepted open/save boundaries; the no-document welcome renders it with script confirmation, per-row removal/clear and inline missing-file recovery.

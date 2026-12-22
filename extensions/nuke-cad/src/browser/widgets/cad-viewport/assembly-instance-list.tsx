@@ -70,6 +70,8 @@ function TooltippedText(props: {
 
 interface AssemblyInstanceListProps {
     readonly assembly: AssemblySection | undefined;
+    readonly collapsed?: boolean;
+    readonly onCollapseChange: (collapsed: boolean) => void;
     readonly onGround: (instanceId: string) => void;
     readonly onSelect: (instanceId: string) => void;
     readonly onDelete: (instanceId: string) => void;
@@ -86,7 +88,8 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
     const [part, setPart] = React.useState('');
     const [renamingId, setRenamingId] = React.useState<string | undefined>(undefined);
     const [renameValue, setRenameValue] = React.useState('');
-    const [collapsed, setCollapsed] = React.useState(false);
+    const partInput = React.useRef<HTMLInputElement>(null);
+    const focusPart = React.useRef(false);
     const partInputId = React.useId();
     const drag = useDraggablePanel({ canDrag: ASSEMBLY_HEADER_TARGET, canResetFrom: ASSEMBLY_HEADER_TARGET });
     const headerTooltip = useTooltip('Drag to move; double-click or right-click to reset position', 'bottom');
@@ -95,8 +98,18 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
     const instances = assembly !== undefined ? assembly.instances : [];
     const instanceCount = instances.length;
     const hasInstances = instanceCount > 0;
+    const collapsed = props.collapsed ?? !hasInstances;
+    const showLauncher = collapsed && !hasInstances;
+    const toggleLabel = showLauncher ? 'Add Instance' : collapsed ? 'Expand assembly panel' : 'Collapse assembly panel';
     const dof = assembly !== undefined ? assemblyDofRemaining(assembly) : 0;
     const canAdd = part.trim().length > 0;
+
+    React.useLayoutEffect(() => {
+        if (!collapsed && focusPart.current) {
+            focusPart.current = false;
+            partInput.current?.focus();
+        }
+    }, [collapsed]);
 
     const submitAdd = (): void => {
         const trimmed = part.trim();
@@ -111,7 +124,15 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
         <div
             ref={drag.panelRef}
             className={`cad-assembly-panel${collapsed ? ' collapsed' : ''}`}
-            style={drag.style}
+            style={
+                drag.position && !collapsed
+                    ? {
+                          ...drag.style,
+                          left: `min(${drag.position.left}px, max(0px, 100% - 320px))`,
+                          top: `min(${drag.position.top}px, 60%)`
+                      }
+                    : drag.style
+            }
             role="region"
             aria-label="Assembly"
         >
@@ -121,9 +142,13 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
                 onMouseLeave={headerTooltip.onMouseLeave}
                 {...drag.handleProps}
             >
-                <i className="codicon codicon-nuke-cad-assembly" />
+                <i aria-hidden="true" className="codicon codicon-nuke-cad-assembly" />
                 <span className="cad-assembly-title">Assembly</span>
-                <span className="cad-assembly-count">{instanceCount} instances</span>
+                {!showLauncher && (
+                    <span className="cad-assembly-count">
+                        {instanceCount} {instanceCount === 1 ? 'instance' : 'instances'}
+                    </span>
+                )}
                 <span className="cad-assembly-spacer" />
                 {hasInstances && (
                     <TooltippedText
@@ -133,15 +158,27 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
                         {dof} DOF
                     </TooltippedText>
                 )}
-                <Tooltip content={collapsed ? 'Expand assembly panel' : 'Collapse assembly panel'}>
+                <Tooltip content={showLauncher ? 'Choose a part for the first instance' : toggleLabel}>
                     <button
                         type="button"
-                        className="theia-button secondary cad-assembly-collapse"
+                        className={`theia-button secondary ${showLauncher ? 'cad-assembly-launcher' : 'cad-assembly-collapse'}`}
                         aria-expanded={!collapsed}
-                        aria-label={collapsed ? 'Expand assembly panel' : 'Collapse assembly panel'}
-                        onClick={() => setCollapsed((value) => !value)}
+                        aria-label={toggleLabel}
+                        onClick={() => {
+                            focusPart.current = showLauncher;
+                            props.onCollapseChange(!collapsed);
+                        }}
                     >
-                        <span className={`codicon ${collapsed ? 'codicon-chevron-right' : 'codicon-chevron-down'}`} />
+                        {showLauncher ? (
+                            <>
+                                <span aria-hidden="true" className="codicon codicon-add" /> Add Instance
+                            </>
+                        ) : (
+                            <span
+                                aria-hidden="true"
+                                className={`codicon ${collapsed ? 'codicon-chevron-right' : 'codicon-chevron-down'}`}
+                            />
+                        )}
                     </button>
                 </Tooltip>
                 {headerTooltip.tooltipElement}
@@ -235,6 +272,7 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
                                 Part
                             </label>
                             <input
+                                ref={partInput}
                                 id={partInputId}
                                 className="cad-assembly-part-input"
                                 type="text"
@@ -255,7 +293,7 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
                         <div className="cad-assembly-add-actions">
                             {hasInstances && (
                                 <button type="button" className="theia-button secondary cad-assembly-add-mate" onClick={props.onAddMate}>
-                                    <span className="codicon codicon-nuke-cad-mate" /> Mate…
+                                    <span aria-hidden="true" className="codicon codicon-nuke-cad-mate" /> Mate…
                                 </button>
                             )}
                             <button
@@ -264,7 +302,7 @@ export function AssemblyInstanceList(props: AssemblyInstanceListProps): React.Re
                                 disabled={!canAdd}
                                 onClick={submitAdd}
                             >
-                                <span className="codicon codicon-add" /> Instance
+                                <span aria-hidden="true" className="codicon codicon-add" /> Add Instance
                             </button>
                         </div>
                     </div>

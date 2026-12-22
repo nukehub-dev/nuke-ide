@@ -94,6 +94,18 @@
     font-size: 12px;
 }
 
+.cad-outline-header .outline-exit-isolation-button {
+    gap: 4px;
+    padding: 2px 8px;
+    white-space: nowrap;
+}
+
+.cad-outline-header .view-toggle-button:focus-visible,
+.cad-outline-header .outline-exit-isolation-button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
 .cad-outline-content {
     flex: 1;
     overflow: auto;
@@ -834,6 +846,104 @@
 
 .param-table-cell.used-by {
     color: var(--theia-descriptionForeground);
+}
+
+/* Parameter-use trigger: the count is a real button that expands the grouped
+   use list inline beneath its row. */
+.param-usage-trigger {
+    margin: 0;
+    padding: 0 2px;
+    border: none;
+    background: transparent;
+    color: var(--theia-textLink-foreground);
+    font: inherit;
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.param-usage-trigger:hover:not(:disabled) {
+    text-decoration: underline;
+}
+
+.param-usage-trigger:disabled {
+    color: var(--theia-descriptionForeground);
+    cursor: default;
+}
+
+.param-usage-trigger:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.param-usage-detail {
+    border-top: 1px solid var(--theia-panel-border);
+    padding: 6px 8px;
+    background: var(--theia-editorWidget-background);
+    max-height: 260px;
+    overflow-y: auto;
+}
+
+.param-usage-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.param-usage-title {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.param-usage-list,
+.param-usage-details {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.param-usage-group + .param-usage-group {
+    border-top: 1px dashed var(--theia-panel-border);
+    margin-top: 4px;
+    padding-top: 4px;
+}
+
+.param-usage-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.param-usage-group-label {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.param-usage-reveal {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 1px 5px;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.param-usage-detail-line {
+    padding-left: 10px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.param-usage-detail-line + .param-usage-detail-line {
+    margin-top: 1px;
 }
 
 .param-table-cell.actions {

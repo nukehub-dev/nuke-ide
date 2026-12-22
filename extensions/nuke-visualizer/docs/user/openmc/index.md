@@ -45,7 +45,7 @@ The [Nuclear Data](nuclear-data.md) window additionally browses the configured `
    - Open `geometry.xml` → [Geometry Hierarchy](geometry.md)
    - Open `materials.xml` → [Material Explorer](materials.md)
 7. **Plot cross-sections**:
-   - Use the [XS Plot](cross-sections.md) sidebar view for on-the-fly nuclear data lookup.
+   - Choose **Plot Cross-Sections** to open the [XS Plot](cross-sections.md) editor tab.
    - Browse the library in the [Nuclear Data](nuclear-data.md) window, then **Plot in XS Viewer**.
 
 ---

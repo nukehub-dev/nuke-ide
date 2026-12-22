@@ -130,6 +130,47 @@
     padding: 2px 6px;
 }
 
+.cad-viewport-error-banner.cad-build-failures {
+    z-index: 16;
+    align-self: center;
+    width: min(100%, 460px);
+    background: var(--theia-editorWidget-background);
+    box-shadow: var(--nuke-shadow-md);
+}
+
+.cad-build-failures .cad-viewport-error-message {
+    min-width: 0;
+    max-height: min(36cqh, 320px);
+    overflow: auto;
+}
+
+/* With no model to obscure, use the space between the ribbon and navigation controls. */
+.cad-viewport.empty .cad-build-failures .cad-viewport-error-message {
+    max-height: max(100px, calc(100cqh - var(--nuke-cad-toolbar-bottom, 64px) - 96px));
+}
+
+.cad-build-failure {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--theia-editorWidget-border);
+    color: var(--theia-foreground);
+}
+
+.cad-build-failure-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.cad-build-failure-actions .theia-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    margin: 0;
+}
+
 /* Compact badge: only the header is in flow, so expanding the list never
    stretches the strip or pushes it into the centered constraint bar. The
    popover is anchored below it (see `.cad-viewport-warning-popover`). */
@@ -397,15 +438,17 @@
  * the header (and its collapse/reset gestures) stays put.
  */
 .cad-sketch-toolbar {
+    --cad-tools-top: 64px;
+    --cad-status-space: 36px;
     position: absolute;
-    top: 64px;
+    top: var(--cad-tools-top);
     left: 8px;
     z-index: 20;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
     min-width: 40px;
-    max-height: calc(100% - 100px);
+    max-height: calc(100% - var(--cad-tools-top) - var(--cad-status-space));
     border: 1px solid var(--theia-panel-border);
     border-radius: 6px;
     background: var(--theia-editorWidget-background);
@@ -606,8 +649,7 @@
 }
 
 /*
- * Compact two-column grouped grid: drawing tools / modify & constraint tools /
- * inspect lists, separated by thin rules and labelled by full-width captions.
+ * Labelled grid with an icon-only layout for narrow CAD panes.
  * The body owns scrolling (the toolbar root clips) so the header stays put and
  * long palettes never spill under the status line. Tooltips anchor below the
  * buttons (position="bottom"; header buttons use "top") so chips never sit on
@@ -629,7 +671,7 @@
 .cad-sketch-toolbar-body {
     display: grid;
     flex: 1 1 auto;
-    grid-template-columns: repeat(2, 28px);
+    grid-template-columns: repeat(2, 110px);
     align-content: start;
     justify-content: center;
     gap: 3px 4px;
@@ -710,6 +752,7 @@
 .cad-command-search-trigger,
 .cad-sketch-parameter-actions button,
 .cad-feature-dialog-ref-row button,
+.cad-template-dialog .nuke-dialog-close,
 .cad-assembly-collapse {
     min-width: 0;
     margin-left: 0;
@@ -734,6 +777,39 @@
     width: 28px;
     height: 28px;
     padding: 0;
+}
+
+.cad-sketch-toolbar-body .cad-sketch-tool-button {
+    justify-content: flex-start;
+    width: 110px;
+    gap: 6px;
+    padding-inline: 6px;
+}
+
+.cad-sketch-tool-label {
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.cad-sketch-toolbar-body .cad-sketch-tool-button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+@container (max-width: 759px) {
+    .cad-sketch-toolbar-body {
+        grid-template-columns: repeat(4, 28px);
+    }
+
+    .cad-sketch-toolbar-body .cad-sketch-tool-button {
+        justify-content: center;
+        width: 28px;
+        padding: 0;
+    }
+
+    .cad-sketch-tool-label {
+        display: none;
+    }
 }
 
 .cad-sketch-tool-button:disabled {
@@ -947,6 +1023,105 @@
     justify-content: flex-end;
 }
 
+.cad-first-solid-option {
+    display: grid;
+    gap: 6px;
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+}
+
+.cad-first-solid-option [role='status'] {
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-first-solid-guide {
+    position: absolute;
+    z-index: 16;
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+    box-sizing: border-box;
+    width: min(340px, calc(100% - 24px));
+    left: 50%;
+    top: calc(50% + var(--nuke-cad-toolbar-bottom, 64px) / 2);
+    transform: translate(-50%, -50%);
+    padding: 14px 16px;
+    border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
+    border-radius: 8px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+    box-shadow: var(--nuke-shadow-md);
+    overflow-wrap: anywhere;
+}
+
+.cad-sketch-overlay > .cad-first-solid-guide {
+    top: 64px;
+    right: 8px;
+    left: auto;
+    transform: none;
+    width: min(236px, 48%);
+    padding: 10px 12px;
+    gap: 6px;
+}
+
+.cad-first-solid-guide.complete {
+    top: calc(var(--nuke-cad-toolbar-bottom, 64px) + 12px);
+    transform: translateX(-50%);
+}
+
+.cad-first-solid-header {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-first-solid-header > span {
+    border-left: 3px solid var(--theia-focusBorder);
+    padding-left: 6px;
+    font-weight: 600;
+}
+
+.cad-first-solid-dismiss {
+    background: none;
+    border: none;
+    padding: 2px;
+    color: var(--theia-textLink-foreground);
+    cursor: pointer;
+}
+
+.cad-first-solid-dismiss:hover {
+    text-decoration: underline;
+}
+
+.cad-first-solid-guide [role='status'] > strong {
+    display: block;
+    font-size: var(--theia-ui-font-size2);
+    margin-bottom: 3px;
+}
+
+.cad-first-solid-guide .theia-button {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+@container (max-width: 610px) {
+    .cad-sketch-overlay > .cad-first-solid-guide {
+        top: 112px;
+    }
+    .cad-sketch-datum-picker {
+        right: 8px;
+        max-width: calc(100% - 46px);
+    }
+}
+
 /*
  * Owns the top-center chrome slot (the Finish Sketch pill moved to the
  * top-right anchor); the sketch toolbar's default spot starts below this row.
@@ -980,6 +1155,46 @@
     font-weight: 600;
     letter-spacing: 0.02em;
     text-transform: uppercase;
+}
+
+.cad-sketch-selection-label {
+    color: var(--theia-descriptionForeground);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.cad-sketch-suggestions {
+    display: contents;
+}
+
+.cad-sketch-constraint-bar .cad-sketch-suggestion,
+.cad-sketch-status-line .cad-sketch-review {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 26px;
+    min-width: 0;
+    margin: 0;
+    padding: 0 7px;
+    white-space: nowrap;
+}
+
+.cad-sketch-constraint-bar .cad-sketch-suggestion[aria-disabled='true'] {
+    background: transparent;
+    color: var(--theia-descriptionForeground);
+    cursor: default;
+}
+
+.cad-sketch-suggestion .codicon-check {
+    color: var(--theia-terminal-ansiGreen);
+}
+
+.cad-sketch-constraint-bar .cad-sketch-suggestion:focus-visible,
+.cad-sketch-status-line .cad-sketch-review:focus-visible,
+.cad-sketch-diagnostic:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
 }
 
 .cad-sketch-constraint-chips {
@@ -1047,6 +1262,65 @@
     max-width: 118px;
 }
 
+/* Leave room for the collapsed tools at the left and Finish Sketch at
+   the right. In split panes move constraints below both controls. */
+@container (max-width: 830px) {
+    .cad-sketch-constraint-bar {
+        left: 48px;
+        right: 156px;
+        transform: none;
+        max-width: none;
+    }
+
+    .cad-sketch-selection-label,
+    .cad-sketch-constraint-label {
+        display: none;
+    }
+
+    .cad-sketch-toolbar {
+        --cad-tools-top: 82px;
+    }
+}
+
+@container (max-width: 610px) {
+    .cad-sketch-constraint-bar {
+        top: 40px;
+        left: 8px;
+        right: 8px;
+    }
+
+    .cad-sketch-toolbar {
+        --cad-tools-top: 114px;
+        --cad-status-space: 62px;
+    }
+
+    .cad-sketch-overlay .cad-sketch-status-line {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+    }
+
+    .cad-sketch-status-hints,
+    .cad-sketch-status-badges {
+        max-width: 100%;
+    }
+
+    .cad-sketch-status-badges {
+        overflow-x: auto;
+    }
+}
+
+@container (max-width: 330px) {
+    .cad-sketch-constraint-bar:has(.cad-sketch-suggestions) {
+        max-height: 98px;
+        overflow-y: auto;
+    }
+
+    .cad-sketch-toolbar {
+        --cad-tools-top: 144px;
+    }
+}
+
 .cad-sketch-constraint-more .nuke-select-trigger {
     height: 26px;
     padding: 2px 6px;
@@ -1109,9 +1383,14 @@
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
-    color: var(--theia-descriptionForeground);
+    color: color-mix(in srgb, var(--theia-foreground) 65%, var(--theia-descriptionForeground));
     white-space: nowrap;
     text-overflow: ellipsis;
+}
+
+.cad-sketch-guide-tool {
+    color: var(--theia-foreground);
+    margin-right: 10px;
 }
 
 .cad-sketch-status-hint-warning {
@@ -1123,6 +1402,14 @@
     flex: 0 0 auto;
     align-items: center;
     gap: 6px;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.cad-sketch-status-line .cad-sketch-review {
+    height: 20px;
+    font-size: var(--theia-ui-font-size0);
+    flex-shrink: 0;
 }
 
 .cad-sketch-status-badge {
@@ -1211,6 +1498,14 @@
 .cad-sketch-dimension-label.selected {
     border-color: var(--theia-focusBorder);
     color: var(--theia-focusBorder);
+}
+
+.cad-sketch-dimension-label.highlighted {
+    z-index: 1;
+    color: var(--theia-list-activeSelectionForeground);
+    background: var(--theia-list-activeSelectionBackground);
+    border-color: var(--theia-focusBorder);
+    box-shadow: 0 0 0 2px var(--theia-focusBorder);
 }
 
 .cad-sketch-dimension-popover {
@@ -1335,10 +1630,68 @@
 }
 
 .cad-sketch-diagnostics-popover {
-    bottom: 40px;
-    left: 8px;
-    min-width: 260px;
-    max-height: 240px;
+    bottom: 46px;
+    right: 8px;
+    width: min(346px, calc(100% - 16px));
+    max-height: min(400px, calc(100% - 150px));
+    z-index: 24;
+}
+
+@container (max-width: 610px) {
+    .cad-sketch-diagnostics-popover {
+        bottom: 74px;
+        max-height: calc(100% - 190px);
+    }
+}
+
+.cad-sketch-diagnostic {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    text-align: left;
+    font: inherit;
+    color: var(--theia-foreground);
+    padding: 8px;
+    background: var(--theia-editor-background);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 5px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.cad-sketch-diagnostic:hover:enabled {
+    background: var(--theia-list-hoverBackground);
+}
+
+.cad-sketch-diagnostic:disabled {
+    cursor: default;
+}
+
+.cad-sketch-diagnostic[aria-pressed='true'],
+.cad-sketch-diagnostics-title button[aria-pressed='true'] {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-list-inactiveSelectionBackground);
+    color: var(--theia-list-inactiveSelectionForeground, var(--theia-foreground));
+}
+
+.cad-sketch-diagnostic-title {
+    display: flex;
+    width: 100%;
+    gap: 8px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+
+.cad-sketch-diagnostic-hint,
+.cad-sketch-diagnostic-title > span {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1.45;
+}
+
+.cad-sketch-diagnostic-action {
+    color: var(--theia-textLink-foreground);
+    font-size: var(--theia-ui-font-size0);
 }
 
 .cad-sketch-diagnostics-section {
@@ -1575,7 +1928,13 @@
     cursor: pointer;
 }
 
-.cad-viewport-document-empty-primary:hover {
+.cad-viewport-document-empty-actions button:disabled,
+.cad-viewport-recent-open:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
+.cad-viewport-document-empty-primary:enabled:hover {
     background: var(--theia-button-hoverBackground);
 }
 
@@ -1666,7 +2025,7 @@
     cursor: pointer;
 }
 
-.cad-viewport-document-empty-action:hover {
+.cad-viewport-document-empty-action:enabled:hover {
     border-color: var(--theia-focusBorder);
     background: var(--theia-list-hoverBackground);
 }
@@ -1695,6 +2054,146 @@
 
 .cad-viewport-document-empty-hint .codicon {
     font-size: 13px;
+}
+
+/* Recent models on the no-document welcome card: bounded scrollable list,
+   truncated paths with full accessible text, per-row removal and clear. */
+.cad-viewport-recent-models {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.cad-viewport-recent-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cad-viewport-recent-title {
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-viewport-recent-clear {
+    margin: 0;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-viewport-recent-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 156px;
+    overflow-y: auto;
+    gap: 2px;
+}
+
+.cad-viewport-recent-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.cad-viewport-recent-open {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cad-viewport-recent-open:enabled:hover {
+    background: var(--theia-list-hoverBackground);
+    border-color: var(--theia-panel-border);
+}
+
+.cad-viewport-recent-open:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.cad-viewport-recent-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cad-viewport-recent-parent {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-viewport-recent-format {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    white-space: nowrap;
+}
+
+.cad-viewport-recent-remove {
+    flex-shrink: 0;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+.cad-viewport-recent-confirm,
+.cad-viewport-recent-error {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-editorWarning-foreground);
+    border-radius: 4px;
+    background: var(--theia-inputValidation-warningBackground, var(--theia-editorWidget-background));
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size0);
+    overflow-wrap: anywhere;
+}
+
+.cad-viewport-recent-error {
+    border-color: var(--theia-editorError-foreground);
+    background: var(--theia-inputValidation-errorBackground, var(--theia-editorWidget-background));
+}
+
+.cad-viewport-recent-confirm-actions,
+.cad-viewport-recent-error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.cad-viewport-recent-confirm-actions .theia-button,
+.cad-viewport-recent-error-actions .theia-button {
+    margin: 0;
+    padding: 2px 8px;
+    font-size: var(--theia-ui-font-size0);
 }
 
 @container (max-width: 480px) {
@@ -1809,6 +2308,7 @@
 }
 
 .cad-document-toolbar-name {
+    max-width: 18ch;
     overflow: hidden;
     font-size: var(--theia-ui-font-size2);
     font-weight: 600;
@@ -1865,15 +2365,77 @@
     color: var(--theia-foreground);
 }
 
-/*
- * The shared ribbon owns section spacing, separators, and button sizing
- * (nuke-essentials `nuke-ribbon.css`); the host only right-aligns it and lets
- * it shrink at narrow widths.
- */
+/* Keep excess width measurable on the right, even when the ribbon is
+   aligned to the end of the toolbar. The host can then reduce density. */
 .cad-document-toolbar-actions .nuke-ribbon {
     flex: 1 1 auto;
-    justify-content: flex-end;
+    justify-content: safe flex-end;
     min-width: 0;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-section {
+    flex: none;
+    min-width: max-content;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption {
+    position: relative;
+    border-radius: 4px;
+    height: 19px;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption-label {
+    color: var(--theia-foreground);
+    font-size: 12px;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption .nuke-ribbon-menu-trigger::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption:is(:hover, :has([aria-expanded='true'])) {
+    background: var(--theia-toolbar-hoverBackground);
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-buttons {
+    justify-content: center;
+}
+
+/* Measure the final button widths as soon as the density changes. */
+.cad-document-toolbar-ribbon .nuke-ribbon-item {
+    transition-property: background-color, border-color, color;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-item-tiles {
+    width: auto;
+    min-width: 56px;
+    padding-inline: 5px;
+}
+
+@container (max-width: 830px) {
+    .cad-document-toolbar-ribbon .nuke-ribbon-section-icons + .nuke-ribbon-section-icons {
+        margin-left: 4px;
+        padding-left: 4px;
+    }
+
+    .cad-document-toolbar-ribbon .nuke-ribbon-buttons {
+        gap: 2px;
+    }
+}
+
+@container (max-width: 600px) {
+    .cad-document-toolbar-ribbon.nuke-ribbon-menus {
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+
+    .cad-document-toolbar-ribbon .nuke-ribbon-section-menus + .nuke-ribbon-section-menus {
+        margin: 0;
+        padding: 0;
+        border: none;
+    }
 }
 
 /*
@@ -1939,9 +2501,10 @@
 /* Narrow viewport: keep the document info on the first row and give the
    ribbon a full-width second row. Otherwise seven section menus (or their
    captions) are squeezed into the leftover pixels and clip to ellipses. */
-@media (max-width: 900px) {
+@container (max-width: 950px) {
     .cad-document-toolbar {
         flex-wrap: wrap;
+        gap: 6px;
         align-items: flex-start;
     }
 
@@ -1957,7 +2520,9 @@
     .cad-document-toolbar-actions .nuke-ribbon {
         justify-content: flex-start;
     }
+}
 
+@media (max-width: 900px) {
     /* The wide-screen banner reserves 430 px for the ViewCube/panel column;
        at narrow widths that collapses to one word per line. Use the full row
        and push the assembly card below it. */
@@ -1988,9 +2553,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    width: 340px;
+    box-sizing: border-box;
+    width: 396px;
     max-width: calc(100% - 16px);
-    max-height: min(320px, calc(100% - 60px));
+    max-height: min(404px, calc(100% - var(--nuke-cad-toolbar-bottom, 64px) - 56px));
     padding: 8px;
     border: 1px solid var(--theia-panel-border);
     border-radius: 6px;
@@ -1999,6 +2565,59 @@
         0 4px 6px rgba(0, 0, 0, 0.1),
         0 2px 4px rgba(0, 0, 0, 0.06);
     pointer-events: auto;
+}
+
+.cad-command-search-header,
+.cad-command-search-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.cad-command-search-header {
+    flex: none;
+}
+
+.cad-command-search-heading {
+    padding: 7px 8px 3px;
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-command-search-heading:not(:first-child) {
+    border-top: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
+    margin-top: 4px;
+}
+
+.cad-command-search-pin,
+.cad-command-search-clear {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    padding: 5px;
+    border-radius: 4px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    cursor: pointer;
+}
+
+.cad-command-search-pin[aria-pressed='true'],
+.cad-command-search-clear {
+    color: var(--theia-textLink-foreground);
+}
+
+.cad-command-search-pin:hover,
+.cad-command-search-clear:hover {
+    background: var(--theia-toolbar-hoverBackground);
+}
+
+.cad-command-search-popover button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
 }
 
 .cad-command-search-results {
@@ -2013,7 +2632,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 100%;
+    flex: 1;
     min-width: 0;
     margin-left: 0;
     padding: 4px 8px;
@@ -2033,7 +2652,7 @@
 }
 
 .cad-command-search-item:disabled {
-    opacity: 0.5;
+    color: var(--theia-descriptionForeground);
     cursor: not-allowed;
 }
 
@@ -2052,9 +2671,8 @@
 
 .cad-command-search-label {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .cad-command-search-reason {
@@ -2069,6 +2687,12 @@
     color: var(--theia-descriptionForeground);
     font-size: var(--theia-ui-font-size0);
     white-space: nowrap;
+}
+
+@container (max-width: 330px) {
+    .cad-command-search-group {
+        display: none;
+    }
 }
 
 .cad-command-search-empty {
@@ -2118,6 +2742,186 @@
     gap: 6px;
     justify-content: flex-end;
     margin-top: 4px;
+}
+
+/* Center the icon and text as separate items. Codicons use a different font baseline. */
+.cad-viewport
+    :is(.nuke-dialog, .cad-sketch-dimension-popover-actions, .cad-sketch-datum-actions, .cad-assembly-add-actions)
+    .theia-button:has(> .codicon:only-child),
+.cad-viewport .cad-assembly-launcher {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.cad-viewport .nuke-dialog-footer .theia-button {
+    margin-left: 0;
+}
+
+/* Keep Pad essentials and optional extent controls inside the dialog's scrollable body. */
+.cad-pad-dialog {
+    width: min(100%, 428px);
+}
+
+.cad-pad-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    font-size: var(--theia-ui-font-size1);
+    overflow-wrap: anywhere;
+}
+
+.cad-pad-fields .nuke-form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
+    margin: 0;
+}
+
+.cad-pad-fields .nuke-form-row-control {
+    min-width: 0;
+}
+
+.cad-pad-fields .nuke-form-row-label {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: inherit;
+    color: var(--theia-foreground);
+    margin: 0;
+}
+
+.cad-pad-fields input[aria-invalid='true'] {
+    outline: 1px solid var(--theia-inputValidation-errorBorder, var(--theia-editorError-foreground));
+}
+
+.cad-pad-line,
+.cad-pad-extent,
+.cad-pad-preview,
+.cad-pad-disclosure {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.cad-pad-line {
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.cad-pad-extent {
+    padding: 4px 8px;
+    background: var(--theia-textBlockQuote-background);
+    border-radius: var(--nuke-radius-sm);
+}
+
+.cad-pad-extent svg {
+    color: var(--theia-focusBorder);
+    flex-shrink: 0;
+}
+
+.cad-pad-disclosure {
+    padding: 10px 0 0;
+    border: none;
+    background: none;
+    color: var(--theia-foreground);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+}
+
+.cad-pad-disclosure:hover {
+    color: var(--theia-textLink-activeForeground);
+}
+
+.cad-pad-disclosure,
+.cad-pad-preview {
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.cad-pad-preview {
+    padding-top: 10px;
+}
+
+.cad-pad-preview .nuke-checkbox {
+    flex-shrink: 0;
+}
+
+.cad-pad-fields .nuke-form-row-control > span,
+.cad-pad-hint,
+.cad-pad-preview [role='status'] {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-pad-fields .nuke-form-row-control > span {
+    white-space: nowrap;
+}
+
+.cad-pad-hint {
+    display: block;
+    margin-top: 6px;
+}
+
+/* Standalone Pocket / Revolve / Fillet / Chamfer editors (Pad layout rules
+   above are shared; these keep their footer status, edge list and pick
+   controls usable at 320 px and in a scrolled dialog body). */
+.cad-feature-editor-footer-status {
+    flex: 1 1 100%;
+    min-width: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-feature-editor-notice {
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-feature-editor-edge-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cad-feature-editor-edge-row {
+    min-width: 0;
+}
+
+.cad-feature-editor-edge-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    line-height: 1;
+}
+
+.cad-feature-editor-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.cad-feature-editor-pick.active {
+    color: var(--theia-focusBorder);
+}
+
+.cad-feature-editor-limit,
+.cad-feature-editor-diagram {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cad-feature-editor-hint,
+.cad-feature-editor-disclosure {
+    min-width: 0;
+}
+
+.cad-feature-editor-preview {
+    flex-wrap: wrap;
 }
 
 /* Per-body Appearance dialog (shell + rows from NukeDialog/NukeFormRow) */
@@ -2904,6 +3708,51 @@
     color: var(--theia-focusBorder);
 }
 
+/* Selection-filter trigger: compact at narrow panes (mode text hides behind an
+   accessible name), full label at normal width. */
+.cad-viewport-select-trigger {
+    gap: 4px;
+}
+
+.cad-viewport-select-label {
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1;
+}
+
+@container (max-width: 520px) {
+    .cad-viewport-select-label {
+        display: none;
+    }
+}
+
+.cad-viewport-select-item:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.cad-viewport-select-check.hidden {
+    visibility: hidden;
+}
+
+.cad-viewport-select-reason {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    white-space: nowrap;
+}
+
+.cad-viewport-select-reset {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.cad-viewport-select-reset-button {
+    width: 100%;
+    margin: 0;
+    padding: 2px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
 .cad-viewport-nav-divider {
     width: 1px;
     height: 16px;
@@ -3108,6 +3957,136 @@
     text-align: center;
 }
 
+/* Searchable keyboard-shortcut reference (document + sketch modes): one
+   draggable panel, scrollable results, fluid at 320 px. */
+.cad-shortcut-reference-panel {
+    top: 120px;
+    left: 56px;
+    z-index: 24;
+    width: min(380px, calc(100% - 16px));
+    max-height: calc(100% - 144px);
+    display: flex;
+}
+
+.cad-shortcut-reference-panel > .nuke-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: 100%;
+    width: 100%;
+}
+
+.cad-shortcut-reference-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    padding: 8px;
+    overflow: hidden;
+}
+
+.cad-shortcut-reference-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.cad-shortcut-reference-search {
+    flex: 1;
+    min-width: 150px;
+}
+
+.cad-shortcut-reference-scope {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.cad-shortcut-reference-scope-button {
+    margin: 0;
+    padding: 2px 6px;
+    font-size: var(--theia-ui-font-size0);
+    white-space: nowrap;
+}
+
+.cad-shortcut-reference-scope-button.active {
+    color: var(--theia-focusBorder);
+}
+
+.cad-shortcut-reference-context {
+    margin: 0;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-shortcut-reference-results {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.cad-shortcut-reference-section {
+    margin: 0;
+}
+
+.cad-shortcut-reference-row {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 6px;
+    text-align: left;
+}
+
+.cad-shortcut-reference-row > :last-child {
+    text-align: left;
+}
+
+.cad-shortcut-reference-key {
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.cad-shortcut-reference-action {
+    flex: 1;
+    min-width: 120px;
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.cad-shortcut-reference-scope-note {
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-shortcut-reference-kind,
+.cad-shortcut-reference-badge {
+    flex-shrink: 0;
+    padding: 0 4px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 3px;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    white-space: nowrap;
+}
+
+.cad-shortcut-reference-empty {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size1);
+}
+
+.cad-shortcut-reference-clear {
+    margin: 0;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+    white-space: nowrap;
+}
+
 /* Measure tool overlays */
 
 .cad-measure-label-layer {
@@ -3278,6 +4257,71 @@
     text-align: right;
 }
 
+/* Exploded-view measurement clarity: the warning strip/panel row exposes a
+   one-click Reset Explode; exploded rows keep their capture percentage and
+   cannot be pinned. */
+.cad-viewport-explode-measure-warning {
+    max-width: min(440px, calc(100% - 16px));
+}
+
+.cad-viewport-explode-measure-warning .cad-viewport-warning-header {
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.cad-viewport-explode-measure-message {
+    flex: 1;
+    min-width: 160px;
+    font-size: var(--theia-ui-font-size1);
+    color: var(--theia-foreground);
+}
+
+.cad-viewport-explode-reset {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 2px 8px;
+    font-size: var(--theia-ui-font-size0);
+    white-space: nowrap;
+}
+
+.cad-measure-explode-warning {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 4px;
+    padding: 4px 6px;
+    border: 1px solid var(--theia-editorWarning-foreground);
+    border-radius: 4px;
+    background: var(--theia-inputValidation-warningBackground, var(--theia-editorWidget-background));
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.cad-measure-explode-reset {
+    align-self: flex-start;
+    margin: 0;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-measure-row-meta {
+    display: block;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    font-variant-numeric: normal;
+    white-space: normal;
+}
+
+.cad-measure-row-meta.exploded {
+    color: var(--theia-editorWarning-foreground);
+}
+
+.cad-measure-row-remove.disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 /* Context shortcut bar (Q) */
 .cad-shortcut-bar {
     position: absolute;
@@ -3346,34 +4390,109 @@
     font-size: var(--theia-ui-font-size1);
 }
 
-/* Constraint context popover */
-.cad-sketch-constraint-popover {
-    position: absolute;
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px;
-    border-radius: 6px;
-    background: var(--theia-editorWidget-background);
-    border: 1px solid var(--theia-panel-border);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-    transform: translate(-50%, 12px);
-    min-width: 120px;
+/* Document template picker */
+.cad-template-dialog {
+    width: 100%;
+    height: min(100%, 690px);
+    min-width: 0;
 }
 
-.cad-sketch-constraint-popover-item {
-    justify-content: flex-start;
-    padding: 4px 8px;
+.cad-template-dialog .nuke-dialog-close {
+    padding: 4px;
+}
+
+.cad-template-dialog .cad-template-picker {
+    flex: 1;
+    padding: 0;
+    container-type: inline-size;
+}
+
+.cad-template-controls,
+.cad-template-filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.cad-template-controls {
+    padding: 12px 16px 0;
+    gap: 10px;
+}
+
+.cad-template-controls .nuke-search-input {
+    flex: 1 1 220px;
+}
+
+.cad-template-controls .nuke-search-input-field {
+    padding: 6px 8px;
     font-size: var(--theia-ui-font-size1);
 }
 
-/* Document template picker */
-.cad-template-picker {
+/* NukeSearchInput supplies its own accessible clear button. */
+.cad-template-controls input::-webkit-search-cancel-button {
+    display: none;
+}
+
+.cad-template-filters button {
+    border: 1px solid transparent;
+    border-radius: var(--nuke-radius-sm);
+    padding: 6px 8px;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+
+.cad-template-filters button:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.cad-template-filters button[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
+    border-color: var(--theia-focusBorder);
+    font-weight: 600;
+}
+
+.cad-template-filters span {
+    font-size: var(--theia-ui-font-size0);
+    font-variant-numeric: tabular-nums;
+    margin-left: 3px;
+}
+
+.cad-template-source,
+.cad-template-results,
+.cad-template-no-results,
+.cad-template-copy {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    min-width: 320px;
+}
+
+.cad-template-results {
+    flex: 1 1 auto;
+    min-height: 80px;
+    overflow-y: auto;
+    padding: 4px 16px;
+    gap: 20px;
+    scroll-padding-block: 6px;
+}
+
+.cad-template-no-results {
+    margin: auto;
+    align-items: center;
+}
+
+.cad-template-picker .cad-template-picker-actions {
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 16px;
+    border-top: 1px solid var(--theia-panel-border);
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-template-source {
+    overflow-wrap: anywhere;
 }
 
 .cad-template-section {
@@ -3390,15 +4509,10 @@
     text-transform: uppercase;
 }
 
-.cad-template-section-hint {
-    color: var(--theia-descriptionForeground);
-    font-size: var(--theia-ui-font-size0);
-}
-
 .cad-template-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+    gap: 8px;
 }
 
 .cad-template-item {
@@ -3415,7 +4529,29 @@
     cursor: pointer;
 }
 
-.cad-template-item:hover {
+.cad-template-item.cad-template-component {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+}
+
+.cad-template-sketch {
+    flex: none;
+    width: 38px;
+    height: 38px;
+    color: var(--theia-focusBorder);
+}
+
+.cad-template-copy {
+    gap: 3px;
+}
+
+.cad-template-sample {
+    grid-column: 1 / -1;
+}
+
+.cad-template-item:hover,
+.cad-template-item:focus-visible {
     background: var(--theia-list-hoverBackground);
     border-color: var(--theia-focusBorder);
 }
@@ -3425,9 +4561,12 @@
     font-size: var(--theia-ui-font-size1);
 }
 
-.cad-template-description {
-    color: var(--theia-descriptionForeground);
-    font-size: var(--theia-ui-font-size0);
+.cad-template-description,
+.cad-template-section-hint {
+    color: color-mix(in srgb, var(--theia-foreground) 65%, var(--theia-descriptionForeground));
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 .cad-template-params {
@@ -3439,6 +4578,7 @@
 
 .cad-template-sample-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     justify-content: space-between;
@@ -3460,24 +4600,27 @@
 .cad-template-badge-large {
     background: transparent;
     border-color: var(--theia-editorWarning-foreground);
-    color: var(--theia-editorWarning-foreground);
+    color: var(--theia-foreground);
 }
 
-.cad-template-badge-experimental,
 .cad-template-badge-external {
     background: transparent;
     border-color: var(--theia-focusBorder);
-    color: var(--theia-focusBorder);
+    color: var(--theia-foreground);
 }
 
 .cad-template-warning {
     display: flex;
     align-items: flex-start;
     gap: 4px;
-    color: var(--theia-editorWarning-foreground);
-    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-foreground);
+    font-size: 12px;
     line-height: 1.4;
     text-align: left;
+}
+
+.cad-template-warning .codicon {
+    color: var(--theia-editorWarning-foreground);
 }
 
 .cad-template-picker-actions {
@@ -3485,6 +4628,23 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 6px;
+}
+
+@container (max-width: 430px) {
+    .cad-template-filters button {
+        padding: 5px;
+        font-size: 12px;
+    }
+    .cad-template-filters span {
+        display: none;
+    }
+    .cad-template-item {
+        overflow-wrap: anywhere;
+    }
+    .cad-template-sketch {
+        width: 30px;
+        height: 30px;
+    }
 }
 
 /* Explode slider (inside the navigation cluster) */
@@ -3536,7 +4696,6 @@
     flex-direction: column;
     box-sizing: border-box;
     width: 320px;
-    min-width: 280px;
     max-width: min(360px, calc(100% - 16px));
     max-height: 40%;
     overflow: hidden;
@@ -3546,6 +4705,18 @@
     border-radius: 8px;
     box-shadow: var(--nuke-shadow-md);
     font-size: var(--theia-ui-font-size1);
+}
+
+.cad-assembly-panel.collapsed {
+    width: fit-content;
+}
+
+.cad-assembly-header .cad-assembly-launcher {
+    margin-left: 0;
+    padding: 2px 6px;
+    min-width: 0;
+    height: 22px;
+    white-space: nowrap;
 }
 
 .cad-assembly-header {
@@ -3771,4 +4942,523 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--theia-descriptionForeground);
+}
+
+/* Document replacement confirmation: save/live-session prompt. */
+.cad-document-replace-dialog p {
+    margin: 0 0 8px;
+    line-height: 1.45;
+}
+
+.cad-document-replace-error {
+    padding: 6px 8px;
+    border: 1px solid var(--theia-inputValidation-errorBorder, var(--theia-errorForeground));
+    border-radius: 4px;
+    color: var(--theia-errorForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+/* Isolation session status action: restores the pre-isolation hidden set. */
+.cad-viewport-isolation-status {
+    position: absolute;
+    top: 64px;
+    right: 12px;
+    z-index: 18;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: var(--theia-ui-font-size0);
+    pointer-events: auto;
+}
+
+.cad-viewport-isolation-status:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+/* Typed sketch placement: live readout and editable dimension strip. */
+.cad-sketch-placement-readout,
+.cad-sketch-placement-entry {
+    position: absolute;
+    z-index: 19;
+    box-sizing: border-box;
+    max-width: min(340px, calc(100% - 16px));
+    pointer-events: none;
+}
+
+.cad-sketch-placement-readout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 5px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size0);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.cad-sketch-placement-readout-values {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.cad-sketch-placement-readout-hint {
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-sketch-placement-enter {
+    pointer-events: auto;
+    min-width: 0;
+    margin: 0;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-sketch-placement-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size0);
+    pointer-events: auto;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+.cad-sketch-placement-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}
+
+.cad-sketch-placement-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 120px;
+    flex: 1 1 120px;
+}
+
+.cad-sketch-placement-label {
+    font-weight: 600;
+}
+
+.cad-sketch-placement-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.cad-sketch-placement-input-wrap input {
+    min-width: 0;
+    flex: 1 1 auto;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 2px 5px;
+    border: 1px solid var(--theia-input-border, var(--theia-panel-border));
+    border-radius: 3px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.cad-sketch-placement-input-wrap input[aria-invalid='true'] {
+    border-color: var(--theia-inputValidation-errorBorder, var(--theia-errorForeground));
+}
+
+.cad-sketch-placement-unit {
+    flex-shrink: 0;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-sketch-placement-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.cad-sketch-placement-badge {
+    padding: 0 4px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 3px;
+    font-size: 10px;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-sketch-placement-only {
+    font-style: italic;
+}
+
+.cad-sketch-placement-field-error,
+.cad-sketch-placement-error {
+    color: var(--theia-errorForeground);
+}
+
+.cad-sketch-placement-hint {
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-sketch-placement-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.cad-sketch-placement-actions button {
+    min-width: 0;
+    margin-left: 0;
+    padding: 2px 8px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+/* Contextual selection action bar (max three primary actions + More). */
+.cad-selection-action-bar {
+    position: absolute;
+    z-index: 21;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: min(360px, calc(100% - 16px));
+    padding: 4px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+    pointer-events: auto;
+}
+
+.cad-selection-action-bar-primary {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.cad-selection-action-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    height: 26px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font: inherit;
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.cad-selection-action-button:hover {
+    background: var(--theia-list-hoverBackground);
+    border-color: var(--theia-panel-border);
+}
+
+.cad-selection-action-button:focus-visible,
+.cad-selection-action-overflow-item:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.cad-selection-action-button-disabled,
+.cad-selection-action-button-disabled:hover {
+    opacity: 0.45;
+    cursor: not-allowed;
+    background: transparent;
+    border-color: transparent;
+}
+
+.cad-selection-action-icon {
+    font-size: 14px;
+    line-height: 1;
+}
+
+.cad-selection-action-bar-compact .cad-selection-action-label {
+    display: none;
+}
+
+.cad-selection-action-bar-more-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 22;
+    display: flex;
+    flex-direction: column;
+    min-width: 160px;
+    max-width: min(300px, calc(100vw - 24px));
+    padding: 4px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+.cad-selection-action-overflow-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font: inherit;
+    font-size: var(--theia-ui-font-size0);
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.cad-selection-action-overflow-item:hover:not(:disabled) {
+    background: var(--theia-list-hoverBackground);
+}
+
+.cad-selection-action-overflow-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* Local recovery draft list (welcome card and Recover CAD drafts dialog). */
+.cad-recovery-drafts {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--theia-panel-border);
+    text-align: left;
+}
+
+.cad-recovery-drafts-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cad-recovery-drafts-title {
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-recovery-drafts-header-actions {
+    display: flex;
+    gap: 4px;
+}
+
+.cad-recovery-clear,
+.cad-recovery-close,
+.cad-recovery-open,
+.cad-recovery-later,
+.cad-recovery-discard {
+    min-width: 0;
+    margin: 0;
+    padding: 2px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-recovery-drafts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 190px;
+    overflow-y: auto;
+}
+
+.cad-recovery-draft-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+    background: var(--theia-editorWidget-background);
+}
+
+.cad-recovery-draft-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.cad-recovery-draft-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.cad-recovery-draft-meta {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.cad-recovery-draft-warning,
+.cad-recovery-storage-status {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-warningForeground, var(--theia-descriptionForeground));
+    overflow-wrap: anywhere;
+}
+
+.cad-recovery-draft-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.cad-recovery-scope-note {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+    line-height: 1.4;
+}
+
+/* Viewport feature-dimension handle overlay (Pad length, blind Pocket depth, Fillet radius). */
+.cad-dimension-handle-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.cad-dimension-handle-layer > * {
+    pointer-events: none;
+}
+
+.cad-dimension-handle-witness {
+    position: absolute;
+    height: 1px;
+    margin-top: -0.5px;
+    transform-origin: 0 50%;
+    background: color-mix(in srgb, var(--theia-focusBorder), transparent 15%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--theia-editor-background), transparent 55%);
+}
+
+.cad-dimension-handle-anchor {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    margin: -2.5px 0 0 -2.5px;
+    border-radius: 50%;
+    background: var(--theia-focusBorder);
+    box-shadow: 0 0 0 1px var(--theia-editor-background);
+}
+
+.cad-dimension-handle-grip {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    margin: -10px 0 0 -10px;
+    padding: 0;
+    min-width: 0;
+    border-radius: 50%;
+    border: 2px solid var(--theia-focusBorder);
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    display: grid;
+    place-items: center;
+    pointer-events: auto;
+    touch-action: none;
+    z-index: 2;
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--theia-editor-background), black 45%);
+}
+
+.cad-dimension-handle-grip::before {
+    content: '';
+    width: 8px;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+}
+
+.cad-dimension-handle-grip:hover,
+.cad-dimension-handle-grip:focus-visible {
+    border-color: var(--theia-focusBorder);
+    outline: 2px solid color-mix(in srgb, var(--theia-focusBorder), transparent 55%);
+    outline-offset: 2px;
+}
+
+.cad-dimension-handle-grip.dragging {
+    background: var(--theia-focusBorder);
+    color: var(--theia-editor-background);
+}
+
+.cad-dimension-handle-grip-mirrored {
+    pointer-events: none;
+    opacity: 0.75;
+}
+
+.cad-dimension-handle-readout {
+    position: absolute;
+    padding: 1px 6px;
+    border: 1px solid var(--theia-focusBorder);
+    border-radius: 3px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    z-index: 3;
+}
+
+.cad-dimension-handle-unavailable {
+    position: absolute;
+    max-width: min(360px, calc(100% - 24px));
+    padding: 4px 10px;
+    border: 1px solid var(--theia-editorWarning-foreground, var(--theia-panel-border));
+    border-radius: 4px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+    transform: translateX(-50%);
+    text-align: center;
+    z-index: 4;
+}
+
+/* Feature-editor dimension adjustment controls. */
+.cad-feature-editor-adjust,
+.cad-feature-editor-exit-adjust,
+.cad-feature-editor-reset-position {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 8px;
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1.5;
+}
+
+.cad-feature-editor-adjust-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.cad-feature-editor-adjust-reason {
+    margin-top: 4px;
+}
+
+.cad-dimension-adjusting .cad-feature-editor-adjust {
+    border-color: var(--theia-focusBorder);
 }

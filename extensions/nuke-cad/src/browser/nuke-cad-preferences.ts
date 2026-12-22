@@ -212,6 +212,14 @@ export const NukeCadPreferenceSchema: PreferenceSchema = {
             description:
                 'Allow NukeAI to inspect, sandbox-preview, and apply Python model scripts. Linux+bubblewrap only; preview ' +
                 'has no network/workspace. Apply overwrites the script with a backup and undo.'
+        },
+        'nukeCad.keepLocalRecovery': {
+            type: 'boolean',
+            default: false,
+            scope: PreferenceScope.Workspace,
+            description:
+                'Keep local recovery copies of unsaved CAD work in this workspace (device/browser profile only). ' +
+                'Drafts are never written to the source file automatically; use Clear recovery copies to remove them.'
         }
     }
 };
@@ -258,6 +266,8 @@ export interface NukeCadConfiguration {
     'nukeCad.aiAuthoringEnabled': boolean;
     /** Allow NukeAI to inspect, sandbox-preview, and apply Python model scripts. */
     'nukeCad.scriptAuthoringEnabled': boolean;
+    /** Keep local recovery copies of unsaved CAD work in the current workspace. */
+    'nukeCad.keepLocalRecovery': boolean;
 }
 
 /** Symbol used to bind the {@link PreferenceContribution} for Nuke CAD. */

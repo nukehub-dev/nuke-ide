@@ -82,9 +82,39 @@ test('New CAD Document picker lists example projects and cancels cleanly', async
     await expect(shapeCard.locator('.cad-template-warning')).toContainText('Approximate native sweeps, not the reference B-rep');
     await expect(shapeCard.locator('.cad-template-warning')).toContainText('simulation export disabled');
     await expect(exampleSection.locator('.cad-template-section-hint')).toContainText('editable copy');
-    await expect(exampleSection.locator('.cad-template-section-hint')).toContainText('copy their STEP');
-    await expect(exampleSection.locator('.cad-template-section-hint')).toContainText('ten editable coil sweeps without a STEP');
+    await expect(exampleSection.locator('.cad-template-section-hint')).toContainText('External projects need a STEP file');
+    await expect(picker.locator('.cad-template-sketch')).toHaveCount(15);
+    await expect(picker.getByRole('button', { name: 'Cancel' })).toBeInViewport();
     await page.screenshot({ path: 'test-results/cad-example-projects.png' });
+
+    const search = picker.getByRole('searchbox', { name: 'Search CAD templates' });
+    await expect(search).toBeFocused();
+    await search.fill('  nUCleAr guide  ');
+    await expect(picker.locator('.cad-template-name')).toHaveText(['Control-rod guide tube']);
+    await search.press('ArrowDown');
+    await expect(picker.locator('.cad-template-item')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+    await search.fill('tokamak');
+    await expect(picker.getByRole('status')).toHaveText('3 results');
+    await picker.getByRole('button', { name: /^Examples/ }).click();
+    await expect(picker.locator('.cad-template-item')).toHaveCount(2);
+    await search.fill('box');
+    await expect(picker.getByText('No matching templates')).toBeVisible();
+    await picker.getByRole('button', { name: 'Reset filters' }).click();
+    await expect(search).toBeFocused();
+    await expect(picker.locator('.cad-template-item')).toHaveCount(24);
+
+    // A narrow workbench must leave the actions visible without side-scrolling.
+    await page.setViewportSize({ width: 720, height: 620 });
+    const results = picker.locator('.cad-template-results');
+    await expect.poll(() => results.evaluate((el) => el.clientWidth < 450 && el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(picker.getByRole('button', { name: 'Cancel' })).toBeInViewport();
+    await picker.getByRole('button', { name: /^Examples/ }).click();
+    await search.fill('W7X');
+    await expect(samples).toHaveCount(3);
+    await page.screenshot({ path: 'test-results/cad-templates-narrow.png' });
 
     // The external W7-X card asks whether to download the MIT-licensed STEP
     // or use a local copy; it must not jump straight into a native file dialog.
@@ -98,6 +128,10 @@ test('New CAD Document picker lists example projects and cancels cleanly', async
     await externalDialog.locator('button', { hasText: 'Back' }).click();
     await expect(picker).toBeVisible();
 
+    await expect(search).toHaveValue('W7X');
+    await expect(picker.getByRole('button', { name: /^Examples/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(samples.filter({ hasText: 'Full W7-X stellarator' })).toBeFocused();
+
     // The generator card uses the same source flow but builds the parametric
     // 15-body / 55-instance project; it never opens the native picker here.
     await generatorCard.click();
@@ -110,6 +144,10 @@ test('New CAD Document picker lists example projects and cancels cleanly', async
     await generatorDialog.locator('button', { hasText: 'Back' }).click();
     await expect(picker).toBeVisible();
 
+    await expect(generatorCard).toBeFocused();
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(samples).toHaveCount(7);
     await picker.locator('.cad-template-picker-actions button', { hasText: 'Cancel' }).click();
     await expect(picker).toBeHidden();
     await expect(page.locator('.nuke-dialog')).toBeHidden();

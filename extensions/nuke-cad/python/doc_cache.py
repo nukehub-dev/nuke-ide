@@ -75,7 +75,9 @@ from typing import Any
 #: triangles follow shell face orientation (TopAbs_REVERSED); feature keys
 #: include suppression (toggling it changes built geometry); and body-pair
 #: overlap verdicts are cached, so pre-2 caches must not be served.
-BUILDER_VERSION = 2
+#: Version 3: tessellation payloads carry optional per-solid topological
+#: `vertices`; pre-3 cached payloads lack them and must not be served.
+BUILDER_VERSION = 3
 
 #: Manifest schema version (bump only for manifest-layout changes).
 MANIFEST_VERSION = 1

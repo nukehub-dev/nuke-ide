@@ -79,6 +79,14 @@ import {
 } from './sketch-math';
 import { clampedUniformKnots, sharedEllipsePolyline, sharedBSplinePolyline, nearestPolylinePoint } from '../../common/sketch-curves';
 import { type TopologyRef } from '../../common/topology-refs';
+import {
+    ROUNDED_RECTANGLE_RADIUS_RATIO,
+    type PlacementCommitRequest,
+    type PlacementCommitResult,
+    type PlacementDrivingValue
+} from './placement-dimensions';
+
+export { ROUNDED_RECTANGLE_RADIUS_RATIO };
 
 function clonePoint3(p: import('../../common/topology-refs').Point3): import('../../common/topology-refs').Point3 {
     return [p[0], p[1], p[2]];
@@ -128,6 +136,24 @@ function cloneTopologyRef(ref: TopologyRef): TopologyRef {
 
 /** Sketch primitive as exposed by the session, including the construction flag. */
 export type SketchPrimitive = SolverSketchPrimitive & { construction: boolean };
+
+/** Point IDs fixed by the Block tool for a single primitive. */
+export function ownedPointIds(primitive: SketchPrimitive): string[] {
+    switch (primitive.type) {
+        case 'point':
+            return [primitive.id];
+        case 'line':
+            return [primitive.p1Id, primitive.p2Id];
+        case 'circle':
+            return [primitive.centerId];
+        case 'arc':
+            return [primitive.centerId, primitive.startId, primitive.endId];
+        case 'ellipse':
+            return [primitive.centerId, primitive.focus1Id];
+        case 'bspline':
+            return [...primitive.poleIds];
+    }
+}
 
 /** Tools supported by the sketch session. */
 export type SketchTool =
@@ -195,8 +221,6 @@ export const POLYGON_MIN_SIDES = 3;
 export const POLYGON_MAX_SIDES = 12;
 /** Default polygon side count. */
 export const POLYGON_DEFAULT_SIDES = 6;
-/** Rounded-rectangle fillet radius as a fraction of the shorter edge. */
-export const ROUNDED_RECTANGLE_RADIUS_RATIO = 0.2;
 
 /** Constraint kinds exposed by the UI-facing constraint API. */
 export type ConstraintKind =
@@ -292,6 +316,18 @@ export interface ConstraintRecord {
     direction?: 'point-point' | 'horizontal' | 'vertical';
     /** True when the radius constraint is actually a diameter constraint. */
     diameter?: boolean;
+}
+
+/** Read-only view of a staged placement anchor for typed placement dimensions. */
+export interface SketchPlacementAnchor {
+    readonly tool: 'line' | 'circle' | 'rectangle';
+    readonly stage: 1;
+    /** Id of the staged anchor point (line start, circle center, rectangle corner/center). */
+    readonly pointId: string;
+    /** Solved anchor position in sketch coordinates. */
+    readonly point: Point2;
+    /** Active rectangle mode when {@link tool} is `rectangle`. */
+    readonly rectangleMode?: RectangleMode;
 }
 
 /** Preview geometry returned by hover() for the current tool and in-progress state. */
@@ -592,6 +628,24 @@ interface DragState {
     lastSolveSucceeded: boolean;
 }
 
+/** Internal snapshot used to restore the staged anchor after a failed typed placement. */
+interface PlacementSessionSnapshot {
+    readonly primitives: Array<SketchPrimitive & { construction: boolean }>;
+    readonly constraints: ConstraintRecord[];
+    readonly dimensions: SketchDimension[];
+    readonly inProgress?: InProgressState;
+    readonly status: SketchStatus;
+    readonly idCounter: number;
+}
+
+/** Outputs produced by one exact placement construction path. */
+interface PlacementProduction {
+    readonly primitiveIds: string[];
+    readonly constraintIds: string[];
+    readonly dimensionIds: string[];
+    readonly error?: string;
+}
+
 interface PrimitiveMeta {
     construction: boolean;
 }
@@ -607,6 +661,33 @@ function validateParameterValue(value: number, name: string): string | undefined
         return `Parameter '${name}' must be a finite number, got ${value}`;
     }
     return undefined;
+}
+
+/** Scale-aware tolerance for post-solve verification of typed placement values. */
+function placementTolerance(expected: number): number {
+    return Math.max(1e-7, Math.abs(expected) * 1e-6);
+}
+
+/** Degrees of tolerance for verifying a placement-only line orientation. */
+const PLACEMENT_ANGLE_TOLERANCE_DEG = 1e-4;
+
+function formatToleranceValue(value: number): string {
+    return Number.isInteger(value) ? String(value) : value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function angleDifferenceDegrees(a: number, b: number): number {
+    return Math.abs(((((a - b + 180) % 360) + 360) % 360) - 180);
+}
+
+function cloneSketchStatus(status: SketchStatus): SketchStatus {
+    return {
+        ...status,
+        conflicting: [...status.conflicting],
+        redundant: [...status.redundant],
+        partiallyRedundant: status.partiallyRedundant === undefined ? undefined : [...status.partiallyRedundant],
+        diagnostics: status.diagnostics?.map((diagnostic) => ({ ...diagnostic, constraintIds: [...diagnostic.constraintIds] })),
+        lastAutoConstraints: status.lastAutoConstraints.map((feedback) => ({ kind: feedback.kind, ids: [...feedback.ids] }))
+    };
 }
 
 /**
@@ -1008,6 +1089,41 @@ export class SketchSession {
         return this.rectangleMode;
     }
 
+    /** Near-axis auto-constraint threshold in degrees. */
+    getAutoConstraintAngleThresholdDeg(): number {
+        return this.autoConstraintAngleThresholdDeg;
+    }
+
+    /**
+     * Read-only view of the staged first-click anchor for placement dimensions.
+     *
+     * Returns undefined for tools or stages that do not accept typed placement
+     * fields. The staged point may already carry first-click snap constraints;
+     * {@link commitPlacement} keeps those and replaces only the second click.
+     */
+    getPlacementAnchor(): SketchPlacementAnchor | undefined {
+        const pending = this.inProgress;
+        if (pending === undefined) {
+            return undefined;
+        }
+        if (pending.tool === 'line' && pending.stage === 1) {
+            return { tool: 'line', stage: 1, pointId: pending.p1Id, point: { x: pending.p1.x, y: pending.p1.y } };
+        }
+        if (pending.tool === 'circle' && pending.stage === 1) {
+            return { tool: 'circle', stage: 1, pointId: pending.centerId, point: { x: pending.center.x, y: pending.center.y } };
+        }
+        if (pending.tool === 'rectangle' && pending.stage === 1) {
+            return {
+                tool: 'rectangle',
+                stage: 1,
+                pointId: pending.p1Id,
+                point: { x: pending.p1.x, y: pending.p1.y },
+                rectangleMode: this.rectangleMode
+            };
+        }
+        return undefined;
+    }
+
     /** Current polyline segment mode (M cycles line/arc). */
     getPolylineMode(): PolylineMode {
         return this.polylineMode;
@@ -1049,6 +1165,21 @@ export class SketchSession {
     /** True while an entity is mid-placement (Esc's first escape hatch). */
     isInProgress(): boolean {
         return this.inProgress !== undefined;
+    }
+
+    /** Completed picks in the current gesture, derived from the actual staged geometry. */
+    getPlacementStage(): number {
+        const pending = this.inProgress;
+        if (!pending || pending.tool !== this.tool) {
+            return 0;
+        }
+        if (pending.tool === 'bspline') {
+            return pending.poleIds.length;
+        }
+        if (pending.tool === 'polyline') {
+            return pending.arcMidId === undefined ? 1 : 2;
+        }
+        return pending.stage;
     }
 
     /** Subscribe to sketch change events. Returns an unsubscribe function. */
@@ -1212,7 +1343,6 @@ export class SketchSession {
     setTool(tool: SketchTool): void {
         this.cancel();
         this.tool = tool;
-        this.status = { ...this.status, lastAutoConstraints: [] };
         this.emitChange();
     }
 
@@ -1248,8 +1378,8 @@ export class SketchSession {
 
     /** Cancel the in-progress entity (Esc semantics). */
     cancel(): void {
+        this.status = { ...this.status, lastAutoConstraints: [], hint: undefined, hintKind: undefined };
         if (this.inProgress === undefined) {
-            this.status = { ...this.status, lastAutoConstraints: [] };
             return;
         }
         if (this.inProgress.tool === 'polyline') {
@@ -1261,13 +1391,11 @@ export class SketchSession {
             } else {
                 this.inProgress = undefined;
             }
-            this.status = { ...this.status, lastAutoConstraints: [] };
             this.emitChange();
             return;
         }
         this.clearInProgressPoints();
         this.inProgress = undefined;
-        this.status = { ...this.status, lastAutoConstraints: [] };
         this.emitChange();
     }
 
@@ -1373,18 +1501,12 @@ export class SketchSession {
                     this.status = { ...this.status, lastAutoConstraints: auto };
                     this.emitChange();
                 } else {
-                    const p1 = this.inProgress.p1;
-                    const p2 = snapped.point;
-                    if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 1e-12) {
+                    const result = await this.finishLinePlacement(this.inProgress, snapped.point, auto, { snapped });
+                    if (result.error !== undefined) {
                         this.status = { ...this.status, lastAutoConstraints: [] };
                         this.emitChange();
                         return;
                     }
-                    const p1Id = this.inProgress.p1Id;
-                    const p2Id = this.addPointForTool(snapped, auto);
-                    const lineId = this.nextId('line');
-                    this.addLineInternal(lineId, p1Id, p2Id, false);
-                    this.addAxisAutoConstraint(lineId, p1, p2, auto);
                     this.inProgress = undefined;
                     await this.commit(auto);
                     this.emitChange();
@@ -1398,14 +1520,12 @@ export class SketchSession {
                     this.status = { ...this.status, lastAutoConstraints: auto };
                     this.emitChange();
                 } else {
-                    const radius = Math.hypot(snapped.point.x - this.inProgress.center.x, snapped.point.y - this.inProgress.center.y);
-                    if (radius < 1e-12) {
+                    const result = await this.finishCirclePlacement(this.inProgress, snapped.point, auto, {});
+                    if (result.error !== undefined) {
                         this.status = { ...this.status, lastAutoConstraints: [] };
                         this.emitChange();
                         return;
                     }
-                    const circleId = this.nextId('circle');
-                    this.addCircleInternal(circleId, this.inProgress.centerId, radius, false);
                     this.inProgress = undefined;
                     await this.commit(auto);
                     this.emitChange();
@@ -1472,33 +1592,43 @@ export class SketchSession {
                 break;
             }
             case 'rectangle': {
-                if (this.inProgress === undefined || this.inProgress.tool !== 'rectangle') {
+                const rectangleState = this.inProgress;
+                if (rectangleState === undefined || rectangleState.tool !== 'rectangle') {
                     const p1Id = this.addPointForTool(snapped, auto);
                     this.inProgress = { tool: 'rectangle', stage: 1, p1Id, p1: snapped.point };
                     this.status = { ...this.status, lastAutoConstraints: auto };
                     this.emitChange();
                 } else if (this.rectangleMode === 'center') {
-                    await this.commitCenterRectangle(this.inProgress, snapped, auto);
-                } else if (this.rectangleMode === 'rounded') {
-                    await this.commitRoundedRectangle(this.inProgress, snapped, auto);
-                } else {
-                    const p1 = this.inProgress.p1;
-                    const p2 = snapped.point;
-                    if (Math.abs(p1.x - p2.x) < 1e-12 || Math.abs(p1.y - p2.y) < 1e-12) {
+                    const result = await this.commitCenterRectangle(rectangleState, snapped.point, auto, { snapped });
+                    if (result.error !== undefined) {
                         this.status = { ...this.status, lastAutoConstraints: [] };
                         this.emitChange();
                         return;
                     }
-                    const p1Id = this.inProgress.p1Id;
-                    const p2Id = this.addPointForTool(snapped, auto);
-                    const lineIds = this.createRectangle(p1, p2, p1Id, p2Id, auto);
-                    for (const lineId of lineIds) {
-                        const line = this.primitives.get(lineId) as SketchLine & PrimitiveMeta;
-                        const a = this.getPointPosition(line.p1Id);
-                        const b = this.getPointPosition(line.p2Id);
-                        if (a !== undefined && b !== undefined) {
-                            this.addAxisAutoConstraint(lineId, a, b, auto);
-                        }
+                    this.inProgress = undefined;
+                    await this.commit(auto);
+                    this.emitChange();
+                } else if (this.rectangleMode === 'rounded') {
+                    const result = await this.commitRoundedRectangle(rectangleState, snapped.point, auto, { snapped });
+                    this.inProgress = undefined;
+                    if (result.error !== undefined) {
+                        this.status = {
+                            ...this.status,
+                            lastAutoConstraints: [],
+                            hint: result.error,
+                            hintKind: 'warning'
+                        };
+                        this.emitChange();
+                        return;
+                    }
+                    await this.commit(auto);
+                    this.emitChange();
+                } else {
+                    const result = await this.commitCornerRectangle(rectangleState, snapped.point, auto, { snapped });
+                    if (result.error !== undefined) {
+                        this.status = { ...this.status, lastAutoConstraints: [] };
+                        this.emitChange();
+                        return;
                     }
                     this.inProgress = undefined;
                     await this.commit(auto);
@@ -1720,6 +1850,421 @@ export class SketchSession {
         }
     }
 
+    /**
+     * Commit the second click of a staged placement from typed dimensions.
+     *
+     * The target is exact (never re-snapped), typed driving fields become
+     * existing solver distance/radius constraints bound to the actual primitive
+     * ids produced by the gesture, and the resolved geometry is verified after
+     * solving. Any validation, solver, or async failure restores the staged
+     * anchor snapshot and keeps the placement ready for an editable retry.
+     */
+    async commitPlacement(request: PlacementCommitRequest): Promise<PlacementCommitResult> {
+        const pending = this.inProgress;
+        if (pending === undefined) {
+            return { success: false, error: 'No sketch placement is in progress.' };
+        }
+        let actualKind: PlacementCommitRequest['kind'] | undefined;
+        if (pending.tool === 'line' && pending.stage === 1) {
+            actualKind = 'line';
+        } else if (pending.tool === 'circle' && pending.stage === 1) {
+            actualKind = 'circle';
+        } else if (pending.tool === 'rectangle' && pending.stage === 1) {
+            actualKind =
+                this.rectangleMode === 'center'
+                    ? 'rectangle-center'
+                    : this.rectangleMode === 'rounded'
+                      ? 'rectangle-rounded'
+                      : 'rectangle-corner';
+        }
+        if (actualKind === undefined || actualKind !== request.kind) {
+            return { success: false, error: 'The sketch placement changed. Retry the dimension entry.' };
+        }
+        const validationError = this.validatePlacementRequest(request);
+        if (validationError !== undefined) {
+            return { success: false, error: validationError };
+        }
+
+        const snapshot = this.capturePlacementSnapshot();
+        const auto: AutoConstraintFeedback[] = [];
+        this.status = { ...this.status, hint: undefined, hintKind: undefined };
+        try {
+            let production: PlacementProduction;
+            if (pending.tool === 'line') {
+                production = await this.finishLinePlacement(pending, request.target, auto, {
+                    skipAxisAuto: request.skipAxisAuto,
+                    length: request.length
+                });
+            } else if (pending.tool === 'circle') {
+                production = await this.finishCirclePlacement(pending, request.target, auto, { radius: request.radius });
+            } else {
+                const rectanglePending = pending as InProgressRectangle;
+                if (this.rectangleMode === 'center') {
+                    production = await this.commitCenterRectangle(rectanglePending, request.target, auto, {
+                        width: request.width,
+                        height: request.height
+                    });
+                } else if (this.rectangleMode === 'rounded') {
+                    production = await this.commitRoundedRectangle(rectanglePending, request.target, auto, {
+                        width: request.width,
+                        height: request.height
+                    });
+                } else {
+                    production = await this.commitCornerRectangle(rectanglePending, request.target, auto, {
+                        width: request.width,
+                        height: request.height
+                    });
+                }
+            }
+            if (production.error !== undefined) {
+                await this.restorePlacementSnapshot(snapshot);
+                this.status = { ...this.status, hint: production.error, hintKind: 'warning' };
+                this.emitChange();
+                return { success: false, error: production.error };
+            }
+
+            await this.commit(auto);
+            const conflict = this.placementConflictMessage();
+            if (conflict !== undefined) {
+                await this.restorePlacementSnapshot(snapshot);
+                this.status = { ...this.status, lastAutoConstraints: [], hint: conflict, hintKind: 'warning' };
+                this.emitChange();
+                return { success: false, error: conflict };
+            }
+            const verification = this.verifyPlacementResult(request, snapshot, pending);
+            if (verification !== undefined) {
+                await this.restorePlacementSnapshot(snapshot);
+                this.status = { ...this.status, lastAutoConstraints: [], hint: verification, hintKind: 'warning' };
+                this.emitChange();
+                return { success: false, error: verification };
+            }
+
+            this.inProgress = undefined;
+            const beforeIds = new Set(snapshot.primitives.map((primitive) => primitive.id));
+            const primitiveIds = [...this.primitives.keys()].filter((id) => !beforeIds.has(id));
+            this.emitChange();
+            return {
+                success: true,
+                primitiveIds,
+                constraintIds: production.constraintIds,
+                dimensionIds: production.dimensionIds
+            };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            try {
+                await this.restorePlacementSnapshot(snapshot);
+            } catch (restoreError) {
+                console.error('[SketchSession] placement rollback failed:', restoreError);
+            }
+            const hint = `Could not apply dimensions: ${message}`;
+            this.status = { ...this.status, lastAutoConstraints: [], hint, hintKind: 'warning' };
+            try {
+                this.emitChange();
+            } catch (emitError) {
+                console.error('[SketchSession] placement failure emit failed:', emitError);
+            }
+            return { success: false, error: hint };
+        }
+    }
+
+    private validatePlacementRequest(request: PlacementCommitRequest): string | undefined {
+        if (!Number.isFinite(request.target.x) || !Number.isFinite(request.target.y)) {
+            return 'Placement target must be finite.';
+        }
+        if (request.angleDegrees !== undefined && !Number.isFinite(request.angleDegrees)) {
+            return 'Placement angle must be finite.';
+        }
+        const driving: Array<PlacementDrivingValue | undefined> = [request.width, request.height, request.length, request.radius];
+        for (const spec of driving) {
+            if (spec === undefined) {
+                continue;
+            }
+            if (typeof spec.value === 'string') {
+                if (!this.parameters.has(spec.value)) {
+                    return `Unknown parameter '${spec.value}'`;
+                }
+                const bound = this.parameters.get(spec.value);
+                if (bound === undefined || !Number.isFinite(bound) || bound <= 0) {
+                    return `Parameter '${spec.value}' must resolve to a positive finite value.`;
+                }
+            } else if (!Number.isFinite(spec.resolved) || spec.resolved <= 0) {
+                return 'Placement dimensions must be finite positive values.';
+            } else if (!Number.isFinite(spec.value) || spec.value <= 0) {
+                return 'Placement dimensions must be finite positive values.';
+            }
+        }
+        return undefined;
+    }
+
+    private placementExpectedValue(spec: PlacementDrivingValue): number {
+        if (typeof spec.value === 'string') {
+            return this.parameters.get(spec.value) ?? spec.resolved;
+        }
+        return spec.resolved;
+    }
+
+    private capturePlacementSnapshot(): PlacementSessionSnapshot {
+        const primitives: Array<SketchPrimitive & { construction: boolean }> = [];
+        for (const [id, meta] of this.primitives) {
+            const solved = this.solver.getPrimitive(id);
+            if (meta.type === 'point') {
+                const point = solved?.type === 'point' ? solved : meta;
+                primitives.push({ type: 'point', id, x: point.x, y: point.y, construction: meta.construction });
+            } else if (meta.type === 'line') {
+                primitives.push({ type: 'line', id, p1Id: meta.p1Id, p2Id: meta.p2Id, construction: meta.construction });
+            } else if (meta.type === 'circle') {
+                const circle = solved?.type === 'circle' ? solved : meta;
+                primitives.push({ type: 'circle', id, centerId: meta.centerId, radius: circle.radius, construction: meta.construction });
+            } else if (meta.type === 'arc') {
+                const arc = solved?.type === 'arc' ? solved : meta;
+                primitives.push({
+                    type: 'arc',
+                    id,
+                    centerId: meta.centerId,
+                    radius: arc.radius,
+                    startAngle: arc.startAngle,
+                    endAngle: arc.endAngle,
+                    startId: meta.startId,
+                    endId: meta.endId,
+                    construction: meta.construction
+                });
+            } else if (meta.type === 'ellipse') {
+                const ellipse = solved?.type === 'ellipse' ? solved : meta;
+                primitives.push({
+                    type: 'ellipse',
+                    id,
+                    centerId: meta.centerId,
+                    focus1Id: meta.focus1Id,
+                    radmin: ellipse.radmin,
+                    construction: meta.construction
+                });
+            } else {
+                primitives.push({
+                    type: 'bspline',
+                    id,
+                    poleIds: [...meta.poleIds],
+                    weights: [...meta.weights],
+                    knots: [...meta.knots],
+                    mult: [...meta.mult],
+                    degree: meta.degree,
+                    periodic: meta.periodic,
+                    construction: meta.construction
+                });
+            }
+        }
+        return {
+            primitives,
+            constraints: [...this.constraints.values()].map((record) => ({ ...record, targetIds: [...record.targetIds] })),
+            dimensions: [...this.dimensions.values()].map((dimension) => ({
+                ...dimension,
+                targetIds: [...dimension.targetIds],
+                labelOffset: dimension.labelOffset === undefined ? undefined : [dimension.labelOffset[0], dimension.labelOffset[1]]
+            })),
+            inProgress: this.inProgress === undefined ? undefined : (JSON.parse(JSON.stringify(this.inProgress)) as InProgressState),
+            status: cloneSketchStatus(this.status),
+            idCounter: this.idCounter
+        };
+    }
+
+    private async restorePlacementSnapshot(snapshot: PlacementSessionSnapshot): Promise<void> {
+        for (const id of [...this.constraints.keys()]) {
+            this.solver.removeConstraint(id);
+        }
+        for (const id of [...this.primitives.keys()]) {
+            this.solver.removePrimitive(id);
+        }
+        this.constraints.clear();
+        this.dimensions.clear();
+        this.fixConstraintIds.clear();
+        this.primitives.clear();
+
+        for (const primitive of snapshot.primitives) {
+            if (primitive.type === 'point') {
+                this.addPointInternal(primitive.id, primitive.x, primitive.y, primitive.construction);
+            } else if (primitive.type === 'line') {
+                this.addLineInternal(primitive.id, primitive.p1Id, primitive.p2Id, primitive.construction);
+            } else if (primitive.type === 'circle') {
+                this.addCircleInternal(primitive.id, primitive.centerId, primitive.radius, primitive.construction);
+            } else if (primitive.type === 'arc') {
+                this.addArcInternal(
+                    primitive.id,
+                    primitive.centerId,
+                    primitive.radius,
+                    primitive.startAngle,
+                    primitive.endAngle,
+                    primitive.startId,
+                    primitive.endId,
+                    primitive.construction
+                );
+            } else if (primitive.type === 'ellipse') {
+                this.addEllipseInternal(primitive.id, primitive.centerId, primitive.focus1Id, primitive.radmin, primitive.construction);
+            } else {
+                this.addBSplineInternal(
+                    primitive.id,
+                    primitive.poleIds,
+                    primitive.weights,
+                    primitive.knots,
+                    primitive.mult,
+                    primitive.degree,
+                    primitive.construction
+                );
+            }
+        }
+
+        for (const saved of snapshot.constraints) {
+            const record: ConstraintRecord = { ...saved, targetIds: [...saved.targetIds] };
+            this.constraints.set(record.id, record);
+            this.replayConstraintRecord(record);
+            if (record.kind === 'fix') {
+                this.fixConstraintIds.set(record.targetIds[0], record.id);
+            }
+        }
+        for (const saved of snapshot.dimensions) {
+            this.dimensions.set(saved.id, {
+                ...saved,
+                targetIds: [...saved.targetIds],
+                labelOffset: saved.labelOffset === undefined ? undefined : [saved.labelOffset[0], saved.labelOffset[1]]
+            });
+        }
+        this.inProgress =
+            snapshot.inProgress === undefined ? undefined : (JSON.parse(JSON.stringify(snapshot.inProgress)) as InProgressState);
+        this.idCounter = snapshot.idCounter;
+        this.status = cloneSketchStatus(snapshot.status);
+        await this.solve();
+        this.status = cloneSketchStatus(snapshot.status);
+    }
+
+    private placementConflictMessage(): string | undefined {
+        if (this.status.solveStatus === 'converged' && this.status.conflicting.length === 0) {
+            return undefined;
+        }
+        return 'The typed dimensions conflict with the sketch constraints. Adjust the values and try again.';
+    }
+
+    private verifyPlacementResult(
+        request: PlacementCommitRequest,
+        snapshot: PlacementSessionSnapshot,
+        pending: InProgressState
+    ): string | undefined {
+        const beforeIds = new Set(snapshot.primitives.map((primitive) => primitive.id));
+        const newIds = [...this.primitives.keys()].filter((id) => !beforeIds.has(id));
+
+        if (pending.tool === 'line' && pending.stage === 1) {
+            const lineId = newIds.find((id) => this.primitives.get(id)?.type === 'line');
+            if (lineId === undefined) {
+                return 'The line was not created.';
+            }
+            const line = this.primitives.get(lineId) as SketchLine & PrimitiveMeta;
+            const p1 = this.getPointPosition(line.p1Id);
+            const p2 = this.getPointPosition(line.p2Id);
+            if (p1 === undefined || p2 === undefined) {
+                return 'The line endpoints could not be solved.';
+            }
+            if (request.length !== undefined) {
+                const expected = this.placementExpectedValue(request.length);
+                const length = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+                if (Math.abs(length - expected) > placementTolerance(expected)) {
+                    return `The length dimension could not be satisfied (requested ${formatToleranceValue(expected)}, solved ${formatToleranceValue(length)}).`;
+                }
+            }
+            if (request.angleDegrees !== undefined) {
+                const actual = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
+                if (angleDifferenceDegrees(actual, request.angleDegrees) > PLACEMENT_ANGLE_TOLERANCE_DEG) {
+                    return `The placement angle could not be satisfied (requested ${formatToleranceValue(request.angleDegrees)}°, solved ${formatToleranceValue(actual)}°).`;
+                }
+            }
+            return undefined;
+        }
+
+        if (pending.tool === 'circle' && pending.stage === 1) {
+            const circleId = newIds.find((id) => this.primitives.get(id)?.type === 'circle');
+            if (circleId === undefined) {
+                return 'The circle was not created.';
+            }
+            const solved = this.solver.getPrimitive(circleId);
+            const meta = this.primitives.get(circleId);
+            if (solved?.type !== 'circle' && meta?.type !== 'circle') {
+                return 'The circle radius could not be solved.';
+            }
+            const radius = solved?.type === 'circle' ? solved.radius : (meta as SketchCircle).radius;
+            if (request.radius !== undefined) {
+                const expected = this.placementExpectedValue(request.radius);
+                if (Math.abs(radius - expected) > placementTolerance(expected)) {
+                    return `The radius dimension could not be satisfied (requested ${formatToleranceValue(expected)}, solved ${formatToleranceValue(radius)}).`;
+                }
+            }
+            const center = this.getPointPosition(pending.centerId);
+            if (center !== undefined) {
+                const centerTolerance = placementTolerance(radius);
+                if (Math.hypot(center.x - pending.center.x, center.y - pending.center.y) > centerTolerance) {
+                    return 'The circle center moved while solving the radius dimension.';
+                }
+            }
+            return undefined;
+        }
+
+        if (pending.tool === 'rectangle' && pending.stage === 1) {
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            const include = (x: number, y: number): void => {
+                minX = Math.min(minX, x);
+                minY = Math.min(minY, y);
+                maxX = Math.max(maxX, x);
+                maxY = Math.max(maxY, y);
+            };
+            for (const id of newIds) {
+                const primitive = this.getPrimitive(id);
+                if (primitive === undefined) {
+                    continue;
+                }
+                if (primitive.type === 'point') {
+                    include(primitive.x, primitive.y);
+                } else if (primitive.type === 'line') {
+                    const a = this.getPointPosition(primitive.p1Id);
+                    const b = this.getPointPosition(primitive.p2Id);
+                    if (a !== undefined && b !== undefined) {
+                        include(a.x, a.y);
+                        include(b.x, b.y);
+                    }
+                } else if (primitive.type === 'arc' || primitive.type === 'circle') {
+                    const center = this.getPointPosition(primitive.centerId);
+                    if (center !== undefined) {
+                        include(center.x - primitive.radius, center.y - primitive.radius);
+                        include(center.x + primitive.radius, center.y + primitive.radius);
+                    }
+                }
+            }
+            if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+                return 'The rectangle geometry could not be solved.';
+            }
+            const width = maxX - minX;
+            const height = maxY - minY;
+            if (request.width !== undefined) {
+                const expected = this.placementExpectedValue(request.width);
+                if (Math.abs(width - expected) > placementTolerance(expected)) {
+                    return `The width dimension could not be satisfied (requested ${formatToleranceValue(expected)}, solved ${formatToleranceValue(width)}).`;
+                }
+            }
+            if (request.height !== undefined) {
+                const expected = this.placementExpectedValue(request.height);
+                if (Math.abs(height - expected) > placementTolerance(expected)) {
+                    return `The height dimension could not be satisfied (requested ${formatToleranceValue(expected)}, solved ${formatToleranceValue(height)}).`;
+                }
+            }
+            if (this.rectangleMode === 'center') {
+                const centerTolerance = placementTolerance(Math.max(width, height));
+                const centerX = (minX + maxX) / 2;
+                const centerY = (minY + maxY) / 2;
+                if (Math.hypot(centerX - pending.p1.x, centerY - pending.p1.y) > centerTolerance) {
+                    return 'The center rectangle moved away from its staged center while solving.';
+                }
+            }
+        }
+        return undefined;
+    }
+
     /** Finish a B-spline gesture: build the curve through the placed poles. */
     private async commitBSpline(state: InProgressBSpline, auto: AutoConstraintFeedback[]): Promise<void> {
         if (state.poleIds.length < 2) {
@@ -1813,30 +2358,227 @@ export class SketchSession {
         return undefined;
     }
 
+    private addExactPoint(point: Point2): string {
+        const id = this.nextId('point');
+        this.addPointInternal(id, point.x, point.y, false);
+        return id;
+    }
+
+    private addPlacementPoint(target: Point2, snapped: SnapResult | undefined, auto: AutoConstraintFeedback[]): string {
+        return snapped === undefined ? this.addExactPoint(target) : this.addPointForTool(snapped, auto);
+    }
+
+    /** Shared line construction for freehand second clicks and exact typed placement. */
+    private async finishLinePlacement(
+        state: InProgressLine,
+        target: Point2,
+        auto: AutoConstraintFeedback[],
+        options: { snapped?: SnapResult; skipAxisAuto?: boolean; length?: PlacementDrivingValue }
+    ): Promise<PlacementProduction> {
+        const p1 = state.p1;
+        if (Math.hypot(target.x - p1.x, target.y - p1.y) < 1e-12) {
+            return { primitiveIds: [], constraintIds: [], dimensionIds: [], error: 'Line length must be greater than 0' };
+        }
+        const p2Id = this.addPlacementPoint(target, options.snapped, auto);
+        const lineId = this.nextId('line');
+        this.addLineInternal(lineId, state.p1Id, p2Id, false);
+        if (!options.skipAxisAuto) {
+            this.addAxisAutoConstraint(lineId, p1, target, auto);
+        }
+        const constraintIds: string[] = [];
+        const dimensionIds: string[] = [];
+        if (options.length !== undefined) {
+            const result = await this.addConstraint('distance', [state.p1Id, p2Id], options.length.value, {
+                direction: 'point-point'
+            });
+            if (!result.success) {
+                return {
+                    primitiveIds: [p2Id, lineId],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the length dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        return { primitiveIds: [p2Id, lineId], constraintIds, dimensionIds };
+    }
+
+    /** Shared circle construction for freehand second clicks and exact typed placement. */
+    private async finishCirclePlacement(
+        state: InProgressCircle,
+        target: Point2,
+        auto: AutoConstraintFeedback[],
+        options: { radius?: PlacementDrivingValue }
+    ): Promise<PlacementProduction> {
+        const radius = options.radius?.resolved ?? Math.hypot(target.x - state.center.x, target.y - state.center.y);
+        if (!Number.isFinite(radius) || radius < 1e-12) {
+            return { primitiveIds: [], constraintIds: [], dimensionIds: [], error: 'Circle radius must be greater than 0' };
+        }
+        const circleId = this.nextId('circle');
+        this.addCircleInternal(circleId, state.centerId, radius, false);
+        const constraintIds: string[] = [];
+        const dimensionIds: string[] = [];
+        if (options.radius !== undefined) {
+            const result = await this.addConstraint('radius', [circleId], options.radius.value);
+            if (!result.success) {
+                return {
+                    primitiveIds: [circleId],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the radius dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        return { primitiveIds: [circleId], constraintIds, dimensionIds };
+    }
+
+    /** Common corner rectangle path for freehand and exact placement. */
+    private async commitCornerRectangle(
+        state: InProgressRectangle,
+        target: Point2,
+        auto: AutoConstraintFeedback[],
+        options: { snapped?: SnapResult; width?: PlacementDrivingValue; height?: PlacementDrivingValue } = {}
+    ): Promise<PlacementProduction> {
+        const p1 = state.p1;
+        const p2 = target;
+        if (Math.abs(p1.x - p2.x) < 1e-12 || Math.abs(p1.y - p2.y) < 1e-12) {
+            return { primitiveIds: [], constraintIds: [], dimensionIds: [], error: 'Rectangle width and height must be greater than 0' };
+        }
+        const p1Id = state.p1Id;
+        const p2Id = this.addPlacementPoint(target, options.snapped, auto);
+        const lineIds = this.createRectangle(p1, p2, p1Id, p2Id, auto);
+        const l1 = this.primitives.get(lineIds[0]) as SketchLine & PrimitiveMeta;
+        const l4 = this.primitives.get(lineIds[3]) as SketchLine & PrimitiveMeta;
+        const p3Id = l1.p2Id;
+        const p4Id = l4.p1Id;
+        for (const lineId of lineIds) {
+            const line = this.primitives.get(lineId) as SketchLine & PrimitiveMeta;
+            const a = this.getPointPosition(line.p1Id);
+            const b = this.getPointPosition(line.p2Id);
+            if (a !== undefined && b !== undefined) {
+                this.addAxisAutoConstraint(lineId, a, b, auto);
+            }
+        }
+        const constraintIds: string[] = [];
+        const dimensionIds: string[] = [];
+        if (options.width !== undefined) {
+            const targets = p2.x > p1.x ? [p3Id, p1Id] : [p1Id, p3Id];
+            const result = await this.addConstraint('distance', targets, options.width.value, { direction: 'horizontal' });
+            if (!result.success) {
+                return {
+                    primitiveIds: [p2Id, p3Id, p4Id, ...lineIds],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the width dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        if (options.height !== undefined) {
+            const targets = p2.y > p1.y ? [p2Id, p3Id] : [p3Id, p2Id];
+            const result = await this.addConstraint('distance', targets, options.height.value, { direction: 'vertical' });
+            if (!result.success) {
+                return {
+                    primitiveIds: [p2Id, p3Id, p4Id, ...lineIds],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the height dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        return { primitiveIds: [p2Id, p3Id, p4Id, ...lineIds], constraintIds, dimensionIds };
+    }
+
     /**
      * Commit a center-mode rectangle: the staged point is the center, the
      * click is one corner, and the opposite corner is mirrored through the
      * center. The staged center point is removed afterwards so only the four
      * corner points remain.
      */
-    private async commitCenterRectangle(state: InProgressRectangle, snapped: SnapResult, auto: AutoConstraintFeedback[]): Promise<void> {
+    private async commitCenterRectangle(
+        state: InProgressRectangle,
+        target: Point2,
+        auto: AutoConstraintFeedback[],
+        options: { snapped?: SnapResult; width?: PlacementDrivingValue; height?: PlacementDrivingValue } = {}
+    ): Promise<PlacementProduction> {
         const c = state.p1;
-        const k = snapped.point;
+        const k = target;
         if (Math.abs(c.x - k.x) < 1e-12 || Math.abs(c.y - k.y) < 1e-12) {
-            this.status = { ...this.status, lastAutoConstraints: [] };
-            this.emitChange();
-            return;
+            return { primitiveIds: [], constraintIds: [], dimensionIds: [], error: 'Rectangle width and height must be greater than 0' };
         }
         const mirror = { x: 2 * c.x - k.x, y: 2 * c.y - k.y };
-        const cornerId = this.addPointForTool(snapped, auto);
+        const cornerId = this.addPlacementPoint(k, options.snapped, auto);
         const mirrorId = this.nextId('point');
         this.addPointInternal(mirrorId, mirror.x, mirror.y, false);
         const lineIds = this.createRectangle(k, mirror, cornerId, mirrorId, auto);
+        const l1 = this.primitives.get(lineIds[0]) as SketchLine & PrimitiveMeta;
+        const l4 = this.primitives.get(lineIds[3]) as SketchLine & PrimitiveMeta;
+        const p3Id = l1.p2Id;
+        const p4Id = l4.p1Id;
         this.applyRectangleAxisAutos(lineIds, auto);
         this.removePrimitiveAndConstraints(state.p1Id);
-        this.inProgress = undefined;
-        await this.commit(auto);
-        this.emitChange();
+        const constraintIds: string[] = [];
+        const dimensionIds: string[] = [];
+        if (options.width !== undefined) {
+            const targets = k.x > mirror.x ? [cornerId, p3Id] : [p3Id, cornerId];
+            const result = await this.addConstraint('distance', targets, options.width.value, { direction: 'horizontal' });
+            if (!result.success) {
+                return {
+                    primitiveIds: [cornerId, mirrorId, p3Id, p4Id, ...lineIds],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the width dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        if (options.height !== undefined) {
+            const targets = k.y > mirror.y ? [p3Id, mirrorId] : [mirrorId, p3Id];
+            const result = await this.addConstraint('distance', targets, options.height.value, { direction: 'vertical' });
+            if (!result.success) {
+                return {
+                    primitiveIds: [cornerId, mirrorId, p3Id, p4Id, ...lineIds],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the height dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        return { primitiveIds: [cornerId, mirrorId, p3Id, p4Id, ...lineIds], constraintIds, dimensionIds };
     }
 
     /**
@@ -1844,16 +2586,19 @@ export class SketchSession {
      * each go through the {@link filletCorner} core with an automatic radius
      * of {@link ROUNDED_RECTANGLE_RADIUS_RATIO} times the shorter edge.
      */
-    private async commitRoundedRectangle(state: InProgressRectangle, snapped: SnapResult, auto: AutoConstraintFeedback[]): Promise<void> {
+    private async commitRoundedRectangle(
+        state: InProgressRectangle,
+        target: Point2,
+        auto: AutoConstraintFeedback[],
+        options: { snapped?: SnapResult; width?: PlacementDrivingValue; height?: PlacementDrivingValue } = {}
+    ): Promise<PlacementProduction> {
         const p1 = state.p1;
-        const p2 = snapped.point;
+        const p2 = target;
         if (Math.abs(p1.x - p2.x) < 1e-12 || Math.abs(p1.y - p2.y) < 1e-12) {
-            this.status = { ...this.status, lastAutoConstraints: [] };
-            this.emitChange();
-            return;
+            return { primitiveIds: [], constraintIds: [], dimensionIds: [], error: 'Rectangle width and height must be greater than 0' };
         }
         const p1Id = state.p1Id;
-        const p2Id = this.addPointForTool(snapped, auto);
+        const p2Id = this.addPlacementPoint(target, options.snapped, auto);
         const lineIds = this.createRectangle(p1, p2, p1Id, p2Id, auto);
         const radius = ROUNDED_RECTANGLE_RADIUS_RATIO * Math.min(Math.abs(p2.x - p1.x), Math.abs(p2.y - p1.y));
         const pairs: Array<[string, string]> = [
@@ -1865,21 +2610,60 @@ export class SketchSession {
         for (const [a, b] of pairs) {
             const result = await this.filletCorner(a, b, radius);
             if (!result.success) {
-                this.inProgress = undefined;
-                this.status = {
-                    ...this.status,
-                    lastAutoConstraints: [],
-                    hint: result.error,
-                    hintKind: result.error === undefined ? undefined : 'warning'
+                return {
+                    primitiveIds: [p2Id, ...lineIds],
+                    constraintIds: [],
+                    dimensionIds: [],
+                    error: result.error ?? 'Failed to fillet the rounded rectangle corner'
                 };
-                this.emitChange();
-                return;
             }
         }
         this.applyRectangleAxisAutos(lineIds, auto);
-        this.inProgress = undefined;
-        await this.commit(auto);
-        this.emitChange();
+        const constraintIds: string[] = [];
+        const dimensionIds: string[] = [];
+        if (options.width !== undefined) {
+            const rightLine = p2.x > p1.x ? lineIds[1] : lineIds[3];
+            const leftLine = p2.x > p1.x ? lineIds[3] : lineIds[1];
+            const rightPoint = (this.primitives.get(rightLine) as SketchLine).p1Id;
+            const leftPoint = (this.primitives.get(leftLine) as SketchLine).p1Id;
+            const result = await this.addConstraint('distance', [rightPoint, leftPoint], options.width.value, { direction: 'horizontal' });
+            if (!result.success) {
+                return {
+                    primitiveIds: [p2Id, ...lineIds],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the width dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        if (options.height !== undefined) {
+            const topLine = p2.y > p1.y ? lineIds[2] : lineIds[0];
+            const bottomLine = p2.y > p1.y ? lineIds[0] : lineIds[2];
+            const topPoint = (this.primitives.get(topLine) as SketchLine).p1Id;
+            const bottomPoint = (this.primitives.get(bottomLine) as SketchLine).p1Id;
+            const result = await this.addConstraint('distance', [topPoint, bottomPoint], options.height.value, { direction: 'vertical' });
+            if (!result.success) {
+                return {
+                    primitiveIds: [p2Id, ...lineIds],
+                    constraintIds,
+                    dimensionIds,
+                    error: result.error ?? 'Failed to add the height dimension'
+                };
+            }
+            if (result.constraintId !== undefined) {
+                constraintIds.push(result.constraintId);
+            }
+            if (result.dimensionId !== undefined) {
+                dimensionIds.push(result.dimensionId);
+            }
+        }
+        return { primitiveIds: [p2Id, ...lineIds], constraintIds, dimensionIds };
     }
 
     private applyRectangleAxisAutos(lineIds: string[], auto: AutoConstraintFeedback[]): void {
@@ -5167,7 +5951,7 @@ export class SketchSession {
         value?: number | string,
         options?: AddConstraintOptions
     ): Promise<AddConstraintResult> {
-        // The relation popover passes ids in selection order; point-on-object
+        // Selection actions can pass ids in either order. Point-on-object
         // needs the point first, so normalize before validating.
         if (kind === 'pointOnObject' && targetIds.length === 2) {
             const firstType = this.primitives.get(targetIds[0])?.type;
@@ -5827,7 +6611,7 @@ export class SketchSession {
             if (primitive === undefined) {
                 return { success: false, error: `Unknown primitive '${id}'` };
             }
-            for (const pointId of SketchSession.ownedPointIds(primitive)) {
+            for (const pointId of ownedPointIds(primitive)) {
                 owned.add(pointId);
             }
         }
@@ -5850,23 +6634,6 @@ export class SketchSession {
         await this.commit([]);
         this.emitChange();
         return { success: true, constraintIds: created };
-    }
-
-    private static ownedPointIds(primitive: SketchPrimitive): string[] {
-        switch (primitive.type) {
-            case 'point':
-                return [primitive.id];
-            case 'line':
-                return [primitive.p1Id, primitive.p2Id];
-            case 'circle':
-                return [primitive.centerId];
-            case 'arc':
-                return [primitive.centerId, primitive.startId, primitive.endId];
-            case 'ellipse':
-                return [primitive.centerId, primitive.focus1Id];
-            case 'bspline':
-                return [...primitive.poleIds];
-        }
     }
 
     /**

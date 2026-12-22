@@ -50,6 +50,26 @@ def test_script_timeout_is_reported(tmp_path: Path) -> None:
     assert "timed out" in result["error"]
 
 
+def test_process_termination_reports_signals_and_oom() -> None:
+    assert "SIGKILL" in geometry_service._format_process_termination(-9)
+    assert "OOM" in geometry_service._format_process_termination(-9)
+    assert "SIGTERM" in geometry_service._format_process_termination(-15)
+    assert geometry_service._format_process_termination(3) == "exited with code 3"
+    assert "without an exit code" in geometry_service._format_process_termination(None)
+
+
+def test_scale_aware_display_tolerance_uses_loaded_bounding_box() -> None:
+    large = {"min": [0, 0, 0], "max": [10_000, 10_000, 10_000]}
+    expected = (math.sqrt(3) * 10_000 / math.sqrt(2_000_000)) * 0.5
+    assert geometry_service._scale_aware_display_tolerance(0.01, large, 2_000_000) == pytest.approx(
+        expected
+    )
+    small = {"min": [0, 0, 0], "max": [1, 1, 1]}
+    assert geometry_service._scale_aware_display_tolerance(0.01, small, 2_000_000) == 0.01
+    assert geometry_service._scale_aware_display_tolerance(0.01, None, 2_000_000) == 0.01
+    assert geometry_service._scale_aware_display_tolerance(0.01, large, 0) == 0.01
+
+
 def test_script_stdout_noise_does_not_corrupt_protocol(tmp_path: Path) -> None:
     """User prints on stdout must not break result parsing."""
     script = tmp_path / "noisy.py"
@@ -343,6 +363,24 @@ def test_import_step_file(tmp_path: Path) -> None:
     assert Path(result["dagmcPath"]).exists() is False
     assert result["meshSuccess"] is False
     assert Path(result["meshPath"]).exists() is False
+
+
+def test_import_step_first_open_uses_scale_aware_display_tolerance(tmp_path: Path) -> None:
+    pytest.importorskip("OCP", reason="OCP not installed")
+    large = _ocp_box((0, 0, 0), (10_000, 10_000, 10_000))
+    step_path = tmp_path / "large.step"
+    assert geometry_service._write_step(large, step_path) is None
+
+    result = geometry_service.import_step_file(
+        str(step_path),
+        output_dir=str(tmp_path / "out"),
+        tolerance=0.01,
+        max_display_triangles=2_000_000,
+    )
+    assert result["success"] is True, result.get("error", "")
+    tess_data = json.loads(Path(result["tessPath"]).read_text())
+    expected = max(0.01, (math.sqrt(3) * 10_000 / math.sqrt(2_000_000)) * 0.5)
+    assert tess_data["tolerance"] == pytest.approx(expected)
 
 
 def _rect_sketch_for_doc(width: float = 40.0, height: float = 20.0) -> dict:
@@ -1340,3 +1378,114 @@ def test_build_geometry_passes_region_mesh_sizes_to_the_mesher(
     captured_manifest = captured["manifest"]
     assert isinstance(captured_manifest, RegionManifest)
     assert captured_manifest.volumes[0]["meshSize"] == 0.5
+
+
+def _vertex_triplets(solid: dict) -> list[tuple[float, float, float]]:
+    flat = solid["vertices"]
+    assert len(flat) % 3 == 0
+    return [tuple(flat[i : i + 3]) for i in range(0, len(flat), 3)]
+
+
+def _ocp_box(origin: tuple[float, float, float], corner: tuple[float, float, float]):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    return BRepPrimAPI_MakeBox(gp_Pnt(*origin), gp_Pnt(*corner)).Shape()
+
+
+@pytest.mark.parametrize("tolerance", [1.0, 0.001])
+def test_vertex_box_has_eight_topological_corners(tolerance: float) -> None:
+    """A box yields its 8 corners at any display tolerance (never mesh nodes)."""
+    pytest.importorskip("OCP", reason="OCP not installed")
+    solids = geometry_service._tessellate_shape(_ocp_box((0, 0, 0), (10, 6, 4)), tolerance)
+    assert len(solids) == 1
+    triplets = _vertex_triplets(solids[0])
+    assert len(triplets) == 8
+    assert set(triplets) == {(x, y, z) for x in (0.0, 10.0) for y in (0.0, 6.0) for z in (0.0, 4.0)}
+
+
+def test_vertex_cylinder_circle_samples_are_not_vertices() -> None:
+    """A cylinder exposes only its seam endpoints, not circle-polyline samples."""
+    pytest.importorskip("OCP", reason="OCP not installed")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    axis = gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0))
+    shape = BRepPrimAPI_MakeCylinder(axis, 5.0, 10.0).Shape()
+    solids = geometry_service._tessellate_shape(shape, 0.01)
+    assert len(solids) == 1
+    # The circular edges tessellate into many sample points...
+    assert max(len(edge["points"]) for edge in solids[0]["edges"]) > 8
+    # ...but the topological vertices are just the seam ends.
+    triplets = _vertex_triplets(solids[0])
+    assert len(triplets) == 2
+    for point in triplets:
+        assert point[0] == pytest.approx(5.0, abs=1e-9)
+        assert point[1] == pytest.approx(0.0, abs=1e-9)
+    assert {round(point[2]) for point in triplets} == {0, 10}
+
+
+def test_vertex_sphere_has_only_pole_vertices() -> None:
+    """A sphere's topological vertices are its two poles."""
+    pytest.importorskip("OCP", reason="OCP not installed")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    axis = gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0))
+    shape = BRepPrimAPI_MakeSphere(axis, 5.0).Shape()
+    solids = geometry_service._tessellate_shape(shape, 0.01)
+    assert len(solids) == 1
+    triplets = _vertex_triplets(solids[0])
+    assert len(triplets) == 2
+    assert {round(point[2]) for point in triplets} == {-5, 5}
+
+
+def test_vertex_relocated_box_vertices_follow_location() -> None:
+    """Vertices carry their shape location, like the tessellated face nodes."""
+    pytest.importorskip("OCP", reason="OCP not installed")
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.gp import gp_Trsf, gp_Vec
+
+    transform = gp_Trsf()
+    transform.SetTranslation(gp_Vec(100.0, 20.0, 0.0))
+    moved = BRepBuilderAPI_Transform(_ocp_box((0, 0, 0), (1, 1, 1)), transform, False).Shape()
+    solids = geometry_service._tessellate_shape(moved, 0.01)
+    assert len(solids) == 1
+    triplets = _vertex_triplets(solids[0])
+    assert len(triplets) == 8
+    assert {point[0] for point in triplets} == {100.0, 101.0}
+    assert {point[1] for point in triplets} == {20.0, 21.0}
+
+
+def test_vertex_compound_keeps_per_solid_vertices() -> None:
+    """Touching solids keep separate per-solid lists (coincident corners included)."""
+    pytest.importorskip("OCP", reason="OCP not installed")
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    builder.Add(compound, _ocp_box((0, 0, 0), (1, 1, 1)))
+    builder.Add(compound, _ocp_box((1, 0, 0), (2, 1, 1)))
+    solids = geometry_service._tessellate_shape(compound, 0.01)
+    assert len(solids) == 2
+    first = _vertex_triplets(solids[0])
+    second = _vertex_triplets(solids[1])
+    assert len(first) == 8
+    assert len(second) == 8
+    # The shared-face corners exist in both per-solid lists.
+    assert (1.0, 0.0, 0.0) in first
+    assert (1.0, 0.0, 0.0) in second
+
+
+def test_vertex_extraction_without_ocp_raises_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without OCP the helper cannot run, but the module itself stays importable."""
+    import sys
+
+    for name in ("OCP", "OCP.BRep", "OCP.TopAbs", "OCP.TopExp", "OCP.TopTools", "OCP.TopoDS"):
+        monkeypatch.setitem(sys.modules, name, None)
+    with pytest.raises(ImportError):
+        geometry_service._solid_topological_vertices(object())

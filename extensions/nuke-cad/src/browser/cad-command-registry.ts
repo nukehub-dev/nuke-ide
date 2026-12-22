@@ -81,6 +81,14 @@ export interface CadCommandContext {
     readonly sketchCount: number;
     readonly canUndo: boolean;
     readonly canRedo: boolean;
+    /**
+     * User-facing action the next undo would reverse (document or sketch
+     * session, whichever history is live). Presentation data only: command
+     * ids, short captions, and shortcut strings stay stable.
+     */
+    readonly nextUndoDescription?: string;
+    /** User-facing action the next redo would reapply, when available. */
+    readonly nextRedoDescription?: string;
     readonly dirty: boolean;
     readonly measureActive: boolean;
     readonly measureListOpen: boolean;
@@ -107,6 +115,7 @@ export interface CadCommandHandlers {
     readonly onRedo: () => void;
     readonly onToggleMeasure?: () => void;
     readonly onToggleMeasureList?: () => void;
+    readonly onOpenKeyboardShortcuts?: () => void;
 }
 
 /** One resolved ribbon/search command. */
@@ -152,7 +161,8 @@ type OptionalHandlerKey =
     | 'onCreateW7xCoilStudy'
     | 'onCreateW7xShapeStudy'
     | 'onOpenFeatureTree'
-    | 'onOpenModelOutline';
+    | 'onOpenModelOutline'
+    | 'onOpenKeyboardShortcuts';
 
 interface CadCommandDefinition {
     readonly id: string;
@@ -168,6 +178,18 @@ interface CadCommandDefinition {
     readonly isEnabled: (context: CadCommandContext) => boolean;
     readonly disabledReason?: (context: CadCommandContext) => string | undefined;
     readonly run: (handlers: CadCommandHandlers, context: CadCommandContext) => void;
+}
+
+/**
+ * Full Undo/Redo label for menus, search, and accessible names: the short
+ * action verb plus the next history description when the live history
+ * provides one, keeping the shortcut hint text unchanged. Short ribbon
+ * captions (`shortLabel`) stay plain `Undo`/`Redo`.
+ */
+export function formatCadHistoryLabel(action: 'Undo' | 'Redo', description: string | undefined, shortcut?: string): string {
+    const normalized = (description ?? '').replace(/\s+/g, ' ').trim();
+    const suffix = shortcut !== undefined && shortcut.length > 0 ? ` (${shortcut})` : '';
+    return normalized.length > 0 ? `${action} ${normalized}${suffix}` : `${action}${suffix}`;
 }
 
 const alwaysEnabled = (): boolean => true;
@@ -202,7 +224,7 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
     },
     {
         id: 'undo',
-        label: 'Undo (Ctrl+Z)',
+        label: (context) => formatCadHistoryLabel('Undo', context.nextUndoDescription, 'Ctrl+Z'),
         shortLabel: 'Undo',
         icon: 'codicon-nuke-cad-undo',
         group: 'document',
@@ -213,7 +235,7 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
     },
     {
         id: 'redo',
-        label: 'Redo (Ctrl+Shift+Z / Ctrl+Y)',
+        label: (context) => formatCadHistoryLabel('Redo', context.nextRedoDescription, 'Ctrl+Shift+Z / Ctrl+Y'),
         shortLabel: 'Redo',
         icon: 'codicon-nuke-cad-redo',
         group: 'document',
@@ -597,6 +619,16 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
         isEnabled: alwaysEnabled,
         requiresHandler: 'onOpenModelOutline',
         run: (handlers) => handlers.onOpenModelOutline?.()
+    },
+    {
+        id: 'keyboardShortcuts',
+        label: 'Keyboard Shortcuts',
+        shortLabel: 'Keys',
+        icon: 'codicon-nuke-cad-keyboard',
+        group: 'inspect',
+        isEnabled: alwaysEnabled,
+        requiresHandler: 'onOpenKeyboardShortcuts',
+        run: (handlers) => handlers.onOpenKeyboardShortcuts?.()
     }
 ];
 

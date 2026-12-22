@@ -145,6 +145,9 @@ export class XSPlotWidget extends ReactWidget {
     private errorMessage: string | null = null;
     private crossSectionsPath: string = '';
     private showSetupDialog: boolean = false;
+    private referenceGeneration = 0;
+    private referenceState: 'idle' | 'loading' | 'ready' = 'idle';
+    private thermalFallback = false;
 
     // Note: Reaction rates can be extended in future for displaying calculated rates
 
@@ -172,34 +175,53 @@ export class XSPlotWidget extends ReactWidget {
         this.title.closable = true;
         this.node.tabIndex = 0;
 
-        // Load cross-section path from nuke-core
-        this.crossSectionsPath = this.nukeCoreService.getCrossSectionsPath() || '';
-
-        // Initialize nuclides input from selected nuclides
-        this.nuclidesInput = this.selectedNuclides.join(', ');
-
-        // Subscribe to nuke-core preference changes
-        this.nukeCoreService.onEnvironmentChanged(() => {
-            // Re-read the cross-sections path
-            this.crossSectionsPath = this.nukeCoreService.getCrossSectionsPath() || '';
-            this.loadAvailableNuclides();
-            this.update();
-        });
-
-        // Listen for theme changes to re-render the plot
-        this.themeService.onDidColorThemeChange(() => this.update());
-
-        // Load available nuclides
-        this.loadAvailableNuclides();
-        this.loadAvailableThermalMaterials();
-        this.loadGroupStructures();
-
+        this.toDispose.push(
+            this.nukeCoreService.onEnvironmentChanged(() => {
+                this.referenceGeneration++;
+                this.referenceState = 'idle';
+                this.loadReferencesIfVisible();
+            })
+        );
+        this.toDispose.push(this.themeService.onDidColorThemeChange(() => this.update()));
         this.update();
     }
 
-    private async loadGroupStructures(): Promise<void> {
+    // A restored editor may stay hidden for the entire session.
+    private loadReferencesIfVisible(): void {
+        if (!this.isVisible || this.isDisposed) {
+            return;
+        }
+        const path = this.nukeCoreService.getCrossSectionsPath() || '';
+        if (this.referenceState !== 'idle' && this.crossSectionsPath === path) {
+            return;
+        }
+        this.crossSectionsPath = path;
+        this.referenceState = 'loading';
+        this.thermalFallback = false;
+        const generation = ++this.referenceGeneration;
+        this.availableNuclides = [];
+        this.availableThermalMaterials = [];
+        this.availableGroupStructures = [];
+        this.groupStructuresMetadata = { openmc_available: true, sources: [] };
+        this.update();
+        void Promise.all([
+            this.loadAvailableNuclides(generation),
+            this.loadGroupStructures(generation),
+            this.loadAvailableThermalMaterials(generation)
+        ]).then(() => {
+            if (!this.isDisposed && generation === this.referenceGeneration) {
+                this.referenceState = 'ready';
+                this.update();
+            }
+        });
+    }
+
+    private async loadGroupStructures(generation: number): Promise<void> {
         try {
             const response = await this.openmcService.getGroupStructures();
+            if (this.isDisposed || generation !== this.referenceGeneration) {
+                return;
+            }
             this.availableGroupStructures = response.structures;
             this.groupStructuresMetadata = response.metadata;
 
@@ -214,9 +236,13 @@ export class XSPlotWidget extends ReactWidget {
         }
     }
 
-    private async loadAvailableNuclides(): Promise<void> {
+    private async loadAvailableNuclides(generation: number): Promise<void> {
         try {
-            this.availableNuclides = await this.openmcService.getAvailableNuclides(this.crossSectionsPath);
+            const items = await this.openmcService.getAvailableNuclides(this.crossSectionsPath);
+            if (this.isDisposed || generation !== this.referenceGeneration) {
+                return;
+            }
+            this.availableNuclides = items;
             if (this.availableNuclides.length === 0) {
                 // Fallback to common nuclides
                 this.availableNuclides = [
@@ -258,17 +284,18 @@ export class XSPlotWidget extends ReactWidget {
         }
     }
 
-    private async loadAvailableThermalMaterials(): Promise<void> {
+    private async loadAvailableThermalMaterials(generation: number): Promise<void> {
         try {
-            this.availableThermalMaterials = await this.openmcService.getAvailableThermalMaterials(this.crossSectionsPath);
-            if (this.availableThermalMaterials.length === 0) {
-                // Fallback to common thermal materials
-                this.availableThermalMaterials = ['c_Graphite', 'c_H_in_H2O', 'c_D_in_D2O', 'c_Be', 'c_Be_in_BeO'];
-            } else {
-                // Set default selection to first available if current not in list
-                if (!this.availableThermalMaterials.includes(this.thermalMaterial)) {
-                    this.thermalMaterial = this.availableThermalMaterials[0];
-                }
+            const items = await this.openmcService.getAvailableThermalMaterials(this.crossSectionsPath);
+            if (this.isDisposed || generation !== this.referenceGeneration) {
+                return;
+            }
+            this.thermalFallback = items.length === 0;
+            this.availableThermalMaterials = this.thermalFallback
+                ? ['c_Graphite', 'c_H_in_H2O', 'c_D_in_D2O', 'c_Be', 'c_Be_in_BeO']
+                : items;
+            if (!this.availableThermalMaterials.includes(this.thermalMaterial)) {
+                this.thermalMaterial = this.availableThermalMaterials[0];
             }
             this.update();
         } catch (error) {
@@ -617,6 +644,12 @@ export class XSPlotWidget extends ReactWidget {
                     </div>
                 </div>
 
+                {this.referenceState === 'loading' && (
+                    <div role="status" style={{ color: 'var(--theia-descriptionForeground)', fontSize: '12px' }}>
+                        Loading cross-section options…
+                    </div>
+                )}
+
                 {/* Plot Mode Specific Controls */}
                 {this.plotMode === 'nuclides' && this.renderNuclideControls(textColor, checkboxBg)}
                 {this.plotMode === 'materials' && this.renderMaterialControls(textColor, checkboxBg)}
@@ -782,17 +815,13 @@ export class XSPlotWidget extends ReactWidget {
                         <NukeSelect
                             ariaLabel="Group structure"
                             value={this.groupStructure}
-                            options={
-                                this.availableGroupStructures.length > 0
-                                    ? [
-                                          { value: 'continuous', label: 'Continuous Energy' },
-                                          ...this.availableGroupStructures.map((gs) => ({
-                                              value: gs.name,
-                                              label: `${gs.name} (${gs.groups} groups)`
-                                          }))
-                                      ]
-                                    : [{ value: '', label: 'No structures available', disabled: true }]
-                            }
+                            options={[
+                                { value: 'continuous', label: 'Continuous Energy' },
+                                ...this.availableGroupStructures.map((gs) => ({
+                                    value: gs.name,
+                                    label: `${gs.name} (${gs.groups} groups)`
+                                }))
+                            ]}
                             onChange={(value) => {
                                 this.groupStructure = value as XSGroupStructure;
                                 this.update();
@@ -1562,8 +1591,14 @@ export class XSPlotWidget extends ReactWidget {
         }
     }
 
+    protected onAfterAttach(msg: Message): void {
+        super.onAfterAttach(msg);
+        this.loadReferencesIfVisible();
+    }
+
     protected onAfterShow(msg: Message): void {
         super.onAfterShow(msg);
+        this.loadReferencesIfVisible();
         this.triggerPlotResize();
     }
 
@@ -2484,8 +2519,10 @@ export class XSPlotWidget extends ReactWidget {
                 </div>
 
                 <div style={{ fontSize: '9px', color: 'var(--theia-descriptionForeground)', fontStyle: 'italic', marginTop: '8px' }}>
-                    {this.availableThermalMaterials.length} thermal scattering material(s) available in your library.
-                    {this.availableThermalMaterials.length === 0 && ' Check cross-section path.'}
+                    {this.thermalFallback
+                        ? 'Showing common materials. Check your cross-section library path.'
+                        : this.availableThermalMaterials.length > 0 &&
+                          `${this.availableThermalMaterials.length} thermal scattering material(s) available in your library.`}
                 </div>
             </div>
         );

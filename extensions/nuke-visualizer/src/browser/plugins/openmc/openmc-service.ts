@@ -1307,7 +1307,7 @@ export class OpenMCService {
         try {
             return await this.openmcBackend.getAvailableNuclides(crossSectionsPath);
         } catch (error) {
-            console.error('[OpenMC] Error getting nuclides:', error);
+            console.warn('[OpenMC] Could not load optional nuclides:', String(error));
             return [];
         }
     }
@@ -1319,7 +1319,7 @@ export class OpenMCService {
         try {
             return await this.openmcBackend.getAvailableThermalMaterials(crossSectionsPath);
         } catch (error) {
-            console.error('[OpenMC] Error getting thermal materials:', error);
+            console.warn('[OpenMC] Could not load optional thermal materials:', String(error));
             return [];
         }
     }
@@ -1331,7 +1331,7 @@ export class OpenMCService {
         try {
             return await this.openmcBackend.getGroupStructures();
         } catch (error) {
-            console.error('[OpenMC] Error getting group structures:', error);
+            console.warn('[OpenMC] Could not load optional group structures:', String(error));
             return { structures: [], metadata: { openmc_available: false, sources: [] } };
         }
     }

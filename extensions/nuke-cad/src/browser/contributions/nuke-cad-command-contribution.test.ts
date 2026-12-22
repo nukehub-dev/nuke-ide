@@ -120,7 +120,7 @@ interface Harness {
     messageService: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
     fileService: { createFolder: ReturnType<typeof vi.fn> };
     openHandler: { open: ReturnType<typeof vi.fn> };
-    documentStore: { hasDocument: boolean; uri?: string };
+    documentStore: { hasDocument: boolean; uri?: string; dirty?: boolean };
     scriptBuilds: SandboxedScriptBuildRequest[];
     microstructureRequests: MicrostructureGenerateRequest[];
     quickInput: { input: ReturnType<typeof vi.fn> };
@@ -129,6 +129,7 @@ interface Harness {
         setLoading: ReturnType<typeof vi.fn>;
         showBuildError: ReturnType<typeof vi.fn>;
         exportFestimMesh: ReturnType<typeof vi.fn>;
+        requiresInteractiveReplacement: ReturnType<typeof vi.fn>;
     };
     meshExportService: {
         export: ReturnType<typeof vi.fn>;
@@ -143,6 +144,8 @@ interface HarnessOptions {
     sandboxSuccess?: boolean;
     selectorMap?: Record<string, number[]> | null;
     activeDocumentUri?: string;
+    dirty?: boolean;
+    liveSession?: boolean;
     modelPresent?: boolean;
     regionManifest?: GeometryBuildResult['regionManifest'];
 }
@@ -151,7 +154,12 @@ function createHarness(options: HarnessOptions = {}): Harness {
     const handlers = new Map<string, { execute: (...args: unknown[]) => unknown }>();
     const scriptBuilds: SandboxedScriptBuildRequest[] = [];
     const microstructureRequests: MicrostructureGenerateRequest[] = [];
-    const viewport = { setLoading: vi.fn(), showBuildError: vi.fn(), exportFestimMesh: vi.fn(async () => undefined) };
+    const viewport = {
+        setLoading: vi.fn(),
+        showBuildError: vi.fn(),
+        exportFestimMesh: vi.fn(async () => undefined),
+        requiresInteractiveReplacement: vi.fn(() => options.liveSession === true)
+    };
     const selectorMap =
         options.selectorMap === null
             ? undefined
@@ -208,6 +216,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     };
     const documentStore: Harness['documentStore'] = {
         hasDocument: options.activeDocumentUri !== undefined,
+        ...(options.dirty !== undefined ? { dirty: options.dirty } : {}),
         ...(options.activeDocumentUri !== undefined ? { uri: options.activeDocumentUri } : {})
     };
     const openHandler = {
@@ -349,6 +358,22 @@ describe('NukeCadCommandContribution FESTIM handoff', () => {
         expect(harness.viewport.exportFestimMesh).not.toHaveBeenCalled();
     });
 
+    it('rejects headless URI switching when the current document is dirty or has a live session', async () => {
+        const dirty = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad', dirty: true });
+        const dirtyResult = await meshForFestim(dirty, { uri: '/workspace/project/component.nuke-cad' });
+        expect(dirtyResult?.success).toBe(false);
+        expect(dirtyResult?.error).toContain('unsaved changes');
+        expect(dirty.openHandler.open).not.toHaveBeenCalled();
+        expect(dirty.meshExportService.export).not.toHaveBeenCalled();
+
+        const live = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad', liveSession: true });
+        const liveResult = await meshForFestim(live, { uri: '/workspace/project/component.nuke-cad' });
+        expect(liveResult?.success).toBe(false);
+        expect(liveResult?.error).toContain('unfinished sketch/editor');
+        expect(live.openHandler.open).not.toHaveBeenCalled();
+        expect(live.meshExportService.export).not.toHaveBeenCalled();
+    });
+
     it('returns a clear error when an explicit URI cannot be opened', async () => {
         const harness = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad' });
         harness.openHandler.open.mockRejectedValueOnce(new Error('unsupported file'));
@@ -454,6 +479,28 @@ describe('NukeCadCommandContribution selectRegions', () => {
         expect((harness.openHandler.open.mock.calls[0][0] as URI).path.toString()).toBe('/workspace/project/component.nuke-cad');
         expect(result).toEqual({ success: true, selected: [1, 2] });
         expect(harness.stateManager.setSelection).toHaveBeenCalledWith({ solidId: 1, solidIds: [1, 2] });
+    });
+
+    it('rejects headless region selection in another URI when the current document is dirty or has a live session', async () => {
+        const dirty = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad', dirty: true });
+        const dirtyResult = await selectRegions(dirty, {
+            selectors: ['tile'],
+            uri: '/workspace/project/component.nuke-cad'
+        });
+        expect(dirtyResult.success).toBe(false);
+        expect(dirtyResult.error).toContain('unsaved changes');
+        expect(dirty.openHandler.open).not.toHaveBeenCalled();
+        expect(dirty.stateManager.setSelection).not.toHaveBeenCalled();
+
+        const live = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad', liveSession: true });
+        const liveResult = await selectRegions(live, {
+            selectors: ['tile'],
+            uri: '/workspace/project/component.nuke-cad'
+        });
+        expect(liveResult.success).toBe(false);
+        expect(liveResult.error).toContain('unfinished sketch/editor');
+        expect(live.openHandler.open).not.toHaveBeenCalled();
+        expect(live.stateManager.setSelection).not.toHaveBeenCalled();
     });
 
     it('resolves a named surface through its parent volume selector', async () => {

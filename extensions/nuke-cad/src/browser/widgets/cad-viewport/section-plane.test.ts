@@ -30,9 +30,15 @@ import {
     AXIS_INDEX,
     DEFAULT_SECTION_FRACTION,
     SECTION_AXES,
+    SECTION_MIN_TOLERANCE,
+    SECTION_TOLERANCE_RATIO,
     clampSectionFraction,
+    sectionDistanceTolerance,
+    sectionModelScale,
     sectionOffset,
     sectionPlaneFromBox,
+    sectionPointRetained,
+    sectionSignedDistance,
     sectionStatusLabel
 } from './section-plane';
 
@@ -102,5 +108,78 @@ describe('section-plane', () => {
         expect(sectionStatusLabel({ axis: 'x', flip: true, fraction: 0 })).toBe('X @ 0%');
         expect(sectionStatusLabel({ axis: 'y', flip: false, fraction: 1 })).toBe('Y @ 100%');
         expect(sectionStatusLabel({ axis: 'y', flip: false, fraction: 0.3333 })).toBe('Y @ 33%');
+    });
+
+    describe('scale-aware tolerance', () => {
+        it('scales with the model diagonal across tiny and large models', () => {
+            expect(sectionModelScale(BOX)).toBeCloseTo(Math.sqrt(100 + 1600 + 10000), 12);
+            expect(sectionDistanceTolerance(BOX)).toBeCloseTo(sectionModelScale(BOX) * SECTION_TOLERANCE_RATIO, 12);
+
+            const tiny = { min: [0, 0, 0], max: [1e-6, 2e-6, 2e-6] };
+            const huge = { min: [-3e6, -4e6, -5e6], max: [3e6, 4e6, 5e6] };
+            const tinyTolerance = sectionDistanceTolerance(tiny);
+            const hugeTolerance = sectionDistanceTolerance(huge);
+            expect(tinyTolerance).toBeGreaterThan(0);
+            expect(hugeTolerance).toBeGreaterThan(tinyTolerance);
+            expect(tinyTolerance / sectionModelScale(tiny)).toBeCloseTo(SECTION_TOLERANCE_RATIO, 12);
+            expect(hugeTolerance / sectionModelScale(huge)).toBeCloseTo(SECTION_TOLERANCE_RATIO, 12);
+        });
+
+        it('uses the absolute floor for degenerate or non-finite boxes', () => {
+            expect(sectionModelScale({ min: [5, 5, 5], max: [5, 5, 5] })).toBe(0);
+            expect(sectionDistanceTolerance({ min: [5, 5, 5], max: [5, 5, 5] })).toBe(SECTION_MIN_TOLERANCE);
+            expect(sectionDistanceTolerance({ min: [NaN, 0, 0], max: [1, 1, 1] })).toBe(SECTION_MIN_TOLERANCE);
+        });
+    });
+
+    describe('signed distance and retained predicate', () => {
+        it('treats positive signed distance as retained and negative as clipped', () => {
+            const plane = sectionPlaneFromBox({ axis: 'z', flip: false, fraction: 0.5 }, BOX);
+            expect(sectionSignedDistance(plane, 0, 0, 100)).toBeGreaterThan(0);
+            expect(sectionSignedDistance(plane, 0, 0, 150)).toBe(0);
+            expect(sectionSignedDistance(plane, 0, 0, 200)).toBeLessThan(0);
+            const tolerance = sectionDistanceTolerance(BOX);
+            expect(sectionPointRetained(plane, tolerance, 0, 0, 100)).toBe(true);
+            expect(sectionPointRetained(plane, tolerance, 0, 0, 150)).toBe(true);
+            expect(sectionPointRetained(plane, tolerance, 0, 0, 200)).toBe(false);
+        });
+
+        it('keeps points just behind the plane within the tolerance band (grazing)', () => {
+            const plane = sectionPlaneFromBox({ axis: 'z', flip: false, fraction: 0.5 }, BOX);
+            const tolerance = sectionDistanceTolerance(BOX);
+            expect(sectionPointRetained(plane, tolerance, 0, 0, 150 + tolerance * 0.5)).toBe(true);
+            expect(sectionPointRetained(plane, tolerance, 0, 0, 150 + tolerance * 2)).toBe(false);
+        });
+
+        it('handles both orientations and X/Y/Z offsets 0/0.5/1', () => {
+            for (const axis of ['x', 'y', 'z'] as const) {
+                for (const fraction of [0, 0.5, 1]) {
+                    for (const flip of [false, true]) {
+                        const section = { axis, flip, fraction };
+                        const plane = sectionPlaneFromBox(section, BOX);
+                        const offset = sectionOffset(section, BOX);
+                        const tolerance = sectionDistanceTolerance(BOX);
+                        const point = (coordinate: number) =>
+                            axis === 'x' ? [coordinate, 0, 0] : axis === 'y' ? [0, coordinate, 0] : [0, 0, coordinate];
+                        const below = point(offset - 0.25);
+                        const above = point(offset + 0.25);
+                        const retained = flip ? above : below;
+                        const clipped = flip ? below : above;
+                        expect(sectionPointRetained(plane, tolerance, retained[0], retained[1], retained[2])).toBe(true);
+                        expect(sectionPointRetained(plane, tolerance, clipped[0], clipped[1], clipped[2])).toBe(false);
+                        expect(sectionPointRetained(plane, tolerance, point(offset)[0], point(offset)[1], point(offset)[2])).toBe(true);
+                    }
+                }
+            }
+        });
+
+        it('rejects non-finite coordinates and treats non-finite tolerance as zero', () => {
+            const plane = sectionPlaneFromBox({ axis: 'z', flip: false, fraction: 0.5 }, BOX);
+            expect(sectionPointRetained(plane, 1, NaN, 0, 100)).toBe(false);
+            expect(sectionPointRetained(plane, 1, 0, 0, Infinity)).toBe(false);
+            expect(sectionPointRetained(plane, NaN, 0, 0, 150)).toBe(true);
+            expect(sectionPointRetained(plane, NaN, 0, 0, 150.001)).toBe(false);
+            expect(sectionPointRetained(plane, -5, 0, 0, 150.001)).toBe(false);
+        });
     });
 });

@@ -100,6 +100,9 @@ export function buildGeometryArgs(request: GeometryBuildRequest, scriptPath: str
     if (request.tolerance !== undefined) {
         args.push('--tolerance', String(request.tolerance));
     }
+    if (request.maxDisplayTriangles !== undefined) {
+        args.push('--max-display-triangles', String(request.maxDisplayTriangles));
+    }
     // STEP imports are interactive viewport loads where DAGMC/mesh export is
     // slow and off by default. Enforce the skip in the backend — not only at
     // the open call sites — so every code path (e.g. REBUILD_GEOMETRY, which
@@ -1068,6 +1071,22 @@ export function normalizeMicrostructureResult(raw: unknown, fallbackOutputDirect
 }
 
 /**
+ * Describe how a child process ended. Node reports ``code === null`` when a
+ * process is killed by a signal (for example SIGKILL from the OOM killer), so
+ * include the signal and an OOM hint instead of formatting a null exit code.
+ */
+export function formatProcessTermination(code: number | null, signal: string | null, subject: 'Process' | 'Service' = 'Service'): string {
+    if (signal !== null && signal !== '') {
+        const oomHint = signal === 'SIGKILL' ? ' (possibly out of memory / OOM)' : '';
+        return `${subject} was killed by signal ${signal}${oomHint}`;
+    }
+    if (code !== null) {
+        return `${subject} exited with code ${code}`;
+    }
+    return `${subject} terminated without an exit code`;
+}
+
+/**
  * Why sandboxed script authoring is unavailable on this host, or ``undefined``
  * on Linux. The browser capability and the Python service both fail closed;
  * this guard avoids spawning Python or loading libseccomp on macOS/Windows.
@@ -1552,23 +1571,25 @@ export class NukeCadBackendServiceImpl implements NukeCadBackendService {
                 finish(result);
             });
 
-            child.on('close', (code) => {
+            child.on('close', (code, signal) => {
                 stdout.finish();
+                const termination = signal !== null || code !== 0;
                 const lifecycleError = job.cancelled
                     ? 'Job cancelled.'
                     : job.timedOut
                       ? `Job timed out after ${timeoutSeconds} seconds.`
                       : undefined;
+                const processError = formatProcessTermination(code, signal, 'Process');
+                const serviceError = formatProcessTermination(code, signal, 'Service');
                 const resultLine = stdout.resultLine;
                 if (resultLine !== undefined) {
                     try {
                         const parsed = JSON.parse(resultLine.slice(RESULT_MARKER.length)) as T;
-                        const success = lifecycleError ? false : code !== 0 && parsed.success !== false ? false : parsed.success;
+                        const success = lifecycleError ? false : termination && parsed.success !== false ? false : parsed.success;
                         const result: T = {
                             ...parsed,
                             success,
-                            error:
-                                lifecycleError ?? (success === false ? parsed.error || `Process exited with code ${code}` : parsed.error),
+                            error: lifecycleError ?? (success === false ? parsed.error || processError : parsed.error),
                             output: parsed.output ?? stderr
                         };
                         (result as any).jobId = jobId;
@@ -1589,12 +1610,11 @@ export class NukeCadBackendServiceImpl implements NukeCadBackendService {
                     }
                     try {
                         const parsed = JSON.parse(candidate.slice(RESULT_MARKER.length)) as T;
-                        const success = lifecycleError ? false : code !== 0 && parsed.success !== false ? false : parsed.success;
+                        const success = lifecycleError ? false : termination && parsed.success !== false ? false : parsed.success;
                         const result: T = {
                             ...parsed,
                             success,
-                            error:
-                                lifecycleError ?? (success === false ? parsed.error || `Process exited with code ${code}` : parsed.error),
+                            error: lifecycleError ?? (success === false ? parsed.error || processError : parsed.error),
                             output: parsed.output ?? stderr
                         };
                         (result as any).jobId = jobId;
@@ -1611,7 +1631,7 @@ export class NukeCadBackendServiceImpl implements NukeCadBackendService {
                 const detail = stderr.trim() || stdout.output.trim();
                 const result = {
                     success: false,
-                    error: lifecycleError ?? `Service exited with code ${code}${detail ? `: ${detail.slice(-500)}` : ''}`,
+                    error: lifecycleError ?? `${serviceError}${detail ? `: ${detail.slice(-500)}` : ''}`,
                     output: stderr
                 } as unknown as T;
                 (result as any).jobId = jobId;

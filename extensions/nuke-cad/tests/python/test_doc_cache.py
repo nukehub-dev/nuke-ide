@@ -79,7 +79,7 @@ def _ctx() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
 
 def test_builder_version_contract() -> None:
     # Bump only with a comment in doc_cache.py: this invalidates every sidecar.
-    assert dc.BUILDER_VERSION == 2
+    assert dc.BUILDER_VERSION == 3
 
 
 def test_key_deterministic() -> None:

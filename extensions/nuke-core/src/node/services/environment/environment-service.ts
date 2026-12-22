@@ -47,6 +47,7 @@ import {
     CreateEnvironmentCommand
 } from '../../../common/nuke-core-protocol';
 import { CondaProvider, VenvProvider, SystemProvider, PoetryProvider, PyenvProvider } from './providers';
+import { PackageProbe } from './package-probe';
 import { getPythonInfo } from './utils/python-info';
 
 /**
@@ -66,10 +67,13 @@ import { getPythonInfo } from './utils/python-info';
 export class EnvironmentService {
     private config: PythonConfig = {};
     private cachedPythonCommand?: string;
+    /** Invalidates in-flight detections so a stale result cannot repopulate the cache. */
+    private cacheGeneration = 0;
     private environmentsCache?: NukeEnvironment[];
     private environmentsCacheTime?: number;
     private readonly CACHE_TTL = 30000; // 30 seconds
 
+    private readonly packageProbe = new PackageProbe();
     private readonly condaProvider: CondaProvider;
     private readonly venvProvider: VenvProvider;
     private readonly systemProvider: SystemProvider;
@@ -141,6 +145,8 @@ export class EnvironmentService {
      * environment list, and provider-specific caches.
      */
     clearCache(): void {
+        this.cacheGeneration += 1;
+        this.packageProbe.clear();
         this.cachedPythonCommand = undefined;
         this.environmentsCache = undefined;
         this.environmentsCacheTime = undefined;
@@ -176,17 +182,12 @@ export class EnvironmentService {
      * @returns Promise resolving to the configured Python path, or undefined
      */
     async getConfiguredPythonCommand(): Promise<string | undefined> {
-        if (this.config.pythonPath) {
-            try {
-                const { execSync } = await import('child_process');
-                execSync(`"${this.config.pythonPath}" --version`, { stdio: 'ignore' });
-                return this.config.pythonPath;
-            } catch {
-                return undefined;
-            }
+        const { pythonPath, condaEnv } = this.config;
+        if (pythonPath) {
+            return (await getPythonInfo(pythonPath, 'system'))?.pythonPath;
         }
-        if (this.config.condaEnv) {
-            return this.condaProvider.findPython(this.config.condaEnv);
+        if (condaEnv) {
+            return this.condaProvider.findPython(condaEnv);
         }
         return undefined;
     }
@@ -202,28 +203,24 @@ export class EnvironmentService {
      * @returns Promise resolving to a {@link PythonDetectionResult}
      */
     private async doDetectPython(): Promise<PythonDetectionResult> {
+        const detectionGeneration = this.cacheGeneration;
+        const { pythonPath, condaEnv } = this.config;
         // 1. Try configured path first
-        if (this.config.pythonPath) {
-            try {
-                const { execSync } = await import('child_process');
-                execSync(`"${this.config.pythonPath}" --version`, { stdio: 'ignore' });
-                const env = await getPythonInfo(this.config.pythonPath, 'system');
-                if (env) {
-                    this.cachePythonResult(this.config.pythonPath, env);
-                    return { success: true, command: this.config.pythonPath, environment: env };
-                }
-            } catch {
-                // Fall through
+        if (pythonPath) {
+            const env = await getPythonInfo(pythonPath, 'system');
+            if (env) {
+                this.cachePythonResult(pythonPath, env, detectionGeneration);
+                return { success: true, command: pythonPath, environment: env };
             }
         }
 
         // 2. Try configured conda environment
-        if (this.config.condaEnv) {
-            const condaPython = await this.condaProvider.findPython(this.config.condaEnv);
+        if (condaEnv) {
+            const condaPython = await this.condaProvider.findPython(condaEnv);
             if (condaPython) {
                 const env = await getPythonInfo(condaPython, 'conda');
                 if (env) {
-                    this.cachePythonResult(condaPython, env);
+                    this.cachePythonResult(condaPython, env, detectionGeneration);
                     return { success: true, command: condaPython, environment: env };
                 }
             }
@@ -234,7 +231,7 @@ export class EnvironmentService {
         if (systemPython) {
             const env = await getPythonInfo(systemPython, 'system');
             if (env) {
-                this.cachePythonResult(systemPython, env);
+                this.cachePythonResult(systemPython, env, detectionGeneration);
                 return { success: true, command: systemPython, environment: env };
             }
         }
@@ -261,6 +258,8 @@ export class EnvironmentService {
      * @see {@link buildInstallSuggestion}
      */
     async detectPythonWithRequirements(options: PythonDetectionOptions): Promise<PythonDetectionResult & { missingPackages?: string[] }> {
+        const detectionGeneration = this.cacheGeneration;
+        const { pythonPath, condaEnv } = this.config;
         const { requiredPackages = [], autoDetectEnvs = [], searchWorkspaceVenvs = false } = options;
         const warnings: string[] = [];
         const errors: string[] = [];
@@ -289,12 +288,12 @@ export class EnvironmentService {
         };
 
         // 1. Try configured Python path first
-        if (this.config.pythonPath) {
+        if (pythonPath) {
             try {
-                const depCheck = await testPythonWithDeps(this.config.pythonPath);
+                const depCheck = await testPythonWithDeps(pythonPath);
                 if (depCheck.success) {
-                    this.cachePythonResult(this.config.pythonPath, depCheck.env!);
-                    return { success: true, command: this.config.pythonPath, environment: depCheck.env };
+                    this.cachePythonResult(pythonPath, depCheck.env!, detectionGeneration);
+                    return { success: true, command: pythonPath, environment: depCheck.env };
                 } else {
                     if (depCheck.missing.length > 0) {
                         const missingPkgs = depCheck.missing.join(', ');
@@ -306,28 +305,26 @@ export class EnvironmentService {
                     }
                 }
             } catch {
-                errors.push(`Configured Python path not valid: ${this.config.pythonPath}`);
+                errors.push(`Configured Python path not valid: ${pythonPath}`);
             }
         }
 
         // 2. Try configured conda environment
-        if (this.config.condaEnv) {
-            const condaPython = await this.condaProvider.findPython(this.config.condaEnv);
+        if (condaEnv) {
+            const condaPython = await this.condaProvider.findPython(condaEnv);
             if (condaPython) {
                 const depCheck = await testPythonWithDeps(condaPython);
                 if (depCheck.success) {
-                    this.cachePythonResult(condaPython, depCheck.env!);
+                    this.cachePythonResult(condaPython, depCheck.env!, detectionGeneration);
                     return { success: true, command: condaPython, warning: warnings.join(' '), environment: depCheck.env };
                 } else {
                     const missingPkgs = depCheck.missing.join(', ');
                     const installCmd = this.buildInstallSuggestion(requiredPackages, depCheck.missing);
-                    errors.push(`Conda env '${this.config.condaEnv}' missing: ${missingPkgs}`);
-                    warnings.push(
-                        `Configured conda environment '${this.config.condaEnv}' is missing: ${missingPkgs}. To use it, run: ${installCmd}`
-                    );
+                    errors.push(`Conda env '${condaEnv}' missing: ${missingPkgs}`);
+                    warnings.push(`Configured conda environment '${condaEnv}' is missing: ${missingPkgs}. To use it, run: ${installCmd}`);
                 }
             } else {
-                errors.push(`Conda environment '${this.config.condaEnv}' not found`);
+                errors.push(`Conda environment '${condaEnv}' not found`);
             }
         }
 
@@ -337,7 +334,7 @@ export class EnvironmentService {
 
             if (matchingEnvironments.length > 0) {
                 const bestMatch = matchingEnvironments[0];
-                this.cachePythonResult(bestMatch.pythonPath, bestMatch);
+                this.cachePythonResult(bestMatch.pythonPath, bestMatch, detectionGeneration);
                 const pkgList = requiredPackages.map((p) => p.name).join(', ');
                 const allPkgNames = requiredPackages.map((p) => p.name);
                 const installCmd = this.buildInstallSuggestion(requiredPackages, allPkgNames);
@@ -355,7 +352,7 @@ export class EnvironmentService {
             if (condaPython) {
                 const depCheck = await testPythonWithDeps(condaPython);
                 if (depCheck.success) {
-                    this.cachePythonResult(condaPython, depCheck.env!);
+                    this.cachePythonResult(condaPython, depCheck.env!, detectionGeneration);
                     const pkgList = requiredPackages.map((p) => p.name).join(', ');
                     const allPkgNames = requiredPackages.map((p) => p.name);
                     const installCmd = this.buildInstallSuggestion(requiredPackages, allPkgNames);
@@ -376,7 +373,7 @@ export class EnvironmentService {
             for (const env of venvEnvs) {
                 const depCheck = await testPythonWithDeps(env.pythonPath);
                 if (depCheck.success) {
-                    this.cachePythonResult(env.pythonPath, depCheck.env!);
+                    this.cachePythonResult(env.pythonPath, depCheck.env!, detectionGeneration);
                     const pkgList = requiredPackages.map((p) => p.name).join(', ');
                     const allPkgNames = requiredPackages.map((p) => p.name);
                     const installCmd = this.buildInstallSuggestion(requiredPackages, allPkgNames);
@@ -395,7 +392,7 @@ export class EnvironmentService {
             for (const env of poetryEnvs) {
                 const depCheck = await testPythonWithDeps(env.pythonPath);
                 if (depCheck.success) {
-                    this.cachePythonResult(env.pythonPath, depCheck.env!);
+                    this.cachePythonResult(env.pythonPath, depCheck.env!, detectionGeneration);
                     const pkgList = requiredPackages.map((p) => p.name).join(', ');
                     const allPkgNames = requiredPackages.map((p) => p.name);
                     const installCmd = this.buildInstallSuggestion(requiredPackages, allPkgNames);
@@ -416,7 +413,7 @@ export class EnvironmentService {
             for (const env of pyenvEnvs) {
                 const depCheck = await testPythonWithDeps(env.pythonPath);
                 if (depCheck.success) {
-                    this.cachePythonResult(env.pythonPath, depCheck.env!);
+                    this.cachePythonResult(env.pythonPath, depCheck.env!, detectionGeneration);
                     const pkgList = requiredPackages.map((p) => p.name).join(', ');
                     const allPkgNames = requiredPackages.map((p) => p.name);
                     const installCmd = this.buildInstallSuggestion(requiredPackages, allPkgNames);
@@ -436,7 +433,7 @@ export class EnvironmentService {
         if (systemPython) {
             const depCheck = await testPythonWithDeps(systemPython);
             if (depCheck.success) {
-                this.cachePythonResult(systemPython, depCheck.env!);
+                this.cachePythonResult(systemPython, depCheck.env!, detectionGeneration);
                 const pkgList = requiredPackages.map((p) => p.name).join(', ');
                 const allPkgNames = requiredPackages.map((p) => p.name);
                 const installCmd = this.buildInstallSuggestion(requiredPackages, allPkgNames);
@@ -544,59 +541,25 @@ export class EnvironmentService {
         const versionWarnings: Array<{ name: string; found: string; supported: string }> = [];
         const versions: Record<string, string> = {};
 
-        const { execSync } = await import('child_process');
-
-        for (const pkg of packages) {
-            try {
-                // Strategy 1: __version__ attribute (most common)
-                const versionCmd = pkg.submodule
-                    ? `import ${pkg.name}.${pkg.submodule}; print(${pkg.name}.${pkg.submodule}.__version__)`
-                    : `import ${pkg.name}; print(${pkg.name}.__version__)`;
-
-                try {
-                    const version = execSync(`"${pythonPath}" -c "${versionCmd}"`, {
-                        encoding: 'utf-8',
-                        stdio: ['pipe', 'pipe', 'ignore']
-                    }).trim();
-                    versions[pkg.name] = version;
-
-                    if (pkg.minVersion && this.compareVersions(version, pkg.minVersion) < 0) {
-                        versionMismatches.push({ name: pkg.name, found: version, required: `>=${pkg.minVersion}` });
-                    }
-                    if (pkg.maxVersion && this.compareVersions(version, pkg.maxVersion) >= 0) {
-                        versionWarnings.push({ name: pkg.name, found: version, supported: `<${pkg.maxVersion}` });
-                    }
-                    continue;
-                } catch {
-                    // fall through to strategy 2
-                }
-
-                // Strategy 2: importlib.metadata (packages like trame that lack __version__)
-                try {
-                    const version = execSync(
-                        `"${pythonPath}" -c "import importlib.metadata; print(importlib.metadata.version('${pkg.name}'))"`,
-                        { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] }
-                    ).trim();
-                    versions[pkg.name] = version;
-
-                    if (pkg.minVersion && this.compareVersions(version, pkg.minVersion) < 0) {
-                        versionMismatches.push({ name: pkg.name, found: version, required: `>=${pkg.minVersion}` });
-                    }
-                    if (pkg.maxVersion && this.compareVersions(version, pkg.maxVersion) >= 0) {
-                        versionWarnings.push({ name: pkg.name, found: version, supported: `<${pkg.maxVersion}` });
-                    }
-                    continue;
-                } catch {
-                    // fall through to strategy 3
-                }
-
-                // Strategy 3: confirm importable but version unknown
-                execSync(`"${pythonPath}" -c "import ${pkg.name}${pkg.submodule ? '.' + pkg.submodule : ''}"`, { stdio: 'ignore' });
-                versions[pkg.name] = 'installed (version unknown)';
-            } catch {
+        const results = await Promise.all(packages.map((pkg) => this.packageProbe.version(pythonPath, pkg)));
+        // Apply each caller's version bounds and optional flags in declaration order.
+        for (const [index, pkg] of packages.entries()) {
+            const version = results[index];
+            if (version === undefined) {
                 if (pkg.required !== false) {
                     missing.push(pkg.name);
                 }
+                continue;
+            }
+            versions[pkg.name] = version;
+            if (version === 'installed (version unknown)') {
+                continue;
+            }
+            if (pkg.minVersion && this.compareVersions(version, pkg.minVersion) < 0) {
+                versionMismatches.push({ name: pkg.name, found: version, required: `>=${pkg.minVersion}` });
+            }
+            if (pkg.maxVersion && this.compareVersions(version, pkg.maxVersion) >= 0) {
+                versionWarnings.push({ name: pkg.name, found: version, supported: `<${pkg.maxVersion}` });
             }
         }
 
@@ -699,12 +662,14 @@ export class EnvironmentService {
             return this.filterAndSortEnvironments(this.environmentsCache);
         }
 
+        const generation = this.cacheGeneration;
+        const { pythonPath, condaEnv } = this.config;
         const environments: NukeEnvironment[] = [];
 
         // Try configured Python path
-        if (this.config.pythonPath) {
+        if (pythonPath) {
             try {
-                const env = await getPythonInfo(this.config.pythonPath, 'system');
+                const env = await getPythonInfo(pythonPath, 'system');
                 if (env) {
                     env.isActive = true;
                     environments.push(env);
@@ -719,7 +684,7 @@ export class EnvironmentService {
             const condaEnvs = await this.condaProvider.listEnvironments();
             for (const env of condaEnvs) {
                 if (!environments.find((e) => e.pythonPath === env.pythonPath)) {
-                    if (env.pythonPath === this.config.pythonPath || env.name === this.config.condaEnv) {
+                    if (env.pythonPath === pythonPath || env.name === condaEnv) {
                         env.isActive = true;
                     }
                     environments.push(env);
@@ -779,9 +744,10 @@ export class EnvironmentService {
             // pyenv not available
         }
 
-        // Cache results
-        this.environmentsCache = environments;
-        this.environmentsCacheTime = Date.now();
+        if (generation === this.cacheGeneration) {
+            this.environmentsCache = environments;
+            this.environmentsCacheTime = Date.now();
+        }
 
         return this.filterAndSortEnvironments(environments);
     }
@@ -816,7 +782,10 @@ export class EnvironmentService {
      * @param command - The resolved Python command or path
      * @param _env - The associated environment metadata (currently unused for caching)
      */
-    private cachePythonResult(command: string, _env: NukeEnvironment): void {
+    private cachePythonResult(command: string, _env: NukeEnvironment, generation = this.cacheGeneration): void {
+        if (generation !== this.cacheGeneration) {
+            return;
+        }
         this.cachedPythonCommand = command;
     }
 

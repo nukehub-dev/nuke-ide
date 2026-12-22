@@ -41,6 +41,7 @@
 import { NukeEnvironment } from '../../../../common/nuke-core-protocol';
 import { EnvironmentProvider } from './base';
 import { CondaResolver, CondaInstallation } from '../utils/conda-resolver';
+import { runToolProbe } from '../utils/probe';
 import { getPythonInfo } from '../utils/python-info';
 
 export class CondaProvider implements EnvironmentProvider {
@@ -74,8 +75,7 @@ export class CondaProvider implements EnvironmentProvider {
         }
 
         try {
-            const { execSync } = await import('child_process');
-            const output = execSync(`${best.cmd} env list --json`, { encoding: 'utf-8' });
+            const output = await runToolProbe(best.cmd, ['env', 'list', '--json']);
             const result = JSON.parse(output);
             const path = await import('path');
             const isWindows = process.platform === 'win32';
@@ -123,9 +123,8 @@ export class CondaProvider implements EnvironmentProvider {
 
         // 1. Try conda/mamba run to resolve the Python path
         try {
-            const { execSync } = await import('child_process');
-            const whichCmd = isWindows ? 'where python' : 'which python';
-            const output = execSync(`${best.cmd} run -n ${envName} ${whichCmd}`, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] });
+            const whichCmd = isWindows ? 'where' : 'which';
+            const output = await runToolProbe(best.cmd, ['run', '-n', envName, whichCmd, 'python']);
             const firstLine = output.trim().split(/\r?\n/)[0];
             if (firstLine) {
                 return firstLine;
@@ -139,8 +138,7 @@ export class CondaProvider implements EnvironmentProvider {
         //    conda tracks envs in ~/.conda/environments.txt and can find
         //    envs outside the standard <root>/envs/ directory.
         try {
-            const { execSync } = await import('child_process');
-            const output = execSync(`${best.cmd} env list --json`, { encoding: 'utf-8' });
+            const output = await runToolProbe(best.cmd, ['env', 'list', '--json']);
             const result = JSON.parse(output);
 
             for (const envPath of result.envs as string[]) {
@@ -190,8 +188,7 @@ export class CondaProvider implements EnvironmentProvider {
         }
 
         try {
-            const { execSync } = await import('child_process');
-            const output = execSync(`${best.cmd} env list --json`, { encoding: 'utf-8' });
+            const output = await runToolProbe(best.cmd, ['env', 'list', '--json']);
             const result = JSON.parse(output);
 
             for (const envPath of result.envs as string[]) {

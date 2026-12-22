@@ -7,6 +7,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- nuke-cad: Search the Feature Tree by name, type or material and filter features by build status or suppression.
+- nuke-cad: Solver Diagnostics explains conflicts and redundancies and highlights individual constraints without changing your selection.
+- nuke-cad: Build errors let you find a failed feature in the tree or edit its parameters even when other solids still render.
+- nuke-cad: An optional first-solid guide walks you through drawing a rectangle, saving the sketch and building a box with Pad.
+- nuke-cad: Command search shows pinned favorites and recent commands. Pin a result or clear your history directly in search.
+- nuke-cad: Pocket, Revolve, Groove, Fillet and Chamfer open in Pad-style editors with diagrams, validation and preview status.
+- nuke-cad: A Select filter picks body, face, edge or vertex precisely, using optional topological vertex data from builds.
+- nuke-cad: Keyboard Shortcuts offers a searchable reference of document and sketch bindings from Inspect, search and the sketch toolbar.
+- nuke-cad: Repeat last feature reopens a fresh dialog for the last accepted creation against the current selection.
+- nuke-cad: The welcome card lists up to five workspace-scoped recent models with removal, clearing and script confirmation.
+- nuke-cad: Model Outline parameter uses expand to a grouped Show in Feature Tree list.
+- nuke-cad: Sketch placement accepts typed width/height, length/angle and radius values with editable fields,
+  driving dimensions and a placement-only angle note.
+- nuke-cad: Pad, blind Pocket and Fillet editors adjust their dimension by dragging a viewport handle with a live
+  guide, optional preview and exact Escape restore.
+- nuke-cad: Repair candidates highlight their matched face or edge on hover or focus and explain when a preview is
+  unavailable instead of guessing.
+- nuke-cad: A selection action bar beside a pick offers up to three relevant actions — including prefilled
+  Fillet/Chamfer, Sketch on Face, Measure, Fit and Hide/Isolate — plus More.
+- nuke-cad: Fit frames all visible selected solids and Previous View restores up to 10 prior camera poses without
+  changing the document.
+- nuke-cad: An opt-in Keep local recovery setting keeps unsaved CAD drafts and stable sketches per workspace on the
+  device for explicit Open copy, Discard copy, Clear recovery copies or Later.
+
+### Changed
+
+- nuke-cad: New Document adds search, category filters and shape drawings to help you find components and example projects.
+- nuke-cad: Sketch tools show names and step-by-step prompts as you draw, with a compact palette for narrow panes.
+- nuke-cad: Click a ribbon section name to see every command. Section names stay readable as you resize the viewport.
+- nuke-cad: Feature rows keep Edit visible and group other actions in a keyboard-accessible menu so names fit in narrow panels.
+- nuke-cad: Pad shows the extrusion extent, highlights invalid fields and reports preview progress beside the controls.
+- nuke-cad: Empty assemblies start with a compact Add Instance button, leaving more space for the model.
+- nuke-cad: Select sketch geometry to see named constraint suggestions in the top bar, with checks for relations already applied.
+- nuke-cad: Undo and Redo tooltips, menus and search results name the next step (for example Undo Create Pad), including sketch actions.
+- nuke-cad: Exploded-view measurements show a warning with Reset Explode, keep temporary readings unpinnable and announce cleared picks.
+- nuke-cad: Creating a feature with a new body is one Undo step for the feature and generated body together; explicitly added bodies remain separate.
+- nuke-cad: Sectioned models pick, hover, cycle, box-select, measure and highlight only geometry retained on the visible
+  side of the cut; changing the cut clears stale hover and pending picks.
+- nuke-cad: Isolate remembers the hidden set from session start; Exit Isolation restores it from the viewport status
+  chip or Model Outline, while Show All clears it.
+- nuke-cad: Model switches, file opens, recovery restores and viewport close confirm Save and continue / Discard /
+  Cancel, protect live sketches and editors, validate candidates first and keep newer edits safe from stale saves.
+
+### Fixed
+
+- nuke-cad: Creating a feature on an existing body keeps that body's saved label instead of renaming it to the feature default.
+- nuke-cad: Refused new-body feature creation leaves no temporary body in the document or undo history.
+- nuke-cad: You can switch recent models while one opens. Only the latest selection loads into the viewport.
+- nuke-cad: Removing a pending recent model or clearing the list keeps it from opening.
+- nuke-cad: Cancelling Open CAD Model leaves an existing load running and clears the loading indicator when it finishes.
+- nuke-cad: Retry asks for confirmation again before running a recent Python model.
+- nuke-cad: Feature editors show the disabled preview prompt instead of Building… until preview is turned on.
+- nuke-cad: Clear recent also disables Repeat, and the transient Repeat search row no longer shows a pin button.
+- nuke-cad: Body selection excludes hidden solids when grouping a body's visible solids.
+- nuke-cad: Find in Feature Tree reveals collapsed or filtered features and lets you return to your results.
+- nuke-cad: The Feature Tree shows the Built checkmark for geometry restored from the cache.
+- nuke-cad: Editing a Pad now clears the previous axis, end limits and draft angle when you reset those options.
+- nuke-cad: Document rebuild notifications now use singular labels for one solid or triangle.
+- nuke-cad: Icons now line up with their labels on dialog and assembly buttons, including Save and Cancel.
+- nuke-cad: Changing a feature draft or switching documents prevents an outdated preview from replacing the current one.
+- nuke-cad: Deleting a feature previews all transitive dependents, rejects stale confirmations and undoes in one step.
+- nuke-cad: Queued saves, late model loads, AI rollback and recovered-copy saves keep newer edits instead of replacing or clearing them.
+- nuke-cad: Component and example documents write their destination first and keep the current model if the write fails.
+- nuke-cad: Recovery keeps completed sketch geometry across gestures, notifies once per draft set and drops only the restored draft on save.
+- nuke-cad: Headless FESTIM/region commands return errors instead of replacement dialogs; repair Escape works despite keybindings.
+- nuke-cad: Explorer native opens and AI template creation keep edits made while loading or choosing a destination.
+- nuke-cad: Recovery cleanup conditionally deletes only the validated draft inside one IndexedDB transaction, preserving newer checkpoints.
+- nuke-cad: Newly created component templates and example projects appear in Recent Models.
+- nuke-cad: Large STEP files use a scale-aware display tolerance on first open, and killed model processes report their signal or likely out-of-memory cause instead of a null exit code.
+- nuke-core: Background package detection no longer overrides a newly configured Python environment.
+- nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
+- nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.
+- nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.
+
 ## [0.4.0] - 2026-12-19
 
 NukeIDE 0.4.0 introduces OpenFOAM Studio, a five-tab foamForNuclear/GeN-Foam/OFFBEAT workbench with templates, managed toolchains, live runs, sweeps, field results, verification, and OpenMC/FESTIM handoffs; completes FESTIM Studio with full physics, 3D CAD meshing, results/AI workflows, and eleven starters; and adds named CAD configurations, microstructure generation, drawing PDF/sheet sizes, native Visualizer playback/slices/probes, shared NukeAI plan review, expanded read-only MCP, and the Theia 1.78/Electron 45.4.1 refresh.

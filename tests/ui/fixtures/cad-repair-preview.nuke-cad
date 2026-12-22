@@ -1,0 +1,169 @@
+{
+  "version": 3,
+  "name": "repair-preview",
+  "parameters": {},
+  "datums": [
+    {
+      "id": "datum-xy",
+      "kind": "XY",
+      "name": "XY Plane"
+    },
+    {
+      "id": "datum-yz",
+      "kind": "YZ",
+      "name": "YZ Plane"
+    },
+    {
+      "id": "datum-xz",
+      "kind": "XZ",
+      "name": "XZ Plane"
+    }
+  ],
+  "bodies": [
+    {
+      "id": "body-1",
+      "name": "Box",
+      "label": "Box"
+    }
+  ],
+  "sketches": [
+    {
+      "id": "box-profile",
+      "name": "box-profile",
+      "datumId": "datum-xy",
+      "primitives": [
+        {
+          "id": "p1",
+          "type": "point",
+          "x": 0,
+          "y": 0,
+          "construction": false
+        },
+        {
+          "id": "p2",
+          "type": "point",
+          "x": 2,
+          "y": 0,
+          "construction": false
+        },
+        {
+          "id": "p3",
+          "type": "point",
+          "x": 2,
+          "y": 2,
+          "construction": false
+        },
+        {
+          "id": "p4",
+          "type": "point",
+          "x": 0,
+          "y": 2,
+          "construction": false
+        },
+        {
+          "id": "l1",
+          "type": "line",
+          "p1_id": "p1",
+          "p2_id": "p2",
+          "construction": false
+        },
+        {
+          "id": "l2",
+          "type": "line",
+          "p1_id": "p2",
+          "p2_id": "p3",
+          "construction": false
+        },
+        {
+          "id": "l3",
+          "type": "line",
+          "p1_id": "p3",
+          "p2_id": "p4",
+          "construction": false
+        },
+        {
+          "id": "l4",
+          "type": "line",
+          "p1_id": "p4",
+          "p2_id": "p1",
+          "construction": false
+        }
+      ],
+      "constraints": [
+        {
+          "id": "h1",
+          "type": "horizontal_l",
+          "l_id": "l1",
+          "driving": true
+        },
+        {
+          "id": "v1",
+          "type": "vertical_l",
+          "l_id": "l2",
+          "driving": true
+        },
+        {
+          "id": "h2",
+          "type": "horizontal_l",
+          "l_id": "l3",
+          "driving": true
+        },
+        {
+          "id": "v2",
+          "type": "vertical_l",
+          "l_id": "l4",
+          "driving": true
+        }
+      ],
+      "dimensions": []
+    }
+  ],
+  "features": [
+    {
+      "id": "box-pad",
+      "name": "box-pad",
+      "type": "pad",
+      "body": "body-1",
+      "sketchId": "box-profile",
+      "params": {
+        "length": 1
+      },
+      "dependsOn": [],
+      "suppressed": false
+    },
+    {
+      "id": "box-fillet",
+      "name": "box-fillet",
+      "type": "fillet",
+      "body": "body-1",
+      "params": {
+        "edges": [
+          {
+            "featureId": "box-pad",
+            "kind": "edge",
+            "fingerprint": {
+              "curveType": "line",
+              "length": 2,
+              "start": [
+                2,
+                0,
+                0.5
+              ],
+              "end": [
+                2,
+                2,
+                0.5
+              ]
+            }
+          }
+        ],
+        "radius": 0.1
+      },
+      "dependsOn": [
+        "box-pad"
+      ],
+      "suppressed": false
+    }
+  ],
+  "curves": []
+}

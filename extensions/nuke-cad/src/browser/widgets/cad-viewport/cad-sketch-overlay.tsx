@@ -99,13 +99,24 @@ import {
     clampPanelPosition
 } from './draggable-panel';
 import { type DocumentTemplate } from '../../../common/document-templates';
-import { type ComponentTemplate } from '../../../common/component-templates';
-import { type SampleProject } from '../../../common/sample-projects';
 import { type DressUpPickMode } from './dress-up-pick';
 import { toggleBooleanToolBody } from './boolean-pick';
-import { CadCommandSearchLauncher } from './cad-command-search';
+import { PadDialog } from './pad-dialog';
+import { FeatureEditorHost, isMigratedFeatureEditorType } from './feature-editor-host';
+import type { DimensionHandleDescriptor } from './dimension-handle';
+import type { DimensionHandleViewAvailability, FilletPrePreviewSource } from './dimension-anchors';
+import type { ParsedTessData } from './tess-reuse';
+import type { FeatureEditorPrefill } from './selection-action-context';
+import { sketchToolHint } from './sketch-tool-hint';
+import { FirstSolidDrawing } from './first-solid-guide';
+import { PlacementDimensionsOverlay } from './placement-dimensions-overlay';
+import { CadCommandSearchLauncher, useRecentCadCommands } from './cad-command-search';
+import { ShortcutReferencePanel } from './shortcut-reference-panel';
+import { dispatchRepeatTarget, resolveRepeatTarget, type RepeatTarget, type RepeatTargetResolution } from '../../repeat-target';
+import type { NavigationStyle } from './navigation-styles';
 import { type CadCommandSearchAction } from './cad-command-search-model';
-import { validRelations, type SketchEntityType } from './constraint-relations';
+import { buildSketchConstraintSuggestions } from './sketch-constraint-suggestions';
+import { sketchDiagnosticDetails, type SketchDiagnosticKind } from '../../sketch/sketch-diagnostic-details';
 import {
     validateSweepPipeDraft,
     validateLoftDraft,
@@ -147,14 +158,27 @@ interface CadSketchOverlayProps {
     readonly documentStore: CadDocumentStore;
     readonly messageService: MessageService;
     readonly setupVisible: boolean;
+    readonly onStartGuide?: () => void;
+    readonly onDismissGuide?: () => void;
     readonly featureCreationType?: FeatureType;
     readonly featureCreationBodyId?: string;
+    /** One-shot selection-action prefill for a freshly opened Fillet/Chamfer editor. */
+    readonly featureEditorPrefill?: FeatureEditorPrefill;
     readonly editFeature?: FeatureDef;
     readonly facePickMode?: 'sketchDatum' | 'externalGeometry';
     readonly dressUpPickMode?: DressUpPickMode;
     readonly holePickMode?: boolean;
     readonly shortcutBar?: { readonly mode: 'document' | 'sketch'; readonly anchor: { readonly x: number; readonly y: number } };
+    /** Navigation style whose mouse gestures the shortcut reference lists. */
+    readonly navigationStyle?: NavigationStyle;
+    /** Window-local last successful creation target for Repeat (never persisted). */
+    readonly repeatTarget?: RepeatTarget;
+    /** Explicit command-history clear discards the repeat target. */
+    readonly onClearCommandHistory?: () => void;
     readonly sketchAutoDimension: boolean;
+    /** Display precision for live typed placement readouts and dimensions. */
+    readonly lengthDecimals?: number;
+    readonly angleDecimals?: number;
     /** Show text under ribbon action icons; false renders compact icon buttons. */
     readonly ribbonLabels: boolean;
     /** Command ids pinned inline in their ribbon section. */
@@ -175,8 +199,8 @@ interface CadSketchOverlayProps {
     readonly onEnterSketchDraft: (draft: DatumDraft, offset: number) => void;
     readonly onExitSketch: () => Promise<void>;
     readonly onStartFeatureCreation: (type: FeatureType) => void;
-    readonly onAddFeature: (type: FeatureType, params: FeatureParams) => void;
-    readonly onEditFeature?: (id: string, params: FeatureParams) => void;
+    readonly onAddFeature: (type: FeatureType, params: FeatureParams) => boolean | void | Promise<boolean | void>;
+    readonly onEditFeature?: (id: string, params: FeatureParams) => boolean | void | Promise<boolean | void>;
     readonly onEditSketch: (sketchId: string) => void;
     readonly sketchEditing: boolean;
     readonly onStartSketchSetup: () => void;
@@ -211,6 +235,22 @@ interface CadSketchOverlayProps {
     readonly onStartBooleanToolPick: (type: FeatureType, callback: (bodyId: string) => void) => void;
     readonly onBooleanToolPickCancel: () => void;
     readonly onPreviewChange?: (request: FeaturePreviewRequest | undefined) => void;
+    /** Current viewport tessellation (never preview/ghost) for handle anchors. */
+    readonly tessData?: ParsedTessData;
+    /** Current viewport tessellation generation for handle descriptor provenance. */
+    readonly meshGeneration?: number;
+    /** Reject unsupported transformed assembly instances for handle anchors. */
+    readonly transformedInstance?: boolean;
+    /** Assembly occurrence scope for Fillet edge resolution. */
+    readonly occurrenceId?: string;
+    /** Verified fixed pre-feature edge source for edit-mode Fillet adjustment. */
+    readonly filletPreFeatureSource?: FilletPrePreviewSource;
+    /** Display-state restrictions for viewport dimension adjustment. */
+    readonly dimensionHandleView?: DimensionHandleViewAvailability;
+    /** Latest active handle descriptor; undefined when no editor is adjusting. */
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    /** Pointer-drag lifecycle mirror from the viewport handle surface. */
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
     readonly measureActive?: boolean;
     readonly measureCount?: number;
     readonly measureListOpen?: boolean;
@@ -335,7 +375,12 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         dressUpPickMode,
         holePickMode,
         shortcutBar,
+        navigationStyle,
+        repeatTarget,
+        onClearCommandHistory,
         sketchAutoDimension,
+        lengthDecimals,
+        angleDecimals,
         ribbonLabels,
         ribbonPins,
         onToggleRibbonPin,
@@ -386,6 +431,26 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         onCloseShortcutBar
     } = props;
     const [, forceUpdate] = React.useReducer((n) => n + 1, 0);
+    /** Read-only shortcut reference; one panel shared by document and sketch modes. */
+    const [shortcutsPanelOpen, setShortcutsPanelOpen] = React.useState(false);
+
+    // One transient panel at a time: opening the Q bar closes the help panel,
+    // and the document toolbar blocks `/` search while help is open.
+    React.useEffect(() => {
+        if (shortcutBar !== undefined) {
+            setShortcutsPanelOpen(false);
+        }
+    }, [shortcutBar]);
+
+    const toggleShortcutsPanel = React.useCallback((): void => {
+        setShortcutsPanelOpen((open) => {
+            const next = !open;
+            if (next) {
+                onCloseShortcutBar();
+            }
+            return next;
+        });
+    }, [onCloseShortcutBar]);
 
     React.useEffect(() => {
         const a = controller.onChange(forceUpdate);
@@ -399,6 +464,10 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     React.useEffect(() => {
         controller.setAutoDimensionEnabled(sketchAutoDimension);
     }, [controller, sketchAutoDimension]);
+
+    React.useEffect(() => {
+        controller.setPlacementDisplayDecimals(lengthDecimals ?? 2, angleDecimals ?? 1);
+    }, [controller, lengthDecimals, angleDecimals]);
 
     // Document undo/redo shortcuts (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y), scoped
     // exactly like the other viewport keys: window CAPTURE phase (Theia's
@@ -423,6 +492,9 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
             }
             const target = e.target;
             if (!(target instanceof Element) || target.closest('.cad-viewport') === null) {
+                return;
+            }
+            if (target.closest('.cad-shortcut-reference-panel') !== null) {
                 return;
             }
             if (
@@ -536,6 +608,46 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     ]);
 
     const active = controller.isActive;
+    const repeatActivationPendingRef = React.useRef(false);
+    const overlayCommandInputs: OverlayCommandInputs = {
+        documentStore,
+        sketchSetupActive: setupVisible,
+        sketchEditing,
+        onNewDocument,
+        onSaveDocument,
+        onRebuildDocument,
+        onExportPython,
+        onImportCad,
+        onImportCadBody,
+        onCreateW7xGenerator,
+        onCreateW7xCoilStudy,
+        onCreateW7xShapeStudy,
+        onOpenFeatureTree,
+        onOpenModelOutline,
+        onStartSketchSetup,
+        onEditSketch,
+        onStartFeatureCreation,
+        onToggleMeasure,
+        onToggleMeasureList,
+        onOpenKeyboardShortcuts: () => setShortcutsPanelOpen(true),
+        measureActive,
+        measureListOpen,
+        measureCount
+    };
+    const overlayRepeatResolution = resolveOverlayRepeat(overlayCommandInputs, repeatTarget);
+    const activateRepeatFromQBar = (): void => {
+        if (repeatActivationPendingRef.current) {
+            return;
+        }
+        repeatActivationPendingRef.current = true;
+        try {
+            activateOverlayRepeat(overlayCommandInputs, repeatTarget);
+        } finally {
+            window.setTimeout(() => {
+                repeatActivationPendingRef.current = false;
+            }, 0);
+        }
+    };
     const tool = controller.getTool();
     const construction = controller.getConstruction();
     const status = controller.getStatus();
@@ -569,20 +681,18 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     const paramsDrag = useDraggablePanel({ canDrag: NUKE_PANEL_HEADER_TARGET, canResetFrom: NUKE_PANEL_HEADER_TARGET });
     const diagnosticsDrag = useDraggablePanel({ canDrag: NUKE_PANEL_HEADER_TARGET, canResetFrom: NUKE_PANEL_HEADER_TARGET });
     const externalRefsDrag = useDraggablePanel({ canDrag: NUKE_PANEL_HEADER_TARGET, canResetFrom: NUKE_PANEL_HEADER_TARGET });
-    const shortcutsDrag = useDraggablePanel({ canDrag: NUKE_PANEL_HEADER_TARGET, canResetFrom: NUKE_PANEL_HEADER_TARGET });
     const { resetPosition: resetParamsPosition } = paramsDrag;
     const { resetPosition: resetDiagnosticsPosition } = diagnosticsDrag;
     const { resetPosition: resetExternalRefsPosition } = externalRefsDrag;
-    const { resetPosition: resetShortcutsPosition } = shortcutsDrag;
 
     React.useEffect(() => {
         if (!active) {
             resetParamsPosition();
             resetDiagnosticsPosition();
+            setDiagnosticsOpen(false);
             resetExternalRefsPosition();
-            resetShortcutsPosition();
         }
-    }, [active, resetParamsPosition, resetDiagnosticsPosition, resetExternalRefsPosition, resetShortcutsPosition]);
+    }, [active, resetParamsPosition, resetDiagnosticsPosition, resetExternalRefsPosition]);
 
     const needsValue =
         constraintInput !== undefined &&
@@ -683,24 +793,44 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     const refCounts = countReferenceResults(relevantRefs);
     const snapSummary = controller.isSnapEnabled() ? `Snap ${controller.getSnapRadiusPx()}px` : 'Snap off';
     const gridEnabled = controller.isGridEnabled();
-    const gestureHint =
-        active && tool === 'ellipse'
-            ? 'Click: center · Click: major-axis endpoint · Click: minor-radius point'
-            : active && tool === 'bspline'
-              ? 'Click: place poles · Double-click / Enter: finish (min 2 poles)'
-              : undefined;
-    const selectHint =
-        active && tool === 'select' && constraintInput === undefined
-            ? 'Click: select · Ctrl+Click: multi-select / relations · Q: shortcut bar · Del: delete · Esc: clear'
-            : gestureHint;
-    const hintParts = buildHintParts(status, refCounts, selectHint);
+    const showGuide =
+        active && session !== undefined && !constraintInput && !facePickMode && !measureActive && !controller.getAutoDimensionInput();
+    const selection =
+        showGuide && tool === 'select' && selectionCount > 0 && !editingDimension
+            ? buildSketchConstraintSuggestions(controller.getSelectedPrimitives(), session.getConstraints())
+            : undefined;
+    const suggested = selection?.suggestions.length ? selection : undefined;
+    const guide = showGuide ? (selection?.guidance ?? sketchToolHint(session, selectionCount)) : undefined;
+    const toolLabel = guide && TOOLS.find((entry) => entry.tool === tool)?.label;
+    const hintParts = buildHintParts(status, refCounts, guide);
     const hintText = hintTextOf(hintParts);
     const hintIsWarning = hintParts.transient !== undefined && status.hintKind === 'warning';
     const hasDiagnostics =
         status.conflicting.length > 0 || status.redundant.length > 0 || refCounts.ambiguous > 0 || refCounts.unmatched > 0;
 
     const hintsTooltip = useTooltip(hintText, 'top');
-    const diagnosticsTooltip = useTooltip('Open solver diagnostics', 'top');
+    const diagnosticsButton = React.useRef<HTMLButtonElement>(null);
+    React.useEffect(() => {
+        if (diagnosticsOpen) {
+            const panel = diagnosticsButton.current?.closest('.cad-sketch-overlay')?.querySelector('.cad-sketch-diagnostics-popover');
+            const target =
+                panel?.querySelector<HTMLButtonElement>('.cad-sketch-diagnostic:enabled') ??
+                panel?.querySelector<HTMLButtonElement>('.nuke-panel-close');
+            target?.focus();
+        }
+    }, [diagnosticsOpen]);
+    const closeDiagnostics = (): void => {
+        controller.clearDiagnosticHighlight();
+        setDiagnosticsOpen(false);
+        diagnosticsButton.current?.focus();
+    };
+    const toggleDiagnostics = (): void => {
+        if (diagnosticsOpen) {
+            closeDiagnostics();
+        } else if (hasDiagnostics) {
+            setDiagnosticsOpen(true);
+        }
+    };
 
     const removeRedundantConstraints = async (): Promise<void> => {
         const liveSession = controller.getSession();
@@ -718,10 +848,40 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         }
     };
 
+    const FeatureEditor = featureCreationType === 'pad' ? PadDialog : FeatureCreationDialog;
+    const editorKey = featureCreationType !== undefined ? `${featureCreationType}:${editFeature?.id ?? 'new'}` : undefined;
+    const editorSketchId = editFeature?.sketchId ?? documentStore.selection.selectedSketchId;
+    const closeAfterLegacyResult = (accepted: boolean | void | Promise<boolean | void>): void => {
+        if (accepted instanceof Promise) {
+            void accepted.then((result) => {
+                if (result !== false) {
+                    onCancelFeatureCreation();
+                }
+            });
+            return;
+        }
+        if (accepted !== false) {
+            onCancelFeatureCreation();
+        }
+    };
     return (
-        <div className="cad-sketch-overlay">
+        <div
+            className="cad-sketch-overlay"
+            onKeyDown={(event) => {
+                if (
+                    diagnosticsOpen &&
+                    event.key === 'Escape' &&
+                    (event.target as Element).closest('.cad-sketch-diagnostics-popover, .cad-sketch-review')
+                ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeDiagnostics();
+                }
+            }}
+        >
             {setupVisible && !active && (
                 <DatumPicker
+                    onStartGuide={props.onStartGuide}
                     datumKind={datumKind}
                     offset={offset}
                     facePickMode={facePickMode}
@@ -751,7 +911,14 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     onExecuteContextAction={onExecuteContextAction}
                     askAiActions={askAiActions}
                     onExecuteAskAi={onExecuteAskAi}
+                    onOpenKeyboardShortcuts={() => {
+                        onCloseShortcutBar();
+                        setShortcutsPanelOpen(true);
+                    }}
+                    repeatTarget={repeatTarget}
+                    onClearCommandHistory={onClearCommandHistory}
                     searchShortcutBlocked={
+                        shortcutsPanelOpen ||
                         setupVisible ||
                         featureCreationType !== undefined ||
                         editFeature !== undefined ||
@@ -788,40 +955,75 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                 />
             )}
 
-            {featureCreationType !== undefined && !active && (
-                <FeatureCreationDialog
+            {featureCreationType !== undefined && !active && isMigratedFeatureEditorType(featureCreationType) ? (
+                <FeatureEditorHost
+                    key={editorKey}
                     type={featureCreationType}
                     editFeature={editFeature}
                     initialBodyId={featureCreationBodyId}
-                    // Editing a sketch-based feature carries its own sketch;
-                    // the selection may hold bodies (viewport/outline edit),
-                    // which would otherwise block Save with "No sketch is
-                    // selected."
-                    sketchId={editFeature?.sketchId ?? documentStore.selection.selectedSketchId}
+                    prefill={props.featureEditorPrefill}
+                    sketchId={editorSketchId}
                     documentStore={documentStore}
                     dressUpPickMode={dressUpPickMode}
-                    holePickMode={holePickMode}
                     onCancel={onCancelFeatureCreation}
-                    onConfirm={(type, params) => {
-                        onAddFeature(type, params);
-                        onCancelFeatureCreation();
-                    }}
-                    onEditFeature={(id, params) => {
-                        onEditFeature?.(id, params);
-                        onCancelFeatureCreation();
-                    }}
+                    onConfirm={(type, params) => onAddFeature(type, params)}
+                    onEditFeature={onEditFeature === undefined ? undefined : (id, params) => onEditFeature(id, params)}
                     onStartDressUpPick={onStartDressUpPick}
                     onDressUpPickCancel={onDressUpPickCancel}
-                    onStartHolePick={onStartHolePick}
-                    onHolePickCancel={onHolePickCancel}
-                    curvePickMode={curvePickMode}
-                    onStartCurvePick={onStartCurvePick}
-                    onCurvePickCancel={onCurvePickCancel}
-                    booleanToolPickMode={booleanToolPickMode}
-                    onStartBooleanToolPick={onStartBooleanToolPick}
-                    onBooleanToolPickCancel={onBooleanToolPickCancel}
                     onPreviewChange={onPreviewChange}
+                    meshGeneration={props.meshGeneration}
+                    tessData={props.tessData}
+                    filletPreFeatureSource={props.filletPreFeatureSource}
+                    transformedInstance={props.transformedInstance}
+                    occurrenceId={props.occurrenceId}
+                    dimensionHandleView={props.dimensionHandleView}
+                    lengthDecimals={props.lengthDecimals}
+                    onDimensionHandleChange={props.onDimensionHandleChange}
+                    onDimensionHandleDraggingChange={props.onDimensionHandleDraggingChange}
                 />
+            ) : (
+                featureCreationType !== undefined &&
+                !active && (
+                    <FeatureEditor
+                        key={editorKey}
+                        type={featureCreationType}
+                        editFeature={editFeature}
+                        initialBodyId={featureCreationBodyId}
+                        // Editing a sketch-based feature carries its own sketch;
+                        // the selection may hold bodies (viewport/outline edit),
+                        // which would otherwise block Save with "No sketch is
+                        // selected."
+                        sketchId={editorSketchId}
+                        documentStore={documentStore}
+                        dressUpPickMode={dressUpPickMode}
+                        holePickMode={holePickMode}
+                        onCancel={onCancelFeatureCreation}
+                        onConfirm={(type, params) => {
+                            closeAfterLegacyResult(onAddFeature(type, params));
+                        }}
+                        onEditFeature={(id, params) => {
+                            closeAfterLegacyResult(onEditFeature?.(id, params));
+                        }}
+                        onStartDressUpPick={onStartDressUpPick}
+                        onDressUpPickCancel={onDressUpPickCancel}
+                        onStartHolePick={onStartHolePick}
+                        onHolePickCancel={onHolePickCancel}
+                        curvePickMode={curvePickMode}
+                        onStartCurvePick={onStartCurvePick}
+                        onCurvePickCancel={onCurvePickCancel}
+                        booleanToolPickMode={booleanToolPickMode}
+                        onStartBooleanToolPick={onStartBooleanToolPick}
+                        onBooleanToolPickCancel={onBooleanToolPickCancel}
+                        onPreviewChange={onPreviewChange}
+                        tessData={props.tessData}
+                        meshGeneration={props.meshGeneration}
+                        transformedInstance={props.transformedInstance}
+                        dimensionHandleView={props.dimensionHandleView}
+                        lengthDecimals={props.lengthDecimals}
+                        onDimensionHandleChange={props.onDimensionHandleChange}
+                        onDimensionHandleDraggingChange={props.onDimensionHandleDraggingChange}
+                    />
+                )
             )}
 
             {curvePickMode === true && (
@@ -844,6 +1046,14 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                 </div>
             )}
 
+            {shortcutsPanelOpen && (
+                <ShortcutReferencePanel
+                    currentMode={active ? 'sketch' : 'document'}
+                    navigationStyle={navigationStyle}
+                    onClose={() => setShortcutsPanelOpen(false)}
+                />
+            )}
+
             {shortcutBar !== undefined && (
                 <ContextShortcutBar
                     mode={shortcutBar.mode}
@@ -853,12 +1063,17 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     onNewDocument={onNewDocument}
                     onNewSketch={() => onEnterSketch('XY', 0)}
                     onStartFeatureCreation={onStartFeatureCreation}
+                    repeatResolution={overlayRepeatResolution}
+                    onActivateRepeat={activateRepeatFromQBar}
                     onClose={onCloseShortcutBar}
                 />
             )}
 
             {active && (
                 <>
+                    {props.onDismissGuide && showGuide && !paramsOpen && !diagnosticsOpen && (
+                        <FirstSolidDrawing controller={controller} session={session} onDismiss={props.onDismissGuide} />
+                    )}
                     <div className="cad-sketch-finish-anchor">
                         {documentStore.dirty && (
                             <Tooltip content="Unsaved changes" position="top">
@@ -879,7 +1094,8 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         construction={construction}
                         paramsOpen={paramsOpen}
                         setParamsOpen={setParamsOpen}
-                        shortcutsDrag={shortcutsDrag}
+                        shortcutsOpen={shortcutsPanelOpen}
+                        onToggleShortcuts={toggleShortcutsPanel}
                         externalGeometryTarget={externalGeometryTarget}
                         facePickMode={facePickMode}
                         onStartExternalGeometryPick={onStartExternalGeometryPick}
@@ -893,38 +1109,72 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         messageService={messageService}
                     />
 
+                    <PlacementDimensionsOverlay controller={controller} documentUnits={docUnits} />
+
                     <div className="cad-sketch-constraint-bar">
-                        <span className="cad-sketch-constraint-label">Constrain</span>
-                        <div className="cad-sketch-constraint-chips" role="group" aria-label="Sketch constraints">
-                            {PRIMARY_CONSTRAINT_CHIPS.map(({ kind, label, glyph }) => {
-                                const chipActive = constraintInput?.kind === kind;
-                                return (
-                                    <Tooltip key={kind} content={label} position="bottom">
-                                        <button
-                                            type="button"
-                                            className={`theia-button secondary cad-sketch-constraint-chip ${chipActive ? 'active' : ''}`}
-                                            aria-label={label}
-                                            aria-pressed={chipActive}
-                                            onClick={() => {
-                                                if (chipActive) {
-                                                    controller.cancel();
-                                                } else {
-                                                    controller.startConstraint(kind);
-                                                }
-                                            }}
-                                        >
-                                            <span className="cad-sketch-constraint-glyph" aria-hidden="true">
-                                                {glyph}
-                                            </span>
-                                        </button>
-                                    </Tooltip>
-                                );
-                            })}
-                        </div>
+                        {suggested ? (
+                            <>
+                                <span className="cad-sketch-selection-label">{suggested.selectionLabel}</span>
+                                <div className="cad-sketch-suggestions" role="group" aria-label="Suggested constraints">
+                                    {suggested.suggestions.map(({ kind, label, targetIds, disabledReason }) => (
+                                        <Tooltip key={kind} content={disabledReason ?? `${label} for this selection`} position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary cad-sketch-suggestion"
+                                                aria-disabled={!!disabledReason}
+                                                aria-description={disabledReason}
+                                                onClick={() => {
+                                                    if (!disabledReason) {
+                                                        void controller.applyConstraintToTargets(kind, targetIds).catch((error) => {
+                                                            messageService?.warn(
+                                                                `Could not apply ${label}: ${error instanceof Error ? error.message : String(error)}`
+                                                            );
+                                                        });
+                                                    }
+                                                }}
+                                            >
+                                                {disabledReason && <span aria-hidden="true" className="codicon codicon-check" />}
+                                                {label}
+                                            </button>
+                                        </Tooltip>
+                                    ))}
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <span className="cad-sketch-constraint-label">Constrain</span>
+                                <div className="cad-sketch-constraint-chips" role="group" aria-label="Sketch constraints">
+                                    {PRIMARY_CONSTRAINT_CHIPS.map(({ kind, label, glyph }) => {
+                                        const chipActive = constraintInput?.kind === kind;
+                                        return (
+                                            <Tooltip key={kind} content={label} position="bottom">
+                                                <button
+                                                    type="button"
+                                                    className={`theia-button secondary cad-sketch-constraint-chip ${chipActive ? 'active' : ''}`}
+                                                    aria-label={label}
+                                                    aria-pressed={chipActive}
+                                                    onClick={() => {
+                                                        if (chipActive) {
+                                                            controller.cancel();
+                                                        } else {
+                                                            controller.startConstraint(kind);
+                                                        }
+                                                    }}
+                                                >
+                                                    <span className="cad-sketch-constraint-glyph" aria-hidden="true">
+                                                        {glyph}
+                                                    </span>
+                                                </button>
+                                            </Tooltip>
+                                        );
+                                    })}
+                                </div>
+                            </>
+                        )}
                         <NukeSelect
                             className="cad-sketch-constraint-more"
-                            ariaLabel="More constraints"
-                            placeholder="More"
+                            ariaLabel={suggested ? 'All constraints' : 'More constraints'}
+                            placeholder={suggested ? 'All…' : 'More'}
                             value={
                                 constraintInput !== undefined &&
                                 MORE_CONSTRAINT_OPTIONS.some((option) => option.kind === constraintInput.kind)
@@ -933,6 +1183,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                             }
                             options={[
                                 { value: '', label: 'None' },
+                                ...(suggested ? PRIMARY_CONSTRAINT_CHIPS.map(({ kind, label }) => ({ value: kind, label })) : []),
                                 ...MORE_CONSTRAINT_OPTIONS.map((option) => ({ value: option.kind, label: option.label }))
                             ]}
                             onChange={(value) => {
@@ -1041,7 +1292,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     {dimensionLabels.map((label) => (
                         <div
                             key={label.id}
-                            className={`cad-sketch-dimension-label ${label.selected ? 'selected' : ''} ${label.pinned ? 'pinned' : ''}`}
+                            className={`cad-sketch-dimension-label ${label.selected ? 'selected' : ''} ${label.pinned ? 'pinned' : ''} ${label.highlighted ? 'highlighted' : ''}`}
                             style={{ left: label.x, top: label.y }}
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -1069,8 +1320,6 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         />
                     )}
 
-                    <ConstraintContextPopover controller={controller} />
-
                     {paramsOpen && session !== undefined && (
                         <ParametersPanel
                             drag={paramsDrag}
@@ -1087,32 +1336,29 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         />
                     )}
 
-                    {diagnosticsOpen && (
+                    {diagnosticsOpen && session && (
                         <DiagnosticsPopover
                             drag={diagnosticsDrag}
                             status={status}
-                            constraints={session?.getConstraints() ?? []}
+                            session={session}
+                            controller={controller}
                             referenceResults={relevantRefs}
-                            onHighlight={(kind) => controller.highlightDiagnostics(kind)}
                             onRemoveRedundant={() => void removeRedundantConstraints()}
-                            onClose={() => setDiagnosticsOpen(false)}
+                            onClose={closeDiagnostics}
                         />
                     )}
                 </>
             )}
 
             {active && (
-                <div
-                    className={`cad-sketch-status-line ${hasDiagnostics ? 'has-diagnostics' : ''}`}
-                    onClick={() => hasDiagnostics && setDiagnosticsOpen(!diagnosticsOpen)}
-                    onMouseEnter={hasDiagnostics ? diagnosticsTooltip.onMouseEnter : undefined}
-                    onMouseLeave={hasDiagnostics ? diagnosticsTooltip.onMouseLeave : undefined}
-                >
+                <div className={`cad-sketch-status-line ${hasDiagnostics ? 'has-diagnostics' : ''}`} onClick={toggleDiagnostics}>
                     <span
                         className="cad-sketch-status-hints"
+                        role="status"
                         onMouseEnter={hintsTooltip.onMouseEnter}
                         onMouseLeave={hintsTooltip.onMouseLeave}
                     >
+                        {toolLabel && <strong className="cad-sketch-guide-tool">{toolLabel}</strong>}
                         {hintParts.context.length > 0 && hintParts.context.join(' · ')}
                         {hintParts.context.length > 0 && hintParts.transient !== undefined ? ' · ' : ''}
                         {hintParts.transient !== undefined && (
@@ -1120,6 +1366,21 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         )}
                     </span>
                     <span className="cad-sketch-status-badges">
+                        {(hasDiagnostics || diagnosticsOpen) && (
+                            <button
+                                type="button"
+                                ref={diagnosticsButton}
+                                className="theia-button secondary cad-sketch-review"
+                                aria-expanded={diagnosticsOpen}
+                                aria-label="Solver diagnostics"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    toggleDiagnostics();
+                                }}
+                            >
+                                Diagnostics
+                            </button>
+                        )}
                         {status.conflicting.length > 0 && (
                             <Tooltip
                                 content={`${status.conflicting.length} conflicting constraint${status.conflicting.length === 1 ? '' : 's'}`}
@@ -1179,7 +1440,6 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         </Tooltip>
                     </span>
                     {hintsTooltip.tooltipElement}
-                    {diagnosticsTooltip.tooltipElement}
                 </div>
             )}
         </div>
@@ -1236,6 +1496,7 @@ function datumPointDistance(a: CurvePoint, b: CurvePoint): number {
 }
 
 interface DatumPickerProps {
+    onStartGuide?: () => void;
     datumKind: DatumKind;
     offset: string;
     facePickMode?: 'sketchDatum' | 'externalGeometry';
@@ -1254,6 +1515,13 @@ interface DatumPickerProps {
 }
 
 function DatumPicker(props: DatumPickerProps): React.ReactElement {
+    const [guided, setGuided] = React.useState(false);
+    const startSketch = (): void => {
+        if (guided) {
+            props.onStartGuide?.();
+        }
+        props.onEnter();
+    };
     const picking = props.facePickMode === 'sketchDatum';
     const title = props.sketchEditing ? 'Edit Sketch' : 'Create Sketch';
     const [formKind, setFormKind] = React.useState<DatumFormKind>(props.datumKind);
@@ -1474,7 +1742,7 @@ function DatumPicker(props: DatumPickerProps): React.ReactElement {
                                     if (isExtended) {
                                         startExtended();
                                     } else {
-                                        props.onEnter();
+                                        startSketch();
                                     }
                                 } else if (e.key === 'Escape') {
                                     props.onCancel();
@@ -1483,6 +1751,18 @@ function DatumPicker(props: DatumPickerProps): React.ReactElement {
                         />
                     </label>
                     {datumError !== undefined && <div className="cad-feature-dialog-error">{datumError}</div>}
+                    {props.onStartGuide && !isExtended && (
+                        <div className="cad-first-solid-option">
+                            <NukeCheckbox checked={guided} onChange={setGuided}>
+                                Guide me through my first solid
+                            </NukeCheckbox>
+                            {guided && (
+                                <div role="status">
+                                    1 of 4 · Choose a plane and click Start Sketch. You’ll draw a rectangle and turn it into a box.
+                                </div>
+                            )}
+                        </div>
+                    )}
                     <div className="cad-sketch-datum-actions">
                         <button className="theia-button secondary" onClick={props.onCancel}>
                             Cancel
@@ -1493,7 +1773,7 @@ function DatumPicker(props: DatumPickerProps): React.ReactElement {
                                 if (isExtended) {
                                     startExtended();
                                 } else {
-                                    props.onEnter();
+                                    startSketch();
                                 }
                             }}
                         >
@@ -1551,6 +1831,12 @@ interface DocumentModeToolbarProps {
     readonly measureListOpen?: boolean;
     readonly onToggleMeasure?: () => void;
     readonly onToggleMeasureList?: () => void;
+    /** Open the read-only keyboard shortcut reference (Inspect menu + search). */
+    readonly onOpenKeyboardShortcuts?: () => void;
+    /** Window-local last successful creation target for Repeat. */
+    readonly repeatTarget?: RepeatTarget;
+    /** Explicit command-history clear discards the repeat target. */
+    readonly onClearCommandHistory?: () => void;
 }
 
 interface DraggableNukePanelProps {
@@ -1616,9 +1902,40 @@ function ExternalRefsPanel(props: ExternalRefsPanelProps): React.ReactElement {
 const SET_UNITS_TOOLTIP =
     'Document units for future numeric inputs. Changing units on a unitless document only tags future inputs and never rescales existing numbers.';
 
-function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElement {
-    const doc = props.documentStore.document;
-    const selectedSketchId = props.documentStore.selection.selectedSketchId;
+/** Inputs shared by the document toolbar and the Q bar command resolution. */
+interface OverlayCommandInputs {
+    readonly documentStore: CadDocumentStore;
+    readonly sketchSetupActive: boolean;
+    readonly sketchEditing: boolean;
+    readonly onNewDocument?: () => void;
+    readonly onSaveDocument?: () => void;
+    readonly onRebuildDocument?: () => void;
+    readonly onExportPython?: () => void;
+    readonly onImportCad?: () => void;
+    readonly onImportCadBody?: () => void;
+    readonly onCreateW7xGenerator?: () => void;
+    readonly onCreateW7xCoilStudy?: () => void;
+    readonly onCreateW7xShapeStudy?: () => void;
+    readonly onOpenFeatureTree?: () => void;
+    readonly onOpenModelOutline?: () => void;
+    readonly onStartSketchSetup: () => void;
+    readonly onEditSketch: (sketchId: string) => void;
+    readonly onStartFeatureCreation: (type: FeatureType) => void;
+    readonly onToggleMeasure?: () => void;
+    readonly onToggleMeasureList?: () => void;
+    readonly onOpenKeyboardShortcuts?: () => void;
+    readonly measureActive?: boolean;
+    readonly measureListOpen?: boolean;
+    readonly measureCount?: number;
+}
+
+/** Build the live command context, handlers, and raw specs for the document overlay. */
+function buildOverlayCommandState(inputs: OverlayCommandInputs): {
+    readonly commandContext: CadCommandContext;
+    readonly commands: readonly CadCommandSpec[];
+} {
+    const doc = inputs.documentStore.document;
+    const selectedSketchId = inputs.documentStore.selection.selectedSketchId;
     const hasBodies = doc !== undefined && doc.bodies.length > 0;
     const hasCurves = doc !== undefined && doc.curves.length > 0;
     const hasSolidProducers = doc !== undefined && doc.features.some((f) => SOLID_PRODUCERS.includes(f.type) && !f.suppressed);
@@ -1637,12 +1954,94 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         }
         return [...perBody.values()].some((count) => count >= 2);
     })();
+    const commandContext: CadCommandContext = {
+        hasDocument: inputs.documentStore.hasDocument,
+        selectedSketchId,
+        hasBodies,
+        hasCurves,
+        hasSolidProducers,
+        hasMultiTransformSources,
+        sketchCount: doc?.sketches.length ?? 0,
+        canUndo: inputs.documentStore.canUndo,
+        canRedo: inputs.documentStore.canRedo,
+        nextUndoDescription: inputs.documentStore.nextUndoDescription,
+        nextRedoDescription: inputs.documentStore.nextRedoDescription,
+        dirty: inputs.documentStore.dirty,
+        measureActive: inputs.measureActive === true,
+        measureListOpen: inputs.measureListOpen === true,
+        measureCount: inputs.measureCount ?? 0
+    };
+    const commandHandlers: CadCommandHandlers = {
+        onNewDocument: inputs.onNewDocument,
+        onSaveDocument: inputs.onSaveDocument,
+        onRebuildDocument: inputs.onRebuildDocument,
+        onExportPython: inputs.onExportPython,
+        onImportCad: inputs.onImportCad,
+        onImportCadBody: inputs.onImportCadBody,
+        onCreateW7xGenerator: inputs.onCreateW7xGenerator,
+        onCreateW7xCoilStudy: inputs.onCreateW7xCoilStudy,
+        onCreateW7xShapeStudy: inputs.onCreateW7xShapeStudy,
+        onOpenFeatureTree: inputs.onOpenFeatureTree,
+        onOpenModelOutline: inputs.onOpenModelOutline,
+        onStartSketchSetup: inputs.onStartSketchSetup,
+        onEditSketch: inputs.onEditSketch,
+        onStartFeatureCreation: inputs.onStartFeatureCreation,
+        onUndo: () => inputs.documentStore.undo(),
+        onRedo: () => inputs.documentStore.redo(),
+        onToggleMeasure: inputs.onToggleMeasure,
+        onToggleMeasureList: inputs.onToggleMeasureList,
+        onOpenKeyboardShortcuts: inputs.onOpenKeyboardShortcuts
+    };
+    return { commandContext, commands: buildCadCommands(commandContext, commandHandlers) };
+}
+
+/** Resolve Repeat against the live command table and current context. */
+function resolveOverlayRepeat(inputs: OverlayCommandInputs, repeatTarget: RepeatTarget | undefined): RepeatTargetResolution {
+    const state = buildOverlayCommandState(inputs);
+    return resolveRepeatTarget(repeatTarget, inputs.documentStore.documentEpoch, state.commands, state.commandContext);
+}
+
+/** Run a repeat activation once against a freshly resolved command table. */
+function activateOverlayRepeat(inputs: OverlayCommandInputs, repeatTarget: RepeatTarget | undefined): boolean {
+    const state = buildOverlayCommandState(inputs);
+    const resolution = resolveRepeatTarget(repeatTarget, inputs.documentStore.documentEpoch, state.commands, state.commandContext);
+    return dispatchRepeatTarget(resolution);
+}
+
+function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElement {
+    const doc = props.documentStore.document;
+    const commandInputs: OverlayCommandInputs = {
+        documentStore: props.documentStore,
+        sketchSetupActive: props.sketchSetupActive,
+        sketchEditing: props.sketchEditing,
+        onNewDocument: props.onNewDocument,
+        onSaveDocument: props.onSaveDocument,
+        onRebuildDocument: props.onRebuildDocument,
+        onExportPython: props.onExportPython,
+        onImportCad: props.onImportCad,
+        onImportCadBody: props.onImportCadBody,
+        onCreateW7xGenerator: props.onCreateW7xGenerator,
+        onCreateW7xCoilStudy: props.onCreateW7xCoilStudy,
+        onCreateW7xShapeStudy: props.onCreateW7xShapeStudy,
+        onOpenFeatureTree: props.onOpenFeatureTree,
+        onOpenModelOutline: props.onOpenModelOutline,
+        onStartSketchSetup: props.onStartSketchSetup,
+        onEditSketch: props.onEditSketch,
+        onStartFeatureCreation: props.onStartFeatureCreation,
+        onToggleMeasure: props.onToggleMeasure,
+        onToggleMeasureList: props.onToggleMeasureList,
+        onOpenKeyboardShortcuts: props.onOpenKeyboardShortcuts,
+        measureActive: props.measureActive,
+        measureListOpen: props.measureListOpen,
+        measureCount: props.measureCount
+    };
 
     const toolbarRef = React.useRef<HTMLDivElement>(null);
     const [ribbonDensity, setRibbonDensity] = React.useState<NukeRibbonDensity>('tiles');
 
-    // Measure the whole bar (not the ribbon) so the info block and units select
-    // count against the density decision. Hysteresis lives in the pure model.
+    const [compactCaptions, setCompactCaptions] = React.useState(false);
+    // Re-evaluate the preferred density only on width or content changes.
+    // A height change after falling back must not promote the row again.
     React.useLayoutEffect(() => {
         const toolbar = toolbarRef.current;
         if (toolbar === null) {
@@ -1650,19 +2049,15 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         }
         let disposed = false;
         let previous: NukeRibbonDensity | undefined;
+        let lastWidth: number | undefined;
         const applyWidth = (width: number): void => {
-            if (disposed) {
+            if (disposed || width === lastWidth) {
                 return;
             }
-            let next = selectRibbonDensity(width, previous);
-            // Width thresholds cannot see a long document name or a dense
-            // section; when the rendered row overflows, collapse to section
-            // menus instead of clipping captions ("Sk...") or buttons.
-            if (next !== 'menus' && toolbar.scrollWidth > toolbar.clientWidth + 1) {
-                next = 'menus';
-            }
-            previous = next;
-            setRibbonDensity((current) => (current === next ? current : next));
+            lastWidth = width;
+            previous = selectRibbonDensity(width, previous);
+            setCompactCaptions(width < 630);
+            setRibbonDensity(previous);
         };
         // Keep the shared viewer chrome (ViewCube/ViewBadge, CSS `top`) clear
         // of the bar as its density changes its height.
@@ -1693,44 +2088,21 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                 host.style.removeProperty('--nuke-cad-toolbar-bottom');
             }
         };
-    }, []);
+    }, [doc?.name, props.ribbonPins, props.ribbonLabels]);
 
-    const commandContext: CadCommandContext = {
-        hasDocument: props.documentStore.hasDocument,
-        selectedSketchId,
-        hasBodies,
-        hasCurves,
-        hasSolidProducers,
-        hasMultiTransformSources,
-        sketchCount: doc?.sketches.length ?? 0,
-        canUndo: props.documentStore.canUndo,
-        canRedo: props.documentStore.canRedo,
-        dirty: props.documentStore.dirty,
-        measureActive: props.measureActive === true,
-        measureListOpen: props.measureListOpen === true,
-        measureCount: props.measureCount ?? 0
-    };
-    const commandHandlers: CadCommandHandlers = {
-        onNewDocument: props.onNewDocument,
-        onSaveDocument: props.onSaveDocument,
-        onRebuildDocument: props.onRebuildDocument,
-        onExportPython: props.onExportPython,
-        onImportCad: props.onImportCad,
-        onImportCadBody: props.onImportCadBody,
-        onCreateW7xGenerator: props.onCreateW7xGenerator,
-        onCreateW7xCoilStudy: props.onCreateW7xCoilStudy,
-        onCreateW7xShapeStudy: props.onCreateW7xShapeStudy,
-        onOpenFeatureTree: props.onOpenFeatureTree,
-        onOpenModelOutline: props.onOpenModelOutline,
-        onStartSketchSetup: props.onStartSketchSetup,
-        onEditSketch: props.onEditSketch,
-        onStartFeatureCreation: props.onStartFeatureCreation,
-        onUndo: () => props.documentStore.undo(),
-        onRedo: () => props.documentStore.redo(),
-        onToggleMeasure: props.onToggleMeasure,
-        onToggleMeasureList: props.onToggleMeasureList
-    };
-    const commands = buildCadCommands(commandContext, commandHandlers);
+    const { commandContext, commands: rawCommands } = buildOverlayCommandState(commandInputs);
+    const recent = useRecentCadCommands();
+    const commands = rawCommands.map((command) => ({
+        ...command,
+        run: () => {
+            if (command.isEnabled(commandContext)) {
+                recent.remember(command.id);
+                command.run();
+            }
+        }
+    }));
+    const repeatResolution = resolveOverlayRepeat(commandInputs, props.repeatTarget);
+    const repeatActivationPendingRef = React.useRef(false);
     const isCommandEnabled = (command: CadCommandSpec): boolean => command.isEnabled(commandContext);
     const commandDisabledReason = (command: CadCommandSpec): string | undefined =>
         isCommandEnabled(command) ? undefined : command.disabledReason?.(commandContext);
@@ -1784,7 +2156,17 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
     // width-selected icons/menus densities are unchanged.
     const effectiveDensity: NukeRibbonDensity = ribbonDensity === 'tiles' && !props.ribbonLabels ? 'icons' : ribbonDensity;
 
-    // The search consumes exactly the same specs (promoted + caret-menu tails).
+    // Section captions and buttons keep their intrinsic widths. Measure inside
+    // the action container because the toolbar itself can still fit on screen.
+    React.useLayoutEffect(() => {
+        const ribbon = toolbarRef.current?.querySelector('.cad-document-toolbar-ribbon');
+        if (ribbon && effectiveDensity !== 'menus' && ribbon.scrollWidth > ribbon.clientWidth + 1) {
+            setRibbonDensity(effectiveDensity === 'tiles' ? 'icons' : 'menus');
+        }
+    });
+
+    // The search consumes exactly the same specs (promoted + caret-menu tails)
+    // plus the transient Repeat action, which stays out of persisted pins.
     const searchActions: CadCommandSearchAction[] = commands.map((command) => ({
         id: command.id,
         label: command.label,
@@ -1793,8 +2175,34 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         disabled: !isCommandEnabled(command),
         disabledReason: commandDisabledReason(command),
         group: cadCommandGroupLabel(command.group),
+        pinned: pinnedIds.has(command.id),
         onClick: command.run
     }));
+    const repeatAction: CadCommandSearchAction = {
+        id: 'repeatLastFeature',
+        label: repeatResolution.label,
+        shortLabel: 'Repeat',
+        icon: 'codicon-refresh',
+        disabled: repeatResolution.status !== 'ready',
+        disabledReason: repeatResolution.reason,
+        group: 'Repeat',
+        transient: true,
+        pinned: false,
+        onClick: () => {
+            if (repeatActivationPendingRef.current) {
+                return;
+            }
+            repeatActivationPendingRef.current = true;
+            try {
+                activateOverlayRepeat(commandInputs, props.repeatTarget);
+            } finally {
+                window.setTimeout(() => {
+                    repeatActivationPendingRef.current = false;
+                }, 0);
+            }
+        }
+    };
+    searchActions.push(repeatAction);
     const contextActions = props.getNukeAiActions();
     const aiActions = [
         ...contextActions.map(({ id, label, description }, order) => ({ id, title: label, description, group: 'Context', order })),
@@ -1838,7 +2246,7 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                             <NukeRibbonSection
                                 key={group.label}
                                 label={group.label}
-                                shortLabel={group.shortLabel}
+                                shortLabel={compactCaptions ? group.shortLabel : undefined}
                                 items={group.actions}
                                 promoted={group.promoted}
                                 promotedIds={group.promotedIds}
@@ -1847,7 +2255,16 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                     </NukeRibbon>
                 </div>
             </div>
-            <CadCommandSearchLauncher actions={searchActions} blocked={props.searchShortcutBlocked}>
+            <CadCommandSearchLauncher
+                actions={searchActions}
+                recentIds={recent.ids}
+                onClearRecent={() => {
+                    recent.clear();
+                    props.onClearCommandHistory?.();
+                }}
+                onTogglePin={props.onToggleRibbonPin}
+                blocked={props.searchShortcutBlocked}
+            >
                 <NukeAskAiMenu
                     className="cad-command-search-nuke-ai-actions"
                     actions={aiActions}
@@ -1870,13 +2287,46 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
     );
 }
 
+function GestureButtons({
+    controller,
+    tool,
+    transforms
+}: {
+    controller: SketchModeController;
+    tool: SketchTool;
+    transforms: boolean;
+}): React.ReactElement {
+    const disabled = transforms && controller.getSelection().size === 0;
+    return (
+        <>
+            {TOOLS.filter((entry) => TRANSFORM_GESTURE_TOOLS.has(entry.tool) === transforms).map(({ tool: t, label, icon, key }) => {
+                return (
+                    <Tooltip key={t} content={disabled ? `${label} — Select entities first` : `${label} (${key})`} position="bottom">
+                        <button
+                            className={`theia-button secondary cad-sketch-tool-button ${tool === t ? 'active' : ''}`}
+                            disabled={disabled}
+                            aria-label={label}
+                            aria-pressed={tool === t}
+                            onClick={() => controller.setTool(t)}
+                        >
+                            <span className={`codicon ${icon}`} aria-hidden="true" />
+                            <span className="cad-sketch-tool-label">{label.replace(/^Sketch /, '')}</span>
+                        </button>
+                    </Tooltip>
+                );
+            })}
+        </>
+    );
+}
+
 interface SketchToolbarProps {
     readonly controller: SketchModeController;
     readonly tool: SketchTool;
     readonly construction: boolean;
     readonly paramsOpen: boolean;
     readonly setParamsOpen: (value: boolean) => void;
-    readonly shortcutsDrag: DraggablePanelApi;
+    readonly shortcutsOpen: boolean;
+    readonly onToggleShortcuts: () => void;
     readonly externalGeometryTarget?: { readonly id: string };
     readonly facePickMode?: 'sketchDatum' | 'externalGeometry';
     readonly onStartExternalGeometryPick: (featureId: string) => void;
@@ -1894,14 +2344,14 @@ interface SketchToolbarProps {
 function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
     const [collapsed, setCollapsed] = React.useState(false);
     const [menuOpen, setMenuOpen] = React.useState(false);
-    const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
     const {
         controller,
         tool,
         construction,
         paramsOpen,
         setParamsOpen,
-        shortcutsDrag,
+        shortcutsOpen,
+        onToggleShortcuts,
         externalGeometryTarget,
         facePickMode,
         onStartExternalGeometryPick,
@@ -1976,29 +2426,6 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
         return () => window.removeEventListener('pointerdown', close);
     }, [menuOpen]);
 
-    React.useEffect(() => {
-        if (!shortcutsOpen) {
-            return undefined;
-        }
-        const close = (): void => {
-            if (!shortcutsDrag.isDragging()) {
-                setShortcutsOpen(false);
-            }
-        };
-        const onKey = (e: KeyboardEvent): void => {
-            if (e.key === 'Escape') {
-                e.stopPropagation();
-                close();
-            }
-        };
-        window.addEventListener('pointerdown', close);
-        window.addEventListener('keydown', onKey, true);
-        return () => {
-            window.removeEventListener('pointerdown', close);
-            window.removeEventListener('keydown', onKey, true);
-        };
-    }, [shortcutsOpen, shortcutsDrag]);
-
     if (collapsed) {
         return (
             <>
@@ -2012,6 +2439,7 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                     <Tooltip content="Show Sketch Tools" position="bottom">
                         <button
                             className="theia-button secondary cad-sketch-toolbar-toggle"
+                            aria-label="Show Sketch Tools"
                             onClick={() => {
                                 if (!drag.dragMovedRef.current) {
                                     setCollapsed(false);
@@ -2046,39 +2474,55 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                 <div className="cad-sketch-toolbar-header">
                     <span className="cad-sketch-toolbar-title">Sketch</span>
                     <div className="cad-sketch-toolbar-history">
-                        <Tooltip content="Undo (Ctrl+Z)" position="top">
-                            <button
-                                className="theia-button secondary cad-sketch-tool-button"
-                                aria-label="Undo"
-                                disabled={!controller.canUndo()}
-                                aria-disabled={!controller.canUndo()}
-                                onClick={() => void controller.undo()}
-                            >
-                                <span className="codicon codicon-nuke-cad-undo" />
-                            </button>
-                        </Tooltip>
-                        <Tooltip content="Redo (Ctrl+Shift+Z)" position="top">
-                            <button
-                                className="theia-button secondary cad-sketch-tool-button"
-                                aria-label="Redo"
-                                disabled={!controller.canRedo()}
-                                aria-disabled={!controller.canRedo()}
-                                onClick={() => void controller.redo()}
-                            >
-                                <span className="codicon codicon-nuke-cad-redo" />
-                            </button>
-                        </Tooltip>
+                        {(() => {
+                            const undoDescription = controller.nextUndoDescription;
+                            const redoDescription = controller.nextRedoDescription;
+                            const undoLabel = undoDescription !== undefined ? `Undo ${undoDescription}` : 'Undo';
+                            const redoLabel = redoDescription !== undefined ? `Redo ${redoDescription}` : 'Redo';
+                            return (
+                                <>
+                                    <Tooltip content={`${undoLabel} (Ctrl+Z)`} position="top">
+                                        <button
+                                            className="theia-button secondary cad-sketch-tool-button"
+                                            aria-label={undoLabel}
+                                            disabled={!controller.canUndo()}
+                                            aria-disabled={!controller.canUndo()}
+                                            onClick={() => void controller.undo()}
+                                        >
+                                            <span className="codicon codicon-nuke-cad-undo" />
+                                        </button>
+                                    </Tooltip>
+                                    <Tooltip content={`${redoLabel} (Ctrl+Shift+Z)`} position="top">
+                                        <button
+                                            className="theia-button secondary cad-sketch-tool-button"
+                                            aria-label={redoLabel}
+                                            disabled={!controller.canRedo()}
+                                            aria-disabled={!controller.canRedo()}
+                                            onClick={() => void controller.redo()}
+                                        >
+                                            <span className="codicon codicon-nuke-cad-redo" />
+                                        </button>
+                                    </Tooltip>
+                                </>
+                            );
+                        })()}
                     </div>
                     <Tooltip content="Keyboard Shortcuts" position="top">
                         <button
                             className={`theia-button secondary cad-sketch-tool-button ${shortcutsOpen ? 'active' : ''}`}
-                            onClick={() => setShortcutsOpen(!shortcutsOpen)}
+                            aria-label="Keyboard Shortcuts"
+                            aria-pressed={shortcutsOpen}
+                            onClick={onToggleShortcuts}
                         >
                             <span className="codicon codicon-nuke-cad-keyboard" />
                         </button>
                     </Tooltip>
                     <Tooltip content="Collapse Sketch Tools" position="top">
-                        <button className="theia-button secondary cad-sketch-toolbar-collapse" onClick={() => setCollapsed(true)}>
+                        <button
+                            className="theia-button secondary cad-sketch-toolbar-collapse"
+                            aria-label="Collapse Sketch Tools"
+                            onClick={() => setCollapsed(true)}
+                        >
                             <span className="codicon codicon-chevron-left" />
                         </button>
                     </Tooltip>
@@ -2086,47 +2530,42 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                 <div className="cad-sketch-toolbar-body">
                     <div className="cad-sketch-toolbar-group">
                         <div className="cad-sketch-toolbar-group-label">Draw</div>
-                        {TOOLS.map(({ tool: t, label, icon, key }) => {
-                            const disabled = TRANSFORM_GESTURE_TOOLS.has(t) && selectionCount === 0;
-                            return (
-                                <Tooltip
-                                    key={t}
-                                    content={disabled ? `${label} — Select entities first` : `${label} (${key})`}
-                                    position="bottom"
-                                >
-                                    <button
-                                        className={`theia-button secondary cad-sketch-tool-button ${tool === t ? 'active' : ''}`}
-                                        disabled={disabled}
-                                        aria-disabled={disabled}
-                                        onClick={() => controller.setTool(t)}
-                                    >
-                                        <span className={`codicon ${icon}`} />
-                                    </button>
-                                </Tooltip>
-                            );
-                        })}
+                        <GestureButtons controller={controller} tool={tool} transforms={false} />
                     </div>
                     <div className="cad-sketch-toolbar-separator" />
                     <div className="cad-sketch-toolbar-group">
                         <div className="cad-sketch-toolbar-group-label">Reference</div>
                         <Tooltip content="Construction Geometry" position="bottom">
                             <button
+                                aria-label="Construction Geometry"
+                                aria-pressed={construction}
                                 className={`theia-button secondary cad-sketch-tool-button ${construction ? 'active' : ''}`}
                                 onClick={() => controller.setConstruction(!construction)}
                             >
                                 <span className="codicon codicon-nuke-cad-construction" />
+                                <span className="cad-sketch-tool-label">Construction</span>
                             </button>
                         </Tooltip>
-                        <Tooltip content="Toggle Construction on Selection" position="bottom">
+                        <Tooltip
+                            content={
+                                selectionCount ? 'Toggle Construction on Selection' : 'Select entities to change their construction state'
+                            }
+                            position="bottom"
+                        >
                             <button
+                                aria-label="Toggle Construction on Selection"
+                                disabled={selectionCount === 0}
                                 className="theia-button secondary cad-sketch-tool-button"
                                 onClick={() => void controller.toggleConstructionForSelection()}
                             >
                                 <span className="codicon codicon-edit" />
+                                <span className="cad-sketch-tool-label">Convert</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={externalGeometryTooltip} position="bottom">
                             <button
+                                aria-label="External Geometry"
+                                aria-pressed={facePickMode === 'externalGeometry'}
                                 className={`theia-button secondary cad-sketch-tool-button ${facePickMode === 'externalGeometry' ? 'active' : ''}`}
                                 disabled={externalGeometryTarget === undefined}
                                 aria-disabled={externalGeometryTarget === undefined}
@@ -2140,29 +2579,40 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                                 }}
                             >
                                 <span className="codicon codicon-nuke-cad-external-ref" />
+                                <span className="cad-sketch-tool-label">External</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={carbonCopyTooltip} position="bottom">
                             <button
+                                aria-label="Carbon Copy"
                                 className="theia-button secondary cad-sketch-tool-button"
                                 disabled={selectedSketch === undefined}
                                 aria-disabled={selectedSketch === undefined}
                                 onClick={() => void handleCarbonCopy()}
                             >
                                 <span className="codicon codicon-copy" />
+                                <span className="cad-sketch-tool-label">Carbon Copy</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={snapEnabled ? 'Disable Snapping' : 'Enable Snapping'} position="bottom">
                             <button
+                                aria-label="Snapping"
+                                aria-pressed={snapEnabled}
                                 className={`theia-button secondary cad-sketch-tool-button ${snapEnabled ? 'active' : ''}`}
                                 onClick={() => controller.setSnapEnabled(!snapEnabled)}
                             >
                                 <span className="codicon codicon-nuke-cad-snap" />
+                                <span className="cad-sketch-tool-label">Snap</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={`Snap Radius: ${snapPreset.px}px (click to change)`} position="bottom">
-                            <button className="theia-button secondary cad-sketch-tool-button" onClick={cycleSnapRadius}>
+                            <button
+                                className="theia-button secondary cad-sketch-tool-button"
+                                aria-label={`Snap radius, ${snapPreset.px} pixels`}
+                                onClick={cycleSnapRadius}
+                            >
                                 {snapPreset.label}
+                                <span className="cad-sketch-tool-label">Radius</span>
                             </button>
                         </Tooltip>
                         <Tooltip content="Toggle Sketch Grid" position="bottom">
@@ -2175,6 +2625,7 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                                 <span className="cad-sketch-grid-glyph" aria-hidden="true">
                                     ▦
                                 </span>
+                                <span className="cad-sketch-tool-label">Grid</span>
                             </button>
                         </Tooltip>
                     </div>
@@ -2183,26 +2634,35 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                         <div className="cad-sketch-toolbar-group-label">Inspect</div>
                         <Tooltip content="Parameters" position="bottom">
                             <button
+                                aria-label="Parameters"
+                                aria-pressed={paramsOpen}
                                 className={`theia-button secondary cad-sketch-tool-button ${paramsOpen ? 'active' : ''}`}
                                 onClick={() => setParamsOpen(!paramsOpen)}
                             >
                                 <span className="codicon codicon-symbol-variable" />
+                                <span className="cad-sketch-tool-label">Parameters</span>
                             </button>
                         </Tooltip>
                         <Tooltip content="Measure (click two points)" position="bottom">
                             <button
+                                aria-label="Measure"
+                                aria-pressed={measureActive}
                                 className={`theia-button secondary cad-sketch-tool-button ${measureActive ? 'active' : ''}`}
                                 onClick={() => onToggleMeasure?.()}
                             >
                                 <span className="codicon codicon-nuke-cad-measure" />
+                                <span className="cad-sketch-tool-label">Measure</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={`Measurements${measureCount ? ` (${measureCount})` : ''}`} position="bottom">
                             <button
+                                aria-label="Measurements"
+                                aria-pressed={measureListOpen}
                                 className={`theia-button secondary cad-sketch-tool-button ${measureListOpen ? 'active' : ''}`}
                                 onClick={() => onToggleMeasureList?.()}
                             >
                                 <span className="codicon codicon-list-unordered" />
+                                <span className="cad-sketch-tool-label">Measures</span>
                             </button>
                         </Tooltip>
                     </div>
@@ -2216,7 +2676,6 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                     </div>
                 )}
             </div>
-            {shortcutsOpen && <SketchShortcutsPopover drag={shortcutsDrag} onClose={() => setShortcutsOpen(false)} />}
         </>
     );
 }
@@ -2618,44 +3077,53 @@ function TransformActions(props: TransformActionsProps): React.ReactElement {
             <div className="cad-sketch-toolbar-separator" />
             <div className="cad-sketch-toolbar-group">
                 <div className="cad-sketch-toolbar-group-label">Transform</div>
+                <GestureButtons controller={controller} tool={tool} transforms />
                 <Tooltip content={selectionDisabled ? `Scale selection — ${selectionReason}` : 'Scale selection…'} position="bottom">
                     <button
+                        aria-label="Scale selection"
                         className={`theia-button secondary cad-sketch-tool-button ${open === 'scale' ? 'active' : ''}`}
                         disabled={selectionDisabled}
                         aria-disabled={selectionDisabled}
                         onClick={() => togglePopover('scale')}
                     >
                         <span className="codicon codicon-nuke-cad-scale" />
+                        <span className="cad-sketch-tool-label">Scale</span>
                     </button>
                 </Tooltip>
                 <Tooltip content={selectionDisabled ? `Rectangular array — ${selectionReason}` : 'Rectangular array…'} position="bottom">
                     <button
+                        aria-label="Rectangular array"
                         className={`theia-button secondary cad-sketch-tool-button ${open === 'array' ? 'active' : ''}`}
                         disabled={selectionDisabled}
                         aria-disabled={selectionDisabled}
                         onClick={() => togglePopover('array')}
                     >
                         <span className="codicon codicon-nuke-cad-array" />
+                        <span className="cad-sketch-tool-label">Array</span>
                     </button>
                 </Tooltip>
                 <Tooltip content={selectionDisabled ? `Offset wire — ${selectionReason}` : 'Offset wire…'} position="bottom">
                     <button
+                        aria-label="Offset wire"
                         className={`theia-button secondary cad-sketch-tool-button ${open === 'offset' ? 'active' : ''}`}
                         disabled={selectionDisabled}
                         aria-disabled={selectionDisabled}
                         onClick={() => togglePopover('offset')}
                     >
                         <span className="codicon codicon-nuke-cad-offset" />
+                        <span className="cad-sketch-tool-label">Offset</span>
                     </button>
                 </Tooltip>
                 <Tooltip content={joinDisabled ? `Join open ends — ${joinReason}` : 'Join open ends'} position="bottom">
                     <button
+                        aria-label="Join open ends"
                         className="theia-button secondary cad-sketch-tool-button"
                         disabled={joinDisabled}
                         aria-disabled={joinDisabled}
                         onClick={runJoin}
                     >
                         <span className="codicon codicon-nuke-cad-join" />
+                        <span className="cad-sketch-tool-label">Join</span>
                     </button>
                 </Tooltip>
             </div>
@@ -2672,137 +3140,7 @@ function TransformActions(props: TransformActionsProps): React.ReactElement {
     );
 }
 
-/** Cheat-sheet key for a transform gesture tool ('' until the session registers it). */
-function transformKey(toolId: string): string {
-    const entry = TOOLS.find((candidate) => (candidate.tool as string) === toolId);
-    return entry !== undefined && entry.key !== '' ? entry.key : '—';
-}
-
-/** Cheat-sheet rows for all eight sketch transform operations. */
-const TRANSFORM_CHEAT_SHEET_ROWS: ReadonlyArray<{ label: string; key: string; detail: string }> = [
-    { label: 'Move', key: transformKey('move'), detail: 'Gesture tool: reposition the selection' },
-    { label: 'Copy', key: transformKey('copy'), detail: 'Gesture tool: duplicate the selection' },
-    { label: 'Rotate', key: transformKey('rotate'), detail: 'Gesture tool: rotate the selection' },
-    { label: 'Mirror', key: transformKey('mirrorTool'), detail: 'Gesture tool: mirror across the one selected line axis' },
-    { label: 'Scale', key: 'Toolbar', detail: 'Popover: factor about the selection bbox center' },
-    { label: 'Array', key: 'Toolbar', detail: 'Popover: rows / cols with dX / dY offsets' },
-    { label: 'Offset', key: 'Toolbar', detail: 'Popover: offset wires by distance' },
-    { label: 'Join', key: 'Toolbar', detail: 'Button: join open ends immediately' }
-];
-
-interface SketchShortcutsPopoverProps {
-    readonly drag: DraggablePanelApi;
-    readonly onClose: () => void;
-}
-
-function SketchShortcutsPopover(props: SketchShortcutsPopoverProps): React.ReactElement {
-    return (
-        <DraggableNukePanel
-            drag={props.drag}
-            className="cad-sketch-shortcuts-popover"
-            haltPointerPropagation
-            title="Keyboard Shortcuts"
-            onClose={props.onClose}
-        >
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">Tools</div>
-                {TOOLS.map(({ label, key }) => (
-                    <div key={label} className="cad-sketch-shortcuts-row">
-                        <span className="cad-sketch-shortcuts-key">{key}</span>
-                        <span>{label}</span>
-                    </div>
-                ))}
-            </div>
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">Tool modes (M key)</div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">M</span>
-                    <span>Cycle mode inside the active tool: rectangle corner/center/rounded, polyline line/arc, polygon sides 3–12</span>
-                </div>
-            </div>
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">Transform</div>
-                {TRANSFORM_CHEAT_SHEET_ROWS.map(({ label, key, detail }) => (
-                    <div key={label} className="cad-sketch-shortcuts-row">
-                        <span className="cad-sketch-shortcuts-key">{key}</span>
-                        <span>
-                            {label} — {detail}
-                        </span>
-                    </div>
-                ))}
-            </div>
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">History</div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Ctrl+Z</span>
-                    <span>Undo the last sketch action</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Ctrl+Shift+Z</span>
-                    <span>Redo (Ctrl+Y also works)</span>
-                </div>
-            </div>
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">Select tool</div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Click</span>
-                    <span>Select entity</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Ctrl+Click</span>
-                    <span>Multi-select; two entities opens relation popover</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Drag</span>
-                    <span>Move point</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Del</span>
-                    <span>Delete selection</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Esc</span>
-                    <span>Cancel · clear · back to Select</span>
-                </div>
-            </div>
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">Snapping</div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Magnet</span>
-                    <span>Toggle snapping</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">S / M / L</span>
-                    <span>Snap radius 6 / 12 / 24 px</span>
-                </div>
-            </div>
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">Context shortcut bar</div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Q</span>
-                    <span>Open context shortcut bar at cursor (document / sketch)</span>
-                </div>
-            </div>
-            <div className="cad-sketch-shortcuts-section">
-                <div className="cad-sketch-shortcuts-title">Sketch mode</div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Tab</span>
-                    <span>Enter / exit sketch mode</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Carbon copy</span>
-                    <span>Import the Feature-Tree-selected sketch into this sketch</span>
-                </div>
-                <div className="cad-sketch-shortcuts-row">
-                    <span className="cad-sketch-shortcuts-key">Finish Sketch</span>
-                    <span>Exit and merge into the document</span>
-                </div>
-            </div>
-        </DraggableNukePanel>
-    );
-}
-
-interface FeatureCreationDialogProps {
+export interface FeatureCreationDialogProps {
     readonly type: FeatureType;
     readonly editFeature?: FeatureDef;
     /** Body preselected as the dialog target (resolved from the viewport selection on open). */
@@ -2830,6 +3168,13 @@ interface FeatureCreationDialogProps {
     readonly onStartBooleanToolPick: (type: FeatureType, callback: (bodyId: string) => void) => void;
     readonly onBooleanToolPickCancel: () => void;
     readonly onPreviewChange?: (request: FeaturePreviewRequest | undefined) => void;
+    readonly tessData?: ParsedTessData;
+    readonly meshGeneration?: number;
+    readonly transformedInstance?: boolean;
+    readonly dimensionHandleView?: DimensionHandleViewAvailability;
+    readonly lengthDecimals?: number;
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
 }
 
 const NEW_BODY_SENTINEL = '__new_body__';
@@ -2838,7 +3183,7 @@ type ChamferMode = 'symmetric' | 'twoDistance' | 'distanceAngle';
 
 function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactElement {
     const type = props.type;
-    const isExtrude = type === 'pad' || type === 'pocket';
+    const isPocket = type === 'pocket';
     const isRevolve = type === 'revolve' || type === 'groove';
     const isBoolean = type === 'booleanFuse' || type === 'booleanCut' || type === 'booleanCommon';
     const isDressUp = type === 'fillet' || type === 'chamfer' || type === 'draft' || type === 'shell';
@@ -2990,9 +3335,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     // or a failed/timed-out preview build published by the viewport.
     const [previewFailure, setPreviewFailure] = React.useState<string | undefined>(undefined);
 
-    // Extrude end-conditions (pad/pocket take the full set; revolve/groove
-    // take blind/throughAll). `upToBody` names another body as the extrusion
-    // limit (blank = none).
+    // End conditions for pockets and revolutions. An empty upToBody means no body limit.
     const [extrudeEnd, setExtrudeEnd] = React.useState<'blind' | 'upToFirst' | 'upToLast' | 'upToFace' | 'throughAll'>('blind');
     const [twoSided, setTwoSided] = React.useState(false);
     const [upToFaceRef, setUpToFaceRef] = React.useState<TopologyRef | undefined>();
@@ -3053,7 +3396,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         setBodyId(feature.body);
         setDressUpBodyId(feature.body);
         setHoleBodyId(feature.body);
-        if (isExtrude) {
+        if (isPocket) {
             setLength(p.length !== undefined ? String(p.length) : '1');
             setAxis((p.axis as 'x' | 'y' | 'z') ?? 'z');
             setSymmetric(Boolean(p.symmetric));
@@ -3373,13 +3716,13 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     invalidReason = validation.error;
                 }
             }
-        } else if (isExtrude) {
+        } else if (isPocket) {
             // Non-blind ends and up-to-body drafts are intentionally
             // un-previewable: they need the live body state no mini-document
             // can resolve, so the dialog surfaces hint text instead.
             if (extrudeEnd === 'blind' && upToBody === '') {
                 const validation = validateExtrudeDraft({
-                    type: type === 'pocket' ? 'pocket' : 'pad',
+                    type: 'pocket',
                     length,
                     axis,
                     symmetric,
@@ -3397,9 +3740,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     } else {
                         // Subtractive drafts preview against their target body (the
                         // builder retargets onto it); additive pads preview standalone.
-                        const previewBodyId = type === 'pocket' && bodyId !== NEW_BODY_SENTINEL ? bodyId : undefined;
+                        const previewBodyId = bodyId !== NEW_BODY_SENTINEL ? bodyId : undefined;
                         request = {
-                            type: type === 'pocket' ? 'pocket' : 'pad',
+                            type: 'pocket',
                             sketchId: props.sketchId,
                             params: draftValue !== 0 ? { ...validation.params, angle: draftValue } : validation.params,
                             ...(previewBodyId !== undefined ? { bodyId: previewBodyId } : {})
@@ -4066,7 +4409,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             finish({ vector: result.params.vector, bodyId: dressUpBodyId, label });
             return;
         }
-        if (isExtrude) {
+        if (isPocket) {
             // Length is required iff blind; symmetric/twoSided split
             // it equally both ways and are blind-only.
             if (extrudeEnd !== 'blind' && symmetric) {
@@ -4166,8 +4509,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 ariaLabel="Body"
                 value={bodyId}
                 options={[
-                    ...(type === 'pad' ||
-                    type === 'revolve' ||
+                    ...(type === 'revolve' ||
                     type === 'sweep' ||
                     type === 'pipe' ||
                     type === 'loft' ||
@@ -4306,9 +4648,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
 
     // Extrude preview hint: the validator's reason when no preview builds
     // (non-blind ends, or blind ends with invalid numerics).
-    const extrudePreviewValidation = isExtrude
+    const extrudePreviewValidation = isPocket
         ? validateExtrudeDraft({
-              type: type === 'pocket' ? 'pocket' : 'pad',
+              type: 'pocket',
               length,
               axis,
               symmetric,
@@ -4542,7 +4884,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     )}
                 </>
             )}
-            {isExtrude && (
+            {isPocket && (
                 <>
                     <NukeSection title="Dimensions">
                         <NukeFormRow
@@ -4609,7 +4951,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                                 </span>
                                 <div className="cad-feature-dialog-actions">
                                     <button
-                                        className={`theia-button secondary ${isPicking && isExtrude ? 'active' : ''}`}
+                                        className={`theia-button secondary ${isPicking && isPocket ? 'active' : ''}`}
                                         onClick={() => {
                                             if (isPicking) {
                                                 props.onDressUpPickCancel();
@@ -4618,7 +4960,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                                             }
                                         }}
                                     >
-                                        <span className="codicon codicon-target" /> {isPicking && isExtrude ? 'Cancel pick' : 'Pick face'}
+                                        <span className="codicon codicon-target" /> {isPicking && isPocket ? 'Cancel pick' : 'Pick face'}
                                     </button>
                                     {upToFaceRef !== undefined && (
                                         <button className="theia-button secondary" onClick={() => setUpToFaceRef(undefined)}>
@@ -5719,7 +6061,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     Preview (ghosted build)
                 </label>
             )}
-            {!isBoolean && labelInput}
+            {!isBoolean && (!props.editFeature && bodyId !== NEW_BODY_SENTINEL ? null : labelInput)}
         </NukeDialog>
     );
 }
@@ -6319,16 +6661,26 @@ function ParametersPanel(props: ParametersPanelProps): React.ReactElement {
 interface DiagnosticsPopoverProps {
     drag: DraggablePanelApi;
     status: SketchStatus;
-    constraints: Array<{ id: string; kind: ConstraintKind; targetIds: string[] }>;
+    session: SketchSession;
+    controller: SketchModeController;
     referenceResults: import('../../../common/nuke-cad-protocol').ReferenceResolutionResult[];
-    onHighlight: (kind: 'conflicting' | 'redundant') => void;
     onRemoveRedundant: () => void;
     onClose: () => void;
 }
 
 function DiagnosticsPopover(props: DiagnosticsPopoverProps): React.ReactElement {
-    const { status, constraints, referenceResults, onHighlight, onRemoveRedundant, onClose } = props;
-    const findConstraint = (id: string) => constraints.find((c) => c.id === id);
+    const { status, controller, session, referenceResults, onRemoveRedundant, onClose } = props;
+    const constraints = session.getConstraints();
+    const primitives = session.getPrimitives();
+    const active = controller.getDiagnosticHighlight();
+    const isHighlighted = (kind: SketchDiagnosticKind, id?: string) => active?.kind === kind && active.id === id;
+    const highlight = (kind: SketchDiagnosticKind, id?: string): void => {
+        if (isHighlighted(kind, id)) {
+            controller.clearDiagnosticHighlight();
+        } else {
+            controller.highlightDiagnostics(kind, id);
+        }
+    };
     const refCounts = countReferenceResults(referenceResults);
 
     return (
@@ -6367,56 +6719,65 @@ function DiagnosticsPopover(props: DiagnosticsPopoverProps): React.ReactElement 
                         ))}
                 </div>
             )}
-            {status.conflicting.length > 0 && (
-                <div className="cad-sketch-diagnostics-section">
-                    <div className="cad-sketch-diagnostics-title">
-                        Conflicting ({status.conflicting.length})
-                        <button className="theia-button secondary" onClick={() => onHighlight('conflicting')}>
-                            Highlight
-                        </button>
+            {(['conflicting', 'redundant'] as const).map((kind) => {
+                const ids = status[kind];
+                if (!ids.length) return null;
+                const entries = ids.map((id) => ({ id, ...sketchDiagnosticDetails(id, kind, constraints, primitives) }));
+                return (
+                    <div key={kind} className="cad-sketch-diagnostics-section">
+                        <div className="cad-sketch-diagnostics-title">
+                            {kind === 'conflicting' ? 'Conflicting' : 'Redundant'} ({ids.length})
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                aria-label={`Highlight all ${kind} constraints`}
+                                aria-pressed={isHighlighted(kind)}
+                                disabled={!entries.some((entry) => entry.canHighlight)}
+                                onClick={() => highlight(kind)}
+                            >
+                                Highlight all
+                            </button>
+                        </div>
+                        {entries.map(({ id, label, targets, explanation, canHighlight }) => (
+                            <button
+                                type="button"
+                                key={id}
+                                className="cad-sketch-diagnostic"
+                                aria-pressed={isHighlighted(kind, id)}
+                                disabled={!canHighlight}
+                                onClick={() => highlight(kind, id)}
+                            >
+                                <span className="cad-sketch-diagnostic-title">
+                                    <strong>{label}</strong>
+                                    <span>{id}</span>
+                                </span>
+                                <span>{targets}</span>
+                                <span className="cad-sketch-diagnostic-hint">{explanation}</span>
+                                {canHighlight && (
+                                    <span className="cad-sketch-diagnostic-action">
+                                        {isHighlighted(kind, id) ? 'Clear highlight' : 'Highlight geometry'}
+                                    </span>
+                                )}
+                            </button>
+                        ))}
                     </div>
-                    {status.conflicting.map((id) => (
-                        <DiagnosticRow key={id} id={id} constraint={findConstraint(id)} />
-                    ))}
-                </div>
-            )}
-            {status.redundant.length > 0 && (
-                <div className="cad-sketch-diagnostics-section">
-                    <div className="cad-sketch-diagnostics-title">
-                        Redundant ({status.redundant.length})
-                        <button className="theia-button secondary" onClick={() => onHighlight('redundant')}>
-                            Highlight
-                        </button>
-                    </div>
-                    {status.redundant.map((id) => (
-                        <DiagnosticRow key={id} id={id} constraint={findConstraint(id)} />
-                    ))}
-                </div>
-            )}
+                );
+            })}
             {status.conflicting.length === 0 &&
                 status.redundant.length === 0 &&
                 refCounts.matched === 0 &&
                 refCounts.ambiguous === 0 &&
                 refCounts.unmatched === 0 && <div className="cad-sketch-diagnostics-empty">No diagnostics to report.</div>}
-            <div className="cad-sketch-diagnostics-section">
-                <Tooltip content="Delete every redundant constraint from the sketch" position="top">
-                    <button className="theia-button secondary" onClick={onRemoveRedundant}>
-                        Remove redundants ({status.redundant.length})
-                    </button>
-                </Tooltip>
-            </div>
+            {status.redundant.length > 0 && (
+                <div className="cad-sketch-diagnostics-section">
+                    <Tooltip content="Delete every redundant constraint from the sketch" position="top">
+                        <button className="theia-button secondary" onClick={onRemoveRedundant}>
+                            Remove redundants ({status.redundant.length})
+                        </button>
+                    </Tooltip>
+                </div>
+            )}
         </DraggableNukePanel>
-    );
-}
-
-function DiagnosticRow(props: { id: string; constraint?: { kind: ConstraintKind; targetIds: string[] } }): React.ReactElement {
-    const { id, constraint } = props;
-    return (
-        <div className="cad-sketch-diagnostics-row">
-            <span className="cad-sketch-diagnostics-id">{id}</span>
-            <span className="cad-sketch-diagnostics-kind">{constraint?.kind ?? 'unknown'}</span>
-            <span className="cad-sketch-diagnostics-targets">{constraint?.targetIds.join(', ') ?? ''}</span>
-        </div>
     );
 }
 
@@ -6493,13 +6854,14 @@ interface HintParts {
 }
 
 /**
- * Left side of the sketch status line: transient hints only. Solver state
+ * Show tool guidance and transient hints on the left. Solver state
  * (conflicts/redundancy/DOF) belongs to the adjacent badges, not this text.
  */
-function buildHintParts(status: SketchStatus, referenceCounts?: ReferenceCounts, selectHint?: string): HintParts {
+function buildHintParts(status: SketchStatus, referenceCounts?: ReferenceCounts, guide?: string): HintParts {
     const context: string[] = [];
-    if (selectHint !== undefined) {
-        context.push(selectHint);
+    // A failed gesture takes precedence over the normal placement instruction.
+    if (guide !== undefined && status.hintKind !== 'warning') {
+        context.push(guide);
     }
     if (referenceCounts !== undefined) {
         if (referenceCounts.ambiguous > 0) {
@@ -6643,93 +7005,6 @@ function AutoDimensionInput(props: AutoDimensionInputProps): React.ReactElement 
     );
 }
 
-interface ConstraintContextPopoverProps {
-    readonly controller: SketchModeController;
-}
-
-function ConstraintContextPopover(props: ConstraintContextPopoverProps): React.ReactElement | null {
-    const { controller } = props;
-    const popover = controller.getConstraintPopover();
-    const session = controller.getSession();
-
-    if (popover === undefined || session === undefined) {
-        return null;
-    }
-
-    const primitiveA = session.getPrimitive(popover.idA);
-    const primitiveB = session.getPrimitive(popover.idB);
-    if (primitiveA === undefined || primitiveB === undefined) {
-        return null;
-    }
-
-    const typeA = primitiveTypeToEntityType(primitiveA.type);
-    const typeB = primitiveTypeToEntityType(primitiveB.type);
-    if (typeA === undefined || typeB === undefined) {
-        return null;
-    }
-
-    const relations = validRelations(typeA, typeB);
-    if (relations.length === 0) {
-        return null;
-    }
-
-    const relationLabels: Record<ConstraintKind, string> = {
-        coincident: 'Coincident',
-        fix: 'Fix',
-        horizontal: 'Horizontal',
-        vertical: 'Vertical',
-        parallel: 'Parallel',
-        perpendicular: 'Perpendicular',
-        tangent: 'Tangent',
-        equal: 'Equal',
-        concentric: 'Concentric',
-        distance: 'Distance',
-        angle: 'Angle',
-        radius: 'Radius',
-        symmetry: 'Symmetry',
-        pointOnObject: 'Point on Object'
-    };
-
-    return (
-        <div
-            className="cad-sketch-constraint-popover"
-            style={{ left: popover.screenX, top: popover.screenY }}
-            onPointerDown={(e) => e.stopPropagation()}
-        >
-            {relations.map((kind) => (
-                <button
-                    key={kind}
-                    className="theia-button secondary cad-sketch-constraint-popover-item"
-                    onClick={() => {
-                        void controller.applyConstraintPopover(kind);
-                    }}
-                >
-                    {relationLabels[kind]}
-                </button>
-            ))}
-        </div>
-    );
-}
-
-function primitiveTypeToEntityType(type: string): SketchEntityType | undefined {
-    if (type === 'point') {
-        return 'point';
-    }
-    if (type === 'line') {
-        return 'line';
-    }
-    if (type === 'circle') {
-        return 'circle';
-    }
-    if (type === 'arc') {
-        return 'arc';
-    }
-    // Ellipses and B-splines relate to other entities only through their
-    // point primitives (center, focus, poles); the curve itself has no
-    // relations.
-    return undefined;
-}
-
 interface ContextShortcutBarProps {
     readonly mode: 'document' | 'sketch';
     readonly anchor: { readonly x: number; readonly y: number };
@@ -6738,11 +7013,24 @@ interface ContextShortcutBarProps {
     readonly onNewDocument?: () => void;
     readonly onNewSketch: () => void;
     readonly onStartFeatureCreation: (type: FeatureType) => void;
+    readonly repeatResolution?: RepeatTargetResolution;
+    readonly onActivateRepeat?: () => void;
     readonly onClose: () => void;
 }
 
 function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement {
-    const { mode, anchor, documentStore, controller, onNewDocument, onNewSketch, onStartFeatureCreation, onClose } = props;
+    const {
+        mode,
+        anchor,
+        documentStore,
+        controller,
+        onNewDocument,
+        onNewSketch,
+        onStartFeatureCreation,
+        repeatResolution,
+        onActivateRepeat,
+        onClose
+    } = props;
     const barRef = React.useRef<HTMLDivElement>(null);
     const [position, setPosition] = React.useState<{ x: number; y: number }>(anchor);
 
@@ -6831,6 +7119,34 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
 
     const documentEntries = (
         <>
+            {repeatResolution !== undefined && (
+                <Tooltip
+                    content={
+                        repeatResolution.status === 'ready'
+                            ? repeatResolution.label
+                            : `${repeatResolution.label}: ${repeatResolution.reason ?? CAD_COMMAND_REASONS.unavailable}`
+                    }
+                    position="bottom"
+                >
+                    <button
+                        className="theia-button secondary cad-shortcut-bar-button cad-shortcut-bar-repeat"
+                        aria-label={
+                            repeatResolution.status === 'ready'
+                                ? repeatResolution.label
+                                : `${repeatResolution.label} — ${repeatResolution.reason ?? CAD_COMMAND_REASONS.unavailable}`
+                        }
+                        disabled={repeatResolution.status !== 'ready'}
+                        aria-disabled={repeatResolution.status !== 'ready'}
+                        onClick={() => {
+                            // Q must close before a new dialog opens.
+                            onClose();
+                            onActivateRepeat?.();
+                        }}
+                    >
+                        <span className="codicon codicon-refresh" />
+                    </button>
+                </Tooltip>
+            )}
             <Tooltip
                 content={documentStore.hasDocument ? `New Document: ${CAD_COMMAND_REASONS.documentOpen}` : 'New Document'}
                 position="bottom"
@@ -6974,173 +7290,5 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
         >
             {active && mode === 'sketch' ? sketchEntries : documentEntries}
         </div>
-    );
-}
-
-interface DocumentTemplatePickerProps {
-    readonly templates: ReadonlyArray<DocumentTemplate>;
-    readonly componentTemplates?: ReadonlyArray<ComponentTemplate>;
-    readonly samples?: ReadonlyArray<SampleProject>;
-    readonly onSelect: (templateId: string) => void;
-    readonly onCreateComponentTemplate?: (templateId: string) => void;
-    readonly onSelectSample?: (sampleId: string) => void;
-    readonly onDownloadSample?: (sampleId: string) => void;
-    readonly onCancel: () => void;
-}
-
-/** CSS modifier for a sample badge; every badge value has one. */
-function sampleBadgeClass(badge: SampleProject['badge']): string {
-    switch (badge) {
-        case 'Fast':
-            return 'cad-template-badge-fast';
-        case 'Large model':
-            return 'cad-template-badge-large';
-        case 'External':
-            return 'cad-template-badge-external';
-        default:
-            return '';
-    }
-}
-
-export function DocumentTemplatePicker(props: DocumentTemplatePickerProps): React.ReactElement {
-    const { templates, componentTemplates, samples, onSelect, onCreateComponentTemplate, onSelectSample, onDownloadSample, onCancel } =
-        props;
-    const [pendingExternal, setPendingExternal] = React.useState<SampleProject | undefined>(undefined);
-
-    if (pendingExternal !== undefined) {
-        const download = pendingExternal.download;
-        return (
-            <NukeDialog
-                title={pendingExternal.name}
-                onClose={() => setPendingExternal(undefined)}
-                footer={
-                    <div className="cad-template-picker-actions">
-                        {download !== undefined && onDownloadSample !== undefined && (
-                            <button
-                                className="theia-button"
-                                onClick={() => {
-                                    onDownloadSample(pendingExternal.id);
-                                    setPendingExternal(undefined);
-                                }}
-                            >
-                                <span className="codicon codicon-cloud-download" /> Download {download.sizeLabel}
-                            </button>
-                        )}
-                        <button
-                            className="theia-button secondary"
-                            onClick={() => {
-                                onSelectSample?.(pendingExternal.id);
-                                setPendingExternal(undefined);
-                            }}
-                        >
-                            Choose local STEP…
-                        </button>
-                        <button className="theia-button secondary" onClick={() => setPendingExternal(undefined)}>
-                            Back
-                        </button>
-                    </div>
-                }
-            >
-                <div className="cad-template-picker">
-                    <div className="cad-template-description">{pendingExternal.description}</div>
-                    {download !== undefined && (
-                        <div className="cad-template-section-hint">
-                            {download.sizeLabel} · {download.license} license · Proxima Fusion open stellarator models
-                        </div>
-                    )}
-                    <div className="cad-template-section-hint">
-                        Next, choose where to save the .nuke-cad project; the STEP downloads into a .parts folder beside it. Or choose a
-                        local copy.
-                    </div>
-                </div>
-            </NukeDialog>
-        );
-    }
-
-    return (
-        <NukeDialog title="New Document" onClose={onCancel}>
-            <div className="cad-template-picker">
-                <div className="cad-template-section">
-                    <div className="cad-template-section-title">Start blank</div>
-                    <div className="cad-template-list">
-                        {templates.map((template) => (
-                            <button key={template.id} className="cad-template-item" onClick={() => onSelect(template.id)}>
-                                <span className="cad-template-name">{template.name}</span>
-                                <span className="cad-template-description">{template.description}</span>
-                                {Object.keys(template.parameters).length > 0 && (
-                                    <span className="cad-template-params">
-                                        {Object.entries(template.parameters)
-                                            .map(([name, value]) => `${name}=${value}`)
-                                            .join(', ')}
-                                    </span>
-                                )}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-                {componentTemplates !== undefined && componentTemplates.length > 0 && onCreateComponentTemplate !== undefined && (
-                    <div className="cad-template-section">
-                        <div className="cad-template-section-title">Parametric components</div>
-                        <div className="cad-template-section-hint">Complete starting models created with their template defaults.</div>
-                        <div className="cad-template-list">
-                            {componentTemplates.map((template) => (
-                                <button
-                                    key={template.id}
-                                    className="cad-template-item"
-                                    onClick={() => onCreateComponentTemplate(template.id)}
-                                >
-                                    <span className="cad-template-name">{template.name}</span>
-                                    <span className="cad-template-description">{template.description}</span>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
-                {samples !== undefined && samples.length > 0 && onSelectSample !== undefined && (
-                    <div className="cad-template-section">
-                        <div className="cad-template-section-title">Example projects</div>
-                        <div className="cad-template-section-hint">
-                            Bundled projects open a new editable copy; the external W7-X entries download or copy their STEP into the
-                            project folder, and the generator card builds the validated 5-module project. The native shape-study card builds
-                            ten editable coil sweeps without a STEP.
-                        </div>
-                        <div className="cad-template-list">
-                            {samples.map((sample) => (
-                                <button
-                                    key={sample.id}
-                                    className="cad-template-item cad-template-sample"
-                                    onClick={() => {
-                                        if (sample.external === true) {
-                                            setPendingExternal(sample);
-                                        } else {
-                                            onSelectSample(sample.id);
-                                        }
-                                    }}
-                                >
-                                    <span className="cad-template-sample-header">
-                                        <span className="cad-template-name">{sample.name}</span>
-                                        {sample.badge !== undefined && (
-                                            <span className={`cad-template-badge ${sampleBadgeClass(sample.badge)}`}>{sample.badge}</span>
-                                        )}
-                                    </span>
-                                    <span className="cad-template-description">{sample.description}</span>
-                                    {sample.warning !== undefined && (
-                                        <span className="cad-template-warning">
-                                            <span className="codicon codicon-warning" aria-hidden="true" />
-                                            <span>{sample.warning}</span>
-                                        </span>
-                                    )}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
-                <div className="cad-template-picker-actions">
-                    <button className="theia-button secondary" onClick={onCancel}>
-                        Cancel
-                    </button>
-                </div>
-            </div>
-        </NukeDialog>
     );
 }

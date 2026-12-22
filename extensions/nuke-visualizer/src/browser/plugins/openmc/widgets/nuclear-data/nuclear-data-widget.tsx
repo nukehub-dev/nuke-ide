@@ -30,7 +30,7 @@ import { injectable, inject, postConstruct } from '@theia/core/shared/inversify'
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
-import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
+import { ApplicationShell } from '@theia/core/lib/browser';
 import { FileDialogService, OpenFileDialogProps } from '@theia/filesystem/lib/browser';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 
@@ -42,7 +42,7 @@ import {
 } from '../../../../../common/openmc-protocol';
 import { NukeCoreService } from 'nuke-core/lib/common';
 import { startSplitDrag } from '../drag-split';
-import { XSPlotWidget } from '../plotting/xs-plot-widget';
+import { OpenMCWidgetFactory } from '../../services/openmc-widget-factory';
 import { NCrystalTab } from './ncrystal-tab';
 import { EndfTab } from './endf-tab';
 import { DoseTab } from './dose-tab';
@@ -77,8 +77,8 @@ export class NuclearDataWidget extends ReactWidget {
     @inject(FileDialogService)
     protected readonly fileDialogService!: FileDialogService;
 
-    @inject(WidgetManager)
-    protected readonly widgetManager!: WidgetManager;
+    @inject(OpenMCWidgetFactory)
+    protected readonly widgetFactory!: OpenMCWidgetFactory;
 
     @inject(ApplicationShell)
     protected readonly shell!: ApplicationShell;
@@ -205,7 +205,7 @@ export class NuclearDataWidget extends ReactWidget {
 
     /** Open the XS plot widget with the selected nuclide pre-selected. */
     private async plotInXSViewer(nuclide: string): Promise<void> {
-        const widget = await this.widgetManager.getOrCreateWidget<XSPlotWidget>(XSPlotWidget.ID);
+        const widget = await this.widgetFactory.getXSPlotWidget();
         widget.selectNuclide(nuclide);
         if (!widget.isAttached) {
             this.shell.addWidget(widget, { area: 'main' });

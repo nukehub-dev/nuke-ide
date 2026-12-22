@@ -29,7 +29,8 @@
  * Pure model for the CAD command search (no DOM, no React).
  *
  * The host maps the shared `buildCadCommands` specs into
- * `CadCommandSearchAction` entries; this module only filters that list.
+ * `CadCommandSearchAction` entries. History holds IDs so everything else
+ * comes from the current registry, including handlers and disabled reasons.
  *
  * @module nuke-cad/browser/widgets/cad-viewport
  */
@@ -40,16 +41,78 @@ export interface CadCommandSearchAction {
     readonly label: string;
     readonly shortLabel?: string;
     readonly icon: string;
+    readonly pinned?: boolean;
     readonly disabled?: boolean;
     /** Concise explanation shown on a disabled row; never runs the action. */
     readonly disabledReason?: string;
     /** Section caption the action lives in (`Document`, `Additive`, …). */
     readonly group: string;
+    /**
+     * Transient action outside the persisted registry/pin set (e.g. Repeat
+     * last feature): stays out of favorites and recents, and leads the blank
+     * query's command page without displacing them.
+     */
+    readonly transient?: boolean;
     readonly onClick: () => void;
 }
 
 /** Maximum rows shown for one query (the popover scrolls beyond the cap). */
 export const CAD_COMMAND_SEARCH_MAX_RESULTS = 12;
+
+/** Most recent first. A repeated command moves to the front. */
+export function recentCadCommandIds(ids: unknown, known: ReadonlySet<string>): string[] {
+    if (!Array.isArray(ids)) {
+        return [];
+    }
+    return [...new Set(ids.filter((id): id is string => typeof id === 'string' && known.has(id)))].slice(0, 5);
+}
+
+export interface CadCommandSearchRow {
+    readonly action: CadCommandSearchAction;
+    readonly heading?: 'Favorites' | 'Recent' | 'Commands';
+}
+
+/** Show each command only once. Typing always searches the full registry in its usual order. */
+export function cadCommandSearchRows(
+    actions: readonly CadCommandSearchAction[],
+    query: string,
+    recentIds: readonly string[]
+): CadCommandSearchRow[] {
+    if (query.trim()) {
+        return filterCadCommandActions(actions, query).map((action) => ({ action }));
+    }
+    const remaining = new Map(actions.map((action) => [action.id, action]));
+    const rows: CadCommandSearchRow[] = [];
+    const append = (ids: readonly string[], heading: CadCommandSearchRow['heading']): void => {
+        for (const id of ids) {
+            const action = remaining.get(id);
+            if (action) {
+                rows.push({ action, heading });
+                remaining.delete(id);
+                heading = undefined;
+            }
+        }
+    };
+    append(
+        actions.filter((action) => action.pinned).map((action) => action.id),
+        'Favorites'
+    );
+    append(recentIds, 'Recent');
+    // Transient actions (Repeat …) stay reachable on the blank-query command
+    // page without pushing favorites and recents out of view: they take the
+    // tail of the command page, after the ordinary ribbon-order commands.
+    const transientIds = actions.filter((action) => action.transient === true).map((action) => action.id);
+    const transientSet = new Set(transientIds);
+    const plainIds = [...remaining.keys()].filter((id) => !transientSet.has(id));
+    const transientPresent = transientIds.filter((id) => remaining.has(id));
+    const plainSlots = Math.max(0, CAD_COMMAND_SEARCH_MAX_RESULTS - transientPresent.length);
+    const orderedIds = [...plainIds.slice(0, plainSlots), ...transientPresent, ...plainIds.slice(plainSlots)].slice(
+        0,
+        CAD_COMMAND_SEARCH_MAX_RESULTS
+    );
+    append(orderedIds, rows.length ? 'Commands' : undefined);
+    return rows;
+}
 
 /**
  * Case-insensitive substring match over the full label, the tile short label,

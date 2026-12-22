@@ -99,6 +99,18 @@ async runAnalysis(filePath: string): Promise<MyResult> {
 | `findScript(name)`                        | Resolve a script in the extension's `python/` directory          |
 | `getExtensionPath()`                      | Get root path of nuke-visualizer                                 |
 
+### Execution and startup
+
+`executeScript` runs the detected interpreter asynchronously with a literal argument list. The singleton helper queues scripts
+after detection so converters and model edits cannot write shared files concurrently. Other backend requests can proceed while
+a script runs. The default timeout is 60 seconds per running script and the output limit is 10 MiB per stream. Both are
+overridable. A normal exit preserves the numeric status and both streams, including JSON errors on nonzero exit. A failed launch,
+signal, timeout or buffer overflow yields a null status. Version checks use the asynchronous Nuke Core probe separately.
+
+The Plot Cross-Sections command and Nuclear Data share one XS editor. Keep it out of the default layout. On visible attach or
+show, the editor requests nuclides, thermal materials and group structures once. An environment change invalidates the requests,
+including pending results. A hidden editor waits until shown to refresh. Disposing the editor releases its subscriptions.
+
 ### Script Discovery
 
 `findScript('my_script.py')` delegates to nuke-core's `resolvePythonScript` and returns the first existing candidate:

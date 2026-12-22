@@ -30,6 +30,7 @@ import {
     CAD_RIBBON_GROUPS,
     buildCadCommands,
     cadCommandGroupLabel,
+    formatCadHistoryLabel,
     featureCreationRequiresSketch,
     type CadCommandContext,
     type CadCommandHandlers,
@@ -146,7 +147,8 @@ describe('buildCadCommands', () => {
             'measure',
             'measureList',
             'featureTree',
-            'modelOutline'
+            'modelOutline',
+            'keyboardShortcuts'
         ]);
     });
 
@@ -470,6 +472,27 @@ describe('buildCadCommands', () => {
         ] as const) {
             expect(featureCreationRequiresSketch(type), type).toBe(false);
         }
+    });
+
+    it('derives Undo and Redo full labels from the next history descriptions', () => {
+        const ctx = context({ canUndo: true, canRedo: true, nextUndoDescription: 'Create Pad', nextRedoDescription: 'Change radius' });
+        const commands = buildCadCommands(ctx, handlers());
+        const undo = command(commands, 'undo');
+        const redo = command(commands, 'redo');
+        expect(undo.label).toBe('Undo Create Pad (Ctrl+Z)');
+        expect(undo.shortLabel).toBe('Undo');
+        expect(undo.shortcut).toBe('Ctrl+Z');
+        expect(redo.label).toBe('Redo Change radius (Ctrl+Shift+Z / Ctrl+Y)');
+        expect(redo.shortLabel).toBe('Redo');
+        expect(redo.shortcut).toBe('Ctrl+Shift+Z / Ctrl+Y');
+    });
+
+    it('keeps the plain Undo and Redo labels without history descriptions', () => {
+        const commands = buildCadCommands(context({ canUndo: true, canRedo: true }), handlers());
+        expect(command(commands, 'undo').label).toBe('Undo (Ctrl+Z)');
+        expect(command(commands, 'redo').label).toBe('Redo (Ctrl+Shift+Z / Ctrl+Y)');
+        expect(formatCadHistoryLabel('Undo', '  Move   3 sketch entities ')).toBe('Undo Move 3 sketch entities');
+        expect(formatCadHistoryLabel('Redo', undefined, 'Ctrl+Y')).toBe('Redo (Ctrl+Y)');
     });
 
     it('resolves the Measurements label with the live count', () => {

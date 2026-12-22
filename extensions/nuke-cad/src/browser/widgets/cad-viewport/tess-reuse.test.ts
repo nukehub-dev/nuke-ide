@@ -26,7 +26,14 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
-import { collectTransferables, faceReuseKey, parseTessellationText, planFaceReuse, type ParsedTessData } from './tess-reuse';
+import {
+    collectTransferables,
+    faceReuseKey,
+    flattenTessVertices,
+    parseTessellationText,
+    planFaceReuse,
+    type ParsedTessData
+} from './tess-reuse';
 
 /** Minimal valid raw payload with one solid, one face, one edge, one curve. */
 function rawPayload() {
@@ -84,7 +91,15 @@ describe('parseTessellationText', () => {
         expect(parsed.tolerance).toBe(0.01);
         expect(parsed.boundingBox.min).toEqual([0, 0, 0]);
         expect(parsed.solids).toEqual([
-            { solidId: 1, bodyId: 'body-1', faceCount: 1, edgeCount: 1, triangleCount: 1, properties: { volume: 1.5 } }
+            {
+                solidId: 1,
+                bodyId: 'body-1',
+                faceCount: 1,
+                edgeCount: 1,
+                triangleCount: 1,
+                vertexCount: 0,
+                properties: { volume: 1.5 }
+            }
         ]);
         expect(parsed.faces.length).toBe(1);
         const face = parsed.faces[0];
@@ -130,6 +145,75 @@ describe('parseTessellationText', () => {
         const buffers = collectTransferables(parsed);
         expect(buffers.length).toBe(4);
         expect(buffers.every((buffer) => buffer instanceof ArrayBuffer)).toBe(true);
+    });
+});
+
+describe('parseTessellationText topological vertices', () => {
+    it('parses a flat per-solid vertex list into a typed buffer', () => {
+        const raw = rawPayload();
+        (raw.solids[0] as Record<string, unknown>).vertices = [0, 0, 0, 10, 0, 4, 0, 6, 0];
+        const parsed = parseTessellationText(JSON.stringify(raw));
+        expect(parsed.solids[0].vertexCount).toBe(3);
+        expect(parsed.solids[0].vertices).toBeInstanceOf(Float32Array);
+        expect(Array.from(parsed.solids[0].vertices ?? [])).toEqual([0, 0, 0, 10, 0, 4, 0, 6, 0]);
+    });
+
+    it('leaves vertices undefined for legacy payloads without the field', () => {
+        const parsed = parseTessellationText(JSON.stringify(rawPayload()));
+        expect(parsed.solids[0].vertices).toBeUndefined();
+        expect(parsed.solids[0].vertexCount).toBe(0);
+        expect(flattenTessVertices(parsed)).toEqual([]);
+    });
+
+    it('keeps a present-but-empty vertex array distinct from a missing one', () => {
+        const raw = rawPayload();
+        (raw.solids[0] as Record<string, unknown>).vertices = [];
+        const parsed = parseTessellationText(JSON.stringify(raw));
+        expect(parsed.solids[0].vertices).toBeInstanceOf(Float32Array);
+        expect(parsed.solids[0].vertices?.length).toBe(0);
+        expect(parsed.solids[0].vertexCount).toBe(0);
+    });
+
+    it('filters invalid triples and drops a trailing incomplete triple', () => {
+        const raw = rawPayload();
+        // Second triple holds a non-number; the final 9 has no full triple after it.
+        (raw.solids[0] as Record<string, unknown>).vertices = [1, 2, 3, 'x', 5, 6, 7, 8, 9, 10];
+        const parsed = parseTessellationText(JSON.stringify(raw));
+        expect(Array.from(parsed.solids[0].vertices ?? [])).toEqual([1, 2, 3, 7, 8, 9]);
+        expect(parsed.solids[0].vertexCount).toBe(2);
+    });
+
+    it('ignores a non-array vertices field instead of failing the parse', () => {
+        const raw = rawPayload();
+        (raw.solids[0] as Record<string, unknown>).vertices = 'not-an-array';
+        const parsed = parseTessellationText(JSON.stringify(raw));
+        expect(parsed.solids[0].vertices).toBeUndefined();
+        expect(parsed.solids[0].vertexCount).toBe(0);
+        expect(parsed.faces).toHaveLength(1);
+    });
+
+    it('includes vertex buffers in the worker transfer list', () => {
+        const raw = rawPayload();
+        (raw.solids[0] as Record<string, unknown>).vertices = [0, 0, 0];
+        const parsed = parseTessellationText(JSON.stringify(raw));
+        // Face positions + indices, edge positions, curve positions, vertex positions.
+        expect(collectTransferables(parsed)).toHaveLength(5);
+    });
+
+    it('flattens vertices with per-solid 1-based ids and body attribution', () => {
+        const raw = rawPayload();
+        (raw.solids[0] as Record<string, unknown>).vertices = [0, 0, 0, 1, 2, 3];
+        const second = JSON.parse(JSON.stringify(raw.solids[0])) as Record<string, unknown>;
+        second.solidId = 2;
+        delete second.bodyId;
+        second.vertices = [9, 9, 9];
+        raw.solids.push(second as never);
+        const parsed = parseTessellationText(JSON.stringify(raw));
+        expect(flattenTessVertices(parsed)).toEqual([
+            { vertexId: 1, solidId: 1, bodyId: 'body-1', position: [0, 0, 0] },
+            { vertexId: 2, solidId: 1, bodyId: 'body-1', position: [1, 2, 3] },
+            { vertexId: 1, solidId: 2, bodyId: undefined, position: [9, 9, 9] }
+        ]);
     });
 });
 

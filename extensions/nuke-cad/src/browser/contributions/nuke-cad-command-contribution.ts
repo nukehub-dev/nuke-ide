@@ -167,6 +167,30 @@ export class NukeCadCommandContribution implements CommandContribution {
             }
         });
 
+        commands.registerCommand(NukeCadCommands.RECOVER_CAD_DRAFTS, {
+            execute: async () => {
+                let widget = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
+                if (widget === undefined || !widget.isAttached) {
+                    widget = await this.widgetManager.getOrCreateWidget<CadViewportWidget>(CadViewportWidget.ID);
+                    await this.shell.addWidget(widget, { area: 'main' });
+                }
+                await this.shell.activateWidget(widget.id);
+                widget.openRecoveryDrafts();
+            }
+        });
+
+        commands.registerCommand(NukeCadCommands.CLEAR_RECOVERY_COPIES, {
+            execute: async () => {
+                let widget = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
+                if (widget === undefined || !widget.isAttached) {
+                    widget = await this.widgetManager.getOrCreateWidget<CadViewportWidget>(CadViewportWidget.ID);
+                    await this.shell.addWidget(widget, { area: 'main' });
+                }
+                await this.shell.activateWidget(widget.id);
+                widget.requestClearRecoveryCopies();
+            }
+        });
+
         commands.registerCommand(NukeCadCommands.REBUILD_GEOMETRY, {
             execute: async () => {
                 const viewport = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
@@ -323,10 +347,28 @@ export class NukeCadCommandContribution implements CommandContribution {
         });
 
         commands.registerCommand(NukeCadCommands.OPEN_FEATURE_TREE, {
-            execute: async () => {
-                const widget = await this.widgetManager.getOrCreateWidget(CadFeatureTreeWidget.ID);
+            execute: async (target?: string | { readonly kind?: string; readonly id?: string }) => {
+                const epoch = this.documentStore.documentEpoch;
+                const widget = await this.widgetManager.getOrCreateWidget<CadFeatureTreeWidget>(CadFeatureTreeWidget.ID);
                 await this.shell.addWidget(widget, { area: 'right' });
                 await this.shell.activateWidget(widget.id);
+                if (epoch !== this.documentStore.documentEpoch) {
+                    return;
+                }
+                // Existing callers pass a feature id string; typed callers
+                // (parameter usage navigation) pass { kind, id }. Identity is
+                // kind + stable id, never a display name or row index.
+                if (typeof target === 'string') {
+                    widget.revealFeature(target);
+                    return;
+                }
+                if (
+                    target !== undefined &&
+                    typeof target.id === 'string' &&
+                    (target.kind === 'feature' || target.kind === 'sketch' || target.kind === 'curve')
+                ) {
+                    widget.revealTarget({ kind: target.kind, id: target.id });
+                }
             }
         });
 
@@ -784,6 +826,13 @@ export class NukeCadCommandContribution implements CommandContribution {
             const requested = requestedCadUri(request.uri);
             const alreadyActive = sameResource(this.documentStore.uri, requested) || sameResource(this.stateManager.scriptPath, requested);
             if (!alreadyActive) {
+                const viewport = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
+                if (this.documentStore.dirty === true || viewport?.requiresInteractiveReplacement?.() === true) {
+                    return {
+                        success: false,
+                        error: 'The active CAD document has unsaved changes or an unfinished sketch/editor. Save or discard them before opening another model for headless FESTIM meshing.'
+                    };
+                }
                 try {
                     await this.openHandler.open(requested);
                 } catch (error) {
@@ -833,6 +882,13 @@ export class NukeCadCommandContribution implements CommandContribution {
             !sameResource(this.documentStore.uri, requestedUri) &&
             !sameResource(this.stateManager.scriptPath, requestedUri)
         ) {
+            const viewport = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
+            if (this.documentStore.dirty === true || viewport?.requiresInteractiveReplacement?.() === true) {
+                return {
+                    success: false,
+                    error: 'The active CAD document has unsaved changes or an unfinished sketch/editor. Save or discard them before selecting regions in another CAD document.'
+                };
+            }
             try {
                 await this.openHandler.open(requestedUri);
             } catch (error) {

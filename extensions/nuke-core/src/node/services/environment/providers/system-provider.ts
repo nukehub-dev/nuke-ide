@@ -48,35 +48,19 @@ export class SystemProvider implements EnvironmentProvider {
      * @returns Promise resolving to true if a system Python is found
      */
     async isAvailable(): Promise<boolean> {
-        for (const cmd of ['python3', 'python']) {
-            try {
-                const { execSync } = await import('child_process');
-                execSync(`${cmd} --version`, { stdio: 'ignore' });
-                return true;
-            } catch {
-                // Try next
-            }
-        }
-        return false;
+        return (await this.findPython()) !== undefined;
     }
 
     /**
      * List all system-wide Python installations by probing `python3` and `python`.
-     * Duplicates are filtered out by executable path.
      * @returns Promise resolving to an array of detected system environments
      */
     async listEnvironments(): Promise<NukeEnvironment[]> {
         const environments: NukeEnvironment[] = [];
         for (const cmd of ['python3', 'python']) {
-            try {
-                const { execSync } = await import('child_process');
-                execSync(`${cmd} --version`, { stdio: 'ignore' });
-                const env = await getPythonInfo(cmd, 'system');
-                if (env && !environments.find((e) => e.pythonPath === env.pythonPath)) {
-                    environments.push(env);
-                }
-            } catch {
-                // Not found
+            const env = await getPythonInfo(cmd, 'system');
+            if (env) {
+                environments.push(env);
             }
         }
         return environments;
@@ -89,12 +73,8 @@ export class SystemProvider implements EnvironmentProvider {
      */
     async findPython(_envName?: string): Promise<string | undefined> {
         for (const cmd of ['python3', 'python']) {
-            try {
-                const { execSync } = await import('child_process');
-                execSync(`${cmd} --version`, { stdio: 'ignore' });
+            if (await getPythonInfo(cmd, 'system')) {
                 return cmd;
-            } catch {
-                // Try next
             }
         }
         return undefined;

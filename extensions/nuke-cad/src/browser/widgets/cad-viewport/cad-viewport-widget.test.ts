@@ -40,6 +40,7 @@ import type {
 import type { NukeCadPreferences } from '../../nuke-cad-preferences';
 import { W7X_BODY_LABELS, W7X_GEOMETRY_ASSET, W7X_GROUNDED_INSTANCE_ID } from '../../../common/w7x-generator';
 import { COMPONENT_TEMPLATES } from '../../../common/component-templates';
+import type { NukeCadDocument } from '../../../common/cad-document';
 import { DOCUMENT_TEMPLATES } from '../../../common/document-templates';
 
 // The widget module pulls Theia browser/monaco modules (CSS imports, DOM at
@@ -265,12 +266,18 @@ function makeImportWidget(
  */
 function makeComponentTemplateWidget(
     m: WidgetModule,
-    options: { save?: URI; createResult?: { success: boolean; error?: string } } = {}
+    options: {
+        save?: URI;
+        replaceResult?: { success: boolean; error?: string };
+        write?: (uri: URI, content: string) => Promise<void>;
+    } = {}
 ): {
     widget: any;
     showSaveDialog: ReturnType<typeof vi.fn>;
-    createTemplateDocument: ReturnType<typeof vi.fn>;
-    setUri: ReturnType<typeof vi.fn>;
+    replaceDocument: ReturnType<typeof vi.fn>;
+    write: ReturnType<typeof vi.fn>;
+    clearViewportModel: ReturnType<typeof vi.fn>;
+    recentModelsService: { entries: unknown[]; record: ReturnType<typeof vi.fn> };
 } {
     const widget = Object.create(m.CadViewportWidget.prototype);
     widget.update = vi.fn();
@@ -278,20 +285,32 @@ function makeComponentTemplateWidget(
     const showSaveDialog = vi.fn().mockResolvedValue(options.save);
     widget.fileDialogService = { showSaveDialog };
     widget.workspaceService = { ready: Promise.resolve() };
-    const createTemplateDocument = vi.fn().mockReturnValue(options.createResult ?? { success: true });
-    const setUri = vi.fn();
+    const write = vi.fn(options.write ?? (async () => undefined));
+    widget.fileService = { write };
+    const replaceDocument = vi.fn().mockReturnValue(options.replaceResult ?? { success: true });
+    widget.clearViewportModel = vi.fn();
     widget.documentStore = {
         document: { name: 'current', units: 'cm', bodies: [], features: [], curves: [] },
         uri: 'file:///work/project/current.nuke-cad',
-        createTemplateDocument,
-        setUri
+        documentEpoch: 3,
+        revision: 5,
+        replaceDocument
     };
     widget.messageService = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
     widget.saveDocument = vi.fn().mockResolvedValue(undefined);
     widget.rebuildDocument = vi.fn().mockResolvedValue(undefined);
     widget.clearSaveRebuildTimer = vi.fn();
     widget.rebuildTracker = { reset: vi.fn() };
-    return { widget, showSaveDialog, createTemplateDocument, setUri };
+    const recentModelsService = { entries: [], record: vi.fn(async () => undefined) };
+    widget.recentModelsService = recentModelsService;
+    return {
+        widget,
+        showSaveDialog,
+        replaceDocument,
+        write,
+        clearViewportModel: widget.clearViewportModel,
+        recentModelsService
+    };
 }
 
 describe('CadViewportWidget parametric component templates', () => {
@@ -301,10 +320,13 @@ describe('CadViewportWidget parametric component templates', () => {
         widgetModule = await loadWidget();
     });
 
-    it('creates, saves, and rebuilds the selected component with its template defaults', async () => {
-        const { widget, showSaveDialog, createTemplateDocument, setUri } = makeComponentTemplateWidget(widgetModule, {
-            save: new URI('file:///work/project/pincell.nuke-cad')
-        });
+    it('writes the prepared component before installing it and rebuilds from its target', async () => {
+        const { widget, showSaveDialog, replaceDocument, write, clearViewportModel, recentModelsService } = makeComponentTemplateWidget(
+            widgetModule,
+            {
+                save: new URI('file:///work/project/pincell.nuke-cad')
+            }
+        );
 
         await widget.handleCreateComponentTemplate('pincell');
 
@@ -314,35 +336,93 @@ describe('CadViewportWidget parametric component templates', () => {
             inputValue: 'Pincell.nuke-cad',
             filters: { 'CAD Document': ['nuke-cad'] }
         });
-        expect(createTemplateDocument).toHaveBeenCalledTimes(1);
-        const [documentName, document] = createTemplateDocument.mock.calls[0];
-        expect(documentName).toBe('pincell');
-        expect(document.name).toBe('pincell');
-        expect(document.units).toBe('cm');
-        expect(document.parameters).toMatchObject({ fuelRadius: 0.4, cladRadius: 0.5, pitch: 1.26 });
-        expect(document.bodies).toHaveLength(3);
-        expect(setUri).toHaveBeenCalledWith('file:///work/project/pincell.nuke-cad');
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(write.mock.calls[0][0].toString()).toBe('file:///work/project/pincell.nuke-cad');
+        const written = JSON.parse(write.mock.calls[0][1] as string) as NukeCadDocument;
+        expect(written.name).toBe('pincell');
+        expect(written.units).toBe('cm');
+        expect(written.parameters).toMatchObject({ fuelRadius: 0.4, cladRadius: 0.5, pitch: 1.26 });
+        expect(written.bodies).toHaveLength(3);
+        expect(clearViewportModel).toHaveBeenCalledTimes(1);
+        expect(replaceDocument).toHaveBeenCalledTimes(1);
+        expect(replaceDocument.mock.calls[0][0]).toMatchObject({ name: 'pincell', parameters: { fuelRadius: 0.4 } });
+        expect(replaceDocument.mock.calls[0][1]).toEqual({
+            uri: 'file:///work/project/pincell.nuke-cad',
+            dirty: false,
+            expected: { epoch: 3, revision: 5 }
+        });
         expect(widget.rebuildTracker.reset).toHaveBeenCalled();
-        expect(widget.saveDocument).toHaveBeenCalledWith(false);
+        expect(widget.saveDocument).not.toHaveBeenCalled();
         expect(widget.rebuildDocument).toHaveBeenCalledWith();
+        expect(recentModelsService.record).toHaveBeenCalledWith('file:///work/project/pincell.nuke-cad');
         expect(widget.messageService.error).not.toHaveBeenCalled();
     });
 
-    it('leaves the active document untouched when the save dialog is dismissed', async () => {
-        const { widget, createTemplateDocument, setUri } = makeComponentTemplateWidget(widgetModule, { save: undefined });
+    it('records a newly created example project in Recent Models', async () => {
+        const { widget, write, recentModelsService } = makeComponentTemplateWidget(widgetModule, {
+            save: new URI('file:///work/project/pincell-demo.nuke-cad')
+        });
 
-        await widget.handleCreateComponentTemplate('pincell');
+        await widget.handleCreateSample('pincell-demo');
 
-        expect(widget.templatePickerOpen).toBe(false);
-        expect(createTemplateDocument).not.toHaveBeenCalled();
-        expect(setUri).not.toHaveBeenCalled();
-        expect(widget.saveDocument).not.toHaveBeenCalled();
-        expect(widget.rebuildDocument).not.toHaveBeenCalled();
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(recentModelsService.record).toHaveBeenCalledWith('file:///work/project/pincell-demo.nuke-cad');
         expect(widget.messageService.error).not.toHaveBeenCalled();
+    });
+
+    it('leaves the active document untouched when the save dialog is dismissed or the write fails', async () => {
+        const dismissed = makeComponentTemplateWidget(widgetModule, { save: undefined });
+        await dismissed.widget.handleCreateComponentTemplate('pincell');
+        expect(dismissed.widget.templatePickerOpen).toBe(false);
+        expect(dismissed.write).not.toHaveBeenCalled();
+        expect(dismissed.clearViewportModel).not.toHaveBeenCalled();
+        expect(dismissed.replaceDocument).not.toHaveBeenCalled();
+        expect(dismissed.widget.rebuildDocument).not.toHaveBeenCalled();
+        expect(dismissed.widget.messageService.error).not.toHaveBeenCalled();
+
+        const failed = makeComponentTemplateWidget(widgetModule, {
+            save: new URI('file:///work/project/pincell.nuke-cad'),
+            write: async () => {
+                throw new Error('disk full');
+            }
+        });
+        await failed.widget.handleCreateComponentTemplate('pincell');
+        expect(failed.widget.messageService.error).toHaveBeenCalledWith('Failed to save the component template: disk full');
+        expect(failed.clearViewportModel).not.toHaveBeenCalled();
+        expect(failed.replaceDocument).not.toHaveBeenCalled();
+        expect(failed.widget.rebuildDocument).not.toHaveBeenCalled();
+    });
+
+    it('does not replace the current document if it changes while the template write is pending', async () => {
+        let releaseWrite!: () => void;
+        let writeStarted!: () => void;
+        const started = new Promise<void>((resolve) => {
+            writeStarted = resolve;
+        });
+        const pending = new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+        });
+        const harness = makeComponentTemplateWidget(widgetModule, {
+            save: new URI('file:///work/project/pincell.nuke-cad'),
+            write: async () => {
+                writeStarted();
+                await pending;
+            }
+        });
+        const creating = harness.widget.handleCreateComponentTemplate('pincell');
+        await started;
+        harness.widget.documentStore.revision = 6;
+        releaseWrite();
+        await creating;
+
+        expect(harness.replaceDocument).not.toHaveBeenCalled();
+        expect(harness.clearViewportModel).not.toHaveBeenCalled();
+        expect(harness.widget.rebuildDocument).not.toHaveBeenCalled();
+        expect(harness.widget.messageService.error).toHaveBeenCalledWith(expect.stringContaining('changed while writing'));
     });
 
     it('reports an unknown template id without prompting or creating a document', async () => {
-        const { widget, showSaveDialog, createTemplateDocument } = makeComponentTemplateWidget(widgetModule, {
+        const { widget, showSaveDialog, write } = makeComponentTemplateWidget(widgetModule, {
             save: new URI('file:///work/project/pincell.nuke-cad')
         });
 
@@ -351,27 +431,25 @@ describe('CadViewportWidget parametric component templates', () => {
         expect(widget.messageService.error).toHaveBeenCalledWith("Unknown component template 'missing'.");
         expect(widget.templatePickerOpen).toBe(true);
         expect(showSaveDialog).not.toHaveBeenCalled();
-        expect(createTemplateDocument).not.toHaveBeenCalled();
-        expect(widget.saveDocument).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
         expect(widget.rebuildDocument).not.toHaveBeenCalled();
     });
 
-    it('does not save or rebuild when the store rejects the template document', async () => {
-        const { widget, setUri } = makeComponentTemplateWidget(widgetModule, {
+    it('does not install or rebuild when the store rejects the template document', async () => {
+        const { widget, replaceDocument } = makeComponentTemplateWidget(widgetModule, {
             save: new URI('file:///work/project/pincell.nuke-cad'),
-            createResult: { success: false, error: 'invalid document' }
+            replaceResult: { success: false, error: 'invalid document' }
         });
 
         await widget.handleCreateComponentTemplate('pincell');
 
-        expect(setUri).not.toHaveBeenCalled();
-        expect(widget.saveDocument).not.toHaveBeenCalled();
+        expect(replaceDocument).toHaveBeenCalledTimes(1);
         expect(widget.rebuildDocument).not.toHaveBeenCalled();
         expect(widget.messageService.error).toHaveBeenCalledWith('invalid document');
     });
 
     it('lists every parametric component template with its description in the picker', async () => {
-        const { DocumentTemplatePicker } = await import('./cad-sketch-overlay.js');
+        const { DocumentTemplatePicker } = await import('./document-template-picker.js');
         const markup = renderToStaticMarkup(
             React.createElement(DocumentTemplatePicker, {
                 templates: DOCUMENT_TEMPLATES,
@@ -387,6 +465,151 @@ describe('CadViewportWidget parametric component templates', () => {
             expect(markup).toContain(template.name);
             expect(markup).toContain(template.description);
         }
+    });
+});
+
+describe('CadViewportWidget recovery save cleanup', () => {
+    let widgetModule: WidgetModule;
+
+    beforeAll(async () => {
+        widgetModule = await loadWidget();
+    });
+
+    it('notifies once per draft set even when routine checkpoints advance the sequence', () => {
+        const widget = Object.create(widgetModule.CadViewportWidget.prototype) as any;
+        widget.documentStore = { hasDocument: true };
+        widget.stateManager = { model: undefined };
+        widget.messageService = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+        widget.update = vi.fn();
+        const draftBase = {
+            draftId: 'draft-1',
+            writerId: 'writer-a',
+            workspaceId: 'ws',
+            key: 'k',
+            displayName: 'Bracket',
+            draftName: 'Bracket',
+            origin: 'saved',
+            originLabel: 'Saved',
+            sourceLabel: 'Bracket.nuke-cad',
+            sourceStatus: 'unchanged',
+            scopeLabel: 'ws',
+            workspaceLabel: 'ws',
+            createdAt: 1,
+            updatedAt: 1,
+            timestamp: 1,
+            sequence: 1,
+            revision: 1,
+            dirty: true,
+            expired: false,
+            hasUnfinishedSketch: false,
+            warnings: [],
+            statusLabel: 'Recoverable draft',
+            writerLabel: 'a',
+            token: { draftId: 'draft-1', writerId: 'writer-a', sequence: 1, updatedAt: 1 },
+            suggestedCopyName: 'Bracket recovered.nuke-cad'
+        };
+        const status = {
+            started: true,
+            enabled: true,
+            workspaceId: 'ws',
+            storage: { available: true, status: 'available' },
+            pendingCapture: false,
+            draftCount: 1,
+            invalidCount: 0,
+            overCapacity: false,
+            requiresPurgeDecision: false
+        };
+        let drafts = [draftBase];
+        widget.recoveryService = {
+            getCachedDrafts: () => drafts,
+            getStatus: () => status
+        };
+
+        widget['applyRecoveryServiceSnapshot']();
+        expect(widget.messageService.info).toHaveBeenCalledTimes(1);
+
+        // Routine capture advances sequence/updatedAt on the same draft.
+        drafts = [{ ...draftBase, sequence: 2, updatedAt: 2, timestamp: 2, token: { ...draftBase.token, sequence: 2, updatedAt: 2 } }];
+        widget['applyRecoveryServiceSnapshot']();
+        expect(widget.messageService.info).toHaveBeenCalledTimes(1);
+
+        // A new draft set notifies once again.
+        drafts = [draftBase, { ...draftBase, draftId: 'draft-2', writerId: 'writer-b' }];
+        widget['applyRecoveryServiceSnapshot']();
+        expect(widget.messageService.info).toHaveBeenCalledTimes(2);
+    });
+
+    it('requires an explicit decision before closing the viewport with a live sketch/editor', async () => {
+        const widget = new widgetModule.CadViewportWidget() as any;
+        widget.update = vi.fn();
+        widget.sketchSetupVisible = true;
+        widget.featureCreationType = undefined;
+        widget.editingFeatureId = undefined;
+        widget.documentStore = { document: { name: 'Bracket' }, dirty: false };
+        widget.messageService = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+        widget.close = vi.fn();
+        widget.widgetManager = { getWidgets: () => [] };
+        widget.replacePrompt = undefined;
+        widget.replacePromptResolve = undefined;
+
+        widget.onCloseRequest({});
+        expect(widget.replacePrompt).toMatchObject({ kind: 'live', documentName: 'Bracket', targetLabel: 'close the CAD viewport' });
+        expect(widget.close).not.toHaveBeenCalled();
+
+        // Cancel returns to the unfinished sketch/editor without closing.
+        widget.handleReplacePromptCancel();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(widget.close).not.toHaveBeenCalled();
+
+        // Explicit discard leaves the session and then completes the close.
+        widget.onCloseRequest({});
+        expect(widget.replacePrompt?.kind).toBe('live');
+        widget.handleReplacePromptDiscard();
+        await vi.waitFor(() => expect(widget.close).toHaveBeenCalledTimes(1));
+        expect(widget.sketchSetupVisible).toBe(false);
+    });
+
+    it('discards only the exact restored draft token and never looks up a newer one', async () => {
+        const widget = Object.create(widgetModule.CadViewportWidget.prototype) as any;
+        const document = { name: 'Recovered', parameters: {}, datums: [], bodies: [], sketches: [], features: [], curves: [] };
+        widget.documentStore = { document };
+        const token = { draftId: 'draft-1', writerId: 'writer-other', sequence: 2, updatedAt: 1_700_000_000_000 };
+        const descriptor = {
+            draftId: 'draft-1',
+            writerId: 'writer-other',
+            sequence: 2,
+            updatedAt: 1_700_000_000_002,
+            token
+        };
+        widget.restoredRecoveryDraft = {
+            descriptor,
+            documentJson: JSON.stringify(document, null, 2)
+        };
+        const listDrafts = vi.fn(async () => ({
+            ok: true,
+            drafts: [{ ...descriptor, sequence: 5, updatedAt: 1_700_000_000_005, token: { ...token, sequence: 5 } }]
+        }));
+        const discardDraft = vi.fn(async () => ({ ok: true, deleted: 1, status: 'available' }));
+        widget.recoveryService = { listDrafts, discardDraft };
+        widget.refreshRecoveryDrafts = vi.fn(async () => undefined);
+
+        widget['consumeRestoredRecoveryDraftOnSave']();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(listDrafts).not.toHaveBeenCalled();
+        expect(discardDraft).toHaveBeenCalledTimes(1);
+        expect(discardDraft).toHaveBeenCalledWith(
+            {
+                draftId: 'draft-1',
+                writerId: 'writer-other',
+                sequence: 2,
+                updatedAt: 1_700_000_000_002
+            },
+            { expected: token }
+        );
+        expect(widget.restoredRecoveryDraft).toBeUndefined();
     });
 });
 
@@ -1669,27 +1892,326 @@ describe('CadViewportWidget document open arbitration', () => {
                 read: vi.fn((uri: URI) => (uri.toString().endsWith('/a.nuke-cad') ? readA.promise : readB.promise))
             },
             documentStore: {
-                loadDocument: vi.fn((doc: unknown) => {
+                replaceDocument: vi.fn((doc: unknown) => {
                     documents.push(doc);
                     return { success: true };
                 }),
+                closeDocument: vi.fn(),
                 setUri: vi.fn(),
                 markSaved: vi.fn(),
                 document: undefined,
-                uri: undefined
+                uri: undefined,
+                dirty: false,
+                documentEpoch: 0,
+                revision: 0
             }
         });
 
+        const doc = (name: string): string =>
+            JSON.stringify({
+                version: 3,
+                name,
+                parameters: {},
+                datums: [{ id: 'datum-xy', kind: 'XY', name: 'XY' }],
+                bodies: [],
+                sketches: [],
+                features: [],
+                curves: []
+            });
         const openA = (widget as any).openDocumentModel(new URI('file:///tmp/a.nuke-cad'), '/tmp/a.nuke-cad');
         const openB = (widget as any).openDocumentModel(new URI('file:///tmp/b.nuke-cad'), '/tmp/b.nuke-cad');
-        readB.resolve({ value: { toString: () => '{"name":"B"}' } });
+        readB.resolve({ value: { toString: () => doc('B') } });
         await openB;
-        readA.resolve({ value: { toString: () => '{"name":"A"}' } });
+        readA.resolve({ value: { toString: () => doc('A') } });
         await openA;
 
-        expect(documents).toEqual([{ name: 'B' }]);
-        expect(widget.documentStore.setUri).toHaveBeenCalledTimes(1);
+        expect(documents.map((document) => (document as { name?: string }).name)).toEqual(['B']);
+        expect(widget.documentStore.replaceDocument).toHaveBeenCalledTimes(1);
         expect(widget.rebuildDocument).toHaveBeenCalledTimes(1);
         expect(widget.setLoading).not.toHaveBeenLastCalledWith(true);
+    });
+
+    it('rejects a confirmed native open when the active document changes during its second read', async () => {
+        const read = deferred<{ value: { toString(): string } }>();
+        const replaceDocument = vi.fn(() => ({ success: true }));
+        const documentStore = {
+            document: { name: 'A', parameters: { width: 1 } },
+            hasDocument: true,
+            uri: 'file:///tmp/current.nuke-cad',
+            dirty: false,
+            documentEpoch: 4,
+            revision: 7,
+            replaceDocument,
+            closeDocument: vi.fn(),
+            setUri: vi.fn(),
+            markSaved: vi.fn()
+        };
+        const widget = Object.create(widgetModule.CadViewportWidget.prototype);
+        Object.assign(widget, {
+            documentOpenGeneration: 1,
+            viewportGeneration: 0,
+            rebuildToken: 0,
+            rebuildPending: false,
+            rebuildPromise: undefined,
+            pendingPartialJobId: undefined,
+            loading: false,
+            tessData: undefined,
+            loadedTessPath: undefined,
+            tessLoadInFlight: false,
+            buildError: undefined,
+            buildWarnings: [],
+            buildStale: false,
+            saveRebuildTimer: undefined,
+            stateManager: { setModel: vi.fn(), setSolidSummaries: vi.fn(), model: undefined },
+            rebuildTracker: { reset: vi.fn() },
+            update: vi.fn(),
+            setLoading: vi.fn(),
+            resetSketchSavePromptState: vi.fn(),
+            invalidateTessellation: vi.fn(),
+            tryOpenFastPath: vi.fn().mockResolvedValue(false),
+            rebuildDocument: vi.fn().mockResolvedValue(undefined),
+            messageService: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+            fileService: { read: vi.fn(() => read.promise) },
+            documentStore
+        });
+        const opening = (widget as any).openDocumentModel(new URI('file:///tmp/next.nuke-cad'), '/tmp/next.nuke-cad', 1, true);
+        expect(widget.fileService.read).toHaveBeenCalledTimes(1);
+        // Simulate an edit made while the confirmed second read is pending.
+        documentStore.document = { name: 'A', parameters: { width: 2 } };
+        documentStore.revision = 8;
+        documentStore.dirty = true;
+        read.resolve({
+            value: {
+                toString: () =>
+                    JSON.stringify({
+                        version: 3,
+                        name: 'B',
+                        parameters: {},
+                        datums: [{ id: 'datum-xy', kind: 'XY', name: 'XY' }],
+                        bodies: [],
+                        sketches: [],
+                        features: [],
+                        curves: []
+                    })
+            }
+        });
+
+        await expect(opening).resolves.toBe(false);
+        expect(replaceDocument).not.toHaveBeenCalled();
+        expect(documentStore.document).toEqual({ name: 'A', parameters: { width: 2 } });
+        expect(documentStore.revision).toBe(8);
+        expect(documentStore.dirty).toBe(true);
+        expect(widget.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed while the model was loading'));
+    });
+
+    const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+        let resolve!: (value: T) => void;
+        const promise = new Promise<T>((done) => {
+            resolve = done;
+        });
+        return { promise, resolve };
+    };
+
+    function makeOpenWidget(options: {
+        readonly build?: (scriptPath: string) => Promise<GeometryBuildResult>;
+        readonly resolve?: (uri: URI) => Promise<{ isDirectory: boolean }>;
+        readonly document?: unknown;
+    }): any {
+        // Use the real loading lifecycle. Mocking setLoading hides races between
+        // the visible welcome rows and a build that has already started.
+        const widget = new widgetModule.CadViewportWidget();
+        Object.assign(widget, {
+            stateManager: { setModel: vi.fn(), model: undefined },
+            recentModelsService: { entries: [], remove: vi.fn(), clear: vi.fn(), record: vi.fn() },
+            messageService: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+            preferences: { 'nukeCad.scriptAuthoringEnabled': false },
+            backendService: {
+                buildGeometry: vi.fn((request: { scriptPath: string }) =>
+                    options.build !== undefined
+                        ? options.build(request.scriptPath)
+                        : Promise.resolve({ success: true, scriptPath: request.scriptPath } as GeometryBuildResult)
+                )
+            },
+            fileService: {
+                resolve: vi.fn((uri: URI) =>
+                    options.resolve !== undefined ? options.resolve(uri) : Promise.resolve({ isDirectory: false })
+                )
+            },
+            update: vi.fn(),
+            documentStore: {
+                hasDocument: options.document !== undefined,
+                document: options.document
+            }
+        });
+        return widget;
+    }
+
+    it('discards a slower built model after a newer STEP open wins', async () => {
+        const buildA = deferred<GeometryBuildResult>();
+        const buildB = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({
+            build: (scriptPath) => (scriptPath.endsWith('/a.step') ? buildA.promise : buildB.promise)
+        });
+        const openA = widget.openResolvedModelUri(new URI('file:///tmp/a.step'));
+        const openB = widget.openResolvedModelUri(new URI('file:///tmp/b.step'));
+        buildB.resolve({ success: true, solidCount: 1, scriptPath: '/tmp/b.step' });
+        await expect(openB).resolves.toBe(true);
+        buildA.resolve({ success: true, solidCount: 2, scriptPath: '/tmp/a.step' });
+        await expect(openA).resolves.toBe(false);
+        expect(widget.stateManager.setModel).toHaveBeenCalledTimes(1);
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+    });
+
+    it('discards a STEP load when the active document is edited during the build', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({
+            build: () => build.promise,
+            document: { name: 'A', parameters: { width: 1 } }
+        });
+        widget.documentStore.documentEpoch = 4;
+        widget.documentStore.revision = 7;
+        widget.documentStore.dirty = false;
+        const opening = widget.openResolvedModelUri(new URI('file:///tmp/slow.step'));
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledTimes(1));
+        // Simulate an edit made while STEP geometry is loading.
+        widget.documentStore.revision = 8;
+        widget.documentStore.dirty = true;
+        widget.documentStore.document = { name: 'A', parameters: { width: 2 } };
+        build.resolve({ success: true, solidCount: 1, scriptPath: '/tmp/slow.step' });
+
+        await expect(opening).resolves.toBe(false);
+        expect(widget.stateManager.setModel).not.toHaveBeenCalled();
+        expect(widget.documentStore.closeDocument).toBeUndefined();
+        expect(widget.documentStore.document).toEqual({ name: 'A', parameters: { width: 2 } });
+        expect(widget.documentStore.revision).toBe(8);
+        expect(widget.documentStore.dirty).toBe(true);
+        expect(widget.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed while the model was loading'));
+    });
+
+    it('ignores a delayed recent activation that resolves after a newer one was selected', async () => {
+        const resolveA = deferred<{ isDirectory: boolean }>();
+        const widget = makeOpenWidget({
+            resolve: (uri) => (uri.toString().endsWith('/a.step') ? resolveA.promise : Promise.resolve({ isDirectory: false }))
+        });
+        const openA = widget.handleOpenRecentModel('file:///tmp/a.step');
+        const openB = widget.handleOpenRecentModel('file:///tmp/b.step');
+        await openB;
+        resolveA.resolve({ isDirectory: false });
+        await openA;
+        expect(widget.stateManager.setModel).toHaveBeenCalledTimes(1);
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+        expect(widget.recentOpenError).toBeUndefined();
+    });
+
+    it('never lets a slower recent-model build overwrite a newer recent selection', async () => {
+        const buildA = deferred<GeometryBuildResult>();
+        const buildB = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({
+            build: (scriptPath) => (scriptPath.endsWith('/a.step') ? buildA.promise : buildB.promise)
+        });
+        const openA = widget.handleOpenRecentModel('file:///tmp/a.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledTimes(1));
+        const openB = widget.handleOpenRecentModel('file:///tmp/b.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledTimes(2));
+        buildB.resolve({ success: true, solidCount: 1, scriptPath: '/tmp/b.step' });
+        await openB;
+        buildA.resolve({ success: true, solidCount: 2, scriptPath: '/tmp/a.step' });
+        await openA;
+        expect(widget.stateManager.setModel).toHaveBeenCalledTimes(1);
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+        expect(widget.recentOpenError).toBeUndefined();
+    });
+
+    it('discards a previous build even if the newer file is still resolving and ultimately fails', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const stat = deferred<{ isDirectory: boolean }>();
+        const widget = makeOpenWidget({
+            build: () => build.promise,
+            resolve: (uri) => (uri.toString().endsWith('/b.step') ? stat.promise : Promise.resolve({ isDirectory: false }))
+        });
+        const first = widget.handleOpenRecentModel('file:///tmp/a.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledOnce());
+        expect(widget.loading).toBe(true);
+        const second = widget.handleOpenRecentModel('file:///tmp/b.step');
+        build.resolve({ success: true, scriptPath: '/tmp/a.step' });
+        await first;
+        expect(widget.stateManager.setModel).not.toHaveBeenCalled();
+        expect(widget.recentModelsService.record).not.toHaveBeenCalled();
+        expect(widget.loading).toBe(true);
+        expect(widget.recentOpenError).toBeUndefined();
+        stat.resolve({ isDirectory: true });
+        await second;
+        expect(widget.loading).toBe(false);
+        expect(widget.recentOpenError?.uri).toBe('file:///tmp/b.step');
+    });
+
+    it.each(['remove', 'clear'])('ignores a pending file check after %s', async (action) => {
+        const stat = deferred<{ isDirectory: boolean }>();
+        const widget = makeOpenWidget({ resolve: () => stat.promise });
+        const open = widget.handleOpenRecentModel('file:///tmp/a.step');
+        if (action === 'remove') {
+            widget.handleRemoveRecentModel('file:///tmp/a.step');
+        } else {
+            widget.handleClearRecentModels();
+        }
+        expect(widget.loading).toBe(false);
+        stat.resolve({ isDirectory: false });
+        await open;
+        expect(widget.backendService.buildGeometry).not.toHaveBeenCalled();
+        expect(widget.recentOpenError).toBeUndefined();
+    });
+
+    it('cancels only the removed row and ignores its late build error', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({ build: () => build.promise });
+        const open = widget.handleOpenRecentModel('file:///tmp/a.step');
+        await vi.waitFor(() => expect(widget.backendService.buildGeometry).toHaveBeenCalledOnce());
+        widget.handleRemoveRecentModel('file:///tmp/b.step');
+        expect(widget.loading).toBe(true);
+        widget.handleRemoveRecentModel('file:///tmp/a.step');
+        expect(widget.loading).toBe(false);
+        build.resolve({ success: false, error: 'stale build' });
+        await open;
+        expect(widget.messageService.error).not.toHaveBeenCalled();
+        expect(widget.recentOpenError).toBeUndefined();
+        expect(widget.buildError).toBeUndefined();
+    });
+
+    it('keeps a pending build alive and clears loading after cancelling the file picker', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({ build: () => build.promise });
+        widget.fileDialogService = { showOpenDialog: vi.fn().mockResolvedValue(undefined) };
+        const open = widget.openResolvedModelUri(new URI('file:///tmp/a.step'));
+        await widget.openModelFromDialog();
+        expect(widget.loading).toBe(true);
+        build.resolve({ success: true, scriptPath: '/tmp/a.step' });
+        await expect(open).resolves.toBe(true);
+        expect(widget.loading).toBe(false);
+        expect(widget.stateManager.setModel).toHaveBeenCalledOnce();
+    });
+
+    it('ignores a stale dialog result after a newer selection', async () => {
+        const choice = deferred<URI>();
+        const widget = makeOpenWidget({});
+        widget.fileDialogService = { showOpenDialog: () => choice.promise };
+        const dialog = widget.openModelFromDialog();
+        await widget.handleOpenRecentModel('file:///tmp/b.step');
+        choice.resolve(new URI('file:///tmp/a.step'));
+        await dialog;
+        expect(widget.backendService.buildGeometry).toHaveBeenCalledOnce();
+        expect(widget.stateManager.setModel).toHaveBeenCalledWith(expect.objectContaining({ scriptPath: '/tmp/b.step' }));
+    });
+
+    it('does not interrupt an unrelated open or show a stale failure when history is cleared', async () => {
+        const build = deferred<GeometryBuildResult>();
+        const widget = makeOpenWidget({ build: () => build.promise });
+        const open = widget.openResolvedModelUri(new URI('file:///tmp/a.step'));
+        await widget.handleOpenRecentModel('file:///tmp/b.step');
+        widget.handleClearRecentModels();
+        expect(widget.loading).toBe(true);
+        expect(widget.fileService.resolve).not.toHaveBeenCalled();
+        build.resolve({ success: true, scriptPath: '/tmp/a.step' });
+        await expect(open).resolves.toBe(true);
+        expect(widget.loading).toBe(false);
     });
 });

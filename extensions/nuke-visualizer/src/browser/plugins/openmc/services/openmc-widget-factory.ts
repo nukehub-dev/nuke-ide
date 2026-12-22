@@ -28,6 +28,7 @@
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { WidgetManager, ApplicationShell } from '@theia/core/lib/browser';
 import { VisualizerWidget } from '../../../visualizer-widget';
+import type { XSPlotWidget } from '../widgets/plotting/xs-plot-widget';
 import { WIDGET_IDS } from '../widgets/widget-ids';
 
 @injectable()
@@ -73,9 +74,10 @@ export class OpenMCWidgetFactory {
     /**
      * Get or create an XS plot widget.
      */
-    async getXSPlotWidget(): Promise<any> {
-        return this.widgetManager.getOrCreateWidget(WIDGET_IDS.XS_PLOT, {
-            id: WIDGET_IDS.XS_PLOT
-        } as any);
+    async getXSPlotWidget(): Promise<XSPlotWidget> {
+        // Reuse the same widget as Nuclear Data, including restored layouts
+        // that saved factory options with the editor.
+        const existing = this.widgetManager.getWidgets(WIDGET_IDS.XS_PLOT)[0] as XSPlotWidget | undefined;
+        return existing ?? this.widgetManager.getOrCreateWidget<XSPlotWidget>(WIDGET_IDS.XS_PLOT);
     }
 }

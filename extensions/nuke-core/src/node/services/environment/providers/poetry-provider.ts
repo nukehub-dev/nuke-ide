@@ -37,6 +37,7 @@
 
 import { NukeEnvironment } from '../../../../common/nuke-core-protocol';
 import { EnvironmentProvider } from './base';
+import { runToolProbe } from '../utils/probe';
 import { getPythonInfo } from '../utils/python-info';
 
 export class PoetryProvider implements EnvironmentProvider {
@@ -49,8 +50,7 @@ export class PoetryProvider implements EnvironmentProvider {
      */
     async isAvailable(): Promise<boolean> {
         try {
-            const { execSync } = await import('child_process');
-            execSync('poetry --version', { stdio: 'ignore' });
+            await runToolProbe('poetry', ['--version']);
             return true;
         } catch {
             return false;
@@ -67,11 +67,7 @@ export class PoetryProvider implements EnvironmentProvider {
         const isWindows = process.platform === 'win32';
 
         try {
-            const { execSync } = await import('child_process');
-            const output = execSync('poetry env list --full-path', {
-                encoding: 'utf-8',
-                stdio: ['pipe', 'pipe', 'ignore']
-            });
+            const output = await runToolProbe('poetry', ['env', 'list', '--full-path']);
 
             const lines = output.trim().split(/\r?\n/);
             for (const line of lines) {
@@ -113,11 +109,7 @@ export class PoetryProvider implements EnvironmentProvider {
         const isWindows = process.platform === 'win32';
 
         try {
-            const { execSync } = await import('child_process');
-            const output = execSync('poetry env info --path', {
-                encoding: 'utf-8',
-                stdio: ['pipe', 'pipe', 'ignore']
-            }).trim();
+            const output = await runToolProbe('poetry', ['env', 'info', '--path']);
 
             if (!output) {
                 return undefined;

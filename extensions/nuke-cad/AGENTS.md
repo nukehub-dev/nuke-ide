@@ -57,6 +57,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - `src/common/samples/*.json` are generated from the canonical `tests/e2e/assets/*.nuke-cad`
   fixtures by `scripts/copy-cad-samples.js` during `yarn build`; never edit the generated
   copies. The fixture remains the single source of truth.
+- New Document filters blank presets, illustrated components and examples locally in registry order.
+  Preserve search, category and focus across the external STEP choice. See `docs/dev/document-templates.md`.
+- The first-solid guide is opt-in for blank documents. Keep progress local to the viewport and current
+  document. Skipping must preserve geometry, selection and undo history. See `docs/dev/viewport-outline.md`.
 - Component templates: `src/common/component-templates/` (`index.ts` public API, family
   modules, `sketch-builders.ts`; `component-templates.ts` re-exports). Primitive, mechanical, and
   nuclear entries are fixture-backed from `tests/e2e/assets/gui_<id>.nuke-cad`. Pattern counts use
@@ -66,8 +70,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   importer (pinned exact, WASM fallback documented); curve-level constraints stay
   lines/circles/arcs, ellipses/B-splines take point-level ones; evaluation lives in
   `sketch-curves.ts`. See `docs/dev/sketch.md`.
+- Sketch suggestions and the context menu share target rules. Require explicit activation and keep
+  diagnostic highlights independent of editing selection and undo history. See `docs/dev/sketch.md`.
 - Sketch UI is three layers (`sketch-session.ts`, `sketch-mode-controller.ts`,
-  `cad-sketch-overlay.tsx`) with session-scoped snap (default 12px, magnet + S/M/L),
+  `cad-sketch-overlay.tsx`) with session-scoped snap (default 12px, Snap + Radius S/M/L),
   a controller-owned grid toggle, a top-center constraint chip bar plus a **More**
   select (Distance X/Y and Block live there and in the right-click menu, persisted as canonical
   distance/fix constraints), a selection-aware right-click menu, and split hints/solver badges plus
@@ -76,6 +82,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   snapshots; finish-save prompt on unsaved documents); face/edge picking
   (`face-picker.ts`, `edge-picker.ts`) feeds `externalRefs` as construction geometry.
   See `docs/dev/sketch.md`.
+- Sketch tool names collapse to icons in narrow panes. Derive placement prompts from the live
+  session and prioritize gesture warnings. See `docs/dev/sketch.md`.
 - Feature recompute (`feature-graph.ts`: DAG, topological order, cycle rejection,
   `markDirty`/`recomputePlan`/`markClean`, suppression → stale) plus fingerprint
   `TopologyRef`s (`topology-refs.ts` types, Python scoring/resolver,
@@ -98,8 +106,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Sweep/pipe (curve path, `frenet`/`fixedBinormal`, optional `subtractive`, closed-spine
   station lofts), loft (ordered `sectionSketchIds`, `ruled`, optional `subtractive`), helicalSweep (analytic
   helix, optional `subtractive`); pad/pocket take a draft (`angle`) taper and revolve/groove accept up-to ends
-  like pad; every dialog offers debounced ghost preview (producers standalone, modifiers pull full chains).
+  like pad. Debounced previews build producers standalone and pull full chains for modifiers.
   See `docs/dev/features-patterns.md`.
+- Pad previews and saves the same complete draft, replacing prior parameters on edit. Discard obsolete preview results
+  after parsing and clear feature drafts on document replacement. See `docs/dev/features-patterns.md`.
 - Overlap policy: same-body additive checks plus disjoint-skip → parallel-fuse →
   sequential-fallback for pattern instances (touching = intersecting; the W7X wall is
   accuracy-tuned, not an optimization surface); cross-body overlap is a warning with
@@ -115,6 +125,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Imported-body features read STEP/IGES/BREP through `exchange_reader.py` (one source read
   per distinct configuration per build, exact unit scaling, streamed SHA-256 verification);
   `geometry_service --inspect-import` backs the read-only `inspectImportSource` RPC.
+  See `docs/dev/backend-pipeline.md`.
+- STEP display imports adapt the display tolerance from the loaded shape bbox before
+  first tessellation (`--max-display-triangles` when no explicit tolerance is pinned);
+  killed service processes report the signal and likely OOM instead of `code null`.
   See `docs/dev/backend-pipeline.md`.
 - Imports (STEP/IGES/glTF/STL with unit adoption, build123d/CadQuery selectors) and
   default `--no-dagmc`/`--no-mesh` gates with opt-in flags; DAGMC export
@@ -171,6 +185,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   approximate. Creation is card-only: there is no before-model, so it never opens the review panel or publishes a ghost.
   Script apply is reachable only from the panel, which keeps the approval nonce out of the view.
   See `docs/dev/ai-capabilities.md`.
+- Command search shares ribbon pins for favorites. Keep only recent command IDs in window session storage
+  and resolve actions from the current registry. See `docs/dev/viewport-outline.md`.
 - Viewport: purpose-built three.js widget (active-camera rule, scene-scaled
   `clip-planes.ts` near/far, `ViewerNavBar` children, scoped keys with capture phase,
   floating bottom-left command-search launcher (`/`) over the shared `cad-command-registry.ts` table
@@ -193,9 +209,11 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Document opens are generation-guarded: a slower file read, rebuild, or cached-fast-path
   parse is discarded after a newer `.nuke-cad` open, and the Drawing Sheet clears per-document
   linework/results via `CadDocumentStore.documentEpoch` before refreshing the new document.
-- Narrow document toolbars wrap the ribbon and use compact section menus; explode groups
-  solids by instance/body and separates centered shells vertically.
-- Assembly-panel hover help uses the shared `Tooltip`/`useTooltip`; no native `title`.
+- Ribbon captions open section menus. Fit the action row to the available pane width,
+  keeping captions readable at every density. See `docs/dev/viewport-outline.md`.
+- Explode groups solids by instance/body and separates centered shells vertically.
+- Empty assemblies start compact. Keep Add Instance visible and respect manual expansion within a document.
+  See `docs/dev/viewport-outline.md`.
 - Per-body appearance overrides (`BodyDef.appearance`: `color` `#rrggbb` + `opacity` 0–1,
   display-only, no rebuild) use one cloned material per overridden body; selection keeps
   the shared highlight and xray wins opacity. `nukeCad.appearancePresets` is a user-level
@@ -211,6 +229,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   and `nuke-cad-preferences.ts` (faceting/display/background/navigation/rebuild/cache/
   precision/origin axes/ribbon labels+pins/appearance/material color).
   See `docs/dev/viewport-outline.md`.
+- Feature Tree filters are document-local view state. Explicit viewport reveals may pause
+  filters. Keep reordering disabled until filters clear. See `docs/dev/viewport-outline.md`.
+- Build error actions require an unambiguous failed feature ID from the current document revision.
+  Keep unstructured diagnostics read-only. See `docs/dev/viewport-outline.md`.
 - Curves (`points`/`parametric`/`fourier` via `expression.ts` + units, closed-repeat
   convention, `curve_builder.py` wires), drawings (additive block, HLR
   `drawing_service.py`, SVG + optional DXF, fingerprint dimensions,
@@ -264,6 +286,51 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
 - Named manifest surfaces become sidesets; `side` (`+x`…`-z`) binds a GUI body's outer planar faces. A surface with
   `role: "interface"` + two `volumes` becomes a FESTIM `Interface` facet target, not a boundary; unresolved references warn
   and skip. A surface-less model gets one `exterior` sideset, never mixed with named ones.
+- Feature deletion uses the shared pure planner (`feature-delete-plan.ts`) for both store refusal/cascade
+  and the Feature Tree confirmation; cascade is one commit, stale `{rootId, epoch, revision}` confirmations are
+  rejected with `The model changed. Review the features again.`, and no-dependent deletes stay one step.
+- Pocket, Revolve/Groove, Fillet and Chamfer use the props-only Pad-style editors and host (`feature-editor-drafts.ts`,
+  `feature-editor-dialogs.tsx`, `feature-editor-host.tsx`); invalid vs unpreviewable is distinct, preview status
+  ignores stale host text while disabled, refusals keep the dialog open, migrated edits replace feature params exactly
+  (`replaceFeatureParamsBatch`), existing-body labels are never overwritten, and new-body creation commits body plus
+  feature atomically via `addFeatureWithNewBody` (one Undo removes both). See `docs/dev/features-patterns.md`.
+- Model switching/saves share one guarded path: save intent is captured at request time and committed only for the
+  current snapshot; component/sample writes finish before install and record Recent Models; late opens and AI template
+  destination waits reject source drift; closing a live viewport prompts; headless commands return errors not dialogs.
+  See `docs/dev/gui-modeler-architecture.md`.
+- Local recovery (`recovery-model/storage/service.ts`) is workspace-scoped, opt-in (`nukeCad.keepLocalRecovery`,
+  default off), never auto-writes source or stores content in recent/prefs/logs; stable sketch snapshots are cached
+  at event time and cleanup conditionally deletes only the validated record in one IndexedDB transaction.
+  See `docs/dev/gui-modeler-architecture.md`.
+- Section picking is centralized in `section-geometry.ts` + `sectionFilter` for every face/edge/curve/box
+  raycast; isolation snapshots one starting hidden set in `state/solid-isolation.ts` (Exit restores, Show All
+  clears); selection action bar and Fit/Previous View consume the same current identities/stamps. See
+  `docs/dev/viewport-outline.md`.
+- Typed placement (`placement-dimensions.ts`), dimension handles (`dimension-handle/anchors.ts`: editor drafts,
+  frozen-camera drag, preview tokens, exact Escape restore) and repair previews (`geometry/repair-preview.ts`:
+  stamped build provenance, honest fallback) live in `docs/dev/sketch.md` and `docs/dev/features-patterns.md`.
+- Document history entries carry action descriptions (`nextUndoDescription`/`nextRedoDescription`); sketch
+  snapshots pair descriptions via `checkpoint(label?)`. Undo/Redo keep short captions while full labels flow through
+  `formatCadHistoryLabel` into menus/search/tooltips. Repeat eligibility (`repeat-target.ts`) resolves against the
+  live registry and stores only `{commandId, documentEpoch}` on the viewport host. See `docs/dev/viewport-outline.md`.
+- Selection filters (`selection-filter.ts`, Auto/Body/Face/Edge/Vertex) are model-local viewport state with a
+  single-generation transient detail; tool picks outrank them, precise modes suppress box/additive falls, `Esc`
+  hides an open selection action bar first then clears detail, external selection clears stale detail, and Body
+  grouping excludes hidden solids.
+  Tessellation solids carry optional topological `vertices` (flat XYZ, 1-based local ids; `BUILDER_VERSION = 3`);
+  legacy payloads disable Vertex with a reason. See `docs/dev/viewport-outline.md` and `docs/dev/backend-pipeline.md`.
+- Exploded-view measurements are policy-driven (`explode-measure.ts`): a viewport-only capture-factor map classifies
+  assembled vs exploded readings, warns with **Reset Explode**, clears pending picks on factor change and blocks
+  pinning temporary exploded readings; saved measurement coordinates are untouched. See `docs/dev/viewport-outline.md`.
+- Record recent models only on accepted opens and saves. Claim the shared open generation before resolving a row,
+  keep other rows available until acceptance, and confirm Python scripts on every attempt, including Retry.
+  See `docs/dev/viewport-outline.md`.
+- Parameter usage groups (`param-usage-model.ts`) drive the Model Outline expandable reveal, and `OPEN_FEATURE_TREE` accepts both
+  feature-id strings and typed `{kind, id}` targets.
+- Keyboard Shortcuts is a read-only searchable reference (`shortcut-reference-model.ts`/`shortcut-reference-panel.tsx`)
+  opened from the Inspect command/search and sketch toolbar, with typed-key isolation from viewport handlers.
+  Repeat is transient in search (no pin control) and is cleared by **Clear recent** via a host update.
+  See `docs/dev/viewport-outline.md` and `docs/dev/sketch.md`.
 - Tests: minimal profile (`pytest` + `numpy`, guarded heavies, forced-absence guards),
   `.coveragerc` ratchet over the nuke-cad logic modules with the OCC/gmsh/pymoab
   pipeline omitted, `@pytest.mark.e2e` env-gated suites, tokamak GUI-authored
@@ -293,6 +360,7 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   minimal pytest profile.
 - Compact icon buttons must reset Theia's `.theia-button` defaults via the
   grouped reset in `cad-viewport.css`.
+- Vertically center icons with their labels on CAD action buttons. Use the shared alignment rules in `cad-viewport.css`.
 
 ## Verification
 

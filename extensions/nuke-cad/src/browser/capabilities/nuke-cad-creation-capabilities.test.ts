@@ -64,6 +64,7 @@ interface HarnessOptions {
     solidCount?: number;
     solveFails?: boolean;
     saveFails?: boolean;
+    saveImpl?: (options: CadDocumentSaveOptions, store: CadDocumentStore) => Promise<CadDocumentSaveResult>;
 }
 
 function createHarness(options: HarnessOptions = {}): {
@@ -74,6 +75,11 @@ function createHarness(options: HarnessOptions = {}): {
     proposals: NukeCadCreationProposalService;
     undoEntries: NukeUndoEntry[];
     buildDocument: ReturnType<typeof vi.fn>;
+    fileDialog: { showSaveDialog: ReturnType<typeof vi.fn> };
+    fileService: {
+        exists: ReturnType<typeof vi.fn>;
+        resolve: ReturnType<typeof vi.fn>;
+    };
     invoke(id: string, input?: unknown): Promise<NukeCapabilityResult>;
     capability(id: string): NukeCapability;
 } {
@@ -155,6 +161,9 @@ function createHarness(options: HarnessOptions = {}): {
 
     const saveService = {
         async save(saveOptions: CadDocumentSaveOptions = {}): Promise<CadDocumentSaveResult> {
+            if (options.saveImpl !== undefined) {
+                return options.saveImpl(saveOptions, store);
+            }
             const target = saveOptions.targetPath;
             const json = store.toJson();
             if (options.saveFails === true) {
@@ -215,6 +224,11 @@ function createHarness(options: HarnessOptions = {}): {
         proposals,
         undoEntries,
         buildDocument,
+        fileDialog: fileDialog as unknown as { showSaveDialog: ReturnType<typeof vi.fn> },
+        fileService: fileService as unknown as {
+            exists: ReturnType<typeof vi.fn>;
+            resolve: ReturnType<typeof vi.fn>;
+        },
         capability: (id: string) => {
             const capability = registered.get(id);
             if (capability === undefined) {
@@ -396,6 +410,98 @@ describe('CAD creation capabilities', () => {
         expect(harness.store.document?.name).toBe('Previous');
         expect(harness.files.has(TARGET)).toBe(false);
         expect(harness.undoEntries).toHaveLength(0);
+    });
+
+    it('preserves edits made while resolving the creation destination', async () => {
+        const harness = createHarness();
+        harness.store.createDocument('Previous');
+        const prepared = await harness.invoke(PREPARE_DOCUMENT_CREATION_ID, { templateId: 'pincell' });
+        const proposalId = (prepared.data as { proposalId: string }).proposalId;
+        let releaseTarget!: (exists: boolean) => void;
+        let targetCheckStarted!: () => void;
+        const started = new Promise<void>((resolve) => {
+            targetCheckStarted = resolve;
+        });
+        const pendingExists = new Promise<boolean>((resolve) => {
+            releaseTarget = resolve;
+        });
+        harness.fileService.exists.mockImplementationOnce(() => {
+            targetCheckStarted();
+            return pendingExists;
+        });
+
+        const pending = harness.invoke(CREATE_DOCUMENT_FROM_TEMPLATE_ID, {
+            proposalId,
+            path: TARGET,
+            replaceExisting: true
+        });
+        await started;
+        expect(harness.store.addBody('Edited while choosing').success).toBe(true);
+        const editedJson = harness.store.toJson();
+        const editedUndo = harness.store.nextUndoDescription;
+        releaseTarget(false);
+        const result = await pending;
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('changed while choosing');
+        expect(harness.files.has(TARGET)).toBe(false);
+        expect(harness.store.document?.name).toBe('Previous');
+        expect(harness.store.toJson()).toBe(editedJson);
+        expect(harness.store.dirty).toBe(true);
+        expect(harness.store.nextUndoDescription).toBe(editedUndo);
+        expect(harness.undoEntries).toHaveLength(0);
+    });
+
+    it('keeps a subsequently edited created template when the save fails stale', async () => {
+        let releaseSave!: () => void;
+        let saveStarted!: () => void;
+        const started = new Promise<void>((resolve) => {
+            saveStarted = resolve;
+        });
+        const finish = new Promise<void>((resolve) => {
+            releaseSave = resolve;
+        });
+        const harness = createHarness({
+            saveImpl: async () => {
+                saveStarted();
+                await finish;
+                return {
+                    ok: false,
+                    reason: 'stale',
+                    written: true,
+                    uri: new URI(TARGET).toString(),
+                    path: TARGET,
+                    message:
+                        'Saved pwr.nuke-cad, but the document changed before the write completed. The file contains the earlier snapshot; your newer changes are still unsaved.'
+                };
+            }
+        });
+        harness.store.createDocument('Previous');
+        const prepared = await harness.invoke(PREPARE_DOCUMENT_CREATION_ID, { templateId: 'pincell' });
+        const proposalId = (prepared.data as { proposalId: string }).proposalId;
+        const pending = harness.invoke(CREATE_DOCUMENT_FROM_TEMPLATE_ID, {
+            proposalId,
+            path: TARGET,
+            replaceExisting: true
+        });
+        await started;
+        expect(harness.store.addBody('Edited while saving').success).toBe(true);
+        const editedJson = harness.store.toJson();
+        const undoDescription = harness.store.nextUndoDescription;
+        releaseSave();
+        const result = await pending;
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('newer changes are still unsaved');
+        expect(harness.store.document?.name).toBe('pwr');
+        expect(harness.store.toJson()).toBe(editedJson);
+        expect(harness.store.document?.bodies.some((body) => body.name === 'Edited while saving')).toBe(true);
+        expect(harness.store.canUndo).toBe(true);
+        expect(harness.store.nextUndoDescription).toBe(undoDescription);
+        expect(harness.undoEntries).toHaveLength(0);
+        expect(harness.store.undo().success).toBe(true);
+        expect(harness.store.document?.name).toBe('pwr');
+        expect(harness.store.document?.bodies.some((body) => body.name === 'Edited while saving')).toBe(false);
     });
 
     it('undo keeps a file that changed after creation', async () => {

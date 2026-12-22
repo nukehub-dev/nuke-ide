@@ -30,7 +30,7 @@ import { BackendApplicationContribution } from '@theia/core/lib/node/backend-app
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { runProbe } from 'nuke-core/lib/node/services/environment/utils/probe';
 import {
     VisualizerBackendService,
     PythonConfig,
@@ -604,7 +604,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         };
 
         try {
-            info.pythonVersion = execSync(`"${pythonCommand}" --version`, { encoding: 'utf8' }).trim();
+            info.pythonVersion = await runProbe(pythonCommand, ['--version']);
         } catch (e) {
             this.errorLog('Failed to get python version');
         }
@@ -619,7 +619,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         } else {
             // Check mbconvert as fallback
             try {
-                execSync('mbconvert --version', { stdio: 'ignore' });
+                await runProbe('mbconvert', ['--version']);
                 info.moabInstalled = true;
                 info.moabVersion = 'Available (mbconvert CLI)';
             } catch {

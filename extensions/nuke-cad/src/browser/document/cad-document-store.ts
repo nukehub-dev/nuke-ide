@@ -111,6 +111,7 @@ import {
 import { countAssemblyDof } from '../../common/assembly-placement';
 import { prepareAssemblyEdit, type AssemblyChangeInput } from '../../common/cad-assembly-edit';
 import { prepareDrawingEdit, type DrawingChangeAction } from '../../common/cad-drawing-edit';
+import { cadFeatureDisplayName, planFeatureDelete, type FeatureDeletePlanResult } from './feature-delete-plan';
 
 /** Listener invoked after any mutation that changes the store state. */
 export type DocumentStoreListener = () => void;
@@ -125,6 +126,33 @@ export interface DocumentMutationResult<T = void> {
     readonly issues?: ValidationIssue[];
     /** Optional payload produced by the mutation. */
     readonly value?: T;
+}
+
+/**
+ * Immutable snapshot of the active document used to guard asynchronous save
+ * commits and document replacements. `epoch` identifies the installed
+ * document, `revision` identifies its edit state, `uri` records the backing
+ * file intent, and `json` is the exact serialized payload.
+ */
+export interface DocumentSnapshot {
+    readonly epoch: number;
+    readonly revision: number;
+    readonly uri?: string;
+    readonly json: string;
+}
+
+/** Result of the atomic guarded URI + clean-state save transition. */
+export type DocumentSaveCommitResult =
+    { readonly success: true } | { readonly success: false; readonly reason: 'no-document' | 'stale'; readonly error: string };
+
+/** Options for {@link CadDocumentStore.replaceDocument}. */
+export interface DocumentReplaceOptions {
+    /** Backing file URI of the accepted replacement document. */
+    readonly uri?: string;
+    /** Dirty flag of the accepted replacement document (default false). */
+    readonly dirty?: boolean;
+    /** Source document identity captured before asynchronous preparation. */
+    readonly expected?: { readonly epoch: number; readonly revision: number };
 }
 
 /** Stable selection state tracked by the document store. */
@@ -231,10 +259,26 @@ export const MAX_NAMED_VIEWS = 32;
  * `drawingVersion` counter. Snapshots cover derived counters automatically —
  * undoing an `addSheet`-style mutation restores both the `drawings` block and
  * the counter, so the drawing widget never observes a document/counter skew.
+ *
+ * `description` names the action that produced the state this entry undoes
+ * (captured at commit time, before any later rename): on the undo stack it
+ * labels the next undo, transferred unchanged to the redo stack it labels
+ * the matching redo. Metadata only — never part of document JSON or cache
+ * keys, and carrying no paths or raw expression text.
  */
 interface DocumentHistoryEntry {
     readonly document: NukeCadDocument;
     readonly drawingVersion: number;
+    readonly description?: string;
+}
+
+/** Fallback history label for commits without an explicit action name. */
+export const DEFAULT_HISTORY_DESCRIPTION = 'Edit document';
+
+/** Collapse a caller-supplied history label to one bounded line. */
+export function normalizeHistoryDescription(description: string | undefined): string {
+    const normalized = (description ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return normalized.length > 0 ? normalized : DEFAULT_HISTORY_DESCRIPTION;
 }
 
 interface StoreState {
@@ -694,16 +738,6 @@ function getSectionSketchIds(feature: FeatureDef): string[] {
 
 function featureConsumesSketch(feature: FeatureDef, sketchId: string): boolean {
     return feature.sketchId === sketchId || getSectionSketchIds(feature).includes(sketchId);
-}
-
-function collectDependentFeatureIds(doc: NukeCadDocument, id: string): string[] {
-    const dependents: string[] = [];
-    for (const feature of doc.features) {
-        if (feature.dependsOn.includes(id) || getPatternSourceIds(feature).includes(id)) {
-            dependents.push(feature.id);
-        }
-    }
-    return dependents;
 }
 
 interface TopologyRefUpdateResult {
@@ -1190,6 +1224,28 @@ export class CadDocumentStore {
     }
 
     /**
+     * User-facing action the next undo would reverse, or undefined when
+     * there is nothing to undo. Read-only stack top; never clones documents.
+     */
+    get nextUndoDescription(): string | undefined {
+        if (!this.canUndo) {
+            return undefined;
+        }
+        return this.undoStack[this.undoStack.length - 1].description;
+    }
+
+    /**
+     * User-facing action the next redo would reapply, or undefined when
+     * there is nothing to redo. Read-only stack top; never clones documents.
+     */
+    get nextRedoDescription(): string | undefined {
+        if (!this.canRedo) {
+            return undefined;
+        }
+        return this.redoStack[this.redoStack.length - 1].description;
+    }
+
+    /**
      * Monotonic counter bumped by every drawing-sheet mutation (`addSheet`,
      * `addView`, `addDimension`, `updateViewPosition`).
      *
@@ -1269,7 +1325,17 @@ export class CadDocumentStore {
      * state (history, selection, build outputs, drawing counter) and emitting
      * one change event.
      */
-    private installDocument(document: NukeCadDocument, dirty: boolean): DocumentMutationResult {
+    private installDocument(
+        document: NukeCadDocument,
+        dirty: boolean,
+        options?: { readonly uri?: string; readonly expected?: { readonly epoch: number; readonly revision: number } }
+    ): DocumentMutationResult {
+        if (
+            options?.expected !== undefined &&
+            (this.documentEpochCounter !== options.expected.epoch || this.state.revision !== options.expected.revision)
+        ) {
+            return { success: false, error: 'The active document changed before the replacement could be installed.' };
+        }
         const validation = validateNukeCadDocument(document);
         if (!validation.valid) {
             return { success: false, error: formatIssues(validation.issues), issues: validation.issues };
@@ -1280,7 +1346,7 @@ export class CadDocumentStore {
         this.documentEpochCounter++;
         this.state = {
             document,
-            uri: undefined,
+            uri: options?.uri,
             dirty,
             selection: {},
             featureResults: new Map<string, FeatureResult>(),
@@ -1291,6 +1357,55 @@ export class CadDocumentStore {
         };
         this.emitChange();
         return { success: true };
+    }
+
+    /**
+     * Close the active native document when entering another authoring mode
+     * (for example a STEP or Python built model). Bumps the epoch, clears
+     * history/derived state and emits one change event.
+     */
+    closeDocument(): void {
+        if (this.state.document === undefined) {
+            return;
+        }
+        this.undoStack = [];
+        this.redoStack = [];
+        this.activeSketchSessionIdValue = undefined;
+        this.documentEpochCounter++;
+        this.state = {
+            dirty: false,
+            selection: {},
+            featureResults: new Map<string, FeatureResult>(),
+            projectedPrimitives: new Map<string, Record<string, unknown>[]>(),
+            referenceResults: [],
+            drawingVersion: 0,
+            revision: this.state.revision + 1
+        };
+        this.emitChange();
+    }
+
+    /**
+     * Install a prepared candidate document, guarding against a source change.
+     *
+     * The candidate is deep-cloned, validated, and installed once with its URI
+     * and clean state in a single change event. A stale `expected` identity or
+     * an invalid candidate leaves the active document, history, selection,
+     * URI, and revision untouched.
+     */
+    replaceDocument(document: NukeCadDocument, options: DocumentReplaceOptions = {}): DocumentMutationResult {
+        let clone: NukeCadDocument;
+        try {
+            clone = JSON.parse(JSON.stringify(document)) as NukeCadDocument;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return { success: false, error: `Invalid document candidate: ${message}`, issues: [{ path: '', message }] };
+        }
+        try {
+            return this.installDocument(clone, options.dirty ?? false, { uri: options.uri, expected: options.expected });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return { success: false, error: `Invalid document candidate: ${message}`, issues: [{ path: 'document', message }] };
+        }
     }
 
     /**
@@ -1314,6 +1429,59 @@ export class CadDocumentStore {
             };
         }
         return this.installDocument(document, false);
+    }
+
+    /**
+     * Capture the active document identity and exact JSON payload for a
+     * guarded asynchronous write or replacement decision.
+     */
+    captureDocumentSnapshot(): DocumentSnapshot | undefined {
+        if (this.state.document === undefined) {
+            return undefined;
+        }
+        return {
+            epoch: this.documentEpochCounter,
+            revision: this.state.revision,
+            uri: this.state.uri,
+            json: JSON.stringify(this.state.document, null, 2)
+        };
+    }
+
+    /** Whether a captured snapshot still matches the active document state. */
+    isDocumentSnapshotCurrent(snapshot: DocumentSnapshot): boolean {
+        if (this.state.document === undefined) {
+            return false;
+        }
+        return (
+            this.documentEpochCounter === snapshot.epoch &&
+            this.state.revision === snapshot.revision &&
+            this.state.uri === snapshot.uri &&
+            JSON.stringify(this.state.document, null, 2) === snapshot.json
+        );
+    }
+
+    /**
+     * Atomically assign the saved URI and clear the dirty flag when a write's
+     * snapshot still matches the active document, revision, and URI intent.
+     *
+     * Emits one change event after the combined state transition so listeners
+     * never observe an intermediate URI-only or clean-only state. A stale
+     * snapshot changes nothing, preserving newer edits, selection, and history.
+     */
+    commitSavedSnapshot(snapshot: DocumentSnapshot, uri: string): DocumentSaveCommitResult {
+        if (this.state.document === undefined) {
+            return { success: false, reason: 'no-document', error: 'No active document' };
+        }
+        if (!this.isDocumentSnapshotCurrent(snapshot)) {
+            return {
+                success: false,
+                reason: 'stale',
+                error: 'The document changed while saving; the saved snapshot no longer matches the active document.'
+            };
+        }
+        this.state = { ...this.state, uri, dirty: false };
+        this.emitChange();
+        return { success: true };
     }
 
     /**
@@ -1355,7 +1523,11 @@ export class CadDocumentStore {
         if (previous === undefined) {
             return { success: false, error: 'Nothing to undo' };
         }
-        this.redoStack.push({ document: cloneDocument(this.state.document), drawingVersion: this.state.drawingVersion });
+        this.redoStack.push({
+            document: cloneDocument(this.state.document),
+            drawingVersion: this.state.drawingVersion,
+            description: previous.description
+        });
         if (this.redoStack.length > DOCUMENT_HISTORY_DEPTH) {
             this.redoStack.splice(0, this.redoStack.length - DOCUMENT_HISTORY_DEPTH);
         }
@@ -1376,7 +1548,11 @@ export class CadDocumentStore {
         if (next === undefined) {
             return { success: false, error: 'Nothing to redo' };
         }
-        this.undoStack.push({ document: cloneDocument(this.state.document), drawingVersion: this.state.drawingVersion });
+        this.undoStack.push({
+            document: cloneDocument(this.state.document),
+            drawingVersion: this.state.drawingVersion,
+            description: next.description
+        });
         if (this.undoStack.length > DOCUMENT_HISTORY_DEPTH) {
             this.undoStack.splice(0, this.undoStack.length - DOCUMENT_HISTORY_DEPTH);
         }
@@ -1454,7 +1630,7 @@ export class CadDocumentStore {
             doc.sketches.push(sketchWithoutLocalParams);
         }
 
-        return this.commit(doc);
+        return this.commit(doc, { description: `${isUpdate ? 'Edit' : 'Create'} sketch ${sketchDef.name}` });
     }
 
     /**
@@ -1570,7 +1746,15 @@ export class CadDocumentStore {
             }
         }
 
-        return this.commit(doc);
+        const description =
+            edit.sketches.length > 0
+                ? edit.sketches.length === 1
+                    ? `Edit sketch ${edit.sketches[0].name}`
+                    : `Edit ${edit.sketches.length} sketches`
+                : hasActiveConfiguration
+                  ? `Switch configuration to ${targetConfiguration!.name}`
+                  : 'Change parameters';
+        return this.commit(doc, { description });
     }
 
     /**
@@ -1592,8 +1776,9 @@ export class CadDocumentStore {
                 error: `Cannot delete sketch '${id}' because features depend on it: ${dependents.join(', ')}`
             };
         }
+        const sketchName = doc.sketches.find((s) => s.id === id)?.name ?? id;
         doc.sketches = doc.sketches.filter((s) => s.id !== id);
-        return this.commit(doc, { clearSelection: { selectedSketchId: id } });
+        return this.commit(doc, { clearSelection: { selectedSketchId: id }, description: `Delete sketch ${sketchName}` });
     }
 
     /** Add a feature to the end of the feature tree. */
@@ -1604,7 +1789,7 @@ export class CadDocumentStore {
         }
         const doc = cloneDocument(check.value!);
         doc.features.push(feature);
-        return this.commit(doc, { selectFeature: feature.id });
+        return this.commit(doc, { selectFeature: feature.id, description: `Create ${cadFeatureDisplayName(feature)}` });
     }
 
     /**
@@ -1624,7 +1809,7 @@ export class CadDocumentStore {
             return { success: false, error: `Feature '${id}' not found` };
         }
         feature.params = { ...feature.params, ...(params as Record<string, unknown>) };
-        return this.commit(doc, { selectFeature: id });
+        return this.commit(doc, { selectFeature: id, description: `Edit ${cadFeatureDisplayName(feature)}` });
     }
 
     /**
@@ -1664,7 +1849,9 @@ export class CadDocumentStore {
             const feature = features.get(edit.id)!;
             feature.params = { ...feature.params, ...(edit.params as Record<string, unknown>) };
         }
-        return this.commit(doc);
+        return this.commit(doc, {
+            description: edits.length === 1 ? `Edit ${cadFeatureDisplayName(features.get(edits[0].id)!)}` : `Edit ${edits.length} features`
+        });
     }
 
     /**
@@ -1712,7 +1899,12 @@ export class CadDocumentStore {
             const feature = features.get(replacement.id)!;
             feature.params = { ...replacement.params };
         }
-        return this.commit(doc);
+        return this.commit(doc, {
+            description:
+                replacements.length === 1
+                    ? `Edit ${cadFeatureDisplayName(features.get(replacements[0].id)!)}`
+                    : `Edit ${replacements.length} features`
+        });
     }
 
     /** Rename an existing feature. */
@@ -1732,8 +1924,9 @@ export class CadDocumentStore {
         if (doc.features.some((f) => f.id !== id && f.name === name)) {
             return { success: false, error: `Feature name '${name}' is already in use` };
         }
+        const previousName = feature.name;
         feature.name = name;
-        return this.commit(doc);
+        return this.commit(doc, { description: `Rename ${cadFeatureDisplayName({ name: previousName, type: feature.type })}` });
     }
 
     /** Set the suppressed flag on a feature. */
@@ -1748,54 +1941,66 @@ export class CadDocumentStore {
             return { success: false, error: `Feature '${id}' not found` };
         }
         feature.suppressed = suppressed;
-        return this.commit(doc);
+        return this.commit(doc, { description: `${suppressed ? 'Suppress' : 'Unsuppress'} ${cadFeatureDisplayName(feature)}` });
+    }
+
+    /**
+     * Plan the cascade removal set for a feature in the active document.
+     *
+     * The same pure planner {@link deleteFeature} commits from, so a
+     * confirmation preview and the actual deletion always agree. A missing
+     * root (or no active document) is an explicit failure.
+     */
+    planFeatureDelete(id: string): FeatureDeletePlanResult {
+        if (this.state.document === undefined) {
+            return { ok: false, error: 'No active document', rootId: id };
+        }
+        return planFeatureDelete(this.state.document, id);
     }
 
     /**
      * Delete a feature from the document.
      *
      * With the default ``error`` policy, deletion is rejected when other
-     * features explicitly depend on the feature or when a pattern/mirror
-     * feature names it as a ``source``.
+     * features directly depend on the feature (through ``dependsOn`` or a
+     * pattern/mirror/multi-transform input), preserving the direct-ID
+     * error callers rely on.
      *
      * With the ``cascade`` policy, the feature plus its transitive
-     * dependents (``dependsOn`` closure and ``source`` references) are
-     * removed.
+     * dependents are removed in one commit — exactly the
+     * {@link planFeatureDelete} set — and any selection naming a removed
+     * feature (root or indirect dependent) is cleared.
      */
     deleteFeature(id: string, policy: 'error' | 'cascade' = 'error'): DocumentMutationResult {
         const check = this.requireDocument();
         if (!check.success) {
             return { success: false, error: check.error, issues: check.issues };
         }
-        const doc = cloneDocument(check.value!);
-        const directDependents = collectDependentFeatureIds(doc, id);
-        if (policy === 'error' && directDependents.length > 0) {
+        const planned = planFeatureDelete(check.value!, id);
+        if (!planned.ok) {
+            return { success: false, error: planned.error };
+        }
+        const plan = planned.plan;
+        if (policy === 'error' && plan.directDependentIds.length > 0) {
             return {
                 success: false,
-                error: `Cannot delete feature '${id}' because features depend on it: ${directDependents.join(', ')}`
+                error: `Cannot delete feature '${id}' because features depend on it: ${plan.directDependentIds.join(', ')}`
             };
         }
-        const removal = new Set<string>([id]);
-        if (policy === 'cascade') {
-            let changed = true;
-            while (changed) {
-                changed = false;
-                for (const feature of doc.features) {
-                    if (removal.has(feature.id)) {
-                        continue;
-                    }
-                    if (
-                        feature.dependsOn.some((dep) => removal.has(dep)) ||
-                        getPatternSourceIds(feature).some((source) => removal.has(source))
-                    ) {
-                        removal.add(feature.id);
-                        changed = true;
-                    }
-                }
-            }
-        }
+        const removal = new Set(policy === 'cascade' ? plan.removalIds : [id]);
+        const doc = cloneDocument(check.value!);
         doc.features = doc.features.filter((f) => !removal.has(f.id));
-        return this.commit(doc, { clearSelection: { selectedFeatureId: id } });
+        const rootRow = plan.rows.find((row) => row.isRoot);
+        const description =
+            removal.size > 1
+                ? `Delete ${rootRow?.displayName ?? id} and ${removal.size - 1} dependent${removal.size - 1 === 1 ? '' : 's'}`
+                : `Delete ${rootRow?.displayName ?? id}`;
+        const selectedFeatureId = this.state.selection.selectedFeatureId;
+        return this.commit(doc, {
+            description,
+            clearSelection:
+                selectedFeatureId !== undefined && removal.has(selectedFeatureId) ? { selectedFeatureId } : { selectedFeatureId: id }
+        });
     }
 
     /**
@@ -1843,7 +2048,7 @@ export class CadDocumentStore {
         }
         const featureMap = new Map(doc.features.map((f) => [f.id, f]));
         doc.features = orderedIds.map((id) => featureMap.get(id)!);
-        return this.commit(doc);
+        return this.commit(doc, { description: 'Reorder features' });
     }
 
     /**
@@ -1870,7 +2075,7 @@ export class CadDocumentStore {
         if (!update.success) {
             return { success: false, error: update.error };
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: 'Repair topology reference' });
     }
 
     /**
@@ -1901,7 +2106,7 @@ export class CadDocumentStore {
         if (previous !== value) {
             dualWriteActiveConfiguration(doc, { [name]: value });
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: `Change parameter ${name}` });
     }
 
     /**
@@ -1930,7 +2135,7 @@ export class CadDocumentStore {
         const doc = cloneDocument(check.value!);
         doc.parameters[name] = value;
         dualWriteActiveConfiguration(doc, { [name]: value });
-        return this.commit(doc);
+        return this.commit(doc, { description: `Add parameter ${name}` });
     }
 
     /**
@@ -1972,7 +2177,7 @@ export class CadDocumentStore {
         }
         const doc = cloneDocument(check.value!);
         delete doc.parameters[name];
-        return this.commit(doc);
+        return this.commit(doc, { description: `Remove parameter ${name}` });
     }
 
     /**
@@ -2007,7 +2212,7 @@ export class CadDocumentStore {
         }
         doc.configurations = [...configurations, { name: trimmed, parameters: { ...doc.parameters } }];
         doc.activeConfiguration = trimmed;
-        return this.commit(doc);
+        return this.commit(doc, { description: `Save configuration ${trimmed}` });
     }
 
     /**
@@ -2046,7 +2251,7 @@ export class CadDocumentStore {
         } else {
             doc.configurations = remaining;
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: `Delete configuration ${target.name}` });
     }
 
     /**
@@ -2075,7 +2280,7 @@ export class CadDocumentStore {
         } else {
             doc.units = units;
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: 'Change document units' });
     }
 
     /**
@@ -2101,7 +2306,7 @@ export class CadDocumentStore {
         } else {
             doc.displayTolerance = tolerance;
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: 'Change display tolerance' });
     }
 
     /**
@@ -2131,7 +2336,7 @@ export class CadDocumentStore {
         } else {
             doc.overlapCheck = false;
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: enabled ? 'Enable overlap check' : 'Disable overlap check' });
     }
 
     /**
@@ -2169,7 +2374,7 @@ export class CadDocumentStore {
         } else {
             doc.designStudy = cloneDesignStudy(study);
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: study === undefined ? 'Clear design study' : 'Set design study' });
     }
 
     /**
@@ -2186,11 +2391,51 @@ export class CadDocumentStore {
         const id = uniqueBodyId(doc);
         const body: BodyDef = { id, name, label };
         doc.bodies.push(body);
-        const result = this.commit(doc, { selectBody: id });
+        const result = this.commit(doc, { selectBody: id, description: `Create body ${name}` });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
         return { success: true, value: id };
+    }
+
+    /**
+     * Add a new body together with its first feature in one atomic commit.
+     *
+     * The combined candidate document (body + feature) is built on a clone and
+     * validated once by the commit path, so a refused creation leaves the
+     * document, selection, dirty flag, revision, epoch, redo stack and undo
+     * history untouched. On success the body and feature become one history
+     * entry and one change event: listeners never observe the body without its
+     * feature, and one Undo removes both while keeping any selected sketch.
+     */
+    addFeatureWithNewBody(
+        bodyName: string,
+        bodyLabel: string | undefined,
+        featureDraft: Omit<FeatureDef, 'body'>
+    ): DocumentMutationResult<{ bodyId: string; featureId: string }> {
+        const check = this.requireDocument();
+        if (!check.success) {
+            return { success: false, error: check.error, issues: check.issues };
+        }
+        const candidate = cloneDocument(check.value!);
+        const bodyId = uniqueBodyId(candidate);
+        candidate.bodies.push({ id: bodyId, name: bodyName, label: bodyLabel });
+        const feature: FeatureDef = {
+            ...featureDraft,
+            body: bodyId,
+            params: isRecord(featureDraft.params) ? ({ ...featureDraft.params } as FeatureParams) : featureDraft.params,
+            dependsOn: Array.isArray(featureDraft.dependsOn) ? [...featureDraft.dependsOn] : featureDraft.dependsOn
+        };
+        candidate.features.push(feature);
+        const result = this.commit(candidate, {
+            selectBody: bodyId,
+            selectFeature: feature.id,
+            description: `Create ${cadFeatureDisplayName(feature)}`
+        });
+        if (!result.success) {
+            return { success: false, error: result.error, issues: result.issues };
+        }
+        return { success: true, value: { bodyId, featureId: feature.id } };
     }
 
     /**
@@ -2247,7 +2492,10 @@ export class CadDocumentStore {
             bodyIds.push(bodyId);
             featureIds.push(featureId);
         }
-        const result = this.commit(doc, { selectBody: bodyIds[0] });
+        const result = this.commit(doc, {
+            selectBody: bodyIds[0],
+            description: request.bodies.length === 1 ? `Import body ${request.bodies[0].name}` : `Import ${request.bodies.length} bodies`
+        });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -2295,7 +2543,7 @@ export class CadDocumentStore {
         for (const feature of matched) {
             feature.params = { ...(feature.params as Record<string, unknown>), sourceHash, sourceSize };
         }
-        const result = this.commit(doc);
+        const result = this.commit(doc, { description: 'Refresh import source' });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -2321,8 +2569,9 @@ export class CadDocumentStore {
         if (doc.bodies.some((b) => b.id !== id && b.name === name)) {
             return { success: false, error: `Body name '${name}' is already in use` };
         }
+        const previousName = body.name;
         body.name = name;
-        return this.commit(doc);
+        return this.commit(doc, { description: `Rename body ${previousName}` });
     }
 
     /**
@@ -2343,7 +2592,7 @@ export class CadDocumentStore {
         } else {
             body.label = label;
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: `Change label for body ${body.name}` });
     }
 
     /**
@@ -2369,7 +2618,7 @@ export class CadDocumentStore {
         } else {
             body.material = material;
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: `Change material for body ${body.name}` });
     }
 
     /**
@@ -2420,7 +2669,7 @@ export class CadDocumentStore {
                 body.appearance = { ...appearance };
             }
         }
-        return this.commit(doc);
+        return this.commit(doc, { description: 'Change body appearance' });
     }
 
     /**
@@ -2441,8 +2690,9 @@ export class CadDocumentStore {
                 error: `Cannot delete body '${id}' because features depend on it: ${dependents.join(', ')}`
             };
         }
+        const bodyName = doc.bodies.find((b) => b.id === id)?.name ?? id;
         doc.bodies = doc.bodies.filter((b) => b.id !== id);
-        return this.commit(doc, { clearSelection: { selectedBodyId: id } });
+        return this.commit(doc, { clearSelection: { selectedBodyId: id }, description: `Delete body ${bodyName}` });
     }
 
     /**
@@ -2479,7 +2729,7 @@ export class CadDocumentStore {
             return { success: false, error: `Curve '${def.name}' must have at least 4 samples` };
         }
         doc.curves = [...doc.curves, { ...def, id, samples }];
-        const commitResult = this.commit(doc, { selectCurve: id });
+        const commitResult = this.commit(doc, { selectCurve: id, description: `Create curve ${def.name}` });
         if (!commitResult.success) {
             return { success: false, error: commitResult.error, issues: commitResult.issues };
         }
@@ -2522,7 +2772,7 @@ export class CadDocumentStore {
             return { success: false, error: `Curve '${def.name}' must have at least 4 samples` };
         }
         doc.curves = doc.curves.map((c, i) => (i === index ? { ...def, id, samples } : c));
-        return this.commit(doc, { selectCurve: id });
+        return this.commit(doc, { selectCurve: id, description: `Edit curve ${def.name}` });
     }
 
     /** Rename an existing curve. */
@@ -2541,8 +2791,9 @@ export class CadDocumentStore {
         if (curveNameInUse(doc, name, id)) {
             return { success: false, error: `Curve name '${name}' is already in use` };
         }
+        const previousName = doc.curves.find((c) => c.id === id)?.name ?? id;
         doc.curves = doc.curves.map((c) => (c.id === id ? { ...c, name } : c));
-        return this.commit(doc);
+        return this.commit(doc, { description: `Rename curve ${previousName}` });
     }
 
     /** Delete a curve from the document. */
@@ -2555,8 +2806,9 @@ export class CadDocumentStore {
         if (!doc.curves.some((c) => c.id === id)) {
             return { success: false, error: `Curve '${id}' not found` };
         }
+        const curveName = doc.curves.find((c) => c.id === id)?.name ?? id;
         doc.curves = doc.curves.filter((c) => c.id !== id);
-        return this.commit(doc, { clearSelection: { selectedCurveId: id } });
+        return this.commit(doc, { clearSelection: { selectedCurveId: id }, description: `Delete curve ${curveName}` });
     }
 
     // *************************************************************************
@@ -2591,7 +2843,7 @@ export class CadDocumentStore {
             dimensions: []
         };
         doc.drawings = [...drawings, sheet];
-        const result = this.commit(doc, { markDrawing: true });
+        const result = this.commit(doc, { markDrawing: true, description: `Add drawing sheet ${sheet.name}` });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -2629,7 +2881,7 @@ export class CadDocumentStore {
             return { success: false, error: `View id '${id}' is already in use on sheet '${sheetId}'` };
         }
         sheet.views = [...sheet.views, { ...view, id }];
-        const result = this.commit(doc, { markDrawing: true });
+        const result = this.commit(doc, { markDrawing: true, description: 'Add drawing view' });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -2668,7 +2920,7 @@ export class CadDocumentStore {
             return { success: false, error: `Dimension id '${id}' is already in use on sheet '${sheetId}'` };
         }
         sheet.dimensions = [...sheet.dimensions, { ...dimension, id }];
-        const result = this.commit(doc, { markDrawing: true });
+        const result = this.commit(doc, { markDrawing: true, description: 'Add drawing dimension' });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -2708,7 +2960,7 @@ export class CadDocumentStore {
         }
         const { width, height } = sheetDimensions(sheet.size);
         view.position = clampSheetPosition(next, width, height);
-        return this.commit(doc, { markDrawing: true });
+        return this.commit(doc, { markDrawing: true, description: 'Move drawing view' });
     }
 
     /**
@@ -2746,7 +2998,7 @@ export class CadDocumentStore {
             next.showHidden = patch.showHidden;
         }
         sheet.views = sheet.views.map((view, i) => (i === index ? next : view));
-        return this.commit(doc, { markDrawing: true });
+        return this.commit(doc, { markDrawing: true, description: 'Change drawing view' });
     }
 
     /**
@@ -2774,7 +3026,7 @@ export class CadDocumentStore {
         if (sheet === undefined) {
             return { success: false, error: `Drawing sheet '${prepared.result.sheetId}' disappeared while applying changes` };
         }
-        const committed = this.commit(prepared.result.afterDocument, { markDrawing: true });
+        const committed = this.commit(prepared.result.afterDocument, { markDrawing: true, description: 'Change drawing sheet' });
         if (!committed.success) {
             return { success: false, error: committed.error, issues: committed.issues };
         }
@@ -2822,7 +3074,7 @@ export class CadDocumentStore {
         }
         sheet.views = sheet.views.filter((v) => !removed.has(v.id));
         sheet.dimensions = sheet.dimensions.filter((d) => !removed.has(d.viewId));
-        return this.commit(doc, { markDrawing: true });
+        return this.commit(doc, { markDrawing: true, description: 'Delete drawing view' });
     }
 
     /** Delete one dimension from a drawing sheet. */
@@ -2840,7 +3092,7 @@ export class CadDocumentStore {
             return { success: false, error: `Dimension '${dimensionId}' not found on sheet '${sheetId}'` };
         }
         sheet.dimensions = sheet.dimensions.filter((d) => d.id !== dimensionId);
-        return this.commit(doc, { markDrawing: true });
+        return this.commit(doc, { markDrawing: true, description: 'Delete drawing dimension' });
     }
 
     /** Delete a drawing sheet and everything on it. */
@@ -2854,8 +3106,9 @@ export class CadDocumentStore {
         if (!drawings.some((s) => s.id === sheetId)) {
             return { success: false, error: `Drawing sheet '${sheetId}' not found` };
         }
+        const sheetName = drawings.find((s) => s.id === sheetId)?.name ?? sheetId;
         doc.drawings = drawings.filter((s) => s.id !== sheetId);
-        return this.commit(doc, { markDrawing: true });
+        return this.commit(doc, { markDrawing: true, description: `Delete drawing sheet ${sheetName}` });
     }
 
     // *************************************************************************
@@ -2914,7 +3167,7 @@ export class CadDocumentStore {
             createdAt: typeof entry.createdAt === 'string' && entry.createdAt.length > 0 ? entry.createdAt : new Date().toISOString()
         };
         doc.measurements = [...measurements, saved];
-        const result = this.commit(doc);
+        const result = this.commit(doc, { description: 'Pin measurement' });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -2939,7 +3192,7 @@ export class CadDocumentStore {
             return { success: false, error: `Measurement '${id}' not found` };
         }
         doc.measurements = measurements.filter((m) => m.id !== id);
-        return this.commit(doc);
+        return this.commit(doc, { description: 'Remove measurement' });
     }
 
     // *************************************************************************
@@ -2992,7 +3245,7 @@ export class CadDocumentStore {
             createdAt: new Date().toISOString()
         };
         doc.views = [...views, saved];
-        const result = this.commit(doc);
+        const result = this.commit(doc, { description: `Save named view ${saved.name}` });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -3015,8 +3268,9 @@ export class CadDocumentStore {
         if (!views.some((view) => view.id === id)) {
             return { success: false, error: `Named view '${id}' not found` };
         }
+        const viewName = views.find((view) => view.id === id)?.name ?? id;
         doc.views = views.filter((view) => view.id !== id);
-        return this.commit(doc);
+        return this.commit(doc, { description: `Delete named view ${viewName}` });
     }
 
     // *************************************************************************
@@ -3054,13 +3308,13 @@ export class CadDocumentStore {
         return { success: true };
     }
 
-    private commitAssembly(doc: NukeCadDocument, assembly: AssemblySection | undefined): DocumentMutationResult {
+    private commitAssembly(doc: NukeCadDocument, assembly: AssemblySection | undefined, description?: string): DocumentMutationResult {
         const check = this.validateAssemblyCandidate(doc.name, assembly);
         if (!check.success) {
             return check;
         }
         doc.assembly = assembly;
-        return this.commit(doc);
+        return this.commit(doc, { description: description ?? 'Change assembly' });
     }
 
     private withAssemblyClone(): DocumentMutationResult<{ doc: NukeCadDocument; assembly: AssemblySection }> {
@@ -3096,7 +3350,7 @@ export class CadDocumentStore {
             part,
             placement: placement !== undefined ? cloneInstancePlacement(placement) : { position: [0, 0, 0], orientation: [0, 0, 0, 1] }
         });
-        const result = this.commitAssembly(doc, assembly);
+        const result = this.commitAssembly(doc, assembly, 'Add assembly instance');
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -3185,7 +3439,11 @@ export class CadDocumentStore {
                 issues: check.issues.map((i) => ({ path: `assembly.${i.path}`, message: i.message }))
             };
         }
-        const result = this.commitAssembly(doc, assembly);
+        const result = this.commitAssembly(
+            doc,
+            assembly,
+            instances.length === 1 ? 'Add assembly instance' : `Add ${instances.length} assembly instances`
+        );
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -3216,7 +3474,7 @@ export class CadDocumentStore {
         if (!prepared.ok) {
             return { success: false, error: prepared.message };
         }
-        const committed = this.commit(prepared.result.afterDocument);
+        const committed = this.commit(prepared.result.afterDocument, { description: 'Change assembly' });
         if (!committed.success) {
             return { success: false, error: committed.error, issues: committed.issues };
         }
@@ -3254,7 +3512,7 @@ export class CadDocumentStore {
             assembly.groundedInstanceId = '';
         }
         const pruned = assembly.instances.length === 0 ? undefined : assembly;
-        return this.commitAssembly(doc, pruned);
+        return this.commitAssembly(doc, pruned, `Delete assembly instance ${id}`);
     }
 
     /** Rename an instance, rewriting connector/mate references to preserve them. */
@@ -3294,7 +3552,7 @@ export class CadDocumentStore {
         if (assembly.groundedInstanceId === id) {
             assembly.groundedInstanceId = newId;
         }
-        return this.commitAssembly(doc, assembly);
+        return this.commitAssembly(doc, assembly, `Rename assembly instance ${id}`);
     }
 
     /** Add a mate connector frame on an instance (axes orthonormalized-or-error). */
@@ -3323,7 +3581,7 @@ export class CadDocumentStore {
             xAxis: [xAxis[0], xAxis[1], xAxis[2]],
             yAxis: [yAxis[0], yAxis[1], yAxis[2]]
         });
-        const result = this.commitAssembly(doc, assembly);
+        const result = this.commitAssembly(doc, assembly, 'Add connector');
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -3342,7 +3600,7 @@ export class CadDocumentStore {
         }
         assembly.connectors = assembly.connectors.filter((c) => c.id !== id);
         assembly.mates = assembly.mates.filter((m) => m.connectorA !== id && m.connectorB !== id);
-        return this.commitAssembly(doc, assembly);
+        return this.commitAssembly(doc, assembly, 'Delete connector');
     }
 
     /** Add a mate between exactly one pair of instances via their connectors. */
@@ -3360,7 +3618,7 @@ export class CadDocumentStore {
             'mate'
         );
         assembly.mates.push({ id, type, instanceA, connectorA, instanceB, connectorB });
-        const result = this.commitAssembly(doc, assembly);
+        const result = this.commitAssembly(doc, assembly, 'Add mate');
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -3378,7 +3636,7 @@ export class CadDocumentStore {
             return { success: false, error: `Mate '${id}' not found` };
         }
         assembly.mates = assembly.mates.filter((m) => m.id !== id);
-        return this.commitAssembly(doc, assembly);
+        return this.commitAssembly(doc, assembly, 'Delete mate');
     }
 
     /**
@@ -3396,7 +3654,7 @@ export class CadDocumentStore {
         }
         assembly.groundedInstanceId = instanceId;
         const pruned = assembly.instances.length === 0 && instanceId === '' ? undefined : assembly;
-        return this.commitAssembly(doc, pruned);
+        return this.commitAssembly(doc, pruned, instanceId === '' ? 'Clear grounded instance' : `Ground assembly instance ${instanceId}`);
     }
 
     /** Set the selected curve id. */
@@ -3467,7 +3725,7 @@ export class CadDocumentStore {
             ...(extra?.points !== undefined ? { points: extra.points.map((p) => [p[0], p[1], p[2]] as CurvePoint) } : {}),
             ...(extra?.faces !== undefined ? { faces: extra.faces.map((f) => cloneTopologyRef(f)) } : {})
         });
-        const result = this.commit(doc);
+        const result = this.commit(doc, { description: `Add ${kind} datum` });
         if (!result.success) {
             return { success: false, error: result.error, issues: result.issues };
         }
@@ -3589,7 +3847,7 @@ export class CadDocumentStore {
             return { success: false, error: `Sketch '${sketchId}' not found` };
         }
         sketch.externalRefs = [...(sketch.externalRefs ?? []), cloneTopologyRef(ref)];
-        const result = this.commit(doc);
+        const result = this.commit(doc, { description: `Add external reference to sketch ${sketch.name}` });
         if (result.success && this.dropSketchProjections(sketchId)) {
             this.emitChange();
         }
@@ -3648,7 +3906,7 @@ export class CadDocumentStore {
         if (sketch.externalRefs.length === 0) {
             delete sketch.externalRefs;
         }
-        const result = this.commit(doc);
+        const result = this.commit(doc, { description: `Remove external reference from sketch ${sketch.name}` });
         if (result.success && this.dropSketchProjections(sketchId)) {
             this.emitChange();
         }
@@ -3671,6 +3929,15 @@ export class CadDocumentStore {
             selectCurve?: string;
             /** Drawing-sheet mutation: bump `drawingVersion` so the widget triggers `buildDrawing`. */
             markDrawing?: boolean;
+            /**
+             * User-facing action name recorded for the next undo/redo
+             * (e.g. `Create Pad`, `Delete Pad A and 2 dependents`). Captured
+             * at the successful commit boundary from the operation's own
+             * names — never derived from a document diff, and carrying no
+             * paths or raw expression text. Falls back to
+             * {@link DEFAULT_HISTORY_DESCRIPTION}.
+             */
+            description?: string;
         }
     ): DocumentMutationResult {
         const validation = validateNukeCadDocument(doc);
@@ -3681,7 +3948,11 @@ export class CadDocumentStore {
         // never touch history) and drop any redo future: a new committed
         // mutation invalidates it. Depth capped at DOCUMENT_HISTORY_DEPTH.
         if (this.state.document !== undefined) {
-            this.undoStack.push({ document: cloneDocument(this.state.document), drawingVersion: this.state.drawingVersion });
+            this.undoStack.push({
+                document: cloneDocument(this.state.document),
+                drawingVersion: this.state.drawingVersion,
+                description: normalizeHistoryDescription(options?.description)
+            });
             if (this.undoStack.length > DOCUMENT_HISTORY_DEPTH) {
                 this.undoStack.splice(0, this.undoStack.length - DOCUMENT_HISTORY_DEPTH);
             }

@@ -1,0 +1,57 @@
+.feature-tree-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+
+.feature-tree-more:hover,
+.feature-tree-more[aria-expanded='true'] {
+    background: var(--theia-toolbar-hoverBackground);
+}
+
+.feature-tree-more:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+}
+
+.feature-tree-actions-menu.nuke-action-menu-popup {
+    position: fixed;
+    z-index: 10000;
+    min-width: 0;
+    width: min(202px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.feature-tree-actions-menu .nuke-action-menu-item {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+}
+
+.feature-tree-actions-menu .nuke-action-menu-item:disabled {
+    background: transparent;
+    color: var(--theia-disabledForeground, var(--theia-descriptionForeground));
+    cursor: default;
+}
+
+.feature-tree-actions-menu .nuke-action-menu-item-description {
+    padding: 0 10px 4px;
+}
+
+.feature-tree-actions-menu [role='separator'] {
+    border-top: 1px solid var(--theia-panel-border);
+    margin: 3px 4px;
+}
+
+.feature-tree-actions-menu .nuke-action-menu-item:last-child {
+    color: var(--theia-errorForeground);
+}
