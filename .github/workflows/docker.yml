@@ -67,14 +67,16 @@ jobs:
         # pytest is not part of the image; install it transiently. The suite
         # covers extensions/*/tests/python via the repo-root pytest.ini.
         # Chunked per test-root in fresh processes (CAD first, FESTIM after
-        # CAD in-process — same ordering as ci.yml): one long-lived process
-        # accumulates OCC/gmsh memory and gets killed mid-suite.
+        # CAD in-process — same ordering and chunking as ci.yml): one
+        # long-lived process accumulates OCC/gmsh memory and gets killed
+        # mid-suite.
         run: |
           docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash nuke-ide:latest -c "
             pip install -q pytest &&
             for d in 'extensions/nuke-cad/tests/python/test_[a-e]*.py' \
                      'extensions/nuke-cad/tests/python/test_[f-j]*.py' \
-                     'extensions/nuke-cad/tests/python/test_[k-m]*.py' \
+                     'extensions/nuke-cad/tests/python/test_[k-l]*.py extensions/nuke-cad/tests/python/test_material_cards.py' \
+                     'extensions/nuke-cad/tests/python/test_mesh_*.py extensions/nuke-cad/tests/python/test_microstructure_service.py' \
                      'extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python' \
                      'extensions/nuke-visualizer/tests/python' \
                      'extensions/openmc-studio/tests/python' \
