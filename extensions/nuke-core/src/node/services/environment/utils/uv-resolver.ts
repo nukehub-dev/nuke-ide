@@ -25,6 +25,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // *****************************************************************************
 
+import { runProbe } from './probe';
+
 /**
  * UV Resolver
  *
@@ -102,9 +104,7 @@ export class UvResolver {
             return undefined;
         }
         try {
-            const { execSync } = await import('child_process');
-            const output = execSync(`"${uv}" --version`, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
-            return output;
+            return await runProbe(uv, ['--version']);
         } catch {
             return undefined;
         }
@@ -118,10 +118,8 @@ export class UvResolver {
      */
     private async which(command: string): Promise<string | undefined> {
         try {
-            const { execSync } = await import('child_process');
             const isWindows = process.platform === 'win32';
-            const whichCmd = isWindows ? `where ${command}` : `which ${command}`;
-            const output = execSync(whichCmd, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+            const output = await runProbe(isWindows ? 'where' : 'which', [command]);
             const firstLine = output.split(/\r?\n/)[0];
             if (firstLine) {
                 return firstLine;

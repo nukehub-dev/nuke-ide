@@ -37,6 +37,7 @@
 
 import { NukeEnvironment } from '../../../../common/nuke-core-protocol';
 import { EnvironmentProvider } from './base';
+import { runToolProbe } from '../utils/probe';
 import { getPythonInfo } from '../utils/python-info';
 
 export class PyenvProvider implements EnvironmentProvider {
@@ -49,8 +50,7 @@ export class PyenvProvider implements EnvironmentProvider {
      */
     async isAvailable(): Promise<boolean> {
         try {
-            const { execSync } = await import('child_process');
-            execSync('pyenv --version', { stdio: 'ignore' });
+            await runToolProbe('pyenv', ['--version']);
             return true;
         } catch {
             return false;
@@ -67,11 +67,7 @@ export class PyenvProvider implements EnvironmentProvider {
         const isWindows = process.platform === 'win32';
 
         try {
-            const { execSync } = await import('child_process');
-            const output = execSync('pyenv versions --bare', {
-                encoding: 'utf-8',
-                stdio: ['pipe', 'pipe', 'ignore']
-            });
+            const output = await runToolProbe('pyenv', ['versions', '--bare']);
 
             const lines = output.trim().split(/\r?\n/);
             for (const line of lines) {
@@ -81,10 +77,7 @@ export class PyenvProvider implements EnvironmentProvider {
                 }
 
                 try {
-                    const prefixOutput = execSync(`pyenv prefix "${versionName}"`, {
-                        encoding: 'utf-8',
-                        stdio: ['pipe', 'pipe', 'ignore']
-                    }).trim();
+                    const prefixOutput = await runToolProbe('pyenv', ['prefix', versionName]);
 
                     if (!prefixOutput) {
                         continue;
@@ -120,11 +113,7 @@ export class PyenvProvider implements EnvironmentProvider {
         const isWindows = process.platform === 'win32';
 
         try {
-            const { execSync } = await import('child_process');
-            const prefixOutput = execSync(`pyenv prefix "${envName || 'system'}"`, {
-                encoding: 'utf-8',
-                stdio: ['pipe', 'pipe', 'ignore']
-            }).trim();
+            const prefixOutput = await runToolProbe('pyenv', ['prefix', envName || 'system']);
 
             if (!prefixOutput) {
                 return undefined;

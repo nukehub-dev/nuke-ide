@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Recovery cleanup conditionally deletes only the validated draft inside one IndexedDB transaction, preserving newer checkpoints.
 - nuke-cad: Newly created component templates and example projects appear in Recent Models.
 - nuke-core: Background package detection no longer overrides a newly configured Python environment.
+- nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
 
 ## [0.4.0] - 2026-12-19
 

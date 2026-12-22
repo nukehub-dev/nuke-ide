@@ -33,6 +33,7 @@
  * @module nuke-core/node
  */
 
+import { runProbe } from './probe';
 import { NukeEnvironment } from '../../../../common/nuke-core-protocol';
 
 /**
@@ -46,10 +47,9 @@ import { NukeEnvironment } from '../../../../common/nuke-core-protocol';
  */
 export async function getPythonInfo(pythonPath: string, type: NukeEnvironment['type']): Promise<NukeEnvironment | undefined> {
     try {
-        const { execSync } = await import('child_process');
         const path = await import('path');
 
-        const versionOutput = execSync(`"${pythonPath}" --version`, { encoding: 'utf-8' }).trim();
+        const versionOutput = await runProbe(pythonPath, ['--version']);
         const versionMatch = versionOutput.match(/Python (\d+\.\d+\.\d+)/);
         const version = versionMatch ? versionMatch[1] : undefined;
 

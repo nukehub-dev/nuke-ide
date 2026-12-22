@@ -52,6 +52,7 @@ import {
     PackageDependency
 } from '../../common/nuke-core-protocol';
 import { EnvironmentService } from './environment/environment-service';
+import { runProbe, runToolProbe } from './environment/utils/probe';
 import { CondaResolver } from './environment/utils/conda-resolver';
 import { UvResolver } from './environment/utils/uv-resolver';
 
@@ -295,8 +296,7 @@ export class HealthService {
                 });
             } else {
                 try {
-                    const { execSync } = await import('child_process');
-                    execSync(`"${config.pythonPath}" --version`, { stdio: 'ignore' });
+                    await runProbe(config.pythonPath, ['--version']);
                 } catch {
                     errors.push({
                         field: 'pythonPath',
@@ -318,8 +318,7 @@ export class HealthService {
                 });
             } else {
                 try {
-                    const { execSync } = await import('child_process');
-                    execSync(`${best.cmd} env list --json`, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] });
+                    await runToolProbe(best.cmd, ['env', 'list', '--json']);
                     // We could parse the JSON and check if the env exists, but running the command
                     // successfully at least means conda/mamba is functional.
                 } catch {

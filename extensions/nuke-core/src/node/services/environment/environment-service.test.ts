@@ -42,6 +42,41 @@ function environment(pythonPath: string, name: string): NukeEnvironment {
 }
 
 describe('EnvironmentService detection cache invalidation', () => {
+    it('returns metadata for the requested path when a different Python is selected during discovery', async () => {
+        const service = new EnvironmentService();
+        service.setConfig({ pythonPath: '/first/python' });
+        const pending = service.detectPython();
+        service.setConfig({ pythonPath: '/second/python' });
+        expect(await pending).toMatchObject({ command: '/first/python', environment: { pythonPath: '/first/python' } });
+        expect(await service.getPythonCommand()).toBe('/second/python');
+    });
+
+    it('does not cache an environment list started under the old configuration', async () => {
+        const service = new EnvironmentService();
+        const providers = ['condaProvider', 'systemProvider', 'poetryProvider', 'pyenvProvider'] as const;
+        for (const provider of providers) {
+            vi.spyOn(service[provider], 'listEnvironments').mockResolvedValue([]);
+        }
+        service.setConfig({ pythonPath: '/first/python' });
+        const pending = service.listEnvironments();
+        service.setConfig({ pythonPath: '/second/python' });
+        expect((await pending).selected?.pythonPath).toBe('/first/python');
+        expect((await service.listEnvironments()).selected?.pythonPath).toBe('/second/python');
+    });
+
+    it('keeps the path and package result together when switching during a dependency check', async () => {
+        const service = new EnvironmentService();
+        service.setConfig({ pythonPath: '/first/python' });
+        vi.spyOn(service, 'checkPackages').mockImplementation(async () => {
+            service.setConfig({ pythonPath: '/second/python' });
+            return { available: true, missing: [], versions: {}, versionMismatches: [], versionWarnings: [] };
+        });
+        const result = await service.detectPythonWithRequirements({});
+        expect(result.command).toBe('/first/python');
+        expect(result.environment?.pythonPath).toBe(result.command);
+        expect(await service.getPythonCommand()).toBe('/second/python');
+    });
+
     it('keeps a configured interpreter when an in-flight auto-detection finishes after setConfig', async () => {
         const service = new EnvironmentService();
         const condaProvider = {

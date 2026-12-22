@@ -55,6 +55,8 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   Keep tag ids positive/unique/1-based and paths absolute; maps sorted by name; `exterior` is only a surface-less fallback;
   optional `warnings`, advisory `quality`/`qualityReportPath`, and `regionMaterials`/`surfaceRoles` (emitted tag name → CAD
   annotation). nuke-cad writes it, FESTIM receives it; neither imports the other.
+- Run environment discovery and package checks asynchronously. Share only pending package probes and bound concurrent imports.
+  See `docs/dev/service-api.md`.
 - `EnvironmentService` caches a resolved Python command only for the configuration generation that started detection;
   `setConfig`/`clearCache` invalidate in-flight results so background requirement scans never replace the configured
   interpreter. See `docs/dev/service-api.md`.

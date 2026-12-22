@@ -99,6 +99,19 @@ generation that started it. Calling `setConfig` (or `clearCache`) while a
 detection is in flight invalidates that older result, so background package
 scans cannot replace a newly configured `pythonPath`/`condaEnv`.
 
+Environment discovery and dependency checks run asynchronously. Each command
+has a 30-second timeout once launched. A scan can involve multiple commands.
+Package probes run in separate Python processes, with at most two imports
+running at once per backend. Overlapping checks for the same interpreter,
+package and submodule share a pending result. Each caller applies its own
+version bounds and required flags in declaration order. Completed results
+are discarded so a check after installation sees the new packages.
+
+The probe imports the requested module and reads `__version__`, then falls
+back to distribution metadata by package name. An importable module without
+either version is reported as `installed (version unknown)`. A process failure
+or timeout leaves that package unverified and counts it as missing if required.
+
 ---
 
 ## List and Switch Environments
