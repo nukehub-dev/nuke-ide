@@ -125,7 +125,8 @@ export class OpenMCXSService {
             return [];
         }
         try {
-            return JSON.parse(result.stdout).materials || [];
+            const data = JSON.parse(result.stdout);
+            return data.thermal_materials ?? data.materials ?? [];
         } catch {
             return [];
         }

@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Newly created component templates and example projects appear in Recent Models.
 - nuke-core: Background package detection no longer overrides a newly configured Python environment.
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
+- nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.
+- nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.
 
 ## [0.4.0] - 2026-12-19
 

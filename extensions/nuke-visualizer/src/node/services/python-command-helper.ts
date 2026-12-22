@@ -26,7 +26,7 @@
 // *****************************************************************************
 
 import { injectable, inject } from '@theia/core/shared/inversify';
-import { spawnSync } from 'child_process';
+import { execFile } from 'node:child_process';
 import * as path from 'path';
 import { NukeCoreBackendService, NukeCoreBackendServiceInterface, PackageDependency } from 'nuke-core/lib/common';
 import { resolvePythonScript } from 'nuke-core/lib/node/utils/script-resolver';
@@ -49,6 +49,10 @@ export { BASE_VISUALIZER_REQUIREMENTS } from '../../common/base-visualizer-proto
 
 @injectable()
 export class PythonCommandHelper {
+    // Converters may write the same cache files or edit the same model. Keep their
+    // execution serialized without tying up the backend's event loop.
+    private pendingScript: Promise<void> = Promise.resolve();
+
     @inject(NukeCoreBackendService)
     protected readonly nukeCoreService: NukeCoreBackendServiceInterface;
 
@@ -151,18 +155,31 @@ export class PythonCommandHelper {
         }
     ): Promise<ScriptExecutionResult> {
         const python = await this.detectPython(options?.requirements);
-        const result = spawnSync(python.command, [scriptPath, ...args], {
+        const argv = [scriptPath, ...args];
+        const settings = {
             encoding: options?.encoding ?? 'utf8',
             maxBuffer: options?.maxBuffer ?? 10 * 1024 * 1024,
             timeout: options?.timeout ?? 60000,
-            env: options?.env ?? { ...process.env, PYTHONUNBUFFERED: '1' }
-        });
-
-        return {
-            stdout: result.stdout ?? '',
-            stderr: result.stderr ?? '',
-            status: result.status
+            env: options?.env ?? { ...process.env, PYTHONUNBUFFERED: '1' },
+            windowsHide: true,
+            killSignal: 'SIGKILL' as const
         };
+        const run = () =>
+            new Promise<ScriptExecutionResult>((resolve) => {
+                const child = execFile(python.command, argv, settings, (error, stdout, stderr) => {
+                    // execFile also reports ordinary nonzero exits as errors. Preserve
+                    // both streams for plugins that return structured failures on stdout.
+                    const status = !error ? 0 : typeof error.code === 'number' && !error.killed ? error.code : null;
+                    resolve({ stdout, stderr, status });
+                });
+                child.stdin?.end();
+            });
+        const result = this.pendingScript.then(run);
+        this.pendingScript = result.then(
+            () => undefined,
+            () => undefined
+        );
+        return result;
     }
 
     /**

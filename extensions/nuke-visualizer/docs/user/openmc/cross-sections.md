@@ -7,9 +7,12 @@ The XS Plot view lets you query and visualize nuclear cross-section data directl
 ## Opening the XS Plot View
 
 Use the Command Palette (`Ctrl+Shift+P`) → **"Plot Cross-Sections"**, or
-`Tools → Visualizer → OpenMC → Plotting → Plot Cross-Sections`. The XS Plot
-opens as an editor-area tab (there is no activity-bar icon or right-sidebar
-panel).
+`Tools → Visualizer → OpenMC → Plotting → Plot Cross-Sections`. You can also
+choose **Plot in XS Viewer** in [Nuclear Data](nuclear-data.md) to open the same editor tab with a nuclide selected.
+
+The IDE loads nuclides, thermal materials and group structures when you first view the tab.
+While **Loading cross-section options…** appears, you can type nuclides or keep working in other tabs.
+Switching back reuses the lists unless you changed the Python environment or library.
 
 ---
 
@@ -96,7 +99,8 @@ Collapse continuous-energy cross-sections into energy group structures:
 
 Plot thermal scattering data for bound atoms:
 
-1. Select a thermal scattering material (e.g., `c_Graphite`, `h_H2O`, `h_ZrH`).
+1. Select a thermal scattering material from your library. If the list shows common materials instead,
+   check the path to `cross_sections.xml` before plotting.
 2. Enter one or more temperatures (comma-separated).
 3. The plot shows inelastic, elastic, and total thermal scattering cross-sections in the thermal energy range (~0.01 meV to 10 eV).
 

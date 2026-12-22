@@ -16,6 +16,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - Declare `nuke-core` and `nuke-essentials` as workspace dependencies so clean builds compile their imported services first.
 - Commands run as `python server.py <plugin>.<command> --file <path>` (e.g. `dagmc.info`); framework in
   `python/nuke_viz/` (`plugin.py` `@command`/`@arg`, registry, logging), plugins in `python/plugins/base|openmc/`.
+- Keep Python scripts and version probes asynchronous. Serialize scripts through `PythonCommandHelper` to protect shared outputs.
+  Load XS references only for a visible plot editor. See `docs/dev/shared-services.md`.
 - Error contract: handlers print one JSON `{"error": ...}` and exit 1, never a traceback; base-plugin errors go to
   stderr, openmc-plugin errors to stdout; heavy imports stay lazy; node `executeCommandJson` is stdout-first and
   dependency-shaped failures render via `widgets/dependency-hints.ts`.
