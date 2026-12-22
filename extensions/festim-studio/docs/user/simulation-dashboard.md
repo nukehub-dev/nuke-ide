@@ -488,6 +488,10 @@ Units by kind: **SurfaceFlux** particles/m²/s; **TotalVolume** atoms; **Average
 
 The panel reads each run CSV once per artifact change and tolerates variable column counts, repeated headers, blank cells, malformed rows, and non-finite values, so a partially written or hand-edited CSV never breaks Results. Editing an export name or a subdomain label re-labels the existing rows without re-reading the files. The filename chip opens the artifact through the standard opener chain; CSVs open in the editor and field files route to the native VTK viewer.
 
+### Analyze in Notebook
+
+Run **FESTIM: Analyze Run CSV in Notebook** (`nuke.festim.analyzeRunInNotebook`) from the Command Palette and choose a workspace `.csv` result export. The insertion preview reads a bounded header and sample rows, preserves the verified column names without inventing units, and warns before inserting cells when fewer than two numeric columns are available for the optional plot. The Markdown and Python cells insert as one undoable edit after confirmation and never run FESTIM, install packages, or modify `model.py`. Rerunning the cells reads the file as stored. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+
 ### Derived series
 
 The **Derived series** panel below the export summary combines the run's CSV columns into named post-processing curves. **Add series** opens a small form:

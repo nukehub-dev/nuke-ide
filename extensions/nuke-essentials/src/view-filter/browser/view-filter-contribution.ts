@@ -30,35 +30,21 @@ import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { injectable, inject } from '@theia/core/shared/inversify';
 
-import { DebugFrontendApplicationContribution } from '@theia/debug/lib/browser/debug-frontend-application-contribution';
-import { TestViewContribution } from '@theia/test/lib/browser/view/test-view-contribution';
-import { TestRunViewContribution } from '@theia/test/lib/browser/view/test-run-view-contribution';
-import { TestResultViewContribution } from '@theia/test/lib/browser/view/test-result-view-contribution';
-import { TestOutputViewContribution } from '@theia/test/lib/browser/view/test-output-view-contribution';
+/**
+ * The standard Theia Debug and Testing contributions stay enabled for the
+ * Python workbench: Nuke Python supplies debugpy adapters and pytest test
+ * controllers to their views, commands and keybindings. This filter remains
+ * the single place to hide built-in UI if another domain needs suppression.
+ */
+const FILTERED_CONTRIBUTIONS: Function[] = [];
 
 /**
- * NukeIDE is a nuclear simulation IDE, so the generic debugger and test-runner
- * UI is filtered out entirely: activity bar views, Run menu entries, commands,
- * and keybindings contributed by these classes never get registered.
+ * Widget ids closed once after layout init. The generic code `outline-view` is
+ * redundant with the CAD/OpenMC outline views in the NukeIDE shell. The
+ * factory remains bound, so users can still reopen Outline from the View menu
+ * for code files, and it is closed again on the next startup.
  */
-const FILTERED_CONTRIBUTIONS: Function[] = [
-    // @theia/debug: Debug view, Run menu, debug commands/keybindings
-    DebugFrontendApplicationContribution,
-    // @theia/test: Testing view container and all test run/result/output views
-    TestViewContribution,
-    TestRunViewContribution,
-    TestResultViewContribution,
-    TestOutputViewContribution
-];
-
-/**
- * Widget ids closed once after layout init. `debug` and `test-view-container`
- * are filtered out above; the generic code `outline-view` is redundant with
- * the CAD/OpenMC outline views in the NukeIDE shell. The factories remain
- * bound, so users can still reopen Outline from the View menu for code files;
- * it is closed again on the next startup.
- */
-const STALE_WIDGET_IDS = ['debug', 'test-view-container', 'outline-view'];
+const STALE_WIDGET_IDS = ['outline-view'];
 
 @injectable()
 export class ViewFilterContribution implements FilterContribution {

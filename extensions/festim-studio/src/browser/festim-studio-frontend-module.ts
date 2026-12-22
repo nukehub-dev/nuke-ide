@@ -54,6 +54,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { NukeToolsContribution, NukeToolsRegistry, NukeToolsWorkbench } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
 import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
+import { NukeAnalysisRecipeContribution } from 'nuke-core/lib/common/nuke-analysis-recipe-protocol';
 import { NukeMenus } from 'nuke-core/lib/browser/nuke-core-menus';
 import { FestimBackendService as FestimBackendServiceToken, FESTIM_BACKEND_PATH, FestimBackendService } from '../common/festim-protocol';
 import { migrateProjectFile } from '../common/festim-state-migration';
@@ -81,6 +82,7 @@ import { FestimViewCommands, FestimViewCommandsHandler } from './commands/view-c
 import { FestimOpenMcHandoffCommands, FestimOpenMcHandoffCommandsHandler } from './commands/openmc-handoff-commands';
 import { FestimCfdHandoffCommands, FestimCfdHandoffCommandsHandler } from './commands/cfd-handoff-commands';
 import { FestimToolbarContribution } from './contributions/festim-toolbar-contribution';
+import { FestimNotebookCommandContribution, FestimNotebookRecipeContribution } from './notebook/festim-notebook-recipes';
 import { FestimDashboardWidget } from './widgets/festim-dashboard/festim-dashboard-widget';
 
 import './icons/festim-icon-classes.css';
@@ -560,4 +562,9 @@ export default new ContainerModule((bind) => {
             createWidget: () => ctx.container.get(FestimDashboardWidget)
         }))
         .inSingletonScope();
+
+    bind(FestimNotebookRecipeContribution).toSelf().inSingletonScope();
+    bind(NukeAnalysisRecipeContribution).toService(FestimNotebookRecipeContribution);
+    bind(FestimNotebookCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(FestimNotebookCommandContribution);
 });

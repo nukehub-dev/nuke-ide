@@ -54,3 +54,6 @@ tests/ui/fixtures/*.smoke.nuke-cad
 tests/ui/fixtures/csg-smoke/**/geometry.xml
 tests/ui/fixtures/csg-smoke/**/materials.xml
 playwright-report/
+
+# build-owned plugin profile staging
+.plugins-*/

@@ -40,6 +40,8 @@ const OPTIONAL = {
     'nuke-ai': [],
     'nuke-docs': [],
     'nuke-fileinfo': [],
+    'nuke-notebook': [],
+    'nuke-python': [],
     'nuke-sysmon': [],
     'nuke-visualizer': [],
     'openmc-studio': ['nuke-visualizer'],
@@ -54,6 +56,19 @@ const DEFAULT_EXCLUDED = ['nukelab-integration'];
 
 /** Allow-list token selecting every optional extension. */
 const ALL = 'all';
+
+/**
+ * Plugin profiles can constrain native extension selection. The plugin profile
+ * itself is owned by scripts/plugin-profiles.js; keeping the native-side
+ * requirements here lets incompatible requests fail before a build starts.
+ */
+const PLUGIN_PROFILES = {
+    legacy: { requiresNotebook: false, minimal: false },
+    bridge: { requiresNotebook: false, minimal: false },
+    native: { requiresNotebook: true, minimal: false },
+    'native-with-python': { requiresNotebook: true, minimal: false },
+    minimal: { requiresNotebook: false, minimal: true }
+};
 
 const APP_DIRS = ['applications/browser', 'applications/electron'];
 
@@ -80,6 +95,11 @@ function computeExclusion(availableOptional, env) {
     const notes = [];
     const allowList = parseList(env.NUKE_EXTENSIONS);
     const denyList = parseList(env.NUKE_EXCLUDE_EXTENSIONS);
+    const pluginProfileName = (env.NUKE_PLUGIN_PROFILE || '').trim();
+    const pluginProfile = pluginProfileName ? PLUGIN_PROFILES[pluginProfileName] : undefined;
+    if (pluginProfileName && !pluginProfile) {
+        throw new Error(`Unknown NUKE_PLUGIN_PROFILE "${pluginProfileName}". Known profiles: ${Object.keys(PLUGIN_PROFILES).join(', ')}`);
+    }
 
     for (const name of [...allowList, ...denyList]) {
         if (name === ALL) {
@@ -90,6 +110,32 @@ function computeExclusion(availableOptional, env) {
         }
         if (!availableOptional.includes(name)) {
             notes.push(`"${name}" is not a dependency of this app; ignoring`);
+        }
+    }
+
+    if (pluginProfile?.minimal) {
+        if (allowList.length > 0) {
+            throw new Error(
+                `NUKE_PLUGIN_PROFILE=minimal cannot be combined with NUKE_EXTENSIONS=${allowList.join(',')}; minimal builds pruned optional extensions`
+            );
+        }
+        return {
+            excluded: [...availableOptional],
+            notes: ['"minimal" plugin profile prunes all optional native extensions']
+        };
+    }
+
+    if (pluginProfile?.requiresNotebook) {
+        for (const required of ['nuke-notebook', 'nuke-python']) {
+            if (!availableOptional.includes(required)) {
+                throw new Error(`NUKE_PLUGIN_PROFILE=${pluginProfileName} requires the ${required} extension dependency`);
+            }
+            if (denyList.includes(required) || denyList.includes(ALL)) {
+                throw new Error(`NUKE_PLUGIN_PROFILE=${pluginProfileName} requires ${required} but it is excluded`);
+            }
+            if (allowList.length > 0 && !allowList.includes(ALL) && !allowList.includes(required)) {
+                throw new Error(`NUKE_PLUGIN_PROFILE=${pluginProfileName} requires ${required} in NUKE_EXTENSIONS`);
+            }
         }
     }
 

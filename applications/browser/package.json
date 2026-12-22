@@ -85,6 +85,8 @@
     "nuke-docs": "0.4.0",
     "nuke-sysmon": "0.4.0",
     "nuke-core": "0.4.0",
+    "nuke-notebook": "0.4.0",
+    "nuke-python": "0.4.0",
     "nuke-ai": "0.4.0",
     "nuke-visualizer": "0.4.0",
     "openmc-studio": "0.4.0",
@@ -104,7 +106,7 @@
   "scripts": {
     "bundle": "yarn rebuild && theia build --mode development",
     "rebuild": "theia rebuild:browser --cacheRoot ..",
-    "start": "theia start --plugins=local-dir:../../plugins",
+    "start": "node ../../scripts/start-with-plugin-profile.js browser",
     "watch": "yarn rebuild && theia build --watch --mode development"
   },
   "theia": {

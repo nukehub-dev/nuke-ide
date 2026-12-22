@@ -1,0 +1,359 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import { describe, expect, it } from 'vitest';
+import { chartToTable } from './notebook-chart-table';
+import type { ParsedChart, ParsedTable } from './notebook-chart-table';
+import type { PinnedResult } from './notebook-results-pins';
+import {
+    buildChartViewData,
+    buildPinCsv,
+    collectChartSamples,
+    computeLinearTicks,
+    computeLogTicks,
+    createTableCellSelection,
+    describeOutputKind,
+    describeProjectionDetail,
+    formatAxes,
+    formatCellValue,
+    formatChartTick,
+    formatPinnedAt,
+    formatPinSource,
+    formatSampleEntry,
+    isTableCellSelected,
+    moveTableSelection,
+    normalizeTableSelection,
+    prepareTableView,
+    resultRefKey,
+    sampleIndices,
+    serializePinJson,
+    serializeProjectionCsv,
+    serializeTableSelection,
+    serializeTableSelectionCsv,
+    tableForProjectionExport,
+    writeClipboardText
+} from './notebook-results-widget-model';
+
+function table(): ParsedTable {
+    return {
+        kind: 'table',
+        columns: [
+            { name: 'name', type: 'string' },
+            { name: 'value', type: 'number' },
+            { name: 'group', type: 'string' }
+        ],
+        rows: [
+            { name: 'b', value: 0.30000000000000004, group: 'x' },
+            { name: 'a', value: null, group: 'x' },
+            { name: 'c', value: 10, group: 'y' },
+            { name: 'd', value: 2, group: 'x' }
+        ],
+        totalRows: 4,
+        previewRows: 4,
+        truncated: false,
+        warnings: []
+    };
+}
+
+function previewTable(): ParsedTable {
+    return {
+        kind: 'table',
+        columns: [
+            { name: 'x', type: 'number' },
+            { name: 'y', type: 'number' }
+        ],
+        rows: Array.from({ length: 200 }, (_value, index) => ({ x: index, y: index * 2 })),
+        totalRows: 500,
+        previewRows: 200,
+        truncated: true,
+        warnings: ['Showing the first 200 of 500 rows.']
+    };
+}
+
+function chart(overrides: Partial<ParsedChart> = {}): ParsedChart {
+    return {
+        kind: 'chart',
+        traces: [
+            { name: 'Run A', type: 'scatter', mode: 'lines+markers', x: [1, 2, 3], y: [10, 20, 30], numericX: true },
+            { name: 'Run B', type: 'bar', mode: undefined, x: [1, 2, 3], y: [5, 6, 7], numericX: true }
+        ],
+        title: 'Flux profile',
+        xTitle: 'Distance [cm]',
+        yTitle: 'Flux [n/cm2-s]',
+        shortened: false,
+        warnings: [],
+        ...overrides
+    };
+}
+
+describe('table view model', () => {
+    it('filters and stably sorts preview rows with nulls last and preserved numeric precision', () => {
+        const source = table();
+        const filtered = prepareTableView(source, { search: 'x' });
+        expect(filtered.visibleRows).toBe(3);
+        expect(filtered.scopeMessage).toContain('all 4 rows');
+        expect(filtered.resultMessage).toContain('3 of 4 preview rows match');
+
+        const asc = prepareTableView(source, { sortColumn: 'value', sortDirection: 'asc' });
+        expect(asc.rows.map((row) => row.name)).toEqual(['b', 'd', 'c', 'a']);
+        expect(formatCellValue(asc.rows[0].value)).toBe('0.30000000000000004');
+        const desc = prepareTableView(source, { sortColumn: 'value', sortDirection: 'desc' });
+        expect(desc.rows.map((row) => row.name)).toEqual(['c', 'd', 'b', 'a']);
+
+        const grouped = prepareTableView(source, { sortColumn: 'group' });
+        // Equal category values keep their original order.
+        expect(grouped.rows.map((row) => row.name)).toEqual(['b', 'a', 'd', 'c']);
+        // Source rows and ordering are not mutated.
+        expect(source.rows.map((row) => row.name)).toEqual(['b', 'a', 'c', 'd']);
+    });
+
+    it('states clearly when search and sort cover only preview rows', () => {
+        const view = prepareTableView(previewTable(), { sortColumn: 'y', sortDirection: 'desc', search: '19' });
+        expect(view.previewOnly).toBe(true);
+        expect(view.scopeMessage).toBe('Showing the first 200 of 500 rows. Search and sort cover the preview rows only.');
+        expect(view.totalRows).toBe(500);
+        expect(view.previewRows).toBe(200);
+        expect(view.columns).toEqual([
+            { name: 'x', type: 'number' },
+            { name: 'y', type: 'number' }
+        ]);
+        expect(view.rows[0].y).toBe(398);
+    });
+
+    it('handles keyboard selection ranges, clamping and TSV/CSV serialization', () => {
+        let selection = createTableCellSelection(1, 1);
+        expect(isTableCellSelected(selection, 1, 1)).toBe(true);
+        selection = moveTableSelection(selection, 4, 3, 'ArrowDown', true);
+        expect(normalizeTableSelection(selection)).toEqual({ top: 1, bottom: 2, left: 1, right: 1 });
+        selection = moveTableSelection(selection, 4, 3, 'ArrowRight', true);
+        expect(normalizeTableSelection(selection)).toEqual({ top: 1, bottom: 2, left: 1, right: 2 });
+        expect(isTableCellSelected(selection, 2, 2)).toBe(true);
+        expect(moveTableSelection(createTableCellSelection(0, 0), 1, 1, 'ArrowDown', false)).toEqual(createTableCellSelection(0, 0));
+        expect(moveTableSelection(createTableCellSelection(0, 0), 4, 3, 'End', false)).toEqual({
+            anchor: { row: 0, column: 2 },
+            focus: { row: 0, column: 2 }
+        });
+        expect(moveTableSelection(createTableCellSelection(0, 0), 4, 3, 'PageDown', false).focus.row).toBe(3);
+        const source = table();
+        const tsv = serializeTableSelection(source.columns, source.rows, { anchor: { row: 0, column: 0 }, focus: { row: 1, column: 1 } });
+        expect(tsv).toBe('b\t0.30000000000000004\na\t');
+        const rawCsv = serializeTableSelectionCsv(
+            [{ name: 'formula' }, { name: 'num' }],
+            [{ formula: '=1+1', num: 0.30000000000000004 }],
+            { anchor: { row: 0, column: 0 }, focus: { row: 0, column: 1 } },
+            { spreadsheetSafe: false }
+        );
+        expect(rawCsv).toContain('=1+1,0.30000000000000004');
+        const safeCsv = serializeTableSelectionCsv(
+            [{ name: 'formula' }, { name: 'num' }],
+            [{ formula: '=1+1', num: 0.30000000000000004 }],
+            { anchor: { row: 0, column: 0 }, focus: { row: 0, column: 1 } },
+            { spreadsheetSafe: true }
+        );
+        expect(safeCsv).toContain("'=1+1,0.30000000000000004");
+    });
+});
+
+describe('chart view model and export helpers', () => {
+    it('samples over-limit traces explicitly, keeps dash patterns and reports dimensions/summary', () => {
+        const large = chart({
+            traces: [
+                {
+                    name: 'Big',
+                    type: 'scatter',
+                    mode: 'lines',
+                    x: Array.from({ length: 1_500 }, (_value, index) => index),
+                    y: Array.from({ length: 1_500 }, (_value, index) => index * 2),
+                    numericX: true
+                }
+            ]
+        });
+        const view = buildChartViewData(large);
+        expect(view.sampled).toBe(true);
+        expect(view.traces[0].sampled).toBe(true);
+        expect(view.traces[0].originalCount).toBe(1_500);
+        expect(view.traces[0].x.length).toBeLessThanOrEqual(600);
+        expect(view.summary).toContain('drawing sampled');
+        expect(view.dashPatterns[0]).toBe('');
+        expect(view.dashPatterns[1]).not.toBe('');
+        const samples = collectChartSamples(view);
+        expect(samples.length).toBe(view.traces[0].x.length);
+        expect(formatSampleEntry(samples[0])).toContain('Big sample 1');
+        expect(formatSampleEntry(undefined)).toBe('No sample selected.');
+        expect(sampleIndices(5, 3)).toEqual([0, 2, 4]);
+        expect(sampleIndices(3, 5)).toEqual([0, 1, 2]);
+
+        const normal = buildChartViewData(chart());
+        expect(normal.sampled).toBe(false);
+        expect(normal.summary).toContain('2 series');
+        expect(normal.traces.map((trace) => trace.mode)).toEqual(['lines+markers', 'bar']);
+
+        const heatmap = buildChartViewData({
+            kind: 'chart',
+            traces: [],
+            heatmap: {
+                x: Array.from({ length: 60 }, (_value, index) => index),
+                y: Array.from({ length: 60 }, (_value, index) => index),
+                z: Array.from({ length: 60 }, (_value, row) => Array.from({ length: 60 }, (_v, col) => row + col))
+            },
+            shortened: false,
+            warnings: []
+        });
+        expect(heatmap.heatmap?.sampledRows).toBe(true);
+        expect(heatmap.heatmap?.sampledColumns).toBe(true);
+        expect(heatmap.sampled).toBe(true);
+        expect(heatmap.summary).toContain('60×60 heatmap');
+    });
+
+    it('computes linear/log ticks and formats chart ticks without crashing on edge ranges', () => {
+        expect(computeLinearTicks(0, 10, 5)).toContain(0);
+        expect(computeLinearTicks(0, 10, 5)).toContain(10);
+        expect(computeLinearTicks(5, 5)).toEqual([5]);
+        expect(computeLogTicks(1, 100)).toEqual([1, 10, 100]);
+        expect(computeLogTicks(0, 100)).toEqual([]);
+        expect(formatChartTick(100000)).toContain('e+');
+        expect(formatChartTick(1.23456789)).toBe('1.23457');
+    });
+
+    it('exports explicit CSV and JSON for pins and charts while preserving numeric precision', () => {
+        const tableSource = table();
+        const csv = serializeProjectionCsv(
+            { kind: 'table', mime: 'application/vnd.dataresource+json', table: tableSource, displayTruncated: false, outputLimited: false },
+            { spreadsheetSafe: false }
+        )!;
+        expect(csv).toContain('name,value,group');
+        expect(csv).toContain('b,0.30000000000000004,x');
+        expect(
+            tableForProjectionExport({
+                kind: 'text',
+                mime: 'text/plain',
+                text: 'x',
+                byteLength: 1,
+                previewByteLength: 1,
+                displayTruncated: false,
+                outputLimited: false
+            })
+        ).toBeUndefined();
+        expect(chartToTable(chart())?.columns.map((column) => column.name)).toEqual(['trace', 'x', 'y', 'sample']);
+        const chartProjection = {
+            kind: 'chart' as const,
+            mime: 'application/vnd.plotly.v1+json',
+            chart: chart(),
+            displayTruncated: false,
+            outputLimited: false
+        };
+        expect(serializeProjectionCsv(chartProjection, { spreadsheetSafe: false })).toContain('Run A,1,10,0');
+
+        const pin: PinnedResult = {
+            pinId: 'pin-1',
+            label: 'Run 1 flux',
+            pinnedAt: 1_700_000_000_000,
+            source: { documentKey: 'doc', cellHandle: 2, cellId: 'cell-2', outputId: 'out-1' },
+            targetDisplayName: 'nuke',
+            runLabel: 'Run 4',
+            outputId: 'out-1',
+            mime: 'application/vnd.dataresource+json',
+            data: { items: [] },
+            units: 'n/cm2-s',
+            detached: false
+        };
+        const pinCsv = buildPinCsv({ pin, projection: chartProjection }, { spreadsheetSafe: false });
+        expect(pinCsv).toContain('Run A,1,10,0');
+        const safePinCsv = buildPinCsv({ pin, projection: chartProjection }, { spreadsheetSafe: true });
+        expect(safePinCsv).toBe(pinCsv?.replace(/Run A/g, 'Run A'));
+        const json = JSON.parse(serializePinJson(pin, chartProjection));
+        expect(json).toMatchObject({
+            schemaVersion: 1,
+            pinId: 'pin-1',
+            label: 'Run 1 flux',
+            units: 'n/cm2-s',
+            detached: false,
+            projectionKind: 'chart',
+            data: { items: [] }
+        });
+        expect(formatPinnedAt(pin.pinnedAt)).toBe('2023-11-14T22:13:20.000Z');
+        expect(formatPinnedAt(Number.NaN)).toBe('unknown time');
+        expect(formatPinSource(pin)).toBe('Cell 2 (cell-2) · output out-1');
+        expect(formatAxes({ x: 'x [cm]', y: 'y [MeV]' })).toBe('x: x [cm] · y: y [MeV]');
+        expect(formatAxes(undefined)).toBe('');
+    });
+
+    it('describes projections and reference keys clearly', () => {
+        expect(
+            describeOutputKind({
+                kind: 'chart',
+                mime: 'application/vnd.plotly.v1+json',
+                chart: chart(),
+                displayTruncated: false,
+                outputLimited: false
+            })
+        ).toBe('Chart · 2 series');
+        expect(
+            describeOutputKind({
+                kind: 'placeholder',
+                mime: 'text/html',
+                reason: 'unsafeMime',
+                message: '[Output not rendered]',
+                displayTruncated: false,
+                outputLimited: false
+            })
+        ).toBe('Placeholder · unsafeMime');
+        expect(
+            describeProjectionDetail({
+                kind: 'text',
+                mime: 'text/plain',
+                text: 'a\nb',
+                byteLength: 3,
+                previewByteLength: 3,
+                displayTruncated: false,
+                outputLimited: false
+            })
+        ).toBe('a b');
+        expect(resultRefKey({ kind: 'pin', pinId: 'p1' })).toBe('pin:p1');
+        expect(resultRefKey({ kind: 'output', documentKey: 'doc', cellHandle: 2, outputId: 'out' })).toBe('output:doc:2:out');
+    });
+
+    it('guards clipboard writes when navigator.clipboard is missing or rejects', async () => {
+        expect(await writeClipboardText('hello', {})).toBe(false);
+        expect(
+            await writeClipboardText('hello', {
+                clipboard: {
+                    writeText: async () => undefined
+                }
+            })
+        ).toBe(true);
+        expect(
+            await writeClipboardText('hello', {
+                clipboard: {
+                    writeText: async () => {
+                        throw new Error('denied');
+                    }
+                }
+            })
+        ).toBe(false);
+    });
+});

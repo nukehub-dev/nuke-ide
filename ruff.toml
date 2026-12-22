@@ -2,6 +2,8 @@
 # their test suites under extensions/*/tests/python.
 target-version = "py313"
 line-length = 100
+# Deliberately invalid / malformed notebook fixtures exercise rejection paths.
+extend-exclude = ["extensions/nuke-notebook/tests/fixtures"]
 
 [lint]
 select = ["E", "F", "I", "W", "UP", "B", "C4"]

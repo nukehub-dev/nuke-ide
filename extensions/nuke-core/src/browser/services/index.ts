@@ -39,4 +39,7 @@
 export * from './nuke-core-service';
 export * from './nuke-core-visibility-service';
 export * from './environment-actions-helper';
+export * from './environment-deletion-registry';
+export * from './environment-picker-model';
+export * from './notebook-readiness-picker';
 export * from './toolchain-registry';

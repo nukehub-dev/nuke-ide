@@ -55,6 +55,33 @@ describe('computeExclusion', () => {
         expect(notes).toEqual([]);
     });
 
+    it('prunes all optional extensions in the minimal plugin profile', () => {
+        const { excluded, notes } = computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'minimal' });
+        expect(excluded).toEqual(BROWSER);
+        expect(notes.some((note) => note.includes('minimal'))).toBe(true);
+    });
+
+    it('rejects incompatible plugin profile and extension requests', () => {
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'minimal', NUKE_EXTENSIONS: 'nuke-notebook' })).toThrow(/minimal/);
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'native', NUKE_EXCLUDE_EXTENSIONS: 'nuke-notebook' })).toThrow(
+            /nuke-notebook/
+        );
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'native', NUKE_EXTENSIONS: 'nuke-cad' })).toThrow(/nuke-notebook/);
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bogus' })).toThrow(/Unknown NUKE_PLUGIN_PROFILE/);
+    });
+
+    it('keeps nuke-notebook and nuke-python for native profiles and validates allow lists', () => {
+        const nativeDefault = computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'native' });
+        expect(nativeDefault.excluded).not.toContain('nuke-notebook');
+        expect(nativeDefault.excluded).not.toContain('nuke-python');
+        const explicit = computeExclusion(BROWSER, {
+            NUKE_PLUGIN_PROFILE: 'native',
+            NUKE_EXTENSIONS: 'nuke-notebook,nuke-python'
+        });
+        expect(explicit.excluded).not.toContain('nuke-notebook');
+        expect(explicit.excluded).not.toContain('nuke-python');
+    });
+
     it('parses comma-separated lists with whitespace', () => {
         const { excluded } = computeExclusion(BROWSER, { NUKE_EXCLUDE_EXTENSIONS: ' nukelab-integration , nuke-sysmon ' });
         expect(excluded).toEqual(expect.arrayContaining(['nukelab-integration', 'nuke-sysmon']));

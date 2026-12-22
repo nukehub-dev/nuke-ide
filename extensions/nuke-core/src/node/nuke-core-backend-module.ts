@@ -56,7 +56,7 @@ import { BackendApplicationServer } from '@theia/core/lib/node';
 import { NukeCoreBackendService, NUKE_CORE_BACKEND_PATH, NukeCoreBackendServiceInterface } from '../common/nuke-core-protocol';
 import { NukeCoreBackendServiceImpl } from './nuke-core-backend-service';
 import { StaticFrontendServer } from './static-frontend-server';
-import { EnvironmentService, PackageService, HealthService } from './services';
+import { EnvironmentService, PackageService, HealthService, PythonTargetService } from './services';
 
 export default new ContainerModule((bind: interfaces.Bind) => {
     console.log('[NukeCore] Initializing backend module...');
@@ -65,6 +65,7 @@ export default new ContainerModule((bind: interfaces.Bind) => {
     bind(EnvironmentService).toSelf().inSingletonScope();
     bind(PackageService).toSelf().inSingletonScope();
     bind(HealthService).toSelf().inSingletonScope();
+    bind(PythonTargetService).toSelf().inSingletonScope();
 
     // Serve the built frontend with no-store HTML so redeploys propagate
     // (replaces Theia's default express.static mount; see static-frontend-server.ts)

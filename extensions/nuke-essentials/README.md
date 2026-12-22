@@ -47,7 +47,7 @@ Re-open it anytime via **Help → Welcome**.
 
 ### 🧹 View Filter
 
-Filters out built-in Theia contributions that NukeIDE does not need as a nuclear simulation IDE, via Theia's `ContributionFilterRegistry`. Currently removes the **Debug** view (Run menu, debug commands/keybindings) and all **Testing** views. It also closes any of those widgets restored from stale layout state on startup (`STALE_WIDGET_IDS`). Edit `FILTERED_CONTRIBUTIONS` in `src/view-filter/browser/view-filter-contribution.ts` to change the list.
+Controls optional built-in Theia UI filtering via Theia's `ContributionFilterRegistry`. The standard **Debug** and **Testing** views, commands and keybindings remain enabled so Nuke Python's debugpy sessions and pytest Test Explorer controller have their full UI. The generic Outline view is closed once after layout init because CAD/OpenMC provide domain outlines; its factory remains available from the View menu. Edit `FILTERED_CONTRIBUTIONS` / `STALE_WIDGET_IDS` in `src/view-filter/browser/view-filter-contribution.ts` to change either list.
 
 ### ℹ️ About Dialog
 

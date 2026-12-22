@@ -44,6 +44,10 @@ While the saved-run Visualizer is open, the monitor marks the plotted sample at 
 
 The history status line reports complete or incomplete coverage, bytes read, and the reason. Long logs are read in bounded pages; residual extrema and coverage come from the full inspected window, not only the plotted points. A partial trailing line has a temporary status while the solver writes. Skipped oversized lines remain flagged even after paging reaches the end of the file.
 
+## Analyze monitor series in a notebook
+
+Run **OpenFOAM: Analyze Run Series in Notebook** (`nuke.openfoam.analyzeRunInNotebook`) from the Command Palette and choose a workspace JSON or CSV monitor artifact (for example an exported history page with `series` and `samples`, or a simple `metadata` plus `series` document). The preview preserves variable, region, units, time unit, and convergence context only when present and labels incomplete coverage explicitly. Inserted standard-library JSON/CSV cells read the file as stored and include an optional plot cell only for verified numeric data; reading a monitor artifact never requires the OpenFOAM toolchain or starts a solver. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+
 ## Navigate the Results outline
 
 Run **Open OpenFOAM Results Outline** to open the outline in a dock. It groups:

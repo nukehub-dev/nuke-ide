@@ -13,6 +13,8 @@ nuke-ide/
 │
 ├── extensions/            # Theia extensions (plugins)
 │   ├── nuke-core/         # Python env management, health checks, status bar
+│   ├── nuke-notebook/     # Native .ipynb notebooks, sessions, safe results
+│   ├── nuke-python/       # Target-aware Python run, Ruff, pytest and debug
 │   ├── nuke-ai/           # AI runtime and capability-backed tools
 │   ├── nuke-visualizer/   # 3D/2D visualization framework
 │   ├── openmc-studio/     # No-code OpenMC simulation workspace

@@ -11,10 +11,45 @@ The foundational extension for Python environment management and shared infrastr
 - Auto-detect, create, and switch Python environments (conda, venv, poetry, pyenv)
 - Install packages with live terminal output (pip, uv, conda)
 - Run health checks and diagnostics
-- Context-aware status bar with quick-switcher
+- Context-aware status bar with quick-switcher that shows advisory notebook readiness per environment without blocking selection
 - Workspace auto-detection for `environment.yml` and `requirements.txt`
 
 [User Guide](../extensions/nuke-core/docs/user/getting-started.md) · [Developer Guide](../extensions/nuke-core/docs/dev/index.md)
+
+---
+
+### Nuke Notebook
+
+Optional native scientific notebook extension for standard Jupyter `.ipynb` files.
+
+- Uses the built-in **Jupyter Notebook** editor (`jupyter-notebook`) and existing ipynb serializer; no proprietary format or conversion
+- **New Jupyter Notebook** opens one untitled portable standard notebook with a Python kernelspec hint and no kernel process, without overwriting existing files; saving uses explicit Save As
+- Target-aware local Python execution through Core's opaque interpreter targets: **Select Kernel**, workspace suggestion, readiness (`Checking`, `Notebook ready`, `Install notebook support`), explicit targeted install preview, and **Use in Active Notebook**
+- One session per open notebook model with connection-scoped ownership, split-editor sharing, interrupt, confirm-before-restart, shutdown, session list, trust checks and orphan cleanup
+- Standard cell execution, saved output and execution counts through the stock Run All toolbar and cell shortcuts; queued removed/edited cells are skipped, failed cells stop the batch
+- Safe passive output policy for text, traceback, images, JSON, tables and Plotly charts with bounded display and inert unknown MIME; standard MIME bundles stay unchanged
+- Outline navigation, execution state badges, jump to running/failure, run section, output copy/clear, bounded pins and compatible-explicit comparisons, and **Open in Visualizer** for verified workspace artifacts
+- Domain analysis handoffs through reviewed recipes such as **Analyze in Notebook** (OpenMC statepoint, CAD properties, FESTIM CSV, OpenFOAM monitored series) with preview, stale-artifact refusal and one undoable insertion
+- Plugin profiles (`legacy`, `bridge`, `native`, `native-with-python`, `minimal`) stage and verify build-owned plugin trees with required-provider checks; default plugin removal stays gated on JupyterLab round trips
+- Core environment deletion warns about active notebook sessions using that environment before deletion proceeds
+
+[Documentation](../extensions/nuke-notebook/docs/README.md) · [User Guide](../extensions/nuke-notebook/docs/user/notebooks.md) · [Results](../extensions/nuke-notebook/docs/user/results.md) · [Analysis Recipes](../extensions/nuke-notebook/docs/user/analysis-recipes.md) · [Compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) · [Native Controller](../extensions/nuke-notebook/docs/dev/native-controller.md) · [Runtime](../extensions/nuke-notebook/docs/dev/runtime.md)
+
+---
+
+### Nuke Python
+
+Optional target-aware Python development workflows independent of notebooks.
+
+- **Run Python File** and **Run Selection** execute with structured argv and the exact Core interpreter target, honoring configured arguments and streaming output to an output channel without shell quoting
+- Persistent selection REPL in a framed Python runner with target/workspace reuse, stop and restart
+- **Format Python Document** and **Lint Python Document** through Ruff with explicit diff/diagnostics and no forced format-on-save
+- Pytest **Discover Tests** and **Run Tests** plus a **Nuke Python (pytest)** Test Explorer controller with explicit interpreter, project root, controlled event plugin and bounded node IDs/tracebacks
+- Target-aware completion, hover and **Go to Definition** through the selected interpreter (Jedi when present, keyword fallback otherwise)
+- **Debug Python File** through the Nuke-owned `nuke-python` debugpy launch configuration with breakpoints, stepping, variables and stack in the debug UI
+- Nuke Python owns visible editor actions only in `bridge` and `native` profiles so Microsoft Python is not duplicated in `legacy`/`native-with-python`; Python editing and execution remain available when Notebook is excluded
+
+[Documentation](../extensions/nuke-python/docs/README.md) · [User Guide](../extensions/nuke-python/docs/user/python-tools.md) · [Developer Guide](../extensions/nuke-python/docs/dev/index.md)
 
 ---
 

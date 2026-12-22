@@ -35,6 +35,13 @@
  */
 
 import type { Event } from '@theia/core/lib/common/event';
+import type {
+    NotebookReadiness,
+    NotebookReadinessRequest,
+    PythonTargetListResult,
+    PythonTargetRefResolution,
+    TargetedInstallPlan
+} from './python-target-protocol';
 
 /** Backend service path for the Nuke Core JSON-RPC connection. */
 export const NUKE_CORE_BACKEND_PATH = '/services/nuke-core';
@@ -472,6 +479,35 @@ export interface NukeCoreBackendServiceInterface {
      * @returns A promise resolving to the deletion result.
      */
     deleteEnvironment(env: NukeEnvironment): Promise<{ success: boolean; error?: string }>;
+
+    /**
+     * List opaque Python targets with stable identity and revision metadata.
+     * @param options Workspace scan and configuration options.
+     * @returns Resolved targets and the currently selected target id.
+     */
+    listPythonTargets(options?: { searchWorkspace?: boolean }): Promise<PythonTargetListResult>;
+
+    /**
+     * Resolve an opaque target id to its safe current identity/revision.
+     * Backend consumers resolve the launch descriptor in-process; it never crosses RPC.
+     * @param targetId Opaque target id from {@link listPythonTargets}.
+     * @returns The current target ref, or a structured unavailable error.
+     */
+    resolvePythonTarget(targetId: string): Promise<PythonTargetRefResolution>;
+
+    /**
+     * Check notebook runtime readiness for one exact target revision.
+     * @param request Target revision and required package definitions.
+     * @returns Structured readiness without starting a kernel or installing packages.
+     */
+    probeNotebookReadiness(request: NotebookReadinessRequest): Promise<NotebookReadiness>;
+
+    /**
+     * Prepare install commands for one exact target revision without executing them.
+     * @param request Target revision and required package definitions.
+     * @returns Preview commands, skipped entries, and any bounded error.
+     */
+    prepareTargetedInstall(request: NotebookReadinessRequest): Promise<TargetedInstallPlan>;
 }
 
 /**

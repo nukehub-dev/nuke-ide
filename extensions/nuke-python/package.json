@@ -1,0 +1,63 @@
+{
+  "private": true,
+  "name": "nuke-python",
+  "version": "0.4.0",
+  "description": "Target-aware Python development workflows for NukeIDE",
+  "license": "BSD-2-Clause",
+  "keywords": [
+    "theia-extension",
+    "nukeide",
+    "python",
+    "ruff",
+    "pytest",
+    "debugpy"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nukehub-dev/nuke-ide.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nukehub-dev/nuke-ide/issues"
+  },
+  "homepage": "https://github.com/nukehub-dev/nuke-ide",
+  "files": [
+    "lib",
+    "src",
+    "python"
+  ],
+  "dependencies": {
+    "@theia/core": "1.78.0",
+    "@theia/debug": "1.78.0",
+    "@theia/editor": "1.78.0",
+    "@theia/filesystem": "1.78.0",
+    "@theia/markers": "1.78.0",
+    "@theia/monaco": "1.78.0",
+    "@theia/output": "1.78.0",
+    "@theia/preferences": "1.78.0",
+    "@theia/terminal": "1.78.0",
+    "@theia/test": "1.78.0",
+    "@theia/workspace": "1.78.0",
+    "nuke-core": "0.4.0",
+    "nuke-essentials": "0.4.0"
+  },
+  "devDependencies": {
+    "rimraf": "^6.1.5",
+    "typescript": "~7.1.2"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "scripts": {
+    "prepare": "yarn run clean && yarn run build",
+    "clean": "rimraf --glob lib *.tsbuildinfo",
+    "build": "tsc && yarn run copy-css",
+    "copy-css": "node ../../scripts/copy-css.js",
+    "watch": "tsc -w"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "lib/browser/nuke-python-frontend-module",
+      "backend": "lib/node/nuke-python-backend-module"
+    }
+  ]
+}

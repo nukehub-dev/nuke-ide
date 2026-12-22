@@ -1,0 +1,1846 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+/**
+ * Node-side notebook session supervisor.
+ *
+ * Owns the lifecycle of local Python helper processes: spawns one isolated
+ * helper per notebook document/target, enforces trust, ownership and session
+ * limits, serializes kernel batches, validates helper frames and output
+ * limits, and guarantees process-group/temp-directory cleanup on every exit
+ * path. The helper talks a private length-prefixed JSON protocol over stdio;
+ * this supervisor translates it into the typed {@link NotebookServerEvent}
+ * stream of the frontend contract.
+ *
+ * Stream chunks from the helper arrive as `output` events with a stable
+ * `outputId` per cell/stream and `append: true`; new outputIds create output
+ * blocks while repeated outputIds append items to that block.
+ *
+ * @module nuke-notebook/node
+ */
+
+import { injectable } from '@theia/core/shared/inversify';
+import { spawn as nodeSpawn, ChildProcess, SpawnOptions } from 'child_process';
+import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+    CellOutputPayload,
+    DocumentRef,
+    ExecuteBatchRequest,
+    ExecuteBatchResult,
+    ExecuteCellRequest,
+    NOTEBOOK_LIMITS,
+    NUKE_NOTEBOOK_SCHEMA_VERSION,
+    NotebookError,
+    NotebookErrorCode,
+    NotebookEventPayload,
+    NotebookOutputItem,
+    NotebookServerEvent,
+    PythonTargetRef,
+    RestartSessionResult,
+    SessionActionRequest,
+    SessionActionResult,
+    SessionStatus,
+    StartSessionRequest,
+    StartSessionResult
+} from '../common/nuke-notebook-protocol';
+import type { PythonTargetResolution } from 'nuke-core/lib/common/python-target-protocol';
+import { resolvePythonScript } from 'nuke-core/lib/node/utils/script-resolver';
+import { encodeFrame, FrameDecoder } from './framed-transport';
+
+export type NotebookSessionStartRequest = StartSessionRequest & {
+    /** Launch executable from the resolved target record (never accepted from the browser). */
+    executable: string;
+    /** Deliberately captured target environment (never process.env secrets). */
+    environment: Record<string, string>;
+    workspaceRoot?: string;
+    /** Resolution that produced the executable; used for validation/selection. */
+    resolution?: PythonTargetResolution;
+};
+
+export interface NotebookSessionSupervisorOptions {
+    helperPath: string;
+    spawn: typeof nodeSpawn;
+    executableSelection: (target: PythonTargetResolution) => string;
+    maxSessionsTotal: number;
+    maxSessionsPerOwner: number;
+    startupTimeoutMs: number;
+    interruptAckMs: number;
+    shutdownGraceMs: number;
+    runtimeRoot?: string;
+    env: NodeJS.ProcessEnv;
+}
+
+export type NotebookEventEmitter = (event: NotebookServerEvent) => void;
+
+const ERROR_CODES: readonly NotebookErrorCode[] = [
+    'unavailableTarget',
+    'staleTarget',
+    'setupRequired',
+    'denied',
+    'busy',
+    'timeout',
+    'interrupted',
+    'kernelExited',
+    'unsupported',
+    'transportLost',
+    'outputLimited',
+    'staleDocument'
+];
+const ERROR_CODE_SET = new Set<string>(ERROR_CODES);
+
+const ERROR_DEFAULTS: Record<NotebookErrorCode, { retryable: boolean; terminal: boolean }> = {
+    unavailableTarget: { retryable: true, terminal: false },
+    staleTarget: { retryable: false, terminal: false },
+    setupRequired: { retryable: false, terminal: true },
+    denied: { retryable: false, terminal: true },
+    busy: { retryable: true, terminal: false },
+    timeout: { retryable: true, terminal: false },
+    interrupted: { retryable: true, terminal: false },
+    kernelExited: { retryable: false, terminal: true },
+    unsupported: { retryable: false, terminal: false },
+    transportLost: { retryable: true, terminal: true },
+    outputLimited: { retryable: true, terminal: false },
+    staleDocument: { retryable: false, terminal: false }
+};
+
+const DEFAULT_MESSAGES: Record<NotebookErrorCode, string> = {
+    unavailableTarget: 'Selected Python target is unavailable.',
+    staleTarget: 'Selected Python target changed; refresh targets and try again.',
+    setupRequired: 'Notebook runtime support is required in the selected Python environment.',
+    denied: 'The requested notebook operation is not permitted.',
+    busy: 'The notebook session is busy.',
+    timeout: 'The notebook operation timed out.',
+    interrupted: 'The notebook operation was interrupted.',
+    kernelExited: 'Notebook kernel exited unexpectedly.',
+    unsupported: 'The requested notebook operation is not supported.',
+    transportLost: 'Notebook helper connection was lost.',
+    outputLimited: 'Notebook output exceeded the display limit.',
+    staleDocument: 'Notebook document or session generation is stale.'
+};
+
+function sanitizeMessage(message: string, fallback: string): string {
+    const compact = String(message ?? '')
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!compact) {
+        return fallback;
+    }
+    return compact.length > 240 ? `${compact.slice(0, 239)}…` : compact;
+}
+
+/** Create a bounded protocol error with stable retry/terminal defaults. */
+export function createNotebookError(
+    code: NotebookErrorCode,
+    message?: string,
+    overrides?: Partial<Pick<NotebookError, 'retryable' | 'terminal'>>
+): NotebookError {
+    const defaults = ERROR_DEFAULTS[code];
+    return {
+        code,
+        message: sanitizeMessage(message ?? DEFAULT_MESSAGES[code], DEFAULT_MESSAGES[code]),
+        retryable: overrides?.retryable ?? defaults.retryable,
+        terminal: overrides?.terminal ?? defaults.terminal
+    };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isString(value: unknown, maxLength = 1024): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= maxLength;
+}
+
+function asString(value: unknown, maxLength = 1024): string | undefined {
+    return isString(value, maxLength) ? value : undefined;
+}
+
+function asInteger(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? value : undefined;
+}
+
+function isDocumentRef(value: unknown): value is DocumentRef {
+    return (
+        isRecord(value) &&
+        typeof value.workspaceId === 'string' &&
+        typeof value.uri === 'string' &&
+        typeof value.modelId === 'string' &&
+        typeof value.revision === 'number' &&
+        Number.isFinite(value.revision)
+    );
+}
+
+function sanitizeTargetRef(target: PythonTargetRef): PythonTargetRef {
+    const kinds = ['system', 'conda', 'venv', 'virtualenv', 'pyenv', 'poetry'];
+    const kind = kinds.includes(target.kind) ? target.kind : 'system';
+    const safe: PythonTargetRef = {
+        id: String(target.id),
+        kind: kind as PythonTargetRef['kind'],
+        displayName: String(target.displayName),
+        revision: String(target.revision)
+    };
+    if (typeof target.displayPath === 'string') {
+        safe.displayPath = target.displayPath;
+    }
+    if (typeof target.pythonVersion === 'string') {
+        safe.pythonVersion = target.pythonVersion;
+    }
+    return safe;
+}
+
+function outputItemBytes(item: NotebookOutputItem): number {
+    if (item.encoding === 'base64') {
+        const padding = item.data.endsWith('==') ? 2 : item.data.endsWith('=') ? 1 : 0;
+        return Math.max(0, Math.floor((item.data.length * 3) / 4) - padding);
+    }
+    return Buffer.byteLength(item.data, 'utf8');
+}
+
+interface PendingStart {
+    resolve: (outcome: { ok: true } | { ok: false; error: NotebookError }) => void;
+    timer: NodeJS.Timeout;
+}
+
+interface PendingCommand {
+    command: 'interrupt' | 'restart' | 'shutdown';
+    expectedGeneration: number;
+    timer: NodeJS.Timeout;
+    resolve: (result: { ok: boolean; error?: NotebookError }) => void;
+}
+
+interface ActiveBatch {
+    runId: string;
+    generation: number;
+    cells: ExecuteCellRequest[];
+    stopOnError: boolean;
+    currentCellHandle?: number;
+    finishedCells: Set<number>;
+    cellBytes: Map<number, number>;
+    truncationNotified: Set<number>;
+    resolve: (result: ExecuteBatchResult) => void;
+    settled: boolean;
+}
+
+interface RestartState {
+    nextGeneration: number;
+    readySeen: boolean;
+    requestId?: string;
+}
+
+interface SessionRecord {
+    sessionId: string;
+    ownerId: string;
+    document: DocumentRef;
+    target: PythonTargetRef;
+    targetId: string;
+    targetRevision: string;
+    cwd: string;
+    workspaceRoot?: string;
+    generation: number;
+    status: SessionStatus;
+    sequence: number;
+    listeners: Set<NotebookEventEmitter>;
+    child?: ChildProcess;
+    runtimeRoot: string;
+    runtimeCleaned: boolean;
+    decoder: FrameDecoder;
+    ready: boolean;
+    exited: boolean;
+    exitPromise: Promise<void>;
+    resolveExit: () => void;
+    finalizing: boolean;
+    shuttingDown: boolean;
+    restarting?: RestartState;
+    pendingStart?: PendingStart;
+    pendingCommands: Map<string, PendingCommand>;
+    activeBatch?: ActiveBatch;
+    batchChain: Promise<void>;
+    queuedBatches: number;
+    shutdownPromise?: Promise<SessionActionResult>;
+    pythonVersion?: string;
+    terminalError?: NotebookError;
+    stderrTail: string;
+}
+
+@injectable()
+export class NotebookSessionSupervisor {
+    private readonly options: NotebookSessionSupervisorOptions;
+    private readonly sessions = new Map<string, SessionRecord>();
+    private readonly documentSessions = new Map<string, string>();
+
+    constructor() {
+        this.options = {
+            helperPath:
+                resolvePythonScript({ packageName: 'nuke-notebook', scriptName: 'notebook_helper.py' }) ??
+                path.resolve(__dirname, '../../python/notebook_helper.py'),
+            spawn: nodeSpawn,
+            executableSelection: (target: PythonTargetResolution) => target.launch?.executable ?? '',
+            maxSessionsTotal: NOTEBOOK_LIMITS.maxSessionsTotal,
+            maxSessionsPerOwner: NOTEBOOK_LIMITS.maxSessionsPerOwner,
+            startupTimeoutMs: NOTEBOOK_LIMITS.startupTimeoutMs,
+            interruptAckMs: NOTEBOOK_LIMITS.interruptAckMs,
+            shutdownGraceMs: NOTEBOOK_LIMITS.shutdownGraceMs,
+            env: {}
+        };
+    }
+
+    /** Apply partial configuration; intended for wiring/testing before sessions start. */
+    configure(options: Partial<NotebookSessionSupervisorOptions>): void {
+        for (const key of Object.keys(options) as (keyof NotebookSessionSupervisorOptions)[]) {
+            const value = options[key];
+            if (value !== undefined) {
+                (this.options as unknown as Record<string, unknown>)[key] = value;
+            }
+        }
+    }
+
+    /** Whether the configured helper script exists on disk (no process is spawned). */
+    isHelperAvailable(): boolean {
+        try {
+            return fs.statSync(this.options.helperPath).isFile();
+        } catch {
+            return false;
+        }
+    }
+
+    /** Configured helper script path. */
+    getHelperPath(): string {
+        return this.options.helperPath;
+    }
+
+    async startSession(ownerId: string, request: NotebookSessionStartRequest, emit: NotebookEventEmitter): Promise<StartSessionResult> {
+        if (typeof ownerId !== 'string' || !ownerId) {
+            return { ok: false, error: createNotebookError('denied', 'Notebook session owner is missing.') };
+        }
+        if (!request || request.workspaceTrusted !== true) {
+            return { ok: false, error: createNotebookError('denied', 'Notebook execution requires a trusted workspace.') };
+        }
+        if (request.resolution?.error === 'staleTarget' || request.resolution?.error === 'unavailableTarget') {
+            return {
+                ok: false,
+                error: createNotebookError(request.resolution.error, DEFAULT_MESSAGES[request.resolution.error])
+            };
+        }
+        if (!isDocumentRef(request.document)) {
+            return { ok: false, error: createNotebookError('staleDocument', 'Notebook document reference is invalid.') };
+        }
+        if (!isString(request.targetId, 512) || !isString(request.targetRevision, 512)) {
+            return { ok: false, error: createNotebookError('staleTarget') };
+        }
+        const targetSource = request.target ?? request.resolution?.target;
+        if (targetSource && (targetSource.id !== request.targetId || targetSource.revision !== request.targetRevision)) {
+            return { ok: false, error: createNotebookError('staleTarget') };
+        }
+        const target: PythonTargetRef = targetSource
+            ? sanitizeTargetRef(targetSource)
+            : {
+                  id: request.targetId,
+                  kind: 'system',
+                  displayName: 'Python',
+                  revision: request.targetRevision
+              };
+        const executable = this.resolveExecutable(request);
+        if (!executable) {
+            return { ok: false, error: createNotebookError('unavailableTarget') };
+        }
+        if (typeof request.cwd !== 'string' || !request.cwd || !path.isAbsolute(request.cwd)) {
+            return { ok: false, error: createNotebookError('denied', 'Notebook working directory must be an absolute path.') };
+        }
+        const cwd = path.resolve(request.cwd);
+        if (request.workspaceRoot) {
+            const root = path.resolve(request.workspaceRoot);
+            const relative = path.relative(root, cwd);
+            if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
+                return { ok: false, error: createNotebookError('denied', 'Notebook working directory is outside the trusted workspace.') };
+            }
+        }
+        if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
+            return { ok: false, error: createNotebookError('unsupported', 'Notebook working directory is unavailable.') };
+        }
+
+        const document: DocumentRef = {
+            workspaceId: request.document.workspaceId,
+            uri: request.document.uri,
+            modelId: request.document.modelId,
+            revision: request.document.revision
+        };
+        const docKey = this.documentKey(ownerId, document);
+        const existingId = this.documentSessions.get(docKey);
+        if (existingId) {
+            const existing = this.sessions.get(existingId);
+            if (existing && !existing.finalizing && !existing.shuttingDown) {
+                if (
+                    existing.targetId === request.targetId &&
+                    existing.targetRevision === request.targetRevision &&
+                    existing.cwd === cwd &&
+                    existing.document.revision === document.revision
+                ) {
+                    existing.listeners.add(emit);
+                    return {
+                        ok: true,
+                        session: { sessionId: existing.sessionId, generation: existing.generation },
+                        target: sanitizeTargetRef(existing.target)
+                    };
+                }
+                return {
+                    ok: false,
+                    error: createNotebookError(
+                        'busy',
+                        `Notebook session ${existing.sessionId} is already running for this document with different parameters.`,
+                        { retryable: true, terminal: false }
+                    )
+                };
+            }
+            if (!existing) {
+                this.documentSessions.delete(docKey);
+            }
+        }
+
+        const ownerSessions = [...this.sessions.values()].filter((record) => record.ownerId === ownerId);
+        if (ownerSessions.length >= this.options.maxSessionsPerOwner) {
+            const active = ownerSessions
+                .slice(0, 2)
+                .map((record) => record.sessionId)
+                .join(', ');
+            return {
+                ok: false,
+                error: createNotebookError(
+                    'busy',
+                    `Notebook session limit reached for this client (${this.options.maxSessionsPerOwner} active sessions; active: ${active}); shut down an existing session first.`,
+                    { retryable: true, terminal: false }
+                )
+            };
+        }
+        if (this.sessions.size >= this.options.maxSessionsTotal) {
+            const active = [...this.sessions.values()]
+                .slice(0, 2)
+                .map((record) => record.sessionId)
+                .join(', ');
+            return {
+                ok: false,
+                error: createNotebookError(
+                    'busy',
+                    `Notebook server session limit reached (${this.options.maxSessionsTotal} active sessions; active: ${active}); try again later.`,
+                    { retryable: true, terminal: false }
+                )
+            };
+        }
+
+        let runtimeRoot: string;
+        try {
+            runtimeRoot = this.createRuntimeDir();
+        } catch {
+            return {
+                ok: false,
+                error: createNotebookError('setupRequired', 'Notebook runtime directory could not be created.', {
+                    retryable: true,
+                    terminal: false
+                })
+            };
+        }
+
+        let resolveExit!: () => void;
+        const exitPromise = new Promise<void>((resolve) => {
+            resolveExit = resolve;
+        });
+        const sessionId = randomUUID();
+        const record: SessionRecord = {
+            sessionId,
+            ownerId,
+            document,
+            target,
+            targetId: request.targetId,
+            targetRevision: request.targetRevision,
+            cwd,
+            workspaceRoot: request.workspaceRoot,
+            generation: 1,
+            status: 'starting',
+            sequence: 0,
+            listeners: new Set([emit]),
+            runtimeRoot,
+            runtimeCleaned: false,
+            decoder: new FrameDecoder(),
+            ready: false,
+            exited: false,
+            exitPromise,
+            resolveExit,
+            finalizing: false,
+            shuttingDown: false,
+            pendingCommands: new Map(),
+            batchChain: Promise.resolve(),
+            queuedBatches: 0,
+            stderrTail: ''
+        };
+        this.sessions.set(sessionId, record);
+        this.documentSessions.set(docKey, sessionId);
+        this.emitStatus(record, 'starting');
+
+        const env = this.buildEnvironment(request.environment);
+        const args = ['-I', this.options.helperPath, '--cwd', cwd, '--runtime-root', runtimeRoot];
+        const spawnOptions: SpawnOptions = {
+            cwd,
+            env,
+            shell: false,
+            detached: process.platform !== 'win32',
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true
+        };
+        let child: ChildProcess;
+        try {
+            child = this.options.spawn(executable, args, spawnOptions);
+        } catch {
+            const error = createNotebookError('unavailableTarget', 'Python target could not be started.');
+            await this.finishStartupFailure(record, error);
+            return { ok: false, error };
+        }
+        this.attachChild(record, child);
+
+        const outcome = await new Promise<{ ok: true } | { ok: false; error: NotebookError }>((resolve) => {
+            const timer = setTimeout(
+                () => {
+                    const error = createNotebookError('timeout', 'Notebook helper did not become ready in time.', {
+                        retryable: true,
+                        terminal: true
+                    });
+                    this.resolvePendingStart(record, { ok: false, error });
+                },
+                Math.max(1, this.options.startupTimeoutMs)
+            );
+            record.pendingStart = { resolve, timer };
+            const startFrame = {
+                type: 'start',
+                cwd,
+                targetId: request.targetId,
+                targetRevision: request.targetRevision,
+                generation: 1
+            };
+            if (!this.sendFrame(record, startFrame)) {
+                const error = createNotebookError('unavailableTarget', 'Python target could not be started.');
+                this.resolvePendingStart(record, { ok: false, error });
+            }
+        });
+        if (!outcome.ok) {
+            await this.finishStartupFailure(record, outcome.error);
+            return { ok: false, error: outcome.error };
+        }
+        return {
+            ok: true,
+            session: { sessionId, generation: record.generation },
+            target: sanitizeTargetRef(record.target)
+        };
+    }
+
+    async executeBatch(ownerId: string, request: ExecuteBatchRequest): Promise<ExecuteBatchResult> {
+        const runId = typeof request?.runId === 'string' ? request.runId : '';
+        const record = request?.session ? this.sessions.get(request.session.sessionId) : undefined;
+        if (!record) {
+            return { ok: false, runId, error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        if (record.ownerId !== ownerId) {
+            return { ok: false, runId, error: createNotebookError('denied', 'Notebook session is not owned by this client.') };
+        }
+        if (!this.acceptDocumentRevision(record, request.document) || request.session.generation !== record.generation) {
+            return { ok: false, runId, error: createNotebookError('staleDocument', 'Notebook document or session generation is stale.') };
+        }
+        if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
+            return { ok: false, runId, error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        if (
+            record.status === 'starting' ||
+            record.status === 'restarting' ||
+            record.status === 'interrupting' ||
+            record.status === 'shuttingDown'
+        ) {
+            return {
+                ok: false,
+                runId,
+                error: createNotebookError('busy', 'Notebook session is not ready for execution.', { retryable: true, terminal: false })
+            };
+        }
+        if (!isString(runId, 200)) {
+            return { ok: false, runId, error: createNotebookError('unsupported', 'Notebook batch is missing a valid run id.') };
+        }
+        const validation = this.validateCells(request.cells);
+        if (validation.error) {
+            return { ok: false, runId, error: validation.error };
+        }
+        const stopOnError = request.stopOnError !== false;
+        const expectedGeneration = record.generation;
+        const sanitizedRequest: ExecuteBatchRequest = {
+            session: { sessionId: request.session.sessionId, generation: request.session.generation },
+            document: { ...record.document },
+            runId,
+            cells: validation.cells,
+            stopOnError
+        };
+        record.queuedBatches += 1;
+        const task = record.batchChain.then(() => this.runBatch(record, ownerId, sanitizedRequest, expectedGeneration));
+        record.batchChain = task.then(
+            () => undefined,
+            () => undefined
+        );
+        return task;
+    }
+
+    async interrupt(ownerId: string, request: SessionActionRequest): Promise<SessionActionResult> {
+        const resolved = this.resolveActionSession(ownerId, request);
+        if (resolved.error) {
+            return { ok: false, error: resolved.error };
+        }
+        const record = resolved.record;
+        if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
+            return { ok: false, error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        if (record.status === 'starting' || record.status === 'restarting' || record.status === 'shuttingDown') {
+            return {
+                ok: false,
+                error: createNotebookError('busy', 'Notebook session is not ready.', { retryable: true, terminal: false })
+            };
+        }
+        const wasBusy = Boolean(record.activeBatch);
+        if (wasBusy && record.status !== 'interrupting') {
+            this.setStatusAndEmit(record, 'interrupting');
+        }
+        const result = await this.awaitCommand(record, 'interrupt', record.generation, this.options.interruptAckMs);
+        if (!result.ok) {
+            return {
+                ok: false,
+                error: result.error ?? createNotebookError('timeout', 'Notebook kernel interrupt was not acknowledged in time.')
+            };
+        }
+        return { ok: true };
+    }
+
+    async restart(ownerId: string, request: SessionActionRequest): Promise<RestartSessionResult> {
+        const resolved = this.resolveActionSession(ownerId, request);
+        if (resolved.error) {
+            return { ok: false, error: resolved.error };
+        }
+        const record = resolved.record;
+        if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
+            return { ok: false, error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        if (record.status === 'starting') {
+            return {
+                ok: false,
+                error: createNotebookError('busy', 'Notebook session is still starting.', { retryable: true, terminal: false })
+            };
+        }
+        if (record.restarting) {
+            return {
+                ok: false,
+                error: createNotebookError('busy', 'Notebook session is already restarting.', { retryable: true, terminal: false })
+            };
+        }
+        const cancelError = createNotebookError('interrupted', 'Notebook session was restarted.', {
+            retryable: true,
+            terminal: false
+        });
+        this.failActiveBatch(record, cancelError, { cellStatus: 'interrupted', batchStatus: 'cancelled' });
+        const nextGeneration = record.generation + 1;
+        const requestId = randomUUID();
+        record.generation = nextGeneration;
+        record.restarting = { nextGeneration, readySeen: false, requestId };
+        this.setStatusAndEmit(record, 'restarting');
+        const result = await this.awaitCommand(record, 'restart', nextGeneration, this.options.startupTimeoutMs, requestId);
+        record.restarting = undefined;
+        if (!result.ok) {
+            const error =
+                result.error ??
+                createNotebookError('timeout', 'Notebook kernel did not restart in time.', { retryable: true, terminal: true });
+            await this.handleUnexpectedSessionFailure(record, error, true);
+            return { ok: false, error };
+        }
+        if (record.finalizing) {
+            return { ok: false, error: record.terminalError ?? createNotebookError('transportLost') };
+        }
+        this.setStatusAndEmit(record, 'ready');
+        return { ok: true, generation: nextGeneration };
+    }
+
+    async shutdown(ownerId: string, request: SessionActionRequest): Promise<SessionActionResult> {
+        const resolved = this.resolveActionSession(ownerId, request);
+        if (resolved.error) {
+            return { ok: false, error: resolved.error };
+        }
+        const record = resolved.record;
+        if (record.shutdownPromise) {
+            return record.shutdownPromise;
+        }
+        if (record.finalizing) {
+            return { ok: false, error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        return this.shutdownRecord(record);
+    }
+
+    async disposeOwner(ownerId: string): Promise<void> {
+        const records = [...this.sessions.values()].filter((record) => record.ownerId === ownerId);
+        await Promise.all(records.map((record) => this.shutdownRecord(record)));
+    }
+
+    async shutdownAll(): Promise<void> {
+        const records = [...this.sessions.values()];
+        await Promise.all(records.map((record) => this.shutdownRecord(record)));
+    }
+
+    // ------------------------------------------------------------------
+    // Session lifecycle / child plumbing
+    // ------------------------------------------------------------------
+
+    private resolveExecutable(request: NotebookSessionStartRequest): string | undefined {
+        if (request.resolution) {
+            const selected = this.options.executableSelection(request.resolution);
+            if (typeof selected === 'string' && selected.trim()) {
+                return selected;
+            }
+        }
+        if (typeof request.executable === 'string' && request.executable.trim()) {
+            return request.executable;
+        }
+        return undefined;
+    }
+
+    private createRuntimeDir(): string {
+        let dir: string;
+        if (this.options.runtimeRoot) {
+            fs.mkdirSync(this.options.runtimeRoot, { recursive: true, mode: 0o700 });
+            dir = fs.mkdtempSync(path.join(this.options.runtimeRoot, 'nb-'));
+        } else {
+            dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-notebook-'));
+        }
+        fs.chmodSync(dir, 0o700);
+        return dir;
+    }
+
+    private buildEnvironment(targetEnvironment: Record<string, string>): NodeJS.ProcessEnv {
+        const env: NodeJS.ProcessEnv = {};
+        for (const [key, value] of Object.entries(this.options.env)) {
+            if (typeof value === 'string') {
+                env[key] = value;
+            }
+        }
+        if (targetEnvironment && typeof targetEnvironment === 'object') {
+            for (const [key, value] of Object.entries(targetEnvironment)) {
+                if (typeof value === 'string') {
+                    env[key] = value;
+                }
+            }
+        }
+        return env;
+    }
+
+    private attachChild(record: SessionRecord, child: ChildProcess): void {
+        record.child = child;
+        child.stdout?.on('data', (chunk: Buffer | string) => {
+            this.onHelperStdout(record, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        });
+        child.stdout?.on('error', () => {
+            this.handleTransportLoss(record, createNotebookError('transportLost', 'Notebook helper output was lost.'));
+        });
+        child.stderr?.on('data', (chunk: Buffer | string) => {
+            const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+            record.stderrTail = (record.stderrTail + text).slice(-2048);
+        });
+        child.stdin?.on('error', () => {
+            this.handleTransportLoss(record, createNotebookError('transportLost', 'Notebook helper connection was lost.'));
+        });
+        child.once('error', () => {
+            if (record.exited) {
+                return;
+            }
+            record.exited = true;
+            record.resolveExit();
+            if (record.finalizing || record.shuttingDown) {
+                return;
+            }
+            if (record.pendingStart) {
+                this.resolvePendingStart(record, {
+                    ok: false,
+                    error: createNotebookError('unavailableTarget', 'Python target could not be started.')
+                });
+                return;
+            }
+            if (!record.ready) {
+                return;
+            }
+            void this.handleUnexpectedSessionFailure(
+                record,
+                createNotebookError('kernelExited', 'Notebook helper exited unexpectedly.'),
+                false
+            );
+        });
+        child.once('exit', () => {
+            if (record.exited) {
+                return;
+            }
+            record.exited = true;
+            record.resolveExit();
+            if (record.finalizing || record.shuttingDown) {
+                return;
+            }
+            if (record.pendingStart) {
+                this.resolvePendingStart(record, {
+                    ok: false,
+                    error: createNotebookError('unavailableTarget', 'Python target exited before the notebook helper became ready.')
+                });
+                return;
+            }
+            if (!record.ready) {
+                return;
+            }
+            void this.handleUnexpectedSessionFailure(
+                record,
+                createNotebookError('kernelExited', 'Notebook kernel exited unexpectedly.'),
+                false
+            );
+        });
+    }
+
+    private onHelperStdout(record: SessionRecord, chunk: Buffer): void {
+        if (record.finalizing || record.shuttingDown) {
+            return;
+        }
+        let frames: unknown[];
+        try {
+            frames = record.decoder.push(chunk);
+        } catch {
+            this.handleTransportLoss(record, createNotebookError('transportLost', 'Notebook helper sent invalid protocol data.'));
+            return;
+        }
+        for (const frame of frames) {
+            if (record.finalizing || record.shuttingDown) {
+                break;
+            }
+            this.handleHelperFrame(record, frame);
+        }
+    }
+
+    private handleTransportLoss(record: SessionRecord, error: NotebookError): void {
+        if (record.finalizing || record.shuttingDown) {
+            return;
+        }
+        if (record.pendingStart) {
+            this.resolvePendingStart(record, { ok: false, error });
+            return;
+        }
+        if (!record.ready) {
+            return;
+        }
+        void this.handleUnexpectedSessionFailure(record, error, true);
+    }
+
+    private async handleUnexpectedSessionFailure(record: SessionRecord, error: NotebookError, terminate: boolean): Promise<void> {
+        if (record.finalizing || record.shuttingDown) {
+            return;
+        }
+        record.finalizing = true;
+        record.terminalError = error;
+        record.decoder.reset();
+        this.failActiveBatch(record, error, { cellStatus: 'failed', batchStatus: 'error' });
+        this.rejectPendingCommands(record, error);
+        if (record.pendingStart) {
+            this.resolvePendingStart(record, { ok: false, error });
+        }
+        if (terminate && !record.exited) {
+            await this.terminateHelperProcess(record, Math.min(this.options.shutdownGraceMs, 1000));
+        }
+        this.cleanupRuntime(record);
+        this.removeSession(record);
+        this.emitStatus(record, 'failed', error);
+    }
+
+    private async finishStartupFailure(record: SessionRecord, error: NotebookError): Promise<void> {
+        if (record.finalizing) {
+            return;
+        }
+        record.finalizing = true;
+        record.terminalError = error;
+        record.decoder.reset();
+        if (record.pendingStart) {
+            clearTimeout(record.pendingStart.timer);
+            record.pendingStart = undefined;
+        }
+        this.rejectPendingCommands(record, error);
+        if (!record.exited && record.child) {
+            await this.terminateHelperProcess(record, Math.min(this.options.shutdownGraceMs, 1000));
+        }
+        this.cleanupRuntime(record);
+        this.removeSession(record);
+        this.emitStatus(record, 'failed', error);
+    }
+
+    private async shutdownRecord(record: SessionRecord): Promise<SessionActionResult> {
+        if (record.shutdownPromise) {
+            return record.shutdownPromise;
+        }
+        record.shutdownPromise = this.performShutdown(record);
+        return record.shutdownPromise;
+    }
+
+    private async performShutdown(record: SessionRecord): Promise<SessionActionResult> {
+        record.shuttingDown = true;
+        if (record.pendingStart) {
+            const error = createNotebookError('interrupted', 'Notebook session was shut down.', {
+                retryable: false,
+                terminal: true
+            });
+            this.resolvePendingStart(record, { ok: false, error });
+        }
+        const cancelError = createNotebookError('interrupted', 'Notebook session was shut down.', {
+            retryable: true,
+            terminal: false
+        });
+        this.failActiveBatch(record, cancelError, { cellStatus: 'interrupted', batchStatus: 'cancelled' });
+        this.rejectPendingCommands(
+            record,
+            createNotebookError('interrupted', 'Notebook session is shutting down.', { retryable: false, terminal: true })
+        );
+        if (record.status !== 'shuttingDown') {
+            this.setStatusAndEmit(record, 'shuttingDown');
+        }
+        if (!record.exited && record.child) {
+            this.sendFrame(record, { type: 'shutdown', requestId: randomUUID(), generation: record.generation });
+        }
+        record.finalizing = true;
+        record.decoder.reset();
+        let exited = record.exited;
+        if (!exited && record.child) {
+            exited = await this.waitForExit(record, this.options.shutdownGraceMs);
+            if (!exited) {
+                this.killProcessGroup(record, 'SIGTERM');
+                const termWait = Math.max(50, Math.min(1000, Math.floor(this.options.shutdownGraceMs / 2)));
+                exited = await this.waitForExit(record, termWait);
+                if (!exited) {
+                    this.killProcessGroup(record, 'SIGKILL');
+                    await this.waitForExit(record, 1000);
+                }
+            }
+        }
+        this.cleanupRuntime(record);
+        this.removeSession(record);
+        this.emitStatus(record, 'stopped');
+        return { ok: true };
+    }
+
+    private async terminateHelperProcess(record: SessionRecord, graceMs: number): Promise<void> {
+        if (!record.child || record.exited) {
+            return;
+        }
+        this.killProcessGroup(record, 'SIGTERM');
+        const exited = await this.waitForExit(record, Math.max(1, graceMs));
+        if (exited) {
+            return;
+        }
+        this.killProcessGroup(record, 'SIGKILL');
+        await this.waitForExit(record, 500);
+    }
+
+    private killProcessGroup(record: SessionRecord, signal: NodeJS.Signals): void {
+        const child = record.child;
+        if (!child || record.exited) {
+            return;
+        }
+        if (process.platform !== 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+            try {
+                process.kill(-child.pid, signal);
+                return;
+            } catch {
+                // Fall back to signalling only the exact child process.
+            }
+        }
+        try {
+            child.kill(signal);
+        } catch {
+            // Process already gone.
+        }
+    }
+
+    private waitForExit(record: SessionRecord, timeoutMs: number): Promise<boolean> {
+        if (record.exited) {
+            return Promise.resolve(true);
+        }
+        return new Promise<boolean>((resolve) => {
+            let settled = false;
+            const timer = setTimeout(
+                () => {
+                    if (!settled) {
+                        settled = true;
+                        resolve(false);
+                    }
+                },
+                Math.max(1, timeoutMs)
+            );
+            record.exitPromise.then(() => {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(true);
+                }
+            });
+        });
+    }
+
+    private rejectPendingCommands(record: SessionRecord, error: NotebookError): void {
+        const pending = [...record.pendingCommands.values()];
+        record.pendingCommands.clear();
+        for (const command of pending) {
+            clearTimeout(command.timer);
+            command.resolve({ ok: false, error });
+        }
+    }
+
+    private resolvePendingStart(record: SessionRecord, outcome: { ok: true } | { ok: false; error: NotebookError }): void {
+        const pending = record.pendingStart;
+        if (!pending) {
+            return;
+        }
+        record.pendingStart = undefined;
+        clearTimeout(pending.timer);
+        pending.resolve(outcome);
+    }
+
+    private cleanupRuntime(record: SessionRecord): void {
+        if (record.runtimeCleaned) {
+            return;
+        }
+        record.runtimeCleaned = true;
+        try {
+            fs.rmSync(record.runtimeRoot, { recursive: true, force: true });
+        } catch {
+            // Best effort cleanup; permissions/ownership were validated at creation.
+        }
+    }
+
+    private removeSession(record: SessionRecord): void {
+        if (this.sessions.get(record.sessionId) === record) {
+            this.sessions.delete(record.sessionId);
+        }
+        const key = this.documentKey(record.ownerId, record.document);
+        if (this.documentSessions.get(key) === record.sessionId) {
+            this.documentSessions.delete(key);
+        }
+    }
+
+    private documentKey(ownerId: string, document: DocumentRef): string {
+        return `${ownerId}\u0000${document.workspaceId}\u0000${document.uri}\u0000${document.modelId}`;
+    }
+
+    private matchesDocument(record: SessionRecord, document: DocumentRef): boolean {
+        return (
+            isRecord(document) &&
+            record.document.workspaceId === document.workspaceId &&
+            record.document.uri === document.uri &&
+            record.document.modelId === document.modelId
+        );
+    }
+
+    /**
+     * Validate document identity and reject out-of-order revisions while
+     * allowing normal content edits to advance the document revision for the
+     * same live model instance (a reopened file gets a fresh model id).
+     */
+    private acceptDocumentRevision(record: SessionRecord, document: DocumentRef): boolean {
+        if (!this.matchesDocument(record, document)) {
+            return false;
+        }
+        if (typeof document.revision !== 'number' || !Number.isFinite(document.revision) || document.revision < 0) {
+            return false;
+        }
+        if (document.revision < record.document.revision) {
+            return false;
+        }
+        if (document.revision > record.document.revision) {
+            record.document = { ...record.document, revision: document.revision };
+        }
+        return true;
+    }
+
+    private resolveActionSession(
+        ownerId: string,
+        request: SessionActionRequest
+    ): { record: SessionRecord; error?: undefined } | { record?: undefined; error: NotebookError } {
+        const record = request?.session ? this.sessions.get(request.session.sessionId) : undefined;
+        if (!record) {
+            return { error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        if (record.ownerId !== ownerId) {
+            return { error: createNotebookError('denied', 'Notebook session is not owned by this client.') };
+        }
+        if (!this.acceptDocumentRevision(record, request.document) || request.session.generation !== record.generation) {
+            return { error: createNotebookError('staleDocument', 'Notebook document or session generation is stale.') };
+        }
+        return { record };
+    }
+
+    // ------------------------------------------------------------------
+    // Batch execution
+    // ------------------------------------------------------------------
+
+    private validateCells(
+        rawCells: unknown
+    ): { cells: ExecuteCellRequest[]; error?: undefined } | { cells?: undefined; error: NotebookError } {
+        if (!Array.isArray(rawCells)) {
+            return { error: createNotebookError('unsupported', 'Notebook batch cells are invalid.') };
+        }
+        const cells: ExecuteCellRequest[] = [];
+        for (const raw of rawCells) {
+            if (!isRecord(raw) || !isRecord(raw.cell)) {
+                return { error: createNotebookError('unsupported', 'Notebook cell reference is invalid.') };
+            }
+            const handle = raw.cell.handle;
+            const sourceVersion = raw.cell.sourceVersion;
+            const cellId = raw.cell.cellId;
+            if (
+                typeof handle !== 'number' ||
+                !Number.isInteger(handle) ||
+                handle < 0 ||
+                typeof sourceVersion !== 'number' ||
+                !Number.isFinite(sourceVersion) ||
+                (cellId !== undefined && typeof cellId !== 'string')
+            ) {
+                return { error: createNotebookError('unsupported', 'Notebook cell reference is invalid.') };
+            }
+            if (typeof raw.source !== 'string') {
+                return { error: createNotebookError('unsupported', 'Notebook cell source is invalid.') };
+            }
+            if (Buffer.byteLength(raw.source, 'utf8') > NOTEBOOK_LIMITS.maxSourceBytes) {
+                return { error: createNotebookError('unsupported', 'Cell source exceeds the notebook source limit.') };
+            }
+            const language = typeof raw.language === 'string' ? raw.language.trim().toLowerCase() : '';
+            if (language !== 'python' && language !== 'py' && language !== 'python3') {
+                return { error: createNotebookError('unsupported', 'Only Python notebook cells can run.') };
+            }
+            const cell: ExecuteCellRequest = {
+                cell: {
+                    handle,
+                    sourceVersion,
+                    ...(typeof cellId === 'string' ? { cellId } : {})
+                },
+                source: raw.source,
+                language: 'python'
+            };
+            cells.push(cell);
+        }
+        return { cells };
+    }
+
+    private async runBatch(
+        record: SessionRecord,
+        ownerId: string,
+        request: ExecuteBatchRequest,
+        expectedGeneration: number
+    ): Promise<ExecuteBatchResult> {
+        try {
+            if (!this.sessions.has(record.sessionId) || record.ownerId !== ownerId) {
+                return {
+                    ok: false,
+                    runId: request.runId,
+                    error: createNotebookError('staleDocument', 'Notebook session is no longer active.')
+                };
+            }
+            if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
+                return {
+                    ok: false,
+                    runId: request.runId,
+                    error: createNotebookError('staleDocument', 'Notebook session is no longer active.')
+                };
+            }
+            if (record.generation !== expectedGeneration || !this.matchesDocument(record, request.document)) {
+                return {
+                    ok: false,
+                    runId: request.runId,
+                    error: createNotebookError('staleDocument', 'Notebook session generation is stale.')
+                };
+            }
+            if (record.activeBatch) {
+                return {
+                    ok: false,
+                    runId: request.runId,
+                    error: createNotebookError('busy', 'Notebook session is busy.', { retryable: true, terminal: false })
+                };
+            }
+            if (record.status !== 'busy') {
+                this.setStatusAndEmit(record, 'busy');
+            }
+            const frame = {
+                type: 'executeBatch',
+                runId: request.runId,
+                generation: expectedGeneration,
+                cells: request.cells.map((cell) => ({
+                    cellHandle: cell.cell.handle,
+                    ...(cell.cell.cellId !== undefined ? { cellId: cell.cell.cellId } : {}),
+                    sourceVersion: cell.cell.sourceVersion,
+                    source: cell.source,
+                    language: 'python'
+                })),
+                stopOnError: request.stopOnError
+            };
+            let encoded: Buffer;
+            try {
+                encoded = encodeFrame(frame);
+            } catch {
+                return {
+                    ok: false,
+                    runId: request.runId,
+                    error: createNotebookError('unsupported', 'Notebook batch exceeds the maximum frame size.')
+                };
+            }
+            return await new Promise<ExecuteBatchResult>((resolve) => {
+                const active: ActiveBatch = {
+                    runId: request.runId,
+                    generation: expectedGeneration,
+                    cells: request.cells,
+                    stopOnError: request.stopOnError,
+                    finishedCells: new Set(),
+                    cellBytes: new Map(),
+                    truncationNotified: new Set(),
+                    resolve,
+                    settled: false
+                };
+                record.activeBatch = active;
+                if (!this.writeEncoded(record, encoded) && record.activeBatch === active) {
+                    record.activeBatch = undefined;
+                    active.settled = true;
+                    resolve({
+                        ok: false,
+                        runId: request.runId,
+                        error: record.terminalError ?? createNotebookError('transportLost', 'Notebook helper connection was lost.')
+                    });
+                }
+            });
+        } finally {
+            record.queuedBatches = Math.max(0, record.queuedBatches - 1);
+            if (
+                record.queuedBatches === 0 &&
+                (record.status === 'busy' || record.status === 'interrupting') &&
+                !record.finalizing &&
+                !record.shuttingDown &&
+                this.sessions.has(record.sessionId)
+            ) {
+                this.setStatusAndEmit(record, 'ready');
+            }
+        }
+    }
+
+    private failActiveBatch(
+        record: SessionRecord,
+        error: NotebookError,
+        options: { cellStatus: 'failed' | 'interrupted'; batchStatus: 'error' | 'interrupted' | 'cancelled'; includeError?: boolean }
+    ): void {
+        const active = record.activeBatch;
+        if (!active || active.settled) {
+            return;
+        }
+        active.settled = true;
+        record.activeBatch = undefined;
+        if (active.currentCellHandle !== undefined && !active.finishedCells.has(active.currentCellHandle)) {
+            const cellPayload: NotebookEventPayload = {
+                kind: 'cellFinished',
+                runId: active.runId,
+                cellHandle: active.currentCellHandle,
+                status: options.cellStatus,
+                ...(options.cellStatus === 'failed' ? { error } : {})
+            };
+            this.emitPayload(record, cellPayload);
+            active.finishedCells.add(active.currentCellHandle);
+        }
+        const batchPayload: NotebookEventPayload = {
+            kind: 'batchFinished',
+            runId: active.runId,
+            status: options.batchStatus,
+            ...(options.batchStatus === 'error' || options.includeError ? { error } : {})
+        };
+        this.emitPayload(record, batchPayload);
+        const resultError: NotebookError =
+            options.batchStatus === 'cancelled' && error.code !== 'interrupted'
+                ? createNotebookError('interrupted', error.message, { retryable: true, terminal: false })
+                : error;
+        active.resolve({ ok: false, runId: active.runId, error: resultError });
+    }
+
+    // ------------------------------------------------------------------
+    // Helper protocol
+    // ------------------------------------------------------------------
+
+    private sendFrame(record: SessionRecord, value: Record<string, unknown>): boolean {
+        let frame: Buffer;
+        try {
+            frame = encodeFrame(value);
+        } catch {
+            return false;
+        }
+        return this.writeEncoded(record, frame);
+    }
+
+    private writeEncoded(record: SessionRecord, frame: Buffer): boolean {
+        if (record.finalizing || record.exited) {
+            return false;
+        }
+        const stdin = record.child?.stdin;
+        if (!stdin || stdin.destroyed) {
+            this.handleTransportLoss(record, createNotebookError('transportLost', 'Notebook helper connection is lost.'));
+            return false;
+        }
+        try {
+            stdin.write(frame);
+            return true;
+        } catch {
+            this.handleTransportLoss(record, createNotebookError('transportLost', 'Notebook helper connection is lost.'));
+            return false;
+        }
+    }
+
+    private awaitCommand(
+        record: SessionRecord,
+        command: PendingCommand['command'],
+        expectedGeneration: number,
+        timeoutMs: number,
+        requestId: string = randomUUID()
+    ): Promise<{ ok: boolean; error?: NotebookError }> {
+        return new Promise((resolve) => {
+            const timer = setTimeout(
+                () => {
+                    const pending = record.pendingCommands.get(requestId);
+                    if (!pending) {
+                        return;
+                    }
+                    record.pendingCommands.delete(requestId);
+                    const message =
+                        command === 'restart'
+                            ? 'Notebook kernel restart timed out.'
+                            : command === 'interrupt'
+                              ? 'Notebook kernel interrupt was not acknowledged in time.'
+                              : 'Notebook helper command timed out.';
+                    resolve({ ok: false, error: createNotebookError('timeout', message, { retryable: true, terminal: false }) });
+                },
+                Math.max(1, timeoutMs)
+            );
+            record.pendingCommands.set(requestId, {
+                command,
+                expectedGeneration,
+                timer,
+                resolve
+            });
+            const sent = this.sendFrame(record, { type: command, requestId, generation: expectedGeneration });
+            if (!sent) {
+                const pending = record.pendingCommands.get(requestId);
+                if (pending) {
+                    clearTimeout(pending.timer);
+                    record.pendingCommands.delete(requestId);
+                    resolve({
+                        ok: false,
+                        error: record.terminalError ?? createNotebookError('transportLost', 'Notebook helper connection was lost.')
+                    });
+                }
+            }
+        });
+    }
+
+    private handleHelperFrame(record: SessionRecord, raw: unknown): void {
+        if (!isRecord(raw) || typeof raw.type !== 'string') {
+            return;
+        }
+        if (!record.ready && !record.pendingStart && !record.restarting) {
+            return;
+        }
+        const type = raw.type;
+        const generation = typeof raw.generation === 'number' && Number.isFinite(raw.generation) ? raw.generation : undefined;
+        if (type === 'ready') {
+            if (generation !== undefined && generation !== record.generation) {
+                return;
+            }
+            if (record.pendingStart) {
+                record.ready = true;
+                if (typeof raw.pythonVersion === 'string') {
+                    record.pythonVersion = raw.pythonVersion.slice(0, 80);
+                }
+                this.setStatusAndEmit(record, 'ready');
+                this.resolvePendingStart(record, { ok: true });
+            } else if (record.restarting && generation === record.generation) {
+                record.restarting.readySeen = true;
+                if (typeof raw.pythonVersion === 'string') {
+                    record.pythonVersion = raw.pythonVersion.slice(0, 80);
+                }
+                if (record.restarting.requestId) {
+                    this.resolvePendingCommand(record, record.restarting.requestId, { ok: true }, generation);
+                }
+            }
+            return;
+        }
+        if (type === 'error') {
+            const error = this.parseHelperError(raw.error, 'setupRequired');
+            const requestId = asString(raw.requestId, 200);
+            if (requestId && record.pendingCommands.has(requestId)) {
+                this.resolvePendingCommand(record, requestId, { ok: false, error }, generation);
+                return;
+            }
+            if (record.pendingStart) {
+                this.resolvePendingStart(record, { ok: false, error });
+            }
+            return;
+        }
+        if (type === 'result') {
+            const requestId = asString(raw.requestId, 200);
+            if (!requestId) {
+                return;
+            }
+            const pending = record.pendingCommands.get(requestId);
+            const ok = raw.ok === true;
+            const error = ok ? undefined : this.parseHelperError(raw.error, pending?.command === 'restart' ? 'setupRequired' : 'timeout');
+            this.resolvePendingCommand(record, requestId, { ok, error }, generation);
+            return;
+        }
+        if (type === 'fatal') {
+            if (generation !== undefined && generation !== record.generation) {
+                return;
+            }
+            const error = this.parseHelperError(raw.error, 'kernelExited');
+            if (record.pendingStart) {
+                this.resolvePendingStart(record, { ok: false, error });
+                return;
+            }
+            if (record.ready) {
+                void this.handleUnexpectedSessionFailure(record, error, true);
+            }
+            return;
+        }
+        if (!this.eventGenerationMatches(record, raw)) {
+            return;
+        }
+        switch (type) {
+            case 'executionInput':
+                this.handleExecutionInput(record, raw);
+                break;
+            case 'output':
+                this.handleOutput(record, raw);
+                break;
+            case 'outputUpdate':
+                this.handleOutputUpdate(record, raw);
+                break;
+            case 'outputClear':
+                this.handleOutputClear(record, raw);
+                break;
+            case 'cellFinished':
+                this.handleCellFinished(record, raw);
+                break;
+            case 'batchFinished':
+                this.handleBatchFinished(record, raw);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private parseHelperError(raw: unknown, fallbackCode: NotebookErrorCode): NotebookError {
+        if (!isRecord(raw)) {
+            return createNotebookError(fallbackCode);
+        }
+        const rawCode = typeof raw.code === 'string' && ERROR_CODE_SET.has(raw.code) ? (raw.code as NotebookErrorCode) : fallbackCode;
+        const message = typeof raw.message === 'string' ? raw.message : undefined;
+        return createNotebookError(rawCode, message, {
+            retryable: typeof raw.retryable === 'boolean' ? raw.retryable : undefined,
+            terminal: typeof raw.terminal === 'boolean' ? raw.terminal : undefined
+        });
+    }
+
+    private resolvePendingCommand(
+        record: SessionRecord,
+        requestId: string,
+        result: { ok: boolean; error?: NotebookError },
+        generation: number | undefined
+    ): void {
+        const pending = record.pendingCommands.get(requestId);
+        if (!pending) {
+            return;
+        }
+        if (generation !== undefined && generation !== pending.expectedGeneration) {
+            return;
+        }
+        clearTimeout(pending.timer);
+        record.pendingCommands.delete(requestId);
+        pending.resolve(result);
+    }
+
+    private eventGenerationMatches(record: SessionRecord, raw: Record<string, unknown>): boolean {
+        return raw.generation === undefined || raw.generation === record.generation;
+    }
+
+    private activeForRun(record: SessionRecord, raw: Record<string, unknown>): { active: ActiveBatch; runId: string } | undefined {
+        const active = record.activeBatch;
+        if (!active || active.settled) {
+            return undefined;
+        }
+        const runId = asString(raw.runId, 200);
+        if (!runId || runId !== active.runId) {
+            return undefined;
+        }
+        return { active, runId };
+    }
+
+    private activeForEvent(
+        record: SessionRecord,
+        raw: Record<string, unknown>
+    ): { active: ActiveBatch; runId: string; cellHandle: number } | undefined {
+        const context = this.activeForRun(record, raw);
+        if (!context) {
+            return undefined;
+        }
+        const cellHandle = asInteger(raw.cellHandle);
+        if (cellHandle === undefined) {
+            return undefined;
+        }
+        return { ...context, cellHandle };
+    }
+
+    private emitPayload(record: SessionRecord, payload: NotebookEventPayload): void {
+        const event: NotebookServerEvent = {
+            schema: NUKE_NOTEBOOK_SCHEMA_VERSION,
+            sequence: record.sequence + 1,
+            sessionId: record.sessionId,
+            generation: record.generation,
+            ...payload
+        } as NotebookServerEvent;
+        record.sequence += 1;
+        for (const listener of [...record.listeners]) {
+            try {
+                listener(event);
+            } catch {
+                // Listener failures must not break helper transport handling.
+            }
+        }
+    }
+
+    private emitStatus(record: SessionRecord, status: SessionStatus, error?: NotebookError): void {
+        record.status = status;
+        const payload: NotebookEventPayload = {
+            kind: 'sessionStatus',
+            status,
+            target: sanitizeTargetRef(record.target),
+            ...(error ? { error } : {})
+        };
+        this.emitPayload(record, payload);
+    }
+
+    private setStatusAndEmit(record: SessionRecord, status: SessionStatus): void {
+        this.emitStatus(record, status);
+    }
+
+    private handleExecutionInput(record: SessionRecord, raw: Record<string, unknown>): void {
+        const context = this.activeForEvent(record, raw);
+        if (!context) {
+            return;
+        }
+        const { active, runId, cellHandle } = context;
+        if (!active.cells.some((cell) => cell.cell.handle === cellHandle)) {
+            return;
+        }
+        const executionCount = raw.executionCount === undefined ? undefined : asInteger(raw.executionCount);
+        if (raw.executionCount !== undefined && executionCount === undefined) {
+            return;
+        }
+        active.currentCellHandle = cellHandle;
+        const payload: NotebookEventPayload = { kind: 'executionInput', runId, cellHandle };
+        if (executionCount !== undefined) {
+            payload.executionCount = executionCount;
+        }
+        this.emitPayload(record, payload);
+    }
+
+    private parseOutputItem(raw: unknown): NotebookOutputItem | undefined {
+        if (!isRecord(raw)) {
+            return undefined;
+        }
+        const mime = asString(raw.mime, 200);
+        if (!mime) {
+            return undefined;
+        }
+        if (typeof raw.data !== 'string') {
+            return undefined;
+        }
+        if (raw.encoding !== 'utf8' && raw.encoding !== 'base64') {
+            return undefined;
+        }
+        return { mime, data: raw.data, encoding: raw.encoding };
+    }
+
+    private validateOutputItems(
+        rawItems: unknown,
+        active: ActiveBatch,
+        cellHandle: number
+    ): { items: NotebookOutputItem[]; limited: boolean } {
+        if (!Array.isArray(rawItems)) {
+            return { items: [], limited: true };
+        }
+        const items: NotebookOutputItem[] = [];
+        let limited = rawItems.length > 256;
+        let used = active.cellBytes.get(cellHandle) ?? 0;
+        for (const raw of rawItems.slice(0, 256)) {
+            const item = this.parseOutputItem(raw);
+            if (!item) {
+                continue;
+            }
+            const size = outputItemBytes(item);
+            if (size > NOTEBOOK_LIMITS.maxRichItemBytes || used + size > NOTEBOOK_LIMITS.maxCellOutputBytes) {
+                limited = true;
+                continue;
+            }
+            used += size;
+            items.push(item);
+        }
+        active.cellBytes.set(cellHandle, used);
+        return { items, limited };
+    }
+
+    private validateUpdateItems(rawItems: unknown): { items: NotebookOutputItem[]; limited: boolean } {
+        if (!Array.isArray(rawItems)) {
+            return { items: [], limited: true };
+        }
+        const items: NotebookOutputItem[] = [];
+        let limited = rawItems.length > 256;
+        let used = 0;
+        for (const raw of rawItems.slice(0, 256)) {
+            const item = this.parseOutputItem(raw);
+            if (!item) {
+                continue;
+            }
+            const size = outputItemBytes(item);
+            if (size > NOTEBOOK_LIMITS.maxRichItemBytes || used + size > NOTEBOOK_LIMITS.maxCellOutputBytes) {
+                limited = true;
+                continue;
+            }
+            used += size;
+            items.push(item);
+        }
+        return { items, limited };
+    }
+
+    private parseMetadata(raw: unknown): Record<string, unknown> | undefined {
+        if (!isRecord(raw)) {
+            return undefined;
+        }
+        try {
+            const encoded = JSON.stringify(raw);
+            if (typeof encoded !== 'string' || Buffer.byteLength(encoded, 'utf8') > 64 * 1024) {
+                return undefined;
+            }
+        } catch {
+            return undefined;
+        }
+        return raw;
+    }
+
+    private emitTruncationNotice(record: SessionRecord, active: ActiveBatch, runId: string, cellHandle: number): void {
+        if (active.truncationNotified.has(cellHandle)) {
+            return;
+        }
+        active.truncationNotified.add(cellHandle);
+        const notice: CellOutputPayload = {
+            outputId: `truncated:${runId}:${cellHandle}`,
+            items: [{ mime: 'text/plain', data: '[Output truncated: display limit reached]\n', encoding: 'utf8' }]
+        };
+        this.emitPayload(record, {
+            kind: 'output',
+            runId,
+            cellHandle,
+            output: notice,
+            append: false
+        });
+    }
+
+    private handleOutput(record: SessionRecord, raw: Record<string, unknown>): void {
+        const context = this.activeForEvent(record, raw);
+        if (!context) {
+            return;
+        }
+        const { active, runId, cellHandle } = context;
+        if (!active.cells.some((cell) => cell.cell.handle === cellHandle)) {
+            return;
+        }
+        if (active.truncationNotified.has(cellHandle)) {
+            return;
+        }
+        if (!isRecord(raw.output) || typeof raw.append !== 'boolean') {
+            return;
+        }
+        const outputId = asString(raw.output.outputId, 512);
+        if (!outputId) {
+            return;
+        }
+        const { items, limited } = this.validateOutputItems(raw.output.items, active, cellHandle);
+        if (items.length > 0) {
+            const output: CellOutputPayload = { outputId, items };
+            const metadata = this.parseMetadata(raw.output.metadata);
+            if (metadata) {
+                output.metadata = metadata;
+            }
+            this.emitPayload(record, {
+                kind: 'output',
+                runId,
+                cellHandle,
+                output,
+                append: raw.append
+            });
+        }
+        if (limited) {
+            this.emitTruncationNotice(record, active, runId, cellHandle);
+        }
+    }
+
+    private handleOutputUpdate(record: SessionRecord, raw: Record<string, unknown>): void {
+        const context = this.activeForEvent(record, raw);
+        if (!context) {
+            return;
+        }
+        const { active, runId, cellHandle } = context;
+        if (active.truncationNotified.has(cellHandle)) {
+            return;
+        }
+        const outputId = asString(raw.outputId, 512);
+        if (!outputId) {
+            return;
+        }
+        const { items, limited } = this.validateUpdateItems(raw.items);
+        if (items.length > 0) {
+            const payload: NotebookEventPayload = {
+                kind: 'outputUpdate',
+                runId,
+                cellHandle,
+                outputId,
+                items
+            };
+            const metadata = this.parseMetadata(raw.metadata);
+            if (metadata) {
+                payload.metadata = metadata;
+            }
+            this.emitPayload(record, payload);
+        }
+        if (limited) {
+            this.emitTruncationNotice(record, active, runId, active.currentCellHandle ?? cellHandle);
+        }
+    }
+
+    private handleOutputClear(record: SessionRecord, raw: Record<string, unknown>): void {
+        const context = this.activeForEvent(record, raw);
+        if (!context) {
+            return;
+        }
+        const { active, runId, cellHandle } = context;
+        if (!active.cells.some((cell) => cell.cell.handle === cellHandle)) {
+            return;
+        }
+        const payload: NotebookEventPayload = { kind: 'outputClear', runId, cellHandle };
+        if (typeof raw.wait === 'boolean') {
+            payload.wait = raw.wait;
+        }
+        this.emitPayload(record, payload);
+    }
+
+    private handleCellFinished(record: SessionRecord, raw: Record<string, unknown>): void {
+        const context = this.activeForEvent(record, raw);
+        if (!context) {
+            return;
+        }
+        const { active, runId, cellHandle } = context;
+        if (!active.cells.some((cell) => cell.cell.handle === cellHandle)) {
+            return;
+        }
+        const status = raw.status;
+        if (status !== 'ok' && status !== 'error' && status !== 'interrupted' && status !== 'skipped' && status !== 'failed') {
+            return;
+        }
+        const executionCount = raw.executionCount === undefined ? undefined : asInteger(raw.executionCount);
+        if (raw.executionCount !== undefined && executionCount === undefined) {
+            return;
+        }
+        const error = raw.error === undefined ? undefined : this.parseHelperError(raw.error, 'kernelExited');
+        const payload: NotebookEventPayload = {
+            kind: 'cellFinished',
+            runId,
+            cellHandle,
+            status
+        };
+        if (executionCount !== undefined) {
+            payload.executionCount = executionCount;
+        }
+        if (error) {
+            payload.error = error;
+        }
+        active.finishedCells.add(cellHandle);
+        if (active.currentCellHandle === cellHandle) {
+            active.currentCellHandle = undefined;
+        }
+        this.emitPayload(record, payload);
+    }
+
+    private handleBatchFinished(record: SessionRecord, raw: Record<string, unknown>): void {
+        const context = this.activeForRun(record, raw);
+        if (!context) {
+            return;
+        }
+        const { active, runId } = context;
+        const status = raw.status;
+        if (status !== 'ok' && status !== 'error' && status !== 'interrupted' && status !== 'cancelled') {
+            return;
+        }
+        const error =
+            raw.error === undefined ? undefined : this.parseHelperError(raw.error, status === 'error' ? 'kernelExited' : 'interrupted');
+        const payload: NotebookEventPayload = {
+            kind: 'batchFinished',
+            runId,
+            status
+        };
+        if (error) {
+            payload.error = error;
+        }
+        this.emitPayload(record, payload);
+        active.settled = true;
+        record.activeBatch = undefined;
+        let result: ExecuteBatchResult;
+        if (status === 'ok' || status === 'error') {
+            result = error ? { ok: false, runId, error } : { ok: true, runId };
+        } else if (status === 'interrupted') {
+            result = {
+                ok: false,
+                runId,
+                error:
+                    error ?? createNotebookError('interrupted', 'Notebook execution was interrupted.', { retryable: true, terminal: false })
+            };
+        } else {
+            result = {
+                ok: false,
+                runId,
+                error:
+                    error ?? createNotebookError('interrupted', 'Notebook execution was cancelled.', { retryable: true, terminal: false })
+            };
+        }
+        active.resolve(result);
+    }
+}

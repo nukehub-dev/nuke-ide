@@ -38,6 +38,7 @@ import { OpenHandler, WidgetFactory, ApplicationShell } from '@theia/core/lib/br
 import { NukeToolsContribution } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
 import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
+import { NukeAnalysisRecipeContribution } from 'nuke-core/lib/common/nuke-analysis-recipe-protocol';
 
 import { NukeCadBackendService, NukeCadBackendServicePath } from '../common/nuke-cad-protocol';
 import { NukeCadFrontendService } from './nuke-cad-frontend-service';
@@ -64,6 +65,7 @@ import { IndexedDbRecoveryStorage } from './document/recovery-storage';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FestimMeshExportService } from './mesh/festim-mesh-export-service';
 import { NukeCadCommandContribution } from './contributions/nuke-cad-command-contribution';
+import { NukeCadNotebookCommandContribution, NukeCadNotebookRecipeContribution } from './notebook/nuke-cad-notebook-recipes';
 import { NukeCadToolsContribution } from './contributions/nuke-cad-tools-contribution';
 import { NukeCadMenuContribution } from './contributions/nuke-cad-menu-contribution';
 import { NukeCadOpenHandler } from './contributions/nuke-cad-openhandler-contribution';
@@ -221,4 +223,9 @@ export default new ContainerModule((bind) => {
         }))
         .inSingletonScope();
     bind(FoamPanelWidget).toSelf();
+
+    bind(NukeCadNotebookRecipeContribution).toSelf().inSingletonScope();
+    bind(NukeAnalysisRecipeContribution).toService(NukeCadNotebookRecipeContribution);
+    bind(NukeCadNotebookCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(NukeCadNotebookCommandContribution);
 });

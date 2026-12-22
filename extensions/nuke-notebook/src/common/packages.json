@@ -1,0 +1,27 @@
+{
+  "runtime": [
+    {
+      "name": "ipykernel",
+      "required": true,
+      "condaSpec": "ipykernel",
+      "pipSpec": "ipykernel>=6.29,<8",
+      "minVersion": "6.29",
+      "maxVersion": "8"
+    },
+    {
+      "name": "jupyter_client",
+      "required": true,
+      "condaSpec": "jupyter_client",
+      "pipSpec": "jupyter-client>=8,<9",
+      "minVersion": "8",
+      "maxVersion": "9"
+    },
+    {
+      "name": "ipython",
+      "required": false,
+      "condaSpec": "ipython<9",
+      "minVersion": "8",
+      "maxVersion": "9"
+    }
+  ]
+}

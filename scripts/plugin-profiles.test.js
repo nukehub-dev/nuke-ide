@@ -1,0 +1,367 @@
+// @ts-check
+import { describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+    REQUIRED_PLUGINS,
+    resolvePluginProfile,
+    stagePluginDirectory,
+    validateDeployedPlugins,
+    verifyPluginDirectory
+} from './plugin-profiles.js';
+
+const rootPackage = {
+    theiaPlugins: {
+        'eclipse-theia.builtin-extension-pack': 'https://example.invalid/builtin.vsix',
+        'ms-python.python': 'https://example.invalid/python.vsix',
+        'ms-toolsai.jupyter': 'https://example.invalid/jupyter.vsix',
+        'pkief.material-icon-theme': 'https://example.invalid/icons.vsix'
+    }
+};
+
+const PROVIDER_IDS = ['ms-python.python', 'ms-toolsai.jupyter'];
+
+const EXPECTED_PROVIDERS = {
+    legacy: ['ms-python.python', 'ms-toolsai.jupyter'],
+    bridge: ['ms-toolsai.jupyter'],
+    native: [],
+    'native-with-python': ['ms-python.python'],
+    minimal: []
+};
+
+function deployedPlugins(providerIds = []) {
+    const base = REQUIRED_PLUGINS.map((id) => ({
+        id,
+        version: '1.0.0',
+        packageJson: {
+            publisher: id.split('.')[0],
+            name: id.split('.').slice(1).join('.'),
+            version: '1.0.0',
+            contributes: {}
+        },
+        files: new Set()
+    }));
+    const providers = providerIds.map((id) => ({
+        id,
+        version: '1.0.0',
+        packageJson: {
+            publisher: id.split('.')[0],
+            name: id.split('.').slice(1).join('.'),
+            version: '1.0.0',
+            contributes: {}
+        },
+        files: new Set()
+    }));
+    return [...base, ...providers];
+}
+
+function writePlugin(source, id, extra = {}) {
+    const pluginDir = path.join(source, id);
+    fs.mkdirSync(pluginDir, { recursive: true });
+    const [publisher, ...rest] = id.split('.');
+    fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ publisher, name: rest.join('.'), version: '1.0.0', ...extra }));
+}
+
+function createPluginSource(root, providerIds = PROVIDER_IDS) {
+    const source = path.join(root, 'source');
+    fs.mkdirSync(source, { recursive: true });
+    for (const id of REQUIRED_PLUGINS) {
+        writePlugin(source, id);
+    }
+    for (const id of providerIds) {
+        writePlugin(source, id);
+    }
+    return source;
+}
+
+describe('plugin profiles', () => {
+    it('lists all proposed profiles with independent Microsoft plugin selection', () => {
+        expect(resolvePluginProfile('legacy', rootPackage).excludeIds).toEqual([]);
+        expect(resolvePluginProfile('bridge', rootPackage).excludeIds).toEqual(['ms-python.python']);
+        expect(resolvePluginProfile('native', rootPackage).excludeIds).toEqual(['ms-python.python', 'ms-toolsai.jupyter']);
+        expect(resolvePluginProfile('native-with-python', rootPackage).excludeIds).toEqual(['ms-toolsai.jupyter']);
+        expect(resolvePluginProfile('minimal', rootPackage).nativeExtensions).toEqual([]);
+        for (const [profile, providers] of Object.entries(EXPECTED_PROVIDERS)) {
+            expect(resolvePluginProfile(profile, rootPackage).requiredProviderIds).toEqual(providers);
+        }
+    });
+
+    it('includes profile-specific provider plugins in requiredIds', () => {
+        for (const [profile, providers] of Object.entries(EXPECTED_PROVIDERS)) {
+            const plan = resolvePluginProfile(profile, rootPackage);
+            expect(plan.requiredIds).toEqual([...REQUIRED_PLUGINS, ...providers]);
+            for (const provider of PROVIDER_IDS) {
+                if (providers.includes(provider)) {
+                    expect(plan.requiredIds).toContain(provider);
+                } else {
+                    expect(plan.requiredIds).not.toContain(provider);
+                }
+            }
+        }
+    });
+
+    it('filters excluded plugins from the pinned manifest', () => {
+        const native = resolvePluginProfile('native', rootPackage);
+        expect(Object.keys(native.plugins)).not.toContain('ms-python.python');
+        expect(Object.keys(native.plugins)).not.toContain('ms-toolsai.jupyter');
+        expect(Object.keys(native.plugins)).toContain('eclipse-theia.builtin-extension-pack');
+    });
+
+    it('rejects unknown profiles and unpinned URLs', () => {
+        expect(() => resolvePluginProfile('mystery', rootPackage)).toThrow(/Unknown plugin profile/);
+        expect(() => resolvePluginProfile('legacy', { theiaPlugins: { 'ms-python.python': '' } })).toThrow(/no pinned/);
+        expect(() => resolvePluginProfile('legacy', {})).toThrow(/no pinned theiaPlugins/);
+        expect(() =>
+            resolvePluginProfile('bridge', { theiaPlugins: { 'ms-python.python': 'https://example.invalid/python.vsix' } })
+        ).toThrow(/requires provider plugin "ms-toolsai\.jupyter"/);
+    });
+
+    it('accepts a clean native plugin tree', () => {
+        const result = validateDeployedPlugins('native', deployedPlugins());
+        expect(result.valid).toBe(true);
+        expect(result.errors).toEqual([]);
+    });
+
+    it('requires the profile-specific provider plugins in deployed trees', () => {
+        const validCases = [
+            ['legacy', PROVIDER_IDS],
+            ['bridge', ['ms-toolsai.jupyter']],
+            ['native', []],
+            ['native-with-python', ['ms-python.python']],
+            ['minimal', []]
+        ];
+        for (const [profile, providers] of validCases) {
+            expect(validateDeployedPlugins(profile, deployedPlugins(providers)).valid, `${profile} valid`).toBe(true);
+        }
+        const missingCases = [
+            ['legacy', ['ms-toolsai.jupyter'], 'ms-python.python'],
+            ['legacy', ['ms-python.python'], 'ms-toolsai.jupyter'],
+            ['bridge', [], 'ms-toolsai.jupyter'],
+            ['native-with-python', [], 'ms-python.python']
+        ];
+        for (const [profile, providers, missing] of missingCases) {
+            const result = validateDeployedPlugins(profile, deployedPlugins(providers));
+            expect(result.valid, `${profile} missing ${missing}`).toBe(false);
+            expect(
+                result.errors.some(
+                    (error) =>
+                        error.includes(`required plugin "${missing}" is missing for profile "${profile}"`) &&
+                        /required provider/.test(error)
+                )
+            ).toBe(true);
+        }
+    });
+
+    it('fails closed when a forbidden plugin is deployed or referenced indirectly', () => {
+        const withPython = [
+            ...deployedPlugins(),
+            ...deployedPlugins(['ms-python.python']).filter((plugin) => plugin.id === 'ms-python.python')
+        ];
+        expect(validateDeployedPlugins('native', withPython).errors.some((e) => /forbidden.*plugin/.test(e))).toBe(true);
+        const indirect = deployedPlugins(['ms-toolsai.jupyter']).map((plugin) =>
+            plugin.id === 'vscode.ipynb'
+                ? {
+                      ...plugin,
+                      packageJson: {
+                          ...plugin.packageJson,
+                          extensionDependencies: ['ms-toolsai.jupyter']
+                      }
+                  }
+                : plugin
+        );
+        expect(validateDeployedPlugins('native', indirect).errors.some((e) => e.includes('references a forbidden'))).toBe(true);
+        expect(validateDeployedPlugins('bridge', indirect).valid).toBe(true);
+    });
+
+    it('fails closed when a required built-in or renderer entrypoint is missing', () => {
+        const missing = deployedPlugins().filter((plugin) => plugin.id !== 'vscode.ipynb');
+        expect(validateDeployedPlugins('native', missing).errors.some((e) => e.includes('vscode.ipynb'))).toBe(true);
+        const brokenRenderer = deployedPlugins().map((plugin) =>
+            plugin.id === 'vscode.builtin-notebook-renderers'
+                ? {
+                      ...plugin,
+                      packageJson: {
+                          ...plugin.packageJson,
+                          contributes: {
+                              notebookRenderer: [{ id: 'x', entrypoint: './renderer.js' }]
+                          }
+                      },
+                      files: new Set()
+                  }
+                : plugin
+        );
+        expect(validateDeployedPlugins('native', brokenRenderer).errors.some((e) => e.includes('renderer entrypoint'))).toBe(true);
+    });
+
+    it('stages only allowed plugins and verifies the staged tree', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = path.join(dir, 'source');
+            const out = path.join(dir, 'staged');
+            const root = path.join(dir, 'package.json');
+            fs.mkdirSync(source, { recursive: true });
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            for (const id of REQUIRED_PLUGINS) {
+                writePlugin(source, id);
+            }
+            writePlugin(source, 'ms-python.python');
+            writePlugin(source, 'ms-python.debugpy', { extensionDependencies: ['ms-python.python'] });
+            writePlugin(source, 'ms-toolsai.jupyter');
+            writePlugin(source, 'ms-toolsai.jupyter-renderers');
+            const manifest = stagePluginDirectory('native', root, source, out);
+            expect(manifest.profile).toBe('native');
+            expect(manifest.requiredIds).toEqual(REQUIRED_PLUGINS);
+            expect(manifest.plugins).not.toContain('ms-python.python');
+            expect(manifest.plugins).not.toContain('ms-python.debugpy');
+            expect(manifest.plugins).not.toContain('ms-toolsai.jupyter');
+            expect(manifest.plugins).not.toContain('ms-toolsai.jupyter-renderers');
+            expect(fs.existsSync(path.join(out, 'ms-python.python'))).toBe(false);
+            expect(fs.existsSync(path.join(out, 'ms-python.debugpy'))).toBe(false);
+            expect(verifyPluginDirectory('native', out).valid).toBe(true);
+            // An allowed plugin still carrying an indirect dependency on a
+            // forbidden Microsoft plugin fails closed instead of being staged.
+            writePlugin(source, 'related.python-helper', { extensionDependencies: ['ms-python.python'] });
+            expect(() => stagePluginDirectory('native', root, source, out)).toThrow(/forbidden Microsoft plugin/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('stages and verifies every profile when its required providers are present', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = createPluginSource(dir);
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            for (const [profile, providers] of Object.entries(EXPECTED_PROVIDERS)) {
+                const out = path.join(dir, `staged-${profile}`);
+                const manifest = stagePluginDirectory(profile, root, source, out);
+                expect(manifest.profile).toBe(profile);
+                expect(manifest.requiredIds).toEqual([...REQUIRED_PLUGINS, ...providers]);
+                expect(manifest.plugins).toEqual(expect.arrayContaining([...REQUIRED_PLUGINS, ...providers]));
+                for (const provider of PROVIDER_IDS) {
+                    if (providers.includes(provider)) {
+                        expect(manifest.plugins).toContain(provider);
+                        expect(fs.existsSync(path.join(out, provider))).toBe(true);
+                    } else {
+                        expect(manifest.plugins).not.toContain(provider);
+                        expect(fs.existsSync(path.join(out, provider))).toBe(false);
+                    }
+                }
+                expect(verifyPluginDirectory(profile, out).valid).toBe(true);
+            }
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects verifying a native staging directory as a profile that requires providers', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = createPluginSource(dir);
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            const nativeOut = path.join(dir, 'staged-native');
+            stagePluginDirectory('native', root, source, nativeOut);
+            expect(verifyPluginDirectory('native', nativeOut).valid).toBe(true);
+            const mismatched = [
+                ['legacy', ['ms-python.python', 'ms-toolsai.jupyter']],
+                ['bridge', ['ms-toolsai.jupyter']],
+                ['native-with-python', ['ms-python.python']]
+            ];
+            for (const [profile, missingProviders] of mismatched) {
+                const result = verifyPluginDirectory(profile, nativeOut);
+                expect(result.valid, `${profile} must reject the native tree`).toBe(false);
+                for (const missing of missingProviders) {
+                    expect(result.errors.some((error) => error.includes(missing) && error.includes(profile))).toBe(true);
+                }
+            }
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('fails staging without a success manifest when a source tree is missing a required provider', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            const legacySource = createPluginSource(path.join(dir, 'legacy-partial'), ['ms-toolsai.jupyter']);
+            const legacyOut = path.join(dir, 'staged-legacy');
+            let legacyError;
+            try {
+                stagePluginDirectory('legacy', root, legacySource, legacyOut);
+            } catch (error) {
+                legacyError = error;
+            }
+            expect(legacyError).toBeInstanceOf(Error);
+            expect(
+                (legacyError instanceof Error ? legacyError.message : '').includes('required plugin "ms-python.python" is missing')
+            ).toBe(true);
+            expect((legacyError instanceof Error ? legacyError.message : '').includes('(required provider)')).toBe(true);
+            expect((legacyError instanceof Error ? legacyError.message : '').includes('yarn download:plugins')).toBe(true);
+            expect(fs.existsSync(path.join(legacyOut, '.nuke-plugin-profile.json'))).toBe(false);
+            expect(fs.existsSync(legacyOut)).toBe(false);
+
+            const bridgeSource = createPluginSource(path.join(dir, 'bridge-partial'), ['ms-python.python']);
+            const bridgeOut = path.join(dir, 'staged-bridge');
+            expect(() => stagePluginDirectory('bridge', root, bridgeSource, bridgeOut)).toThrow(
+                /required plugin "ms-toolsai\.jupyter" is missing for profile "bridge" \(required provider\)/
+            );
+            expect(fs.existsSync(path.join(bridgeOut, '.nuke-plugin-profile.json'))).toBe(false);
+            expect(fs.existsSync(bridgeOut)).toBe(false);
+
+            const nativeWithPythonSource = createPluginSource(path.join(dir, 'native-with-python-partial'), ['ms-toolsai.jupyter']);
+            const nativeWithPythonOut = path.join(dir, 'staged-native-with-python');
+            expect(() => stagePluginDirectory('native-with-python', root, nativeWithPythonSource, nativeWithPythonOut)).toThrow(
+                /required plugin "ms-python\.python" is missing for profile "native-with-python" \(required provider\)/
+            );
+            expect(fs.existsSync(path.join(nativeWithPythonOut, '.nuke-plugin-profile.json'))).toBe(false);
+            expect(fs.existsSync(nativeWithPythonOut)).toBe(false);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('supports unpacked VSIX extension/package.json layouts and checks declared dependencies', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = path.join(dir, 'source');
+            const out = path.join(dir, 'staged');
+            const root = path.join(dir, 'package.json');
+            fs.mkdirSync(source, { recursive: true });
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            for (const id of REQUIRED_PLUGINS) {
+                const [publisher, ...rest] = id.split('.');
+                const pluginDir = path.join(source, id, 'extension');
+                fs.mkdirSync(pluginDir, { recursive: true });
+                fs.writeFileSync(
+                    path.join(pluginDir, 'package.json'),
+                    JSON.stringify({ publisher, name: rest.join('.'), version: '1.0.0' })
+                );
+            }
+            const manifest = stagePluginDirectory('native', root, source, out);
+            expect(manifest.plugins).toHaveLength(REQUIRED_PLUGINS.length);
+            expect(fs.existsSync(path.join(out, 'vscode.ipynb', 'extension', 'package.json'))).toBe(true);
+            const result = verifyPluginDirectory('native', out);
+            expect(result.valid).toBe(true);
+            expect(result.warnings).toEqual([]);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('refuses unsafe staging targets', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = path.join(dir, 'source');
+            fs.mkdirSync(source, { recursive: true });
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            expect(() => stagePluginDirectory('native', root, source, source)).toThrow(/Refusing to stage/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

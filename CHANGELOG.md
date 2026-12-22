@@ -32,6 +32,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changing the document.
 - nuke-cad: An opt-in Keep local recovery setting keeps unsaved CAD drafts and stable sketches per workspace on the
   device for explicit Open copy, Discard copy, Clear recovery copies or Later.
+- nuke-core: Python targets have stable opaque identities and revisions, targeted readiness and install previews, and filtered
+  launch environments that keep venvs sharing a Python binary distinct.
+- nuke-core: Plugin profile verification requires each profile's Microsoft providers, and deleting an environment warns about
+  registered active work with Delete Anyway/Cancel before type-to-confirm.
+- nuke-core: Core's environment pickers show advisory notebook readiness next to each Python environment without blocking selection or starting kernels.
+- nuke-notebook: Standard `.ipynb` files run in explicit local Python environments through a native kernel controller with
+  interrupt, restart, shutdown, safe saves, passive output policy, outline navigation, frozen pins and explicit comparisons.
+- nuke-notebook: Analyze in Notebook recipes preview and insert editable Markdown and Python cells for OpenMC statepoints,
+  CAD models, FESTIM CSVs and OpenFOAM series without running simulations or installing packages.
+- nuke-notebook: Plugin profiles stage and verify build-owned plugin trees while legacy defaults keep both Microsoft plugins
+  and native execution off until the JupyterLab compatibility gates pass.
+- nuke-notebook: Deleting an environment warns about active notebook sessions using it before deletion proceeds.
+- nuke-python: Python files gain target-aware completion, hover and go-to-definition, pytest Test Explorer integration and
+  debugpy launch/breakpoint debugging; Nuke Python owns visible Python editor actions only in bridge/native profiles.
+- nuke-essentials: The standard Debug and Testing views, commands and keybindings are enabled for Nuke Python's debugpy
+  sessions and pytest Test Explorer controller.
+- nuke-python: Python files and selections run against the selected Core interpreter with structured arguments, a framed
+  persistent REPL, Ruff diagnostics and explicit pytest discovery and execution without the notebook extension.
 
 ### Changed
 
@@ -80,6 +98,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Large STEP files use a scale-aware display tolerance on first open, and killed model processes report their signal or likely out-of-memory cause instead of a null exit code.
 - nuke-core: Background package detection no longer overrides a newly configured Python environment.
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
+- nuke-notebook: New Jupyter Notebook opens an untitled notebook without overwriting existing files, exposes one creation action and normalizes `.ipynb` suffixes on Save As.
+- nuke-notebook: Save As keeps newer edits/outputs and open sources, binds overwrite consent to the observed file version, and preserves competing or concurrently replaced files.
+- nuke-notebook: Analysis provenance metadata is saved inside the notebook's standard metadata and remains removable without changing cells or rerun behavior.
 - nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.
 - nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.
 

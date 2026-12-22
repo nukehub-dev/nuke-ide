@@ -65,7 +65,14 @@ import {
     CreateEnvironmentCommand,
     DependencyInstallCommand
 } from '../common/nuke-core-protocol';
-import { EnvironmentService, PackageService, HealthService } from './services';
+import type {
+    NotebookReadiness,
+    NotebookReadinessRequest,
+    PythonTargetListResult,
+    PythonTargetRefResolution,
+    TargetedInstallPlan
+} from '../common/python-target-protocol';
+import { EnvironmentService, PackageService, HealthService, PythonTargetService } from './services';
 
 @injectable()
 export class NukeCoreBackendServiceImpl implements NukeCoreBackendServiceInterface {
@@ -77,6 +84,9 @@ export class NukeCoreBackendServiceImpl implements NukeCoreBackendServiceInterfa
 
     @inject(HealthService)
     protected readonly healthService: HealthService;
+
+    @inject(PythonTargetService)
+    protected readonly pythonTargetService: PythonTargetService;
 
     /**
      * Update the global Python configuration used by the extension.
@@ -305,5 +315,27 @@ export class NukeCoreBackendServiceImpl implements NukeCoreBackendServiceInterfa
      */
     async deleteEnvironment(env: NukeEnvironment): Promise<{ success: boolean; error?: string }> {
         return this.environmentService.deleteEnvironment(env);
+    }
+
+    async listPythonTargets(options?: { searchWorkspace?: boolean }): Promise<PythonTargetListResult> {
+        this.pythonTargetService.invalidate();
+        return this.pythonTargetService.listTargets(options);
+    }
+
+    async resolvePythonTarget(targetId: string): Promise<PythonTargetRefResolution> {
+        const resolved = await this.pythonTargetService.resolveTarget(targetId);
+        return {
+            target: resolved.target,
+            error: resolved.error,
+            message: resolved.message
+        };
+    }
+
+    async probeNotebookReadiness(request: NotebookReadinessRequest): Promise<NotebookReadiness> {
+        return this.pythonTargetService.probeReadiness(request);
+    }
+
+    async prepareTargetedInstall(request: NotebookReadinessRequest): Promise<TargetedInstallPlan> {
+        return this.pythonTargetService.prepareTargetedInstall(request);
     }
 }

@@ -28,22 +28,29 @@
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { StatusBar, StatusBarAlignment } from '@theia/core/lib/browser/status-bar';
-import { QuickPickService, QuickPickItem, QuickPickSeparator } from '@theia/core/lib/browser/quick-input';
+import { QuickPickService } from '@theia/core/lib/browser/quick-input';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { CommandService } from '@theia/core/lib/common/command';
 import { CommonCommands } from '@theia/core/lib/browser/common-commands';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 
-import { EnvironmentActionsHelper, NukeCoreService } from '../services';
+import {
+    EnvironmentActionsHelper,
+    NukeCoreService,
+    NotebookReadinessPickerService,
+    buildEnvironmentPickerItems,
+    type EnvironmentPickerAction,
+    type EnvironmentPickerEntry,
+    type NotebookReadinessDisplay
+} from '../services';
 import { NukeEnvironment, NukeCoreStatusBarVisibility } from '../../common/nuke-core-protocol';
 import { NukeCoreVisibilityService } from '../services/nuke-core-visibility-service';
 
-/**
- * Quick pick item extension carrying an environment or action value.
- */
-interface EnvironmentQuickPickItem extends QuickPickItem {
-    value?: NukeEnvironment | 'settings' | 'refresh' | '__create__';
-}
+const STATUS_BAR_PICKER_ACTIONS: EnvironmentPickerAction[] = [
+    { label: '➕ Create new environment', value: '__create__' },
+    { label: '🔄 Refresh environments', value: 'refresh' },
+    { label: '$(settings) Open Settings...', value: 'settings' }
+];
 
 /**
  * Contributes a status-bar entry that displays and controls the active Nuke Python environment.
@@ -83,6 +90,9 @@ export class NukeCoreStatusBarContribution implements FrontendApplicationContrib
 
     @inject(EnvironmentActionsHelper)
     protected readonly envActions: EnvironmentActionsHelper;
+
+    @inject(NotebookReadinessPickerService)
+    protected readonly notebookReadiness: NotebookReadinessPickerService;
 
     @inject(PreferenceService)
     protected readonly preferences: PreferenceService;
@@ -301,7 +311,8 @@ export class NukeCoreStatusBarContribution implements FrontendApplicationContrib
 
         try {
             const environments = await this.nukeCore.listEnvironments(true);
-            const items = this.buildPickerItems(environments);
+            const readiness = await this.notebookReadiness.getPickerReadiness(environments);
+            const items = this.buildPickerItems(environments, undefined, readiness);
 
             const placeholder =
                 environments.length > 0 ? 'Select Nuke environment or open settings' : 'No environments found. Open settings to configure.';
@@ -313,6 +324,7 @@ export class NukeCoreStatusBarContribution implements FrontendApplicationContrib
             } else if (selected.value === 'settings') {
                 this.openSettings();
             } else if (selected.value === 'refresh') {
+                this.notebookReadiness.invalidate();
                 this.showEnvironmentPickerForUnconfigured();
             } else if (selected.value === '__create__') {
                 this.commandService.executeCommand('nuke.core.createEnvironment');
@@ -365,7 +377,7 @@ export class NukeCoreStatusBarContribution implements FrontendApplicationContrib
             const current = await this.nukeCore.getSelectedEnvironment();
 
             if (environments.length === 0) {
-                const items: Array<EnvironmentQuickPickItem | QuickPickSeparator> = [
+                const items: EnvironmentPickerEntry[] = [
                     { label: '$(settings) Open Settings', value: 'settings' },
                     { label: '$(refresh) Refresh', value: 'refresh' }
                 ];
@@ -374,12 +386,14 @@ export class NukeCoreStatusBarContribution implements FrontendApplicationContrib
                 if (choice?.value === 'settings') {
                     this.openSettings();
                 } else if (choice?.value === 'refresh') {
+                    this.notebookReadiness.invalidate();
                     this.showEnvironmentPicker();
                 }
                 return;
             }
 
-            const items = this.buildPickerItems(environments, current);
+            const readiness = await this.notebookReadiness.getPickerReadiness(environments);
+            const items = this.buildPickerItems(environments, current, readiness);
 
             const selected = await this.quickPick.show(items, {
                 placeholder: 'Select Nuke Environment'
@@ -390,6 +404,7 @@ export class NukeCoreStatusBarContribution implements FrontendApplicationContrib
             } else if (selected.value === 'settings') {
                 this.openSettings();
             } else if (selected.value === 'refresh') {
+                this.notebookReadiness.invalidate();
                 this.showEnvironmentPicker();
             } else if (selected.value === '__create__') {
                 this.commandService.executeCommand('nuke.core.createEnvironment');
@@ -438,41 +453,18 @@ export class NukeCoreStatusBarContribution implements FrontendApplicationContrib
      *
      * @param environments - All discovered environments.
      * @param current - The currently active environment (used to render a check-mark).
+     * @param readiness - Advisory notebook readiness display keyed by environment picker key.
      * @returns A list of quick-pick items and separators ready for {@link QuickPickService.show}.
      */
     private buildPickerItems(
         environments: NukeEnvironment[],
-        current?: NukeEnvironment
-    ): Array<EnvironmentQuickPickItem | QuickPickSeparator> {
-        const condaEnvs = environments.filter((e) => e.type === 'conda');
-        const venvEnvs = environments.filter((e) => e.type === 'venv' || e.type === 'virtualenv');
-        const otherEnvs = environments.filter((e) => !['conda', 'venv', 'virtualenv'].includes(e.type));
-
-        const items: Array<EnvironmentQuickPickItem | QuickPickSeparator> = [];
-
-        const addGroup = (label: string, envs: NukeEnvironment[], icon: string) => {
-            if (envs.length === 0) return;
-            items.push({ type: 'separator', label });
-            for (const env of envs) {
-                const isActive = current?.pythonPath === env.pythonPath;
-                items.push({
-                    label: `${isActive ? '✓ ' : ''}${icon} ${env.name}`,
-                    description: env.version || '',
-                    detail: env.pythonPath,
-                    value: env
-                });
-            }
-        };
-
-        addGroup('Conda Environments', condaEnvs, '🐍');
-        addGroup('Virtual Environments', venvEnvs, '📦');
-        addGroup('Other', otherEnvs, '🐧');
-
-        items.push({ type: 'separator', label: 'Actions' });
-        items.push({ label: '➕ Create new environment', value: '__create__' });
-        items.push({ label: '🔄 Refresh environments', value: 'refresh' });
-        items.push({ label: '$(settings) Open Settings...', value: 'settings' });
-
-        return items;
+        current: NukeEnvironment | undefined,
+        readiness?: ReadonlyMap<string, NotebookReadinessDisplay>
+    ): EnvironmentPickerEntry[] {
+        return buildEnvironmentPickerItems(environments, {
+            current,
+            actions: STATUS_BAR_PICKER_ACTIONS,
+            readiness
+        });
     }
 }

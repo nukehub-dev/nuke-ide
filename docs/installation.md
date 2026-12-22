@@ -68,6 +68,34 @@ scripts. The FEM analysis panel additionally needs the external `ccx` (CalculiX)
 executable on `PATH` or pointed to with `NUKE_CCX` — it is not a Python
 package.
 
+### Notebook and Python tooling runtime
+
+Nuke Notebook and Nuke Python follow the interpreter selected in Nuke Core. The
+full Docker/CI environment installs the supported runtime lines; a selected
+target can preview and install missing notebook support explicitly.
+
+| Package                             | Supported line  | Purpose                                                    |
+| ----------------------------------- | --------------- | ---------------------------------------------------------- |
+| `ipykernel`                         | `>=6.29,<8`     | Local Python kernel launched by the notebook helper        |
+| `jupyter-client` (`jupyter_client`) | `>=8,<9`        | Kernel supervision, messaging and cleanup in Nuke Notebook |
+| `ipython<9`                         | `>=8,<9`        | Interactive runtime; kept below 9 for CAD/FESTIM parity    |
+| `pytest`                            | `>=7,<9`        | Explicit Python test discovery and execution               |
+| `ruff`                              | current release | Python formatting and lint diagnostics                     |
+
+```bash
+conda install -c conda-forge ipykernel jupyter_client "ipython<9" pytest ruff
+# or, inside a plain venv selected for a notebook:
+python -m pip install "ipykernel>=6.29,<8" "jupyter-client>=8,<9" "ipython<9"
+```
+
+Nuke Notebook never starts a kernel or installs dependencies on open. Nuke
+Python and notebook execution stay optional: excluding `nuke-notebook` does
+not affect Python file tools, and excluding both does not affect CAD, OpenMC
+or FESTIM backends. Native notebook/Python UI activation is selected with the
+`NUKE_PLUGIN_PROFILE` staging wrapper; see the
+[Notebook compatibility guide](../extensions/nuke-notebook/docs/user/compatibility.md)
+and the [Python tools guide](../extensions/nuke-python/docs/user/python-tools.md).
+
 ### FESTIM Studio Python toolchain
 
 FESTIM Studio uses the FESTIM 2.2 line, DOLFINx, and h5py from the selected

@@ -67,6 +67,13 @@ import {
     CreateEnvironmentCommand,
     DependencyInstallCommand
 } from '../../common/nuke-core-protocol';
+import type {
+    NotebookReadiness,
+    NotebookReadinessRequest,
+    PythonTargetListResult,
+    PythonTargetRefResolution,
+    TargetedInstallPlan
+} from '../../common/python-target-protocol';
 import { NukeCoreVisibilityService } from './nuke-core-visibility-service';
 
 /**
@@ -602,6 +609,34 @@ export class NukeCoreService {
 
     private clearCache(): void {
         this.backend.setConfig({ ...this.currentConfig });
+    }
+
+    /**
+     * List opaque Python targets with stable identity and revision metadata.
+     */
+    async listPythonTargets(options?: { searchWorkspace?: boolean }): Promise<PythonTargetListResult> {
+        return this.backend.listPythonTargets(options);
+    }
+
+    /**
+     * Resolve an opaque target id to its safe current identity/revision.
+     */
+    async resolvePythonTarget(targetId: string): Promise<PythonTargetRefResolution> {
+        return this.backend.resolvePythonTarget(targetId);
+    }
+
+    /**
+     * Check notebook runtime readiness for one exact target revision.
+     */
+    async probeNotebookReadiness(request: NotebookReadinessRequest): Promise<NotebookReadiness> {
+        return this.backend.probeNotebookReadiness(request);
+    }
+
+    /**
+     * Prepare install commands for one exact target revision without executing them.
+     */
+    async prepareTargetedInstall(request: NotebookReadinessRequest): Promise<TargetedInstallPlan> {
+        return this.backend.prepareTargetedInstall(request);
     }
 
     /**

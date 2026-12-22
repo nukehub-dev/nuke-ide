@@ -163,11 +163,20 @@ jobs:
         run: |
           PY="$CONDA/envs/ide/bin/python"
           rm -f .coverage coverage.xml
+          "$PY" - <<'PY'
+          import importlib.util
+          import sys
+
+          missing = [name for name in ("jupyter_client", "ipykernel", "nbformat") if importlib.util.find_spec(name) is None]
+          if missing:
+              sys.exit("Full Python CI env is missing notebook dependencies: " + ", ".join(missing))
+          PY
           for d in "extensions/nuke-cad/tests/python/test_[a-e]*.py" \
                    "extensions/nuke-cad/tests/python/test_[f-j]*.py" \
                    "extensions/nuke-cad/tests/python/test_[k-l]*.py extensions/nuke-cad/tests/python/test_material_cards.py" \
                    "extensions/nuke-cad/tests/python/test_mesh_*.py extensions/nuke-cad/tests/python/test_microstructure_service.py" \
                    "extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python" \
+                   "extensions/nuke-notebook/tests/python extensions/nuke-python/tests/python" \
                    "extensions/nuke-visualizer/tests/python" \
                    "extensions/openmc-studio/tests/python" \
                    "extensions/openfoam-studio/tests/python"; do
