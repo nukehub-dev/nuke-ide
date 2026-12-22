@@ -33,6 +33,7 @@ import contextlib
 import hashlib
 import json
 import math
+import signal
 import sys
 import traceback
 from pathlib import Path
@@ -407,6 +408,21 @@ def _execute_script_child(script_path: str, out_dir: str) -> dict:
 DEFAULT_SCRIPT_TIMEOUT = 120.0
 
 
+def _format_process_termination(returncode: int | None) -> str:
+    """Describe a child exit, naming signals and likely OOM kills."""
+    if returncode is None:
+        return "terminated without an exit code"
+    if returncode < 0:
+        signal_number = -returncode
+        try:
+            signal_name = signal.Signals(signal_number).name
+        except ValueError:
+            signal_name = str(signal_number)
+        oom_hint = " (possibly out of memory / OOM)" if signal_name == "SIGKILL" else ""
+        return f"was killed by signal {signal_name}{oom_hint}"
+    return f"exited with code {returncode}"
+
+
 def _execute_script_isolated(
     script_file: Path, timeout: float = DEFAULT_SCRIPT_TIMEOUT
 ) -> tuple[object | None, dict[str, list[int]], dict | None]:
@@ -470,7 +486,7 @@ def _execute_script_isolated(
                 {
                     "success": False,
                     "error": (
-                        f"Script process exited with code {proc.returncode} "
+                        f"Script process {_format_process_termination(proc.returncode)} "
                         f"without a result:\n{detail}"
                     ),
                     "scriptPath": str(script_file),
@@ -1698,6 +1714,34 @@ def _bounding_box(shape: object) -> dict[str, list[float]]:
     return {"min": [xmin, ymin, zmin], "max": [xmax, ymax, zmax]}
 
 
+def _scale_aware_display_tolerance(
+    tolerance: float,
+    bounding_box: dict[str, list[float]] | None,
+    max_display_triangles: float | None,
+) -> float:
+    """Relax a viewport tolerance for the actual model scale.
+
+    Mirrors ``computeDisplayTolerance`` in the browser so the first open of a
+    large STEP file is bounded even before any prior bounding box is cached.
+    The requested tolerance is a floor; export builds never call this.
+    """
+    if (
+        max_display_triangles is None
+        or not math.isfinite(max_display_triangles)
+        or max_display_triangles <= 0
+    ):
+        return tolerance
+    if bounding_box is None:
+        return tolerance
+    diagonal = math.sqrt(
+        sum((bounding_box["max"][i] - bounding_box["min"][i]) ** 2 for i in range(3))
+    )
+    if not math.isfinite(diagonal) or diagonal <= 0:
+        return tolerance
+    heuristic = (diagonal / math.sqrt(max_display_triangles)) * 0.5
+    return max(tolerance, heuristic)
+
+
 def _solid_properties(solid: object) -> dict[str, Any]:
     """Return selection-panel mass properties (volume, area, bbox, center of mass)."""
     from OCP.Bnd import Bnd_Box
@@ -1958,6 +2002,7 @@ def _process_shape(
     out_dir: Path,
     stem: str,
     tolerance: float = 0.001,
+    max_display_triangles: float | None = None,
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
@@ -2043,6 +2088,12 @@ def _process_shape(
         "tessCacheHit": False,
         "tessWriteSkipped": False,
     }
+
+    shape_bbox: dict[str, list[float]] | None = None
+    if has_solids:
+        shape_bbox = _bounding_box(shape)
+        if not export_dagmc and not export_mesh:
+            tolerance = _scale_aware_display_tolerance(tolerance, shape_bbox, max_display_triangles)
 
     # ------------------------------------------------------------------
     # 1. Look up the tessellation cache first. A content-hash hit means the
@@ -2140,9 +2191,7 @@ def _process_shape(
             result["traceback"] = traceback.format_exc()
             return result
 
-    bbox: dict[str, list[float]] | None = None
-    if has_solids:
-        bbox = _bounding_box(shape)
+    bbox: dict[str, list[float]] | None = shape_bbox
     for _curve_id, curve_result in curve_results.items():
         curve_bbox = _curve_bounding_box(curve_result["points"])
         bbox = curve_bbox if bbox is None else _merge_bounding_boxes(bbox, curve_bbox)
@@ -2378,6 +2427,7 @@ def import_step_file(
     auto_adjust_tolerance: bool = True,
     include_exterior_sideset: bool = False,
     region_mesh_sizes: dict[str, float] | None = None,
+    max_display_triangles: float | None = None,
 ) -> dict:
     """Import an existing STEP file and write canonical artifacts.
 
@@ -2472,6 +2522,7 @@ def import_step_file(
         out_dir,
         step_file.stem,
         tolerance=tolerance,
+        max_display_triangles=max_display_triangles,
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
@@ -4186,6 +4237,15 @@ def main() -> None:
         help="BRepMesh faceting tolerance (default: 0.001)",
     )
     parser.add_argument(
+        "--max-display-triangles",
+        type=float,
+        default=None,
+        help=(
+            "Viewport triangle budget for STEP imports; relax the display "
+            "tolerance from the loaded shape's bounding box before tessellating"
+        ),
+    )
+    parser.add_argument(
         "--no-auto-tolerance",
         action="store_true",
         help=(
@@ -4300,6 +4360,7 @@ def main() -> None:
             args.script,
             output_dir=args.output_dir,
             tolerance=args.tolerance,
+            max_display_triangles=args.max_display_triangles,
             export_dagmc=args.dagmc and not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=args.mesh and not args.no_mesh,

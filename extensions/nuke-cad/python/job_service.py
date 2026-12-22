@@ -58,6 +58,19 @@ def _write_log(log_stream: Any, stdout: str, stderr: str) -> None:
     log_stream.close()
 
 
+def _format_returncode(returncode: int) -> str:
+    """Describe a process exit code, naming signals and likely OOM kills."""
+    if returncode < 0:
+        signal_number = -returncode
+        try:
+            signal_name = signal.Signals(signal_number).name
+        except ValueError:
+            signal_name = str(signal_number)
+        oom_hint = " (possibly out of memory / OOM)" if signal_name == "SIGKILL" else ""
+        return f"Process was killed by signal {signal_name}{oom_hint}"
+    return f"Process exited with code {returncode}"
+
+
 def _terminate_process(process: subprocess.Popen) -> None:
     """Kill a timed-out/erring job, including its whole process group on POSIX.
 
@@ -218,7 +231,7 @@ def run_job(request: dict[str, Any]) -> dict[str, Any]:
 
     found_artifacts = _collect_artifacts(working_directory, artifacts)
     _print_progress(
-        f"Job finished with exit code {process.returncode}; "
+        f"Job finished: {_format_returncode(process.returncode)}; "
         f"collected {len(found_artifacts)} artifact(s)"
     )
 
@@ -229,9 +242,7 @@ def run_job(request: dict[str, Any]) -> dict[str, Any]:
         "logFile": log_file_path,
         "stdout": stdout_text,
         "stderr": stderr_text,
-        "error": None
-        if process.returncode == 0
-        else f"Process exited with code {process.returncode}",
+        "error": None if process.returncode == 0 else _format_returncode(process.returncode),
     }
 
 

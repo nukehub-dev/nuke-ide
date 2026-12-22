@@ -225,7 +225,10 @@ overlap … but are not merged by a boolean`) carry a **Fuse** button when the
   explicit per-build tolerance still wins.
 - `nukeCad.displayFacetingTolerance` (default `0.01`) controls the coarser
   viewport preview for STEP imports and `.nuke-cad` documents. It never
-  affects DAGMC or FEM exports.
+  affects DAGMC or FEM exports. On automatic display builds, the tolerance is
+  relaxed from the model bounding box to stay near `nukeCad.maxDisplayTriangles`,
+  including the first open of a large STEP file; explicit document display
+  tolerances are kept as written.
 - `nukeCad.keepLocalRecovery` (default `false`, workspace-scoped) keeps local
   copies of unsaved CAD work in this workspace's device/browser-profile
   IndexedDB so an interrupted edit or sketch can be recovered after reload.

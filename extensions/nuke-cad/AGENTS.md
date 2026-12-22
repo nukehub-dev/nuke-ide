@@ -126,6 +126,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   per distinct configuration per build, exact unit scaling, streamed SHA-256 verification);
   `geometry_service --inspect-import` backs the read-only `inspectImportSource` RPC.
   See `docs/dev/backend-pipeline.md`.
+- STEP display imports adapt the display tolerance from the loaded shape bbox before
+  first tessellation (`--max-display-triangles` when no explicit tolerance is pinned);
+  killed service processes report the signal and likely OOM instead of `code null`.
+  See `docs/dev/backend-pipeline.md`.
 - Imports (STEP/IGES/glTF/STL with unit adoption, build123d/CadQuery selectors) and
   default `--no-dagmc`/`--no-mesh` gates with opt-in flags; DAGMC export
   (`dagmc_export.py`: sense hard error, staged gmsh imprint, most-specific-wins

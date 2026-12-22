@@ -109,11 +109,22 @@ describe('NukeCadFrontendService', () => {
         expect(capture.requests[0].tolerance).toBe(0.01);
     });
 
-    it('uses display tolerance for STEP imports', async () => {
+    it('uses display tolerance and forwards the triangle budget for STEP imports', async () => {
         const capture: { requests: CapturedRequest[] } = { requests: [] };
         const service = new NukeCadFrontendService(makeProxy(capture), makePreferences());
         await service.buildGeometry({ scriptPath: STEP_PATH, exportDagmc: false, exportMesh: false });
         expect(capture.requests[0].tolerance).toBe(0.01);
+        expect((capture.requests[0] as GeometryBuildRequest).maxDisplayTriangles).toBe(2_000_000);
+    });
+
+    it('does not forward automatic display triangle budgets for explicit or export STEP builds', async () => {
+        const capture: { requests: CapturedRequest[] } = { requests: [] };
+        const service = new NukeCadFrontendService(makeProxy(capture), makePreferences());
+        await service.buildGeometry({ scriptPath: STEP_PATH, tolerance: 0.25, exportDagmc: false, exportMesh: false });
+        await service.buildGeometry({ scriptPath: STEP_PATH, exportDagmc: true });
+        expect(capture.requests[0].tolerance).toBe(0.25);
+        expect((capture.requests[0] as GeometryBuildRequest).maxDisplayTriangles).toBeUndefined();
+        expect((capture.requests[1] as GeometryBuildRequest).maxDisplayTriangles).toBeUndefined();
     });
 
     it('forwards a preview job id, timeout, and private output directory', async () => {

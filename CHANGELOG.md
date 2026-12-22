@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Explorer native opens and AI template creation keep edits made while loading or choosing a destination.
 - nuke-cad: Recovery cleanup conditionally deletes only the validated draft inside one IndexedDB transaction, preserving newer checkpoints.
 - nuke-cad: Newly created component templates and example projects appear in Recent Models.
+- nuke-cad: Large STEP files use a scale-aware display tolerance on first open, and killed model processes report their signal or likely out-of-memory cause instead of a null exit code.
 - nuke-core: Background package detection no longer overrides a newly configured Python environment.
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
 - nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.

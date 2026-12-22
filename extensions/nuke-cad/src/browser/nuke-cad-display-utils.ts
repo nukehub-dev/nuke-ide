@@ -93,7 +93,9 @@ export function boundingBoxDiagonal(boundingBox?: CadBoundingBox): number {
  * previous bounding box is available, a heuristic tolerance is derived from the
  * box diagonal assuming triangle count scales roughly with
  * ``(diagonal / tolerance)^2``. For the first open of a new model, or for
- * models with no prior bounding box, ``displayTolerance`` is used unchanged.
+ * models with no prior bounding box, ``displayTolerance`` is returned and the
+ * backend applies the same scale-aware heuristic to the loaded STEP shape's
+ * bounding box before tessellating.
  */
 export function computeDisplayTolerance(
     displayTolerance: number,

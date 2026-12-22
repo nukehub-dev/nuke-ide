@@ -37,6 +37,7 @@ import {
     buildFeaturesPartialArgs,
     buildMicrostructureArgs,
     inspectImportArgs,
+    formatProcessTermination,
     normalizeInspectImportResult,
     normalizeMicrostructureResult,
     isAllowedDownloadUrl,
@@ -84,6 +85,12 @@ describe('buildGeometryArgs', () => {
         expect(args).toContain('--from-step');
         expect(args).toContain('--no-dagmc');
         expect(args).toContain('--no-mesh');
+    });
+
+    it('forwards the first-open display triangle budget for STEP imports', () => {
+        const request: GeometryBuildRequest = { scriptPath: STEP_PATH, maxDisplayTriangles: 2_000_000 };
+        const args = buildGeometryArgs(request, SCRIPT_PATH);
+        expect(args[args.indexOf('--max-display-triangles') + 1]).toBe('2000000');
     });
 
     it('keeps --no-dagmc when sourceType is step even for .nuke-cad extension', () => {
@@ -597,7 +604,32 @@ describe('backend sample download', () => {
     });
 });
 
+describe('formatProcessTermination', () => {
+    it('reports exit codes without changing normal wording', () => {
+        expect(formatProcessTermination(2, null, 'Process')).toBe('Process exited with code 2');
+        expect(formatProcessTermination(1, null, 'Service')).toBe('Service exited with code 1');
+    });
+
+    it('reports signal kills and flags possible OOM kills', () => {
+        expect(formatProcessTermination(null, 'SIGKILL', 'Service')).toBe(
+            'Service was killed by signal SIGKILL (possibly out of memory / OOM)'
+        );
+        expect(formatProcessTermination(null, 'SIGTERM', 'Process')).toBe('Process was killed by signal SIGTERM');
+        expect(formatProcessTermination(null, null, 'Service')).toBe('Service terminated without an exit code');
+    });
+});
+
 describe('ServiceResultCapture', () => {
+    it.skipIf(process.platform === 'win32')('reports signal kills instead of a null exit code', async () => {
+        const service = new NukeCadBackendServiceImpl();
+        const script = "process.kill(process.pid, 'SIGKILL');";
+        const result = await (service as any)._spawnJsonService(process.execPath, ['-e', script], process.cwd());
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('SIGKILL');
+        expect(result.error).toContain('OOM');
+        expect(result.error).not.toContain('code null');
+    });
+
     it('parses a result line larger than the bounded stdout tail', async () => {
         const service = new NukeCadBackendServiceImpl();
         const script = "process.stdout.write('__NUKE_RESULT__' + JSON.stringify({success:true,dxf:'0\\nEOF\\n'.repeat(200000)}) + '\\n');";

@@ -74,6 +74,26 @@ def test_run_job_failure(tmp_path: Path) -> None:
     assert result["exitCode"] == 2
 
 
+def test_run_job_reports_signal_kill(tmp_path: Path) -> None:
+    """A signal-killed child reports the signal and possible OOM cause."""
+    if os.name != "posix":
+        pytest.skip("POSIX signal exit reporting")
+    result = job_service.run_job(
+        {
+            "workingDirectory": str(tmp_path),
+            "command": [
+                sys.executable,
+                "-c",
+                "import os, signal; os.kill(os.getpid(), signal.SIGKILL)",
+            ],
+        }
+    )
+    assert result["success"] is False
+    assert result["exitCode"] == -9
+    assert "SIGKILL" in result["error"]
+    assert "OOM" in result["error"]
+
+
 def test_run_job_log_file(tmp_path: Path) -> None:
     """Output is tee'd into the specified log file."""
     log_path = tmp_path / "job.log"

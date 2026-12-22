@@ -491,6 +491,12 @@ export interface GeometryBuildRequest {
     readonly outputDirectory?: string;
     /** BRepMesh faceting tolerance. */
     readonly tolerance?: number;
+    /**
+     * Display-only triangle budget. When set on a viewport build without an
+     * explicit tolerance, STEP imports adapt the tolerance from the loaded
+     * shape's bounding box before the first tessellation.
+     */
+    readonly maxDisplayTriangles?: number;
     /** Whether to export DAGMC .h5m (default true for script builds; STEP imports default to false for fast viewport load). */
     readonly exportDagmc?: boolean;
     /** Whether to export FEM volume meshes (default true for script builds; STEP imports default to false). */

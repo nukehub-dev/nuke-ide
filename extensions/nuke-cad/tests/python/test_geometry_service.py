@@ -50,6 +50,26 @@ def test_script_timeout_is_reported(tmp_path: Path) -> None:
     assert "timed out" in result["error"]
 
 
+def test_process_termination_reports_signals_and_oom() -> None:
+    assert "SIGKILL" in geometry_service._format_process_termination(-9)
+    assert "OOM" in geometry_service._format_process_termination(-9)
+    assert "SIGTERM" in geometry_service._format_process_termination(-15)
+    assert geometry_service._format_process_termination(3) == "exited with code 3"
+    assert "without an exit code" in geometry_service._format_process_termination(None)
+
+
+def test_scale_aware_display_tolerance_uses_loaded_bounding_box() -> None:
+    large = {"min": [0, 0, 0], "max": [10_000, 10_000, 10_000]}
+    expected = (math.sqrt(3) * 10_000 / math.sqrt(2_000_000)) * 0.5
+    assert geometry_service._scale_aware_display_tolerance(0.01, large, 2_000_000) == pytest.approx(
+        expected
+    )
+    small = {"min": [0, 0, 0], "max": [1, 1, 1]}
+    assert geometry_service._scale_aware_display_tolerance(0.01, small, 2_000_000) == 0.01
+    assert geometry_service._scale_aware_display_tolerance(0.01, None, 2_000_000) == 0.01
+    assert geometry_service._scale_aware_display_tolerance(0.01, large, 0) == 0.01
+
+
 def test_script_stdout_noise_does_not_corrupt_protocol(tmp_path: Path) -> None:
     """User prints on stdout must not break result parsing."""
     script = tmp_path / "noisy.py"
@@ -343,6 +363,24 @@ def test_import_step_file(tmp_path: Path) -> None:
     assert Path(result["dagmcPath"]).exists() is False
     assert result["meshSuccess"] is False
     assert Path(result["meshPath"]).exists() is False
+
+
+def test_import_step_first_open_uses_scale_aware_display_tolerance(tmp_path: Path) -> None:
+    pytest.importorskip("OCP", reason="OCP not installed")
+    large = _ocp_box((0, 0, 0), (10_000, 10_000, 10_000))
+    step_path = tmp_path / "large.step"
+    assert geometry_service._write_step(large, step_path) is None
+
+    result = geometry_service.import_step_file(
+        str(step_path),
+        output_dir=str(tmp_path / "out"),
+        tolerance=0.01,
+        max_display_triangles=2_000_000,
+    )
+    assert result["success"] is True, result.get("error", "")
+    tess_data = json.loads(Path(result["tessPath"]).read_text())
+    expected = max(0.01, (math.sqrt(3) * 10_000 / math.sqrt(2_000_000)) * 0.5)
+    assert tess_data["tolerance"] == pytest.approx(expected)
 
 
 def _rect_sketch_for_doc(width: float = 40.0, height: float = 20.0) -> dict:

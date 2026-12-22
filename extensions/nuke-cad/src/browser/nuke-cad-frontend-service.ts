@@ -75,7 +75,19 @@ export class NukeCadFrontendService implements NukeCadBackendService {
     buildGeometry(request: GeometryBuildRequest): Promise<GeometryBuildResult> {
         const sourceType = this.resolveSourceType(request);
         const tolerance = this.resolveTolerance(request, sourceType);
-        return this.proxy.buildGeometry({ ...request, tolerance }).then((result) => this.postProcessResult(request, result, sourceType));
+        let maxDisplayTriangles: number | undefined;
+        if (sourceType === 'step' && request.tolerance === undefined && isDisplayBuild(request, sourceType)) {
+            const maxTriangles = this.preferences.get('nukeCad.maxDisplayTriangles', 2_000_000);
+            if (maxTriangles > 0) {
+                maxDisplayTriangles = maxTriangles;
+            }
+        }
+        const forwarded: GeometryBuildRequest = {
+            ...request,
+            tolerance,
+            ...(maxDisplayTriangles !== undefined ? { maxDisplayTriangles } : {})
+        };
+        return this.proxy.buildGeometry(forwarded).then((result) => this.postProcessResult(request, result, sourceType));
     }
 
     buildDocument(request: BuildDocumentRequest): Promise<GeometryBuildResult> {
