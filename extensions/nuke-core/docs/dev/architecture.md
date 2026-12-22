@@ -114,6 +114,7 @@ EnvironmentService
 2. Results are merged and deduplicated by `pythonPath`.
 3. Each environment is tagged with `isDeletable`: `true` for user-created venvs and conda envs in `~/.nuke-ide/envs/`, `false` for system/pyenv/poetry/base conda environments.
 4. The selected/configured environment is validated against the aggregated list to detect stale config.
+5. Python detection caches its result only for the configuration generation that started it; `setConfig`/`clearCache` invalidate stale in-flight results.
 
 ---
 

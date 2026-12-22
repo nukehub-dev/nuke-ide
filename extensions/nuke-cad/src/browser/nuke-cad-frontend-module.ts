@@ -59,6 +59,9 @@ import { NukeCadStateManager } from './state/nuke-cad-state-manager';
 import { CadDocumentStore } from './document/cad-document-store';
 import { CadDocumentSaveService } from './document/cad-document-save-service';
 import { RecentModelsService } from './document/recent-models-service';
+import { RecoveryService } from './document/recovery-service';
+import { IndexedDbRecoveryStorage } from './document/recovery-storage';
+import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FestimMeshExportService } from './mesh/festim-mesh-export-service';
 import { NukeCadCommandContribution } from './contributions/nuke-cad-command-contribution';
 import { NukeCadToolsContribution } from './contributions/nuke-cad-tools-contribution';
@@ -79,6 +82,33 @@ export default new ContainerModule((bind) => {
     bind(CadDocumentStore).toSelf().inSingletonScope();
     bind(CadDocumentSaveService).toSelf().inSingletonScope();
     bind(RecentModelsService).toSelf().inSingletonScope();
+    bind(RecoveryService)
+        .toDynamicValue((ctx) => {
+            const store = ctx.container.get(CadDocumentStore);
+            const preferences = ctx.container.get<NukeCadPreferences>(NukeCadPreferences);
+            const workspaceService = ctx.container.get<WorkspaceService>(WorkspaceService);
+            const root = workspaceService.tryGetRoots?.()[0]?.resource;
+            const workspaceId = root?.toString();
+            const rootPath = root?.path?.toString();
+            const label = root?.path?.name ?? rootPath?.split('/').pop();
+            const recovery = new RecoveryService({
+                store,
+                storage: new IndexedDbRecoveryStorage(),
+                ...(workspaceId !== undefined && workspaceId.length > 0
+                    ? {
+                          workspace: {
+                              id: workspaceId,
+                              ...(label !== undefined ? { label } : {}),
+                              ...(rootPath !== undefined ? { rootPath } : {})
+                          }
+                      }
+                    : {}),
+                enabled: preferences['nukeCad.keepLocalRecovery'] === true
+            });
+            void recovery.start();
+            return recovery;
+        })
+        .inSingletonScope();
     bind(FestimMeshExportService).toSelf().inSingletonScope();
     bind(NukeCadActiveWidgetProvider)
         .toDynamicValue((ctx) => ctx.container.get(ApplicationShell) as unknown as NukeCadActiveWidgetProvider)

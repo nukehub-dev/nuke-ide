@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Repeat last feature reopens a fresh dialog for the last accepted creation against the current selection.
 - nuke-cad: The welcome card lists up to five workspace-scoped recent models with removal, clearing and script confirmation.
 - nuke-cad: Model Outline parameter uses expand to a grouped Show in Feature Tree list.
+- nuke-cad: Sketch placement accepts typed width/height, length/angle and radius values with editable fields,
+  driving dimensions and a placement-only angle note.
+- nuke-cad: Pad, blind Pocket and Fillet editors adjust their dimension by dragging a viewport handle with a live
+  guide, optional preview and exact Escape restore.
+- nuke-cad: Repair candidates highlight their matched face or edge on hover or focus and explain when a preview is
+  unavailable instead of guessing.
+- nuke-cad: A selection action bar beside a pick offers up to three relevant actions — including prefilled
+  Fillet/Chamfer, Sketch on Face, Measure, Fit and Hide/Isolate — plus More.
+- nuke-cad: Fit frames all visible selected solids and Previous View restores up to 10 prior camera poses without
+  changing the document.
+- nuke-cad: An opt-in Keep local recovery setting keeps unsaved CAD drafts and stable sketches per workspace on the
+  device for explicit Open copy, Discard copy, Clear recovery copies or Later.
 
 ### Changed
 
@@ -32,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Select sketch geometry to see named constraint suggestions in the top bar, with checks for relations already applied.
 - nuke-cad: Undo and Redo tooltips, menus and search results name the next step (for example Undo Create Pad), including sketch actions.
 - nuke-cad: Exploded-view measurements show a warning with Reset Explode, keep temporary readings unpinnable and announce cleared picks.
+- nuke-cad: Creating a feature with a new body is one Undo step for the feature and generated body together; explicitly added bodies remain separate.
+- nuke-cad: Sectioned models pick, hover, cycle, box-select, measure and highlight only geometry retained on the visible
+  side of the cut; changing the cut clears stale hover and pending picks.
+- nuke-cad: Isolate remembers the hidden set from session start; Exit Isolation restores it from the viewport status
+  chip or Model Outline, while Show All clears it.
+- nuke-cad: Model switches, file opens, recovery restores and viewport close confirm Save and continue / Discard /
+  Cancel, protect live sketches and editors, validate candidates first and keep newer edits safe from stale saves.
 
 ### Fixed
 
@@ -51,6 +70,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Icons now line up with their labels on dialog and assembly buttons, including Save and Cancel.
 - nuke-cad: Changing a feature draft or switching documents prevents an outdated preview from replacing the current one.
 - nuke-cad: Deleting a feature previews all transitive dependents, rejects stale confirmations and undoes in one step.
+- nuke-cad: Queued saves, late model loads, AI rollback and recovered-copy saves keep newer edits instead of replacing or clearing them.
+- nuke-cad: Component and example documents write their destination first and keep the current model if the write fails.
+- nuke-cad: Recovery keeps completed sketch geometry across gestures, notifies once per draft set and drops only the restored draft on save.
+- nuke-cad: Headless FESTIM/region commands return errors instead of replacement dialogs; repair Escape works despite keybindings.
+- nuke-cad: Explorer native opens and AI template creation keep edits made while loading or choosing a destination.
+- nuke-cad: Recovery cleanup conditionally deletes only the validated draft inside one IndexedDB transaction, preserving newer checkpoints.
+- nuke-cad: Newly created component templates and example projects appear in Recent Models.
+- nuke-core: Background package detection no longer overrides a newly configured Python environment.
 
 ## [0.4.0] - 2026-12-19
 

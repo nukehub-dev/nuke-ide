@@ -87,6 +87,7 @@ test('right-click context menu and draggable feature dialog', async ({ page }) =
         'Measure Angle',
         'Measure Radius',
         'Fit to Solid',
+        'Previous View',
         'Hide Solid',
         'Isolate Solid',
         'Clear Selection',
@@ -158,6 +159,7 @@ test('right-click context menu and draggable feature dialog', async ({ page }) =
     expect(emptyLabels).toEqual([
         'Clear Selection',
         'Fit All',
+        'Previous View',
         'Reset Explode',
         'Show All Solids',
         'Show Section View',
@@ -256,9 +258,13 @@ test('right-click context menu and draggable feature dialog', async ({ page }) =
     await filletDialog.locator('.nuke-dialog-footer button', { hasText: 'Cancel' }).click();
     await expect(filletDialog).toBeHidden();
 
-    // Escape clears a document-mode selection: select, press Escape, reopen the
-    // menu, and Clear Selection is gone.
+    // Escape dismisses the contextual selection bar first, preserving the
+    // selection; the next Escape clears the document-mode selection. Reopening
+    // the menu then omits Clear Selection.
     await page.mouse.click(center.x, center.y);
+    await expect(viewport.locator('.cad-selection-action-bar')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(viewport.locator('.cad-selection-action-bar')).toBeHidden();
     await page.keyboard.press('Escape');
     await page.mouse.click(center.x, center.y, { button: 'right' });
     await expect(menu).toBeVisible();
@@ -272,6 +278,7 @@ test('right-click context menu and draggable feature dialog', async ({ page }) =
         'Measure Angle',
         'Measure Radius',
         'Fit to Solid',
+        'Previous View',
         'Hide Solid',
         'Isolate Solid',
         'Ask About Context',

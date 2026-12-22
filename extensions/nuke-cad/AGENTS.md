@@ -288,15 +288,31 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
 - Pocket, Revolve/Groove, Fillet and Chamfer use the props-only Pad-style editors and host (`feature-editor-drafts.ts`,
   `feature-editor-dialogs.tsx`, `feature-editor-host.tsx`); invalid vs unpreviewable is distinct, preview status
   ignores stale host text while disabled, refusals keep the dialog open, migrated edits replace feature params exactly
-  (`replaceFeatureParamsBatch`), existing-body labels are never overwritten, and new-body creation prevalidates via
-  `addFeatureWithNewBody` before committing either entry. See `docs/dev/features-patterns.md`.
+  (`replaceFeatureParamsBatch`), existing-body labels are never overwritten, and new-body creation commits body plus
+  feature atomically via `addFeatureWithNewBody` (one Undo removes both). See `docs/dev/features-patterns.md`.
+- Model switching/saves share one guarded path: save intent is captured at request time and committed only for the
+  current snapshot; component/sample writes finish before install and record Recent Models; late opens and AI template
+  destination waits reject source drift; closing a live viewport prompts; headless commands return errors not dialogs.
+  See `docs/dev/gui-modeler-architecture.md`.
+- Local recovery (`recovery-model/storage/service.ts`) is workspace-scoped, opt-in (`nukeCad.keepLocalRecovery`,
+  default off), never auto-writes source or stores content in recent/prefs/logs; stable sketch snapshots are cached
+  at event time and cleanup conditionally deletes only the validated record in one IndexedDB transaction.
+  See `docs/dev/gui-modeler-architecture.md`.
+- Section picking is centralized in `section-geometry.ts` + `sectionFilter` for every face/edge/curve/box
+  raycast; isolation snapshots one starting hidden set in `state/solid-isolation.ts` (Exit restores, Show All
+  clears); selection action bar and Fit/Previous View consume the same current identities/stamps. See
+  `docs/dev/viewport-outline.md`.
+- Typed placement (`placement-dimensions.ts`), dimension handles (`dimension-handle/anchors.ts`: editor drafts,
+  frozen-camera drag, preview tokens, exact Escape restore) and repair previews (`geometry/repair-preview.ts`:
+  stamped build provenance, honest fallback) live in `docs/dev/sketch.md` and `docs/dev/features-patterns.md`.
 - Document history entries carry action descriptions (`nextUndoDescription`/`nextRedoDescription`); sketch
   snapshots pair descriptions via `checkpoint(label?)`. Undo/Redo keep short captions while full labels flow through
   `formatCadHistoryLabel` into menus/search/tooltips. Repeat eligibility (`repeat-target.ts`) resolves against the
   live registry and stores only `{commandId, documentEpoch}` on the viewport host. See `docs/dev/viewport-outline.md`.
 - Selection filters (`selection-filter.ts`, Auto/Body/Face/Edge/Vertex) are model-local viewport state with a
   single-generation transient detail; tool picks outrank them, precise modes suppress box/additive falls, `Esc`
-  clears detail first, external selection clears stale detail, and Body grouping excludes hidden solids.
+  hides an open selection action bar first then clears detail, external selection clears stale detail, and Body
+  grouping excludes hidden solids.
   Tessellation solids carry optional topological `vertices` (flat XYZ, 1-based local ids; `BUILDER_VERSION = 3`);
   legacy payloads disable Vertex with a reason. See `docs/dev/viewport-outline.md` and `docs/dev/backend-pipeline.md`.
 - Exploded-view measurements are policy-driven (`explode-measure.ts`): a viewport-only capture-factor map classifies

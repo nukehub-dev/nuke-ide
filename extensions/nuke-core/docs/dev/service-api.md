@@ -94,6 +94,11 @@ if (result.success) {
 7. Pyenv environments
 8. System Python (last resort)
 
+A successful detection caches the interpreter only for the configuration
+generation that started it. Calling `setConfig` (or `clearCache`) while a
+detection is in flight invalidates that older result, so background package
+scans cannot replace a newly configured `pythonPath`/`condaEnv`.
+
 ---
 
 ## List and Switch Environments

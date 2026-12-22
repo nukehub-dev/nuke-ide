@@ -44,10 +44,28 @@ import {
     type ConstraintKind,
     type ConstraintToolKind,
     type SketchStatus,
-    type ConstraintRecord
+    type ConstraintRecord,
+    type SketchPreview,
+    type SketchPlacementAnchor
 } from './sketch-session';
 import type { SketchDiagnosticKind } from './sketch-diagnostic-details';
 import { PlanegcsSketchSolver, type SketchPrimitive, type SketchPoint } from '../../common/sketch-solver';
+import {
+    clearPlacementFieldTexts,
+    createPlacementDraft,
+    getPlacementField,
+    getPlacementFieldDefinitions,
+    getPlacementFieldKeys,
+    placementToolKindFor,
+    resolvePlacement,
+    setPlacementFieldText,
+    updatePlacementQuadrant,
+    type PlacementDraft,
+    type PlacementFieldKey,
+    type PlacementResolution,
+    type PlacementToolKind
+} from './placement-dimensions';
+import { formatDecimal } from '../../common/number-format';
 import { getPlanegcsWasmUrl } from './planegcs-wasm-url';
 import { sharedEllipsePolyline, sharedBSplinePolyline } from '../../common/sketch-curves';
 import {
@@ -72,6 +90,85 @@ import { CadDocumentStore } from '../document/cad-document-store';
 
 /** Listener invoked after any mutation that changes the sketch UI state. */
 export type SketchControllerChangeListener = () => void;
+
+export type { PlacementDraft, PlacementFieldKey, PlacementToolKind } from './placement-dimensions';
+
+/** One placement field as presented to the overlay field strip/readout. */
+export interface PlacementFieldView {
+    readonly key: PlacementFieldKey;
+    readonly label: string;
+    readonly unit: 'length' | 'angle';
+    readonly placementOnly: boolean;
+    /** Raw typed text; empty when the field follows the live pointer. */
+    readonly text: string;
+    readonly locked: boolean;
+    /** Typed literal or resolved parameter value when locked and valid. */
+    readonly value?: number;
+    /** Existing parameter name when text binds a parameter. */
+    readonly parameter?: string;
+    /** Effective value used by the placement preview and final geometry. */
+    readonly effectiveValue: number;
+    /** True when the effective value came from the pointer. */
+    readonly fromPointer: boolean;
+    /** Effective value rounded with the configured display precision. */
+    readonly displayValue: string;
+    /** Validation error shown after a failed apply. */
+    readonly error?: string;
+}
+
+/** Controller state exposed to the overlay for live placement dimensions. */
+export interface PlacementState {
+    readonly available: boolean;
+    readonly active: boolean;
+    readonly tool: PlacementToolKind;
+    readonly anchor: Point2;
+    readonly fields: readonly PlacementFieldView[];
+    readonly geometry: PlacementResolution['geometry'];
+    readonly errors: Partial<Record<PlacementFieldKey, string>>;
+    readonly error?: string;
+    /** Placement-only/help note (for example the line angle semantics). */
+    readonly hint?: string;
+    readonly placementOnly: boolean;
+    readonly focusField?: PlacementFieldKey;
+    readonly focusToken: number;
+    /** Screen-space anchor for the readout near the next point. */
+    readonly overlayAnchor?: { x: number; y: number };
+    readonly canApply: boolean;
+}
+
+/** Result of starting numeric placement entry from a digit key or action. */
+export interface PlacementEntryStartResult {
+    readonly started: boolean;
+    readonly focusField?: PlacementFieldKey;
+    readonly focusToken?: number;
+}
+
+/** Result of applying the placement field values. */
+export interface PlacementApplyResult {
+    readonly ok: boolean;
+    readonly error?: string;
+    readonly errors?: Partial<Record<PlacementFieldKey, string>>;
+    readonly focusField?: PlacementFieldKey;
+    readonly focusToken?: number;
+}
+
+/** Reason a stable sketch snapshot was published. */
+export type StableSketchReason = 'gesture' | 'edit' | 'undo' | 'redo' | 'restore';
+
+/** Completed sketch snapshot published after committed solves and history restores. */
+export interface StableSketchEvent {
+    readonly sequence: number;
+    readonly reason: StableSketchReason;
+    readonly sketch: SketchDef;
+}
+
+interface ActivePlacementGesture {
+    readonly tool: PlacementToolKind;
+    readonly beforeUndo: SketchHistoryEntry[];
+    readonly beforeRedo: SketchHistoryEntry[];
+    readonly checkpointPushed: boolean;
+    readonly preSnapshot: string;
+}
 
 /** A dimension label projected to screen coordinates for the HTML overlay. */
 export interface DimensionLabel {
@@ -188,6 +285,26 @@ export class SketchModeController {
     /** Pending auto-dimension state after creating a line/circle/arc. */
     private autoDimensionState?: { primitiveId: string; kind: 'line' | 'circle' | 'arc'; screenX: number; screenY: number };
     private autoDimensionEnabled = false;
+    /** Live placement draft for the staged line/circle/rectangle anchor. */
+    private placementDraft?: PlacementDraft;
+    private placementAnchorPointId?: string;
+    private placementEntryActive = false;
+    private placementFrozenPointer?: Point2;
+    private placementErrors: Partial<Record<PlacementFieldKey, string>> = {};
+    private placementError?: string;
+    private placementFocusField?: PlacementFieldKey;
+    private placementFocusToken = 0;
+    private placementGeneration = 0;
+    private placementApplying = false;
+    private activePlacementGesture?: ActivePlacementGesture;
+    private placementLengthDecimals = 2;
+    private placementAngleDecimals = 1;
+    private lastPublishedSketchSnapshot?: string;
+    private stableSketchSequence = 0;
+    private stableSketchEvent?: StableSketchEvent;
+    private stablePublishSuppressed = 0;
+    private readonly stableSketchListeners = new Set<(event: StableSketchEvent) => void>();
+    private sketchDocumentEpoch?: number;
     private diagnosticHighlight?: {
         kind: SketchDiagnosticKind;
         id?: string;
@@ -433,6 +550,13 @@ export class SketchModeController {
 
     /** Restore the previous sketch snapshot (session-scoped, never the document). */
     async undo(): Promise<void> {
+        if (this.placementApplying) {
+            return;
+        }
+        if (this.placementEntryActive || this.activePlacementGesture !== undefined || this.placementDraft !== undefined) {
+            this.abortPlacementGesture();
+            return;
+        }
         if (!this.canUndo() || this.session === undefined) {
             return;
         }
@@ -449,12 +573,20 @@ export class SketchModeController {
             this.messageService?.error(`Sketch undo failed: ${message}`);
         } finally {
             this.historyBusy = false;
+            this.publishStableSketch('undo');
             this.emitChange();
         }
     }
 
     /** Reapply a previously undone sketch snapshot. */
     async redo(): Promise<void> {
+        if (this.placementApplying) {
+            return;
+        }
+        if (this.placementEntryActive || this.activePlacementGesture !== undefined || this.placementDraft !== undefined) {
+            this.abortPlacementGesture();
+            return;
+        }
         if (!this.canRedo() || this.session === undefined) {
             return;
         }
@@ -474,6 +606,7 @@ export class SketchModeController {
             this.messageService?.error(`Sketch redo failed: ${message}`);
         } finally {
             this.historyBusy = false;
+            this.publishStableSketch('redo');
             this.emitChange();
         }
     }
@@ -633,6 +766,305 @@ export class SketchModeController {
         }
     }
 
+    /** True while the numeric placement field strip is editing a staged anchor. */
+    isPlacementEntryActive(): boolean {
+        return this.placementEntryActive;
+    }
+
+    /** Configure display rounding for live placement readouts (0-6 decimals). */
+    setPlacementDisplayDecimals(lengthDecimals: number, angleDecimals: number): void {
+        const nextLength = Number.isFinite(lengthDecimals)
+            ? Math.min(6, Math.max(0, Math.trunc(lengthDecimals)))
+            : this.placementLengthDecimals;
+        const nextAngle = Number.isFinite(angleDecimals)
+            ? Math.min(6, Math.max(0, Math.trunc(angleDecimals)))
+            : this.placementAngleDecimals;
+        if (nextLength === this.placementLengthDecimals && nextAngle === this.placementAngleDecimals) {
+            return;
+        }
+        this.placementLengthDecimals = nextLength;
+        this.placementAngleDecimals = nextAngle;
+        this.emitChange();
+    }
+
+    /**
+     * Resolved live placement readout and editable field state.
+     *
+     * Undefined when no supported placement anchor is staged. When `active` is
+     * false the overlay can show the live readout and Enter dimensions action;
+     * when true it renders editable fields with lock/validation state.
+     */
+    getPlacementState(): PlacementState | undefined {
+        const current = this.resolveCurrentPlacement();
+        if (current === undefined) {
+            return undefined;
+        }
+        const { anchor, draft, resolution } = current;
+        const fieldsByKey = new Map(resolution.fields.map((field) => [field.key, field]));
+        const errors: Partial<Record<PlacementFieldKey, string>> = { ...this.placementErrors };
+        const fields: PlacementFieldView[] = getPlacementFieldDefinitions(draft.tool).map((definition) => {
+            const resolved = fieldsByKey.get(definition.key);
+            const effectiveValue = resolved?.effectiveValue ?? 0;
+            const error = errors[definition.key];
+            return {
+                key: definition.key,
+                label: definition.label,
+                unit: definition.unit,
+                placementOnly: definition.placementOnly,
+                text: resolved?.text ?? getPlacementField(draft, definition.key)?.text ?? '',
+                locked: resolved?.locked ?? false,
+                value: resolved?.value,
+                parameter: resolved?.parameter,
+                effectiveValue,
+                fromPointer: resolved?.fromPointer ?? true,
+                displayValue: formatDecimal(
+                    effectiveValue,
+                    definition.unit === 'angle' ? this.placementAngleDecimals : this.placementLengthDecimals
+                ),
+                error
+            };
+        });
+        return {
+            available: true,
+            active: this.placementEntryActive,
+            tool: draft.tool,
+            anchor: { x: anchor.point.x, y: anchor.point.y },
+            fields,
+            geometry: resolution.geometry,
+            errors,
+            error: this.placementError,
+            hint: resolution.hints.length > 0 ? resolution.hints.join(' ') : undefined,
+            placementOnly: fields.some((field) => field.placementOnly),
+            focusField: this.placementFocusField,
+            focusToken: this.placementFocusToken,
+            overlayAnchor: this.placementScreenAnchor(resolution.request.target),
+            canApply: this.placementEntryActive && !this.placementApplying
+        };
+    }
+
+    /**
+     * Enter numeric placement editing, optionally preserving the first key.
+     *
+     * The pointer position is frozen while entry is active; untyped fields keep
+     * the frozen pointer values until the user edits them.
+     */
+    startPlacementEntry(initialText?: string): PlacementEntryStartResult {
+        this.syncPlacementDraftFromSession();
+        const anchor = this.session?.getPlacementAnchor();
+        if (this.session === undefined || anchor === undefined || this.placementDraft === undefined) {
+            return { started: false };
+        }
+        if (!this.placementEntryActive) {
+            const pointer = this.effectivePlacementPointer(anchor.point);
+            this.placementFrozenPointer = { x: pointer.x, y: pointer.y };
+            this.placementEntryActive = true;
+            this.placementErrors = {};
+            this.placementError = undefined;
+            this.placementDraft = clearPlacementFieldTexts(updatePlacementQuadrant(this.placementDraft, pointer));
+            const firstKey = getPlacementFieldKeys(this.placementDraft.tool)[0];
+            if (initialText !== undefined && initialText.length > 0) {
+                this.placementDraft = setPlacementFieldText(this.placementDraft, firstKey, initialText);
+            }
+            this.placementFocusField = firstKey;
+            this.placementFocusToken += 1;
+        }
+        this.renderPreview();
+        this.emitChange();
+        this.renderCallback();
+        return {
+            started: true,
+            focusField: this.placementFocusField ?? getPlacementFieldKeys(this.placementDraft.tool)[0],
+            focusToken: this.placementFocusToken
+        };
+    }
+
+    /** Update one typed field string; partial/invalid text never mutates the session. */
+    updatePlacementField(key: PlacementFieldKey, text: string): void {
+        this.syncPlacementDraftFromSession();
+        if (this.placementDraft === undefined || getPlacementField(this.placementDraft, key) === undefined) {
+            return;
+        }
+        if (!this.placementEntryActive) {
+            const anchor = this.session?.getPlacementAnchor();
+            if (anchor === undefined) {
+                return;
+            }
+            const pointer = this.effectivePlacementPointer(anchor.point);
+            this.placementFrozenPointer = { x: pointer.x, y: pointer.y };
+            this.placementEntryActive = true;
+        }
+        this.placementDraft = setPlacementFieldText(this.placementDraft, key, text);
+        delete this.placementErrors[key];
+        this.placementError = undefined;
+        this.placementFocusField = undefined;
+        this.renderPreview();
+        this.emitChange();
+        this.renderCallback();
+    }
+
+    /**
+     * Validate and commit the typed placement as one sketch gesture.
+     *
+     * Invalid values focus the first failing field and leave the draft editable;
+     * solver conflicts and async failures restore the staged anchor snapshot
+     * and likewise keep the fields open for correction.
+     */
+    async applyPlacementDimensions(): Promise<PlacementApplyResult> {
+        this.syncPlacementDraftFromSession();
+        const session = this.session;
+        const anchor = session?.getPlacementAnchor();
+        const draft = this.placementDraft;
+        if (session === undefined || anchor === undefined || draft === undefined) {
+            return { ok: false, error: 'No sketch placement is in progress.' };
+        }
+        if (this.placementApplying) {
+            return { ok: false, error: 'Placement dimensions are already being applied.' };
+        }
+        const pointer = this.effectivePlacementPointer(anchor.point);
+        const wasEntryActive = this.placementEntryActive;
+        let draftForApply = draft;
+        if (!wasEntryActive) {
+            draftForApply = updatePlacementQuadrant(draft, pointer);
+            this.placementEntryActive = true;
+            this.placementFrozenPointer = { x: pointer.x, y: pointer.y };
+        }
+        if (draftForApply !== draft) {
+            this.placementDraft = draftForApply;
+        }
+        const resolution = resolvePlacement(draftForApply, pointer, session.getAllParameters(), {
+            autoConstraintAngleThresholdDeg: session.getAutoConstraintAngleThresholdDeg()
+        });
+        if (!resolution.valid) {
+            this.placementErrors = { ...resolution.errors };
+            const focusField = resolution.focusField ?? getPlacementFieldKeys(draftForApply.tool)[0];
+            const error = resolution.errors[focusField] ?? 'Check the highlighted placement values.';
+            this.placementError = error;
+            this.placementFocusField = focusField;
+            this.placementFocusToken += 1;
+            this.renderPreview();
+            this.emitChange();
+            this.renderCallback();
+            return { ok: false, error, errors: { ...resolution.errors }, focusField, focusToken: this.placementFocusToken };
+        }
+
+        const gesture = this.activePlacementGesture;
+        const beforeIds = new Set(session.getPrimitiveIds());
+        const generation = this.placementGeneration;
+        this.placementApplying = true;
+        let result: { success: boolean; error?: string };
+        try {
+            result = await session.commitPlacement(resolution.request);
+        } catch (error) {
+            result = { success: false, error: error instanceof Error ? error.message : String(error) };
+        }
+        if (generation !== this.placementGeneration || !this.isActive) {
+            return { ok: false, error: 'Placement was cancelled.' };
+        }
+        if (!result.success) {
+            this.placementApplying = false;
+            const error = result.error ?? 'Could not apply the placement dimensions.';
+            if (this.session?.getPlacementAnchor() === undefined && gesture !== undefined) {
+                try {
+                    await this.restoreSnapshot(JSON.parse(gesture.preSnapshot) as SketchDef);
+                    this.undoHistory.splice(0, this.undoHistory.length, ...gesture.beforeUndo);
+                    this.redoHistory.splice(0, this.redoHistory.length, ...gesture.beforeRedo);
+                    this.activePlacementGesture = undefined;
+                    this.resetPlacementTracking();
+                } catch (restoreError) {
+                    console.error('[SketchMode] placement restore failed:', restoreError);
+                }
+                this.renderPreview();
+                this.emitChange();
+                this.renderCallback();
+                return { ok: false, error };
+            }
+            this.placementError = error;
+            this.placementErrors = {};
+            this.placementFocusField = undefined;
+            this.placementFocusToken += 1;
+            this.renderPreview();
+            this.emitChange();
+            this.renderCallback();
+            return { ok: false, error, focusToken: this.placementFocusToken };
+        }
+
+        await this.applyConstructionToNew(beforeIds);
+        if (generation !== this.placementGeneration || !this.isActive) {
+            return { ok: false, error: 'Placement was cancelled.' };
+        }
+        if (gesture !== undefined && gesture.checkpointPushed) {
+            const top = this.undoHistory[this.undoHistory.length - 1];
+            if (top !== undefined && top.snapshot === gesture.preSnapshot) {
+                this.undoHistory[this.undoHistory.length - 1] = {
+                    snapshot: top.snapshot,
+                    description: this.placementHistoryDescription(draft.tool)
+                };
+            }
+        }
+        this.activePlacementGesture = undefined;
+        this.placementApplying = false;
+        this.resetPlacementTracking();
+        this.publishStableSketch('gesture');
+        this.renderPreview();
+        this.emitChange();
+        this.renderCallback();
+        return { ok: true };
+    }
+
+    /** Escape inside numeric entry: back out to live placement without cancelling it. */
+    cancelPlacementEntry(): void {
+        if (!this.placementEntryActive || this.placementApplying) {
+            return;
+        }
+        this.placementGeneration += 1;
+        this.placementEntryActive = false;
+        this.placementFrozenPointer = undefined;
+        if (this.placementDraft !== undefined) {
+            this.placementDraft = clearPlacementFieldTexts(this.placementDraft);
+        }
+        this.placementErrors = {};
+        this.placementError = undefined;
+        this.placementFocusField = undefined;
+        this.renderPreview();
+        this.emitChange();
+        this.renderCallback();
+    }
+
+    /** Subscribe to stable completed sketch snapshots (never partial gestures). */
+    onStableSketch(listener: (event: StableSketchEvent) => void): () => void {
+        this.stableSketchListeners.add(listener);
+        return () => {
+            this.stableSketchListeners.delete(listener);
+        };
+    }
+
+    /** Last published stable sketch event, if any. */
+    getStableSketchEvent(): StableSketchEvent | undefined {
+        return this.stableSketchEvent;
+    }
+
+    /** Monotonic count of stable sketch snapshots published by this controller. */
+    getStableSketchSequence(): number {
+        return this.stableSketchSequence;
+    }
+
+    /** Current stable completed sketch definition, or undefined while partial/dragging. */
+    getStableSketchSnapshot(): SketchDef | undefined {
+        const session = this.session;
+        if (
+            session === undefined ||
+            session.isInProgress() ||
+            this.placementEntryActive ||
+            this.placementApplying ||
+            this.historyBusy ||
+            this.drag !== undefined ||
+            this.labelDrag !== undefined
+        ) {
+            return undefined;
+        }
+        return session.toSketchDef();
+    }
+
     /** Select a dimension (deselects primitives). */
     selectDimension(id: string | undefined): void {
         this.selectedDimensionId = id;
@@ -761,6 +1193,8 @@ export class SketchModeController {
         if (this.session !== undefined) {
             await this.exitSketch();
         }
+        this.activePlacementGesture = undefined;
+        this.resetPlacementTracking();
         if (kind === 'face') {
             if (reference === undefined) {
                 throw new Error('face datum requires a TopologyRef reference');
@@ -803,6 +1237,8 @@ export class SketchModeController {
         await this.createSession(sketchDef, inheritedParameters);
         this.activeSessionSketchId = sketchDef?.id;
         this.documentStore?.setActiveSketchSessionId(sketchDef?.id);
+        this.sketchDocumentEpoch = this.documentStore?.documentEpoch;
+        this.lastPublishedSketchSnapshot = undefined;
         this.setupCamera();
         if (sketchDef !== undefined) {
             this.fitSketchView();
@@ -824,6 +1260,10 @@ export class SketchModeController {
             this.documentStore.setActiveSketchSessionId(undefined);
         }
         this.activeSessionSketchId = undefined;
+        this.activePlacementGesture = undefined;
+        this.resetPlacementTracking();
+        this.lastPublishedSketchSnapshot = undefined;
+        this.sketchDocumentEpoch = undefined;
         this.unbindSession();
         const session = this.session;
         if (this.disposeSessionOnExit) {
@@ -971,6 +1411,9 @@ export class SketchModeController {
         this.undoHistory.length = 0;
         this.redoHistory.length = 0;
         this.historyBusy = false;
+        this.activePlacementGesture = undefined;
+        this.resetPlacementTracking();
+        this.lastPublishedSketchSnapshot = undefined;
         this.bindSession(session);
     }
 
@@ -1028,6 +1471,7 @@ export class SketchModeController {
             previousDimensionId !== undefined && restored.getDimension(previousDimensionId) !== undefined ? previousDimensionId : undefined;
         this.constraintInput = undefined;
         this.autoDimensionState = undefined;
+        this.resetPlacementTracking();
         this.drag = undefined;
         this.dragFramePending = false;
         this.labelDrag = undefined;
@@ -1092,17 +1536,158 @@ export class SketchModeController {
         }
         this.diagnosticHighlight = undefined;
         this.status = this.session.getStatus();
+        if (!this.placementApplying) {
+            this.syncPlacementDraftFromSession();
+        }
         this.renderSketch();
         this.emitChange();
         this.renderCallback();
+        if (!this.placementApplying && this.stablePublishSuppressed === 0) {
+            this.publishStableSketch('edit');
+        }
     }
 
     private handleStoreChange(): void {
         if (!this.isActive) {
             return;
         }
+        if (
+            this.sketchDocumentEpoch !== undefined &&
+            this.documentStore?.documentEpoch !== this.sketchDocumentEpoch &&
+            (this.placementDraft !== undefined || this.placementEntryActive || this.activePlacementGesture !== undefined)
+        ) {
+            this.abortPlacementGesture();
+        }
         this.renderProjectedPrimitives();
         this.renderCallback();
+    }
+
+    private effectivePlacementPointer(anchor: Point2): Point2 {
+        if (this.placementEntryActive && this.placementFrozenPointer !== undefined) {
+            return this.placementFrozenPointer;
+        }
+        return this.lastSnap?.point ?? this.lastPointer ?? anchor;
+    }
+
+    private syncPlacementDraftFromSession(): void {
+        const anchor = this.session?.getPlacementAnchor();
+        if (anchor === undefined) {
+            if (this.placementDraft !== undefined || this.placementEntryActive) {
+                this.resetPlacementTracking();
+            }
+            return;
+        }
+        const tool =
+            anchor.tool === 'rectangle'
+                ? placementToolKindFor('rectangle', anchor.rectangleMode ?? 'corner')
+                : placementToolKindFor(anchor.tool);
+        if (this.placementDraft !== undefined && this.placementDraft.tool === tool && this.placementAnchorPointId === anchor.pointId) {
+            return;
+        }
+        const pointer = this.effectivePlacementPointer(anchor.point);
+        this.placementDraft = updatePlacementQuadrant(createPlacementDraft(tool, anchor.point), pointer);
+        this.placementAnchorPointId = anchor.pointId;
+        this.placementEntryActive = false;
+        this.placementFrozenPointer = undefined;
+        this.placementErrors = {};
+        this.placementError = undefined;
+        this.placementFocusField = undefined;
+    }
+
+    private resolveCurrentPlacement():
+        { anchor: SketchPlacementAnchor; draft: PlacementDraft; resolution: PlacementResolution; pointer: Point2 } | undefined {
+        if (!this.placementApplying) {
+            this.syncPlacementDraftFromSession();
+        }
+        const anchor = this.session?.getPlacementAnchor();
+        if (anchor === undefined || this.session === undefined || this.placementDraft === undefined) {
+            return undefined;
+        }
+        const pointer = this.effectivePlacementPointer(anchor.point);
+        if (!this.placementEntryActive) {
+            const updated = updatePlacementQuadrant(this.placementDraft, pointer);
+            if (updated !== this.placementDraft) {
+                this.placementDraft = updated;
+            }
+        }
+        const resolution = resolvePlacement(this.placementDraft, pointer, this.session.getAllParameters(), {
+            autoConstraintAngleThresholdDeg: this.session.getAutoConstraintAngleThresholdDeg()
+        });
+        return { anchor, draft: this.placementDraft, resolution, pointer };
+    }
+
+    private placementScreenAnchor(point: Point2): { x: number; y: number } | undefined {
+        if (this.orthoCamera === undefined) {
+            return undefined;
+        }
+        const world = sketchToWorld(point, this.datumPlane);
+        return this.worldToScreen(new THREE.Vector3(world.x, world.y, world.z));
+    }
+
+    private resetPlacementTracking(): void {
+        this.placementGeneration += 1;
+        this.placementDraft = undefined;
+        this.placementAnchorPointId = undefined;
+        this.placementEntryActive = false;
+        this.placementFrozenPointer = undefined;
+        this.placementErrors = {};
+        this.placementError = undefined;
+        this.placementFocusField = undefined;
+        this.placementApplying = false;
+    }
+
+    private abortPlacementGesture(): void {
+        const gesture = this.activePlacementGesture;
+        this.activePlacementGesture = undefined;
+        this.resetPlacementTracking();
+        if (gesture !== undefined) {
+            this.undoHistory.splice(0, this.undoHistory.length, ...gesture.beforeUndo);
+            this.redoHistory.splice(0, this.redoHistory.length, ...gesture.beforeRedo);
+        }
+        const hadInProgress = this.session?.isInProgress() === true;
+        if (hadInProgress) {
+            this.session?.cancel();
+        }
+        if (!hadInProgress) {
+            this.renderPreview();
+            this.emitChange();
+            this.renderCallback();
+        }
+    }
+
+    private placementHistoryDescription(tool: PlacementToolKind): string {
+        if (tool === 'line') {
+            return 'Place line with dimensions';
+        }
+        if (tool === 'circle') {
+            return 'Place circle with dimensions';
+        }
+        return 'Place rectangle with dimensions';
+    }
+
+    private publishStableSketch(reason: StableSketchReason): void {
+        if (this.stablePublishSuppressed > 0 || this.placementApplying) {
+            return;
+        }
+        const snapshot = this.getStableSketchSnapshot();
+        if (snapshot === undefined) {
+            return;
+        }
+        const serialized = JSON.stringify(snapshot);
+        if (serialized === this.lastPublishedSketchSnapshot) {
+            return;
+        }
+        this.lastPublishedSketchSnapshot = serialized;
+        this.stableSketchSequence += 1;
+        const event: StableSketchEvent = { sequence: this.stableSketchSequence, reason, sketch: snapshot };
+        this.stableSketchEvent = event;
+        for (const listener of this.stableSketchListeners) {
+            try {
+                listener(event);
+            } catch (error) {
+                console.error('[SketchMode] stable sketch listener failed:', error);
+            }
+        }
     }
 
     private setupCamera(): void {
@@ -1168,6 +1753,16 @@ export class SketchModeController {
 
     /** Switch the active sketch tool. */
     setTool(tool: SketchTool): void {
+        if (this.placementApplying) {
+            return;
+        }
+        const gesture = this.activePlacementGesture;
+        this.activePlacementGesture = undefined;
+        this.resetPlacementTracking();
+        if (gesture !== undefined) {
+            this.undoHistory.splice(0, this.undoHistory.length, ...gesture.beforeUndo);
+            this.redoHistory.splice(0, this.redoHistory.length, ...gesture.beforeRedo);
+        }
         this.constraintInput = undefined;
         this.clearHoverHighlight();
         this.session?.setTool(tool);
@@ -1178,6 +1773,9 @@ export class SketchModeController {
 
     /** Cycle the active tool's mode, if it has modes (polyline line/arc, rectangle variants, polygon sides). */
     cycleToolMode(): void {
+        if (this.placementEntryActive || this.placementApplying) {
+            return;
+        }
         this.session?.cycleMode();
         this.renderPreview();
         this.emitChange();
@@ -1353,8 +1951,14 @@ export class SketchModeController {
 
     /** Cancel the in-progress entity or active constraint tool. */
     cancel(): void {
+        if (this.placementApplying) {
+            return;
+        }
         if (this.constraintInput !== undefined) {
             this.constraintInput = undefined;
+        } else if (this.activePlacementGesture !== undefined || this.placementDraft !== undefined) {
+            this.abortPlacementGesture();
+            return;
         } else {
             this.session?.cancel();
         }
@@ -1367,6 +1971,10 @@ export class SketchModeController {
      * finish gesture (B-spline: Enter / double-click commits the placed poles).
      */
     async finishInProgress(): Promise<void> {
+        if (this.placementEntryActive) {
+            await this.applyPlacementDimensions();
+            return;
+        }
         if (this.session === undefined) {
             return;
         }
@@ -1380,6 +1988,10 @@ export class SketchModeController {
     onPointerMove(clientX: number, clientY: number): void {
         this.lastClientPosition = { x: clientX, y: clientY };
         if (this.session === undefined) {
+            return;
+        }
+        // Placement values and pointer fallbacks stay frozen while editing.
+        if (this.placementEntryActive) {
             return;
         }
         if (this.labelDrag !== undefined) {
@@ -1397,6 +2009,12 @@ export class SketchModeController {
         this.lastPointer = sketchPoint;
         this.lastSnap = this.computeSnap(sketchPoint);
         const snapped = this.lastSnap.point;
+        if (this.placementDraft !== undefined) {
+            const updated = updatePlacementQuadrant(this.placementDraft, snapped);
+            if (updated !== this.placementDraft) {
+                this.placementDraft = updated;
+            }
+        }
 
         if (this.panState !== undefined) {
             this.panTo(sketchPoint);
@@ -1426,6 +2044,9 @@ export class SketchModeController {
     onPointerDown(clientX: number, clientY: number, multiSelect: boolean, panModifier: boolean, button = 0): void {
         this.lastClientPosition = { x: clientX, y: clientY };
         if (this.session === undefined) {
+            return;
+        }
+        if (this.placementEntryActive || this.placementApplying) {
             return;
         }
         const sketchPoint = this.pointerToSketch(clientX, clientY);
@@ -1500,6 +2121,9 @@ export class SketchModeController {
         if (this.session === undefined) {
             return;
         }
+        if (this.placementEntryActive || this.placementApplying) {
+            return;
+        }
         if (this.panState !== undefined) {
             this.panState = undefined;
             return;
@@ -1525,19 +2149,58 @@ export class SketchModeController {
         if (tool !== 'select' && this.lastPointer !== undefined) {
             const snapped = this.lastSnap?.point ?? this.lastPointer;
             const beforeIds = new Set(this.session.getPrimitiveIds());
+            const wasInProgress = this.session.isInProgress();
+            let placementGesture: ActivePlacementGesture | undefined;
             // One snapshot per gesture: the first click of a staged entity
             // (line/circle/arc/slot/...) captures, later clicks do not.
-            if (!this.session.isInProgress()) {
+            if (!wasInProgress) {
+                const supportsPlacement = tool === 'line' || tool === 'circle' || tool === 'rectangle';
+                const beforeUndo = supportsPlacement ? [...this.undoHistory] : undefined;
+                const beforeRedo = supportsPlacement ? [...this.redoHistory] : undefined;
+                const preSnapshot = supportsPlacement ? JSON.stringify(this.session.toSketchDef()) : undefined;
+                const topBefore = this.undoHistory[this.undoHistory.length - 1]?.snapshot;
+                const lengthBefore = this.undoHistory.length;
                 this.checkpoint('Draw sketch entity');
+                if (supportsPlacement && beforeUndo !== undefined && beforeRedo !== undefined && preSnapshot !== undefined) {
+                    const checkpointPushed =
+                        this.undoHistory.length !== lengthBefore || this.undoHistory[this.undoHistory.length - 1]?.snapshot !== topBefore;
+                    placementGesture = {
+                        tool:
+                            tool === 'rectangle'
+                                ? placementToolKindFor('rectangle', this.session.getRectangleMode())
+                                : placementToolKindFor(tool as 'line' | 'circle'),
+                        beforeUndo,
+                        beforeRedo,
+                        checkpointPushed,
+                        preSnapshot
+                    };
+                    this.activePlacementGesture = placementGesture;
+                }
             }
+            this.stablePublishSuppressed += 1;
             try {
-                await this.session.click(snapped);
-            } catch (err) {
-                const message = err instanceof Error ? err.message : String(err);
-                console.error('[SketchMode] click failed:', err);
-                this.messageService?.error(`Sketch click failed: ${message}`);
+                try {
+                    await this.session.click(snapped);
+                } catch (err) {
+                    const message = err instanceof Error ? err.message : String(err);
+                    console.error('[SketchMode] click failed:', err);
+                    this.messageService?.error(`Sketch click failed: ${message}`);
+                    if (placementGesture !== undefined && this.session.getPlacementAnchor() === undefined) {
+                        this.abortPlacementGesture();
+                        return;
+                    }
+                }
+                if (!this.session.isInProgress() && this.activePlacementGesture !== undefined) {
+                    this.activePlacementGesture = undefined;
+                }
+                this.syncPlacementDraftFromSession();
+                await this.applyConstructionToNew(beforeIds);
+            } finally {
+                this.stablePublishSuppressed -= 1;
             }
-            await this.applyConstructionToNew(beforeIds);
+            if (!this.session.isInProgress()) {
+                this.publishStableSketch('edit');
+            }
             this.maybeStartAutoDimension(beforeIds);
         }
     }
@@ -1588,12 +2251,17 @@ export class SketchModeController {
 
     /**
      * Escape key handler, in priority order:
-     * 1. dismiss the auto-dimension input,
-     * 2. cancel the in-progress entity or constraint pick,
-     * 3. clear the selection,
-     * 4. fall back to the Select tool so Esc always leads back to a known state.
+     * 1. back out of numeric placement entry,
+     * 2. dismiss the auto-dimension input,
+     * 3. cancel the in-progress entity or constraint pick,
+     * 4. clear the selection,
+     * 5. fall back to the Select tool so Esc always leads back to a known state.
      */
     onEscape(): void {
+        if (this.placementEntryActive) {
+            this.cancelPlacementEntry();
+            return;
+        }
         if (this.autoDimensionState !== undefined) {
             this.cancelAutoDimension();
             return;
@@ -2290,10 +2958,26 @@ export class SketchModeController {
                 }
             }
         }
-        if (this.session === undefined || this.lastPointer === undefined) {
+        if (this.session === undefined) {
             return;
         }
-        const preview = this.session.hover(this.lastPointer);
+        const placement = this.resolveCurrentPlacement();
+        let preview: SketchPreview;
+        if (placement !== undefined) {
+            const geometry = placement.resolution.geometry;
+            if (geometry.kind === 'line') {
+                preview = { type: 'line', p1: geometry.p1, p2: geometry.p2 };
+            } else if (geometry.kind === 'circle') {
+                preview = { type: 'circle', center: geometry.center, radius: geometry.radius };
+            } else {
+                preview = { type: 'rectangle', p1: geometry.min, p2: geometry.max };
+            }
+        } else {
+            if (this.lastPointer === undefined) {
+                return;
+            }
+            preview = this.session.hover(this.lastPointer);
+        }
         const color = this.themeColors.preview;
         const z = 0.002;
 
@@ -2801,6 +3485,11 @@ export class SketchModeController {
 
     /** Release three.js resources owned by the controller. */
     dispose(): void {
+        this.activePlacementGesture = undefined;
+        this.resetPlacementTracking();
+        this.lastPublishedSketchSnapshot = undefined;
+        this.sketchDocumentEpoch = undefined;
+        this.stableSketchListeners.clear();
         if (this.session !== undefined) {
             this.dimModel(false);
             this.unbindSession();

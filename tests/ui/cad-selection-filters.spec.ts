@@ -218,7 +218,11 @@ test('selection filters gate kinds explicitly, keep Auto unchanged and reset to 
     }
     expect(vertexHit, `a silhouette extreme click should pick a vertex: ${JSON.stringify(pixels)}`).toBe(true);
 
-    // Esc clears the picked item before anything else while keeping the mode.
+    // First Esc dismisses the contextual selection bar while preserving the
+    // picked item; the next Esc clears the picked item and keeps the mode.
+    await page.keyboard.press('Escape');
+    await expect(viewport.locator('.cad-selection-action-bar')).toBeHidden();
+    await expect(hint).toContainText(/Vertex ·/);
     await page.keyboard.press('Escape');
     await expect(hint).not.toContainText(/Vertex ·/);
     await expect(trigger).toHaveAccessibleName('Selection filter: Vertex');

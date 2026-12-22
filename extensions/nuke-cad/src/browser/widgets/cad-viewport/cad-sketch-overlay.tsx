@@ -103,8 +103,13 @@ import { type DressUpPickMode } from './dress-up-pick';
 import { toggleBooleanToolBody } from './boolean-pick';
 import { PadDialog } from './pad-dialog';
 import { FeatureEditorHost, isMigratedFeatureEditorType } from './feature-editor-host';
+import type { DimensionHandleDescriptor } from './dimension-handle';
+import type { DimensionHandleViewAvailability, FilletPrePreviewSource } from './dimension-anchors';
+import type { ParsedTessData } from './tess-reuse';
+import type { FeatureEditorPrefill } from './selection-action-context';
 import { sketchToolHint } from './sketch-tool-hint';
 import { FirstSolidDrawing } from './first-solid-guide';
+import { PlacementDimensionsOverlay } from './placement-dimensions-overlay';
 import { CadCommandSearchLauncher, useRecentCadCommands } from './cad-command-search';
 import { ShortcutReferencePanel } from './shortcut-reference-panel';
 import { dispatchRepeatTarget, resolveRepeatTarget, type RepeatTarget, type RepeatTargetResolution } from '../../repeat-target';
@@ -157,6 +162,8 @@ interface CadSketchOverlayProps {
     readonly onDismissGuide?: () => void;
     readonly featureCreationType?: FeatureType;
     readonly featureCreationBodyId?: string;
+    /** One-shot selection-action prefill for a freshly opened Fillet/Chamfer editor. */
+    readonly featureEditorPrefill?: FeatureEditorPrefill;
     readonly editFeature?: FeatureDef;
     readonly facePickMode?: 'sketchDatum' | 'externalGeometry';
     readonly dressUpPickMode?: DressUpPickMode;
@@ -169,6 +176,9 @@ interface CadSketchOverlayProps {
     /** Explicit command-history clear discards the repeat target. */
     readonly onClearCommandHistory?: () => void;
     readonly sketchAutoDimension: boolean;
+    /** Display precision for live typed placement readouts and dimensions. */
+    readonly lengthDecimals?: number;
+    readonly angleDecimals?: number;
     /** Show text under ribbon action icons; false renders compact icon buttons. */
     readonly ribbonLabels: boolean;
     /** Command ids pinned inline in their ribbon section. */
@@ -225,6 +235,22 @@ interface CadSketchOverlayProps {
     readonly onStartBooleanToolPick: (type: FeatureType, callback: (bodyId: string) => void) => void;
     readonly onBooleanToolPickCancel: () => void;
     readonly onPreviewChange?: (request: FeaturePreviewRequest | undefined) => void;
+    /** Current viewport tessellation (never preview/ghost) for handle anchors. */
+    readonly tessData?: ParsedTessData;
+    /** Current viewport tessellation generation for handle descriptor provenance. */
+    readonly meshGeneration?: number;
+    /** Reject unsupported transformed assembly instances for handle anchors. */
+    readonly transformedInstance?: boolean;
+    /** Assembly occurrence scope for Fillet edge resolution. */
+    readonly occurrenceId?: string;
+    /** Verified fixed pre-feature edge source for edit-mode Fillet adjustment. */
+    readonly filletPreFeatureSource?: FilletPrePreviewSource;
+    /** Display-state restrictions for viewport dimension adjustment. */
+    readonly dimensionHandleView?: DimensionHandleViewAvailability;
+    /** Latest active handle descriptor; undefined when no editor is adjusting. */
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    /** Pointer-drag lifecycle mirror from the viewport handle surface. */
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
     readonly measureActive?: boolean;
     readonly measureCount?: number;
     readonly measureListOpen?: boolean;
@@ -353,6 +379,8 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         repeatTarget,
         onClearCommandHistory,
         sketchAutoDimension,
+        lengthDecimals,
+        angleDecimals,
         ribbonLabels,
         ribbonPins,
         onToggleRibbonPin,
@@ -436,6 +464,10 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     React.useEffect(() => {
         controller.setAutoDimensionEnabled(sketchAutoDimension);
     }, [controller, sketchAutoDimension]);
+
+    React.useEffect(() => {
+        controller.setPlacementDisplayDecimals(lengthDecimals ?? 2, angleDecimals ?? 1);
+    }, [controller, lengthDecimals, angleDecimals]);
 
     // Document undo/redo shortcuts (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y), scoped
     // exactly like the other viewport keys: window CAPTURE phase (Theia's
@@ -929,6 +961,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     type={featureCreationType}
                     editFeature={editFeature}
                     initialBodyId={featureCreationBodyId}
+                    prefill={props.featureEditorPrefill}
                     sketchId={editorSketchId}
                     documentStore={documentStore}
                     dressUpPickMode={dressUpPickMode}
@@ -938,6 +971,15 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     onStartDressUpPick={onStartDressUpPick}
                     onDressUpPickCancel={onDressUpPickCancel}
                     onPreviewChange={onPreviewChange}
+                    meshGeneration={props.meshGeneration}
+                    tessData={props.tessData}
+                    filletPreFeatureSource={props.filletPreFeatureSource}
+                    transformedInstance={props.transformedInstance}
+                    occurrenceId={props.occurrenceId}
+                    dimensionHandleView={props.dimensionHandleView}
+                    lengthDecimals={props.lengthDecimals}
+                    onDimensionHandleChange={props.onDimensionHandleChange}
+                    onDimensionHandleDraggingChange={props.onDimensionHandleDraggingChange}
                 />
             ) : (
                 featureCreationType !== undefined &&
@@ -973,6 +1015,13 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         onStartBooleanToolPick={onStartBooleanToolPick}
                         onBooleanToolPickCancel={onBooleanToolPickCancel}
                         onPreviewChange={onPreviewChange}
+                        tessData={props.tessData}
+                        meshGeneration={props.meshGeneration}
+                        transformedInstance={props.transformedInstance}
+                        dimensionHandleView={props.dimensionHandleView}
+                        lengthDecimals={props.lengthDecimals}
+                        onDimensionHandleChange={props.onDimensionHandleChange}
+                        onDimensionHandleDraggingChange={props.onDimensionHandleDraggingChange}
                     />
                 )
             )}
@@ -1059,6 +1108,8 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                         documentStore={documentStore}
                         messageService={messageService}
                     />
+
+                    <PlacementDimensionsOverlay controller={controller} documentUnits={docUnits} />
 
                     <div className="cad-sketch-constraint-bar">
                         {suggested ? (
@@ -3117,6 +3168,13 @@ export interface FeatureCreationDialogProps {
     readonly onStartBooleanToolPick: (type: FeatureType, callback: (bodyId: string) => void) => void;
     readonly onBooleanToolPickCancel: () => void;
     readonly onPreviewChange?: (request: FeaturePreviewRequest | undefined) => void;
+    readonly tessData?: ParsedTessData;
+    readonly meshGeneration?: number;
+    readonly transformedInstance?: boolean;
+    readonly dimensionHandleView?: DimensionHandleViewAvailability;
+    readonly lengthDecimals?: number;
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
 }
 
 const NEW_BODY_SENTINEL = '__new_body__';

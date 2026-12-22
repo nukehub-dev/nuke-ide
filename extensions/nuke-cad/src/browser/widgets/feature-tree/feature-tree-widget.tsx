@@ -64,15 +64,34 @@ import {
     type CurveDef,
     normalizeBodyMaterialInput
 } from '../../../common/cad-document';
-import { type FeatureResult } from '../../../common/nuke-cad-protocol';
+import { type FeatureResult, type ReferenceResolutionCandidate, type ReferenceResolutionResult } from '../../../common/nuke-cad-protocol';
 import { type DocumentSelection } from '../../document/cad-document-store';
-import { type TopologyRef } from '../../../common/topology-refs';
+import { type EdgeFingerprint, type FaceFingerprint, type TopologyRef } from '../../../common/topology-refs';
 import { NukeDialog, NukeEmptyState, NukeSearchInput, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip, useTooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { CurveDialog } from './curve-dialog';
 import { featureTreeCommand, featureTreeIcon } from './feature-tree-model';
 import { FeatureActionsMenu } from './feature-actions-menu';
 import { filterFeatureTree, type FeatureTreeRows, type FeatureTreeStatusFilter } from './feature-tree-filter';
+import {
+    assessRepairCandidate,
+    createRepairPreviewRequest,
+    resolveTopologyRefAtPath,
+    RepairPreviewRequestState,
+    type CadFeatureTreeRepairPreviewHost,
+    type RepairApplyOutcome,
+    type RepairApplyRequest,
+    type RepairCandidateAssessment,
+    type RepairPreviewRequest,
+    type RepairPreviewRequestTemplate,
+    type RepairReferenceObservation
+} from './repair-preview-model';
+import {
+    repairPreviewProvenanceKey,
+    type RepairPreviewProvenance,
+    type RepairPreviewTarget,
+    type RepairPreviewTessellation
+} from '../../geometry/repair-preview';
 import './feature-tree.css';
 
 /** Message shown when a delete confirmation no longer matches the live document. */
@@ -155,7 +174,23 @@ export class CadFeatureTreeWidget extends ReactWidget {
         this.title.closable = true;
         this.title.iconClass = 'codicon codicon-nuke-cad-feature-tree';
 
-        this.toDispose.push(Disposable.create(this.documentStore.onChange(() => this.update())));
+        this.observedReferenceResults = this.documentStore.getReferenceResults();
+        this.referenceObservationStamp = {
+            documentEpoch: this.documentStore.documentEpoch,
+            revision: this.documentStore.revision
+        };
+        this.toDispose.push(Disposable.create(() => this.clearRepairPreview()));
+        this.toDispose.push(
+            Disposable.create(
+                this.documentStore.onChange(() => {
+                    this.refreshReferenceObservation(true);
+                    this.update();
+                })
+            )
+        );
+        this.toDispose.push(this.stateManager.onHiddenSolidsChange(() => this.invalidateRepairPreview()));
+        this.toDispose.push(this.stateManager.onModelChange(() => this.invalidateRepairPreview()));
+        this.toDispose.push(this.stateManager.onSolidSummariesChange(() => this.update()));
         this.update();
     }
 
@@ -179,6 +214,128 @@ export class CadFeatureTreeWidget extends ReactWidget {
     private deleteDialog?: FeatureDeleteDialogState;
     private focusFeatureRequest?: FeatureTreeFocusRequest;
     private focusFeatureToken = 0;
+    private repairPreviewHost?: CadFeatureTreeRepairPreviewHost;
+    private activeRepairPreview?: RepairPreviewRequest;
+    private repairPreviewGeneration = 0;
+    private observedReferenceResults?: readonly ReferenceResolutionResult[];
+    private referenceObservationStamp: RepairReferenceObservation = { documentEpoch: 0, revision: 0 };
+
+    /** Optional direct callback for transient repair-preview requests. */
+    onRepairPreviewChange?: (request: RepairPreviewRequest | undefined) => void;
+
+    /**
+     * Install the coordinator's repair-preview hooks (current provenance,
+     * tessellation rows, visibility hooks and transient highlight callback).
+     */
+    setRepairPreviewHost(host?: CadFeatureTreeRepairPreviewHost): void {
+        this.clearRepairPreview();
+        this.repairPreviewHost = host;
+        this.repairPreviewGeneration += 1;
+        this.update();
+    }
+
+    /** Re-render and clear the active preview after section/hide/build context changes. */
+    invalidateRepairPreview(): void {
+        this.clearRepairPreview();
+        this.repairPreviewGeneration += 1;
+        this.update();
+    }
+
+    private emitRepairPreview(request: RepairPreviewRequest | undefined): void {
+        if (request === undefined && this.activeRepairPreview === undefined) {
+            return;
+        }
+        this.activeRepairPreview = request;
+        this.repairPreviewHost?.onRepairPreviewChange?.(request);
+        this.onRepairPreviewChange?.(request);
+    }
+
+    private clearRepairPreview(): void {
+        if (this.activeRepairPreview === undefined) {
+            return;
+        }
+        this.activeRepairPreview = undefined;
+        this.repairPreviewHost?.onRepairPreviewChange?.(undefined);
+        this.onRepairPreviewChange?.(undefined);
+    }
+
+    private refreshReferenceObservation(clearPreview: boolean): void {
+        const results = this.documentStore.getReferenceResults();
+        if (results === this.observedReferenceResults) {
+            return;
+        }
+        this.observedReferenceResults = results;
+        this.referenceObservationStamp = {
+            documentEpoch: this.documentStore.documentEpoch,
+            revision: this.documentStore.revision
+        };
+        if (clearPreview) {
+            this.clearRepairPreview();
+            this.repairPreviewGeneration += 1;
+        }
+    }
+
+    private isRepairTargetHidden(target: RepairPreviewTarget): boolean {
+        return (this.repairPreviewHost?.isHidden?.(target) ?? false) || this.stateManager.isSolidHidden(target.solidId);
+    }
+
+    private isRepairTargetSectionClipped(target: RepairPreviewTarget): boolean {
+        return this.repairPreviewHost?.isSectionClipped?.(target) ?? false;
+    }
+
+    /**
+     * Revalidate the result stamp, original reference and candidate membership
+     * against live store state immediately before replacing the reference.
+     */
+    private applyRepair(input: RepairApplyRequest): RepairApplyOutcome {
+        const document = this.documentStore.document;
+        if (document === undefined) {
+            const error = 'No CAD document is active.';
+            this.messageService.error(error);
+            return { success: false, error };
+        }
+        const results = this.documentStore.getReferenceResults();
+        const result = results.find(
+            (entry) => entry.featureId === input.featureId && entry.path === input.path && entry.kind === input.kind
+        );
+        if (result === undefined) {
+            const error = 'This reference result is no longer current. Reopen repair.';
+            this.messageService.error(error);
+            return { success: false, error };
+        }
+        const assessment = assessRepairCandidate({
+            document,
+            result,
+            candidate: {
+                candidateId: input.candidateId,
+                score: 0,
+                fingerprint: input.fingerprint
+            },
+            documentEpoch: this.documentStore.documentEpoch,
+            revision: this.documentStore.revision,
+            observedResults: this.referenceObservationStamp,
+            originalReference: input.originalReference,
+            currentProvenance: this.repairPreviewHost?.getCurrentProvenance?.(),
+            tessellation: this.repairPreviewHost?.getTessellation?.(),
+            isHidden: (target) => this.isRepairTargetHidden(target),
+            isSectionClipped: (target) => this.isRepairTargetSectionClipped(target)
+        });
+        if (!assessment.canApply) {
+            const error = assessment.applyDisabledReason ?? 'This repair candidate is no longer current. Reopen repair.';
+            this.messageService.error(error);
+            return { success: false, error };
+        }
+        const fingerprint = assessment.applyFingerprint ?? input.fingerprint;
+        const applied = this.documentStore.replaceTopologyRef(input.path, fingerprint);
+        if (!applied.success) {
+            const error = applied.error || 'Failed to repair reference.';
+            this.messageService.error(error);
+            return { success: false, error };
+        }
+        this.clearRepairPreview();
+        void this.commandService.executeCommand(NukeCadCommands.REBUILD_GEOMETRY.id);
+        return { success: true };
+    }
 
     /** An explicit viewport reveal may target the already selected feature. */
     revealFeature(id: string): void {
@@ -233,6 +390,16 @@ export class CadFeatureTreeWidget extends ReactWidget {
                 selection={this.documentStore.selection}
                 featureResults={this.documentStore.featureResults}
                 referenceResults={this.documentStore.getReferenceResults()}
+                documentEpoch={this.documentStore.documentEpoch}
+                revision={this.documentStore.revision}
+                referenceObservation={this.referenceObservationStamp}
+                repairPreviewGeneration={this.repairPreviewGeneration}
+                currentProvenance={this.repairPreviewHost?.getCurrentProvenance?.()}
+                tessellation={this.repairPreviewHost?.getTessellation?.()}
+                isRepairTargetHidden={(target) => this.isRepairTargetHidden(target)}
+                isRepairTargetSectionClipped={(target) => this.isRepairTargetSectionClipped(target)}
+                onRepairPreviewChange={(request) => this.emitRepairPreview(request)}
+                onApplyRepair={(input) => this.applyRepair(input)}
                 onSelectSketch={(id) => this.documentStore.selectSketch(id)}
                 onSelectFeature={(id) => {
                     this.documentStore.selectFeature(id);
@@ -248,7 +415,6 @@ export class CadFeatureTreeWidget extends ReactWidget {
                 onRenameBody={(id, name) => this.handleRenameBody(id, name)}
                 onSetBodyMaterial={(id, material) => this.handleSetBodyMaterial(id, material)}
                 onReorderFeatures={(orderedIds) => this.handleReorderFeatures(orderedIds)}
-                onRepairRef={(path, fingerprint) => this.handleRepairRef(path, fingerprint)}
                 onEditSketch={(id) => this.commandService.executeCommand(NukeCadCommands.EDIT_SKETCH.id, id)}
                 onNewSketch={() => this.commandService.executeCommand(NukeCadCommands.NEW_SKETCH.id)}
                 onNewDocument={() => void this.commandService.executeCommand(NukeCadCommands.NEW_DOCUMENT.id)}
@@ -445,18 +611,6 @@ export class CadFeatureTreeWidget extends ReactWidget {
             this.messageService.error(result.error || 'Failed to reorder features.');
         }
     }
-
-    private handleRepairRef(
-        path: string,
-        fingerprint: import('../../../common/topology-refs').FaceFingerprint | import('../../../common/topology-refs').EdgeFingerprint
-    ): void {
-        const result = this.documentStore.replaceTopologyRef(path, fingerprint);
-        if (!result.success) {
-            this.messageService.error(result.error || 'Failed to repair reference.');
-            return;
-        }
-        void this.commandService.executeCommand(NukeCadCommands.REBUILD_GEOMETRY.id);
-    }
 }
 
 interface CadFeatureTreeComponentProps {
@@ -468,7 +622,17 @@ interface CadFeatureTreeComponentProps {
     readonly document?: NukeCadDocument;
     readonly selection: DocumentSelection;
     readonly featureResults: ReadonlyMap<string, FeatureResult>;
-    readonly referenceResults: readonly import('../../../common/nuke-cad-protocol').ReferenceResolutionResult[];
+    readonly referenceResults: readonly ReferenceResolutionResult[];
+    readonly documentEpoch: number;
+    readonly revision: number;
+    readonly referenceObservation: RepairReferenceObservation;
+    readonly repairPreviewGeneration: number;
+    readonly currentProvenance?: RepairPreviewProvenance;
+    readonly tessellation?: RepairPreviewTessellation;
+    readonly isRepairTargetHidden: (target: RepairPreviewTarget) => boolean;
+    readonly isRepairTargetSectionClipped: (target: RepairPreviewTarget) => boolean;
+    readonly onRepairPreviewChange: (request: RepairPreviewRequest | undefined) => void;
+    readonly onApplyRepair: (input: RepairApplyRequest) => RepairApplyOutcome;
     readonly onSelectSketch: (id: string | undefined) => void;
     readonly onSelectFeature: (id: string | undefined) => void;
     readonly onSelectBody: (id: string | undefined) => void;
@@ -478,10 +642,6 @@ interface CadFeatureTreeComponentProps {
     readonly onRenameBody: (id: string, name: string) => void;
     readonly onSetBodyMaterial: (id: string, material?: string) => void;
     readonly onReorderFeatures: (orderedIds: string[]) => void;
-    readonly onRepairRef: (
-        path: string,
-        fingerprint: import('../../../common/topology-refs').FaceFingerprint | import('../../../common/topology-refs').EdgeFingerprint
-    ) => void;
     readonly onEditSketch: (id: string) => void;
     readonly onEditFeature: (id: string) => void;
     readonly onNewSketch: () => void;
@@ -643,11 +803,17 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
     const [repairPopover, setRepairPopover] = React.useState<
         | {
               featureId: string;
-              results: readonly import('../../../common/nuke-cad-protocol').ReferenceResolutionResult[];
               anchor: HTMLElement;
+              originalReferences: ReadonlyMap<string, TopologyRef>;
           }
         | undefined
     >();
+    const closeRepairPopover = (): void => {
+        const anchor = repairPopover?.anchor;
+        props.onRepairPreviewChange(undefined);
+        setRepairPopover(undefined);
+        anchor?.focus({ preventScroll: true });
+    };
     const bodyNameMap = React.useMemo(() => {
         const map = new Map<string, string>();
         if (doc !== undefined) {
@@ -864,7 +1030,20 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
                                     onRenameFeature={props.onRenameFeature}
                                     onMoveUp={(id) => moveFeature(id, -1)}
                                     onMoveDown={(id) => moveFeature(id, 1)}
-                                    onOpenRepairPopover={(featureId, results, anchor) => setRepairPopover({ featureId, results, anchor })}
+                                    onOpenRepairPopover={(featureId, anchor) => {
+                                        if (doc === undefined) {
+                                            return;
+                                        }
+                                        const originalReferences = new Map<string, TopologyRef>();
+                                        for (const result of props.referenceResults.filter((item) => item.featureId === featureId)) {
+                                            const current = resolveTopologyRefAtPath(doc, result.path);
+                                            if (current !== undefined) {
+                                                originalReferences.set(result.path, current);
+                                            }
+                                        }
+                                        props.onRepairPreviewChange(undefined);
+                                        setRepairPopover({ featureId, anchor, originalReferences });
+                                    }}
                                 />
                             ))}
                         </TreeSection>
@@ -886,12 +1065,23 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
             )}
             {repairPopover !== undefined && doc !== undefined && (
                 <RepairPopover
+                    key={repairPopover.featureId}
                     document={doc}
                     featureId={repairPopover.featureId}
-                    results={repairPopover.results}
+                    results={props.referenceResults}
                     anchor={repairPopover.anchor}
-                    onRepair={props.onRepairRef}
-                    onClose={() => setRepairPopover(undefined)}
+                    originalReferences={repairPopover.originalReferences}
+                    documentEpoch={props.documentEpoch}
+                    revision={props.revision}
+                    referenceObservation={props.referenceObservation}
+                    repairPreviewGeneration={props.repairPreviewGeneration}
+                    currentProvenance={props.currentProvenance}
+                    tessellation={props.tessellation}
+                    isHidden={props.isRepairTargetHidden}
+                    isSectionClipped={props.isRepairTargetSectionClipped}
+                    onPreviewChange={props.onRepairPreviewChange}
+                    onApplyRepair={props.onApplyRepair}
+                    onClose={closeRepairPopover}
                 />
             )}
             {curveDialog !== undefined && doc !== undefined && (
@@ -1420,11 +1610,7 @@ interface FeatureRowProps {
     readonly onRenameFeature: (id: string, name: string) => void;
     readonly onMoveUp: (id: string) => void;
     readonly onMoveDown: (id: string) => void;
-    readonly onOpenRepairPopover: (
-        featureId: string,
-        results: readonly import('../../../common/nuke-cad-protocol').ReferenceResolutionResult[],
-        anchor: HTMLElement
-    ) => void;
+    readonly onOpenRepairPopover: (featureId: string, anchor: HTMLElement) => void;
 }
 
 function FeatureRow(props: FeatureRowProps): React.ReactElement {
@@ -1555,7 +1741,7 @@ function FeatureRow(props: FeatureRowProps): React.ReactElement {
                             className={`feature-tree-ref-badge ${unmatched > 0 ? 'unmatched' : 'ambiguous'}`}
                             onClick={(e) => {
                                 e.stopPropagation();
-                                props.onOpenRepairPopover(feature.id, referenceResults, e.currentTarget);
+                                props.onOpenRepairPopover(feature.id, e.currentTarget);
                             }}
                         >
                             {unmatched > 0 ? `${unmatched} unmatched` : `${ambiguous} ambiguous`}
@@ -1584,34 +1770,6 @@ function FeatureRow(props: FeatureRowProps): React.ReactElement {
     );
 }
 
-function resolveTopologyRefAtPath(doc: NukeCadDocument, path: string): TopologyRef | undefined {
-    const datumMatch = path.match(/^datum\.([^.]+)\.reference$/);
-    if (datumMatch !== null) {
-        return doc.datums.find((d) => d.id === datumMatch[1])?.reference;
-    }
-    const sketchMatch = path.match(/^sketch\.([^.]+)\.externalRefs\[(\d+)\]$/);
-    if (sketchMatch !== null) {
-        const sketch = doc.sketches.find((s) => s.id === sketchMatch[1]);
-        const index = Number(sketchMatch[2]);
-        return sketch?.externalRefs?.[index];
-    }
-    const arrayMatch = path.match(/^feature\.([^.]+)\.params\.(edges|faces)\[(\d+)\]$/);
-    if (arrayMatch !== null) {
-        const feature = doc.features.find((f) => f.id === arrayMatch[1]);
-        const params = feature?.params as Record<string, unknown> | undefined;
-        const index = Number(arrayMatch[3]);
-        const refs = params?.[arrayMatch[2]] as TopologyRef[] | undefined;
-        return refs?.[index];
-    }
-    const faceMatch = path.match(/^feature\.([^.]+)\.params\.(face|upToFace)$/);
-    if (faceMatch !== null) {
-        const feature = doc.features.find((f) => f.id === faceMatch[1]);
-        const params = feature?.params as Record<string, unknown> | undefined;
-        return params?.[faceMatch[2]] as TopologyRef | undefined;
-    }
-    return undefined;
-}
-
 function formatPoint3(point: readonly number[]): string {
     return `(${point.map((v) => Number(v).toFixed(3)).join(', ')})`;
 }
@@ -1621,44 +1779,152 @@ function summarizeFingerprint(ref: TopologyRef | undefined): string {
         return 'none';
     }
     if (ref.kind === 'face') {
-        const fp = ref.fingerprint as import('../../../common/topology-refs').FaceFingerprint;
+        const fp = ref.fingerprint as FaceFingerprint;
         return `${fp.surfaceType} area=${fp.area.toFixed(3)} center=${formatPoint3(fp.center)}`;
     }
-    const fp = ref.fingerprint as import('../../../common/topology-refs').EdgeFingerprint;
+    const fp = ref.fingerprint as EdgeFingerprint;
     return `${fp.curveType} length=${fp.length.toFixed(3)} ${formatPoint3(fp.start)} -> ${formatPoint3(fp.end)}`;
 }
 
 interface RepairPopoverProps {
     readonly document: NukeCadDocument;
     readonly featureId: string;
-    readonly results: readonly import('../../../common/nuke-cad-protocol').ReferenceResolutionResult[];
+    readonly results: readonly ReferenceResolutionResult[];
     readonly anchor: HTMLElement;
-    readonly onRepair: (
-        path: string,
-        fingerprint: import('../../../common/topology-refs').FaceFingerprint | import('../../../common/topology-refs').EdgeFingerprint
-    ) => void;
+    readonly originalReferences: ReadonlyMap<string, TopologyRef>;
+    readonly documentEpoch: number;
+    readonly revision: number;
+    readonly referenceObservation: RepairReferenceObservation;
+    readonly repairPreviewGeneration: number;
+    readonly currentProvenance?: RepairPreviewProvenance;
+    readonly tessellation?: RepairPreviewTessellation;
+    readonly isHidden: (target: RepairPreviewTarget) => boolean;
+    readonly isSectionClipped: (target: RepairPreviewTarget) => boolean;
+    readonly onPreviewChange: (request: RepairPreviewRequest | undefined) => void;
+    readonly onApplyRepair: (input: RepairApplyRequest) => RepairApplyOutcome;
     readonly onClose: () => void;
 }
 
 function RepairPopover(props: RepairPopoverProps): React.ReactElement {
     const rect = props.anchor.getBoundingClientRect();
-    const results = props.results.filter((r) => r.status === 'ambiguous' || r.status === 'unmatched');
+    const results = props.results.filter(
+        (result) => result.featureId === props.featureId && (result.status === 'ambiguous' || result.status === 'unmatched')
+    );
+    const previewStateRef = React.useRef<RepairPreviewRequestState | undefined>(undefined);
+    let previewState = previewStateRef.current;
+    if (previewState === undefined) {
+        previewState = new RepairPreviewRequestState();
+        previewStateRef.current = previewState;
+    }
+    const onPreviewChangeRef = React.useRef(props.onPreviewChange);
+    onPreviewChangeRef.current = props.onPreviewChange;
+    const onCloseRef = React.useRef(props.onClose);
+    onCloseRef.current = props.onClose;
+    const rootRef = React.useRef<HTMLDivElement>(null);
+    const clearActivePreview = React.useCallback((): void => {
+        if (previewState.clear()) {
+            onPreviewChangeRef.current(undefined);
+        }
+    }, [previewState]);
+
+    // Context/provenance/revision/section/hidden changes invalidate the active
+    // highlight immediately; candidates stay available only if still current.
+    const provenanceKey = repairPreviewProvenanceKey(props.currentProvenance);
+    React.useEffect(() => {
+        clearActivePreview();
+    }, [
+        props.documentEpoch,
+        props.revision,
+        props.repairPreviewGeneration,
+        provenanceKey,
+        props.tessellation,
+        props.results,
+        props.featureId,
+        props.originalReferences,
+        clearActivePreview
+    ]);
+
+    React.useEffect(() => {
+        rootRef.current?.focus({ preventScroll: true });
+    }, []);
+
+    React.useEffect(
+        () => () => {
+            if (previewState.clear()) {
+                onPreviewChangeRef.current(undefined);
+            }
+        },
+        [previewState]
+    );
+
+    // Capture Escape before Theia's keybinding registry (document capture) can
+    // stop propagation for a matched binding; only events owned by the popover
+    // are claimed so other widgets keep their Escape behavior.
+    React.useEffect(() => {
+        const handleEscape = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape' || event.defaultPrevented) {
+                return;
+            }
+            const root = rootRef.current;
+            if (root === null) {
+                return;
+            }
+            const target = event.target;
+            const active = document.activeElement;
+            const owned = (target instanceof Node && root.contains(target)) || (active instanceof Node && root.contains(active));
+            if (!owned) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            clearActivePreview();
+            onCloseRef.current();
+        };
+        window.addEventListener('keydown', handleEscape, true);
+        return () => window.removeEventListener('keydown', handleEscape, true);
+    }, [clearActivePreview]);
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+        if (event.key !== 'Escape') {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        clearActivePreview();
+        props.onClose();
+    };
+
     return (
         <div
+            ref={rootRef}
+            role="dialog"
+            aria-label={`Repair references for ${props.featureId}`}
+            tabIndex={-1}
             className="cad-feature-tree-repair-popover"
             style={{ position: 'fixed', top: rect.bottom + 4, left: rect.left }}
             onClick={(e) => e.stopPropagation()}
+            onKeyDown={handleKeyDown}
         >
             <div className="cad-feature-tree-repair-header">
                 <span>Repair references for {props.featureId}</span>
-                <button className="theia-button secondary" onClick={props.onClose}>
-                    <span className="codicon codicon-close" />
+                <button
+                    type="button"
+                    className="theia-button secondary"
+                    aria-label="Close repair references"
+                    onClick={() => {
+                        clearActivePreview();
+                        props.onClose();
+                    }}
+                >
+                    <span className="codicon codicon-close" aria-hidden="true" />
                 </button>
             </div>
             {results.length === 0 && <div className="cad-feature-tree-repair-empty">No repairable references.</div>}
             {results.map((result) => {
                 const current = resolveTopologyRefAtPath(props.document, result.path);
                 const candidates = result.candidates ?? [];
+                const originalReference = props.originalReferences.get(result.path);
                 return (
                     <div key={result.path} className="cad-feature-tree-repair-group">
                         <div className="cad-feature-tree-repair-path">{result.path}</div>
@@ -1667,29 +1933,32 @@ function RepairPopover(props: RepairPopoverProps): React.ReactElement {
                         {candidates.length > 0 && (
                             <div className="cad-feature-tree-repair-candidates">
                                 {candidates.map((candidate, index) => (
-                                    <button
+                                    <RepairCandidateRow
                                         key={`${candidate.candidateId}-${index}`}
-                                        className="theia-button secondary cad-feature-tree-repair-candidate"
-                                        onClick={() => {
-                                            // The fingerprint is the candidate's identity; the
-                                            // per-rebuild candidateId is display-only.
-                                            if (candidate.fingerprint !== undefined) {
-                                                props.onRepair(result.path, candidate.fingerprint);
-                                            }
-                                        }}
-                                    >
-                                        <span className="cad-feature-tree-repair-candidate-id">{candidate.candidateId}</span>
-                                        <span className="cad-feature-tree-repair-candidate-score">{candidate.score.toFixed(3)}</span>
-                                        {candidate.fingerprint !== undefined && (
-                                            <span className="cad-feature-tree-repair-candidate-summary">
-                                                {summarizeFingerprint({
-                                                    featureId: props.featureId,
-                                                    kind: result.kind,
-                                                    fingerprint: candidate.fingerprint
-                                                } as TopologyRef)}
-                                            </span>
-                                        )}
-                                    </button>
+                                        featureId={props.featureId}
+                                        path={result.path}
+                                        kind={result.kind}
+                                        candidate={candidate}
+                                        candidateIndex={index}
+                                        assessment={assessRepairCandidate({
+                                            document: props.document,
+                                            result,
+                                            candidate,
+                                            documentEpoch: props.documentEpoch,
+                                            revision: props.revision,
+                                            observedResults: props.referenceObservation,
+                                            originalReference,
+                                            currentProvenance: props.currentProvenance,
+                                            tessellation: props.tessellation,
+                                            isHidden: props.isHidden,
+                                            isSectionClipped: props.isSectionClipped
+                                        })}
+                                        originalReference={originalReference}
+                                        previewState={previewState}
+                                        onPreviewChange={(request) => onPreviewChangeRef.current(request)}
+                                        onApplyRepair={props.onApplyRepair}
+                                        onApplied={props.onClose}
+                                    />
                                 ))}
                             </div>
                         )}
@@ -1697,6 +1966,161 @@ function RepairPopover(props: RepairPopoverProps): React.ReactElement {
                 );
             })}
         </div>
+    );
+}
+
+interface RepairCandidateRowProps {
+    readonly featureId: string;
+    readonly path: string;
+    readonly kind: 'face' | 'edge';
+    readonly candidate: ReferenceResolutionCandidate;
+    readonly candidateIndex: number;
+    readonly assessment: RepairCandidateAssessment;
+    readonly originalReference?: TopologyRef;
+    readonly previewState: RepairPreviewRequestState;
+    readonly onPreviewChange: (request: RepairPreviewRequest | undefined) => void;
+    readonly onApplyRepair: (input: RepairApplyRequest) => RepairApplyOutcome;
+    readonly onApplied: () => void;
+}
+
+function RepairCandidateRow(props: RepairCandidateRowProps): React.ReactElement {
+    const { assessment, candidate, featureId, path, kind, previewState } = props;
+    const hoverRef = React.useRef(false);
+    const focusRef = React.useRef(false);
+    const engagedRef = React.useRef(false);
+    const tokenRef = React.useRef<number | undefined>(undefined);
+    const onPreviewChangeRef = React.useRef(props.onPreviewChange);
+    onPreviewChangeRef.current = props.onPreviewChange;
+    const onApplyRepairRef = React.useRef(props.onApplyRepair);
+    onApplyRepairRef.current = props.onApplyRepair;
+    const onAppliedRef = React.useRef(props.onApplied);
+    onAppliedRef.current = props.onApplied;
+    const ownerKey = `${featureId}|${path}|${props.candidateIndex}|${candidate.candidateId}`;
+    const templateRef = React.useRef<RepairPreviewRequestTemplate | undefined>(assessment.requestTemplate);
+    templateRef.current = assessment.requestTemplate;
+
+    const issuePreview = (): void => {
+        const template = templateRef.current;
+        const request = previewState.issue(ownerKey, (ownerToken) =>
+            template === undefined ? undefined : createRepairPreviewRequest(ownerToken, template)
+        );
+        tokenRef.current = request?.ownerToken;
+        onPreviewChangeRef.current(request);
+    };
+
+    const releasePreview = (): void => {
+        const released = previewState.release(ownerKey, tokenRef.current);
+        tokenRef.current = undefined;
+        if (released) {
+            onPreviewChangeRef.current(undefined);
+        }
+    };
+
+    const syncPreview = (): void => {
+        const shouldEngage = hoverRef.current || focusRef.current;
+        if (shouldEngage && !engagedRef.current) {
+            engagedRef.current = true;
+            issuePreview();
+        } else if (!shouldEngage && engagedRef.current) {
+            engagedRef.current = false;
+            releasePreview();
+        }
+    };
+
+    const handleApply = (): void => {
+        if (!assessment.canApply) {
+            return;
+        }
+        const fingerprint = candidate.fingerprint;
+        if (fingerprint === undefined) {
+            return;
+        }
+        const outcome = onApplyRepairRef.current({
+            featureId,
+            path,
+            kind,
+            candidateId: candidate.candidateId,
+            fingerprint,
+            ...(props.originalReference !== undefined ? { originalReference: props.originalReference } : {})
+        });
+        if (outcome.success) {
+            hoverRef.current = false;
+            focusRef.current = false;
+            engagedRef.current = false;
+            const cleared = previewState.clear();
+            tokenRef.current = undefined;
+            if (cleared) {
+                onPreviewChangeRef.current(undefined);
+            }
+            onAppliedRef.current();
+        }
+    };
+
+    const fingerprint = candidate.fingerprint;
+    const summary =
+        fingerprint === undefined
+            ? undefined
+            : summarizeFingerprint({
+                  featureId,
+                  kind,
+                  fingerprint
+              } as TopologyRef);
+    const previewStatus =
+        assessment.previewUnavailableText ??
+        (assessment.canApply
+            ? assessment.resolution.status === 'unique'
+                ? 'Preview available in viewport.'
+                : 'Preview unavailable for this build.'
+            : undefined);
+    const accessibleParts = [
+        `Apply repair candidate ${candidate.candidateId}`,
+        `score ${candidate.score.toFixed(3)}`,
+        path,
+        summary,
+        assessment.canApply ? (previewStatus ?? 'Preview available in viewport.') : (assessment.applyDisabledReason ?? 'Apply unavailable.')
+    ].filter((part): part is string => part !== undefined && part.length > 0);
+    const accessibleLabel = accessibleParts.join('. ');
+
+    return (
+        <button
+            type="button"
+            className="theia-button secondary cad-feature-tree-repair-candidate"
+            disabled={!assessment.canApply}
+            aria-label={accessibleLabel}
+            data-feature-id={featureId}
+            data-reference-path={path}
+            data-candidate-id={candidate.candidateId}
+            onPointerEnter={() => {
+                hoverRef.current = true;
+                syncPreview();
+            }}
+            onPointerLeave={() => {
+                hoverRef.current = false;
+                syncPreview();
+            }}
+            onFocus={() => {
+                focusRef.current = true;
+                syncPreview();
+            }}
+            onBlur={() => {
+                focusRef.current = false;
+                syncPreview();
+            }}
+            onClick={handleApply}
+        >
+            <span className="cad-feature-tree-repair-candidate-id">{candidate.candidateId}</span>
+            <span className="cad-feature-tree-repair-candidate-score">{candidate.score.toFixed(3)}</span>
+            {summary !== undefined && <span className="cad-feature-tree-repair-candidate-summary">{summary}</span>}
+            <span className="cad-feature-tree-repair-candidate-action">Apply</span>
+            {assessment.previewUnavailableText !== undefined && (
+                <span className="cad-feature-tree-repair-candidate-preview" role="status">
+                    {assessment.previewUnavailableText}
+                </span>
+            )}
+            {assessment.applyDisabledReason !== undefined && (
+                <span className="cad-feature-tree-repair-candidate-reason">{assessment.applyDisabledReason}</span>
+            )}
+        </button>
     );
 }
 

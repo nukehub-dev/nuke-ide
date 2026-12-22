@@ -49,8 +49,10 @@ optional each time you start a blank model.
    **Opening…**, select another model to switch to it or remove the pending
    row to keep it from opening. Cancelling **Open CAD Model…** leaves the
    current load running. If a file is missing or inaccessible, choose **Retry**
-   or **Remove from recent**. Python models require **Open and Run Script**
-   confirmation on every attempt, including retries.
+   or **Remove from recent**. Documents created from component templates and
+   examples appear in the same recent list after their destination is written.
+   Python models require **Open and Run Script** confirmation on every attempt,
+   including retries.
 2. In **New Document**, type a name or keyword, or use **Blank**, **Components**
    or **Examples** to narrow the list. **All** searches across the three sections.
    Try `nuclear guide` for the control-rod guide tube or `W7X` for the stellarator
@@ -282,7 +284,8 @@ it opens it in the CAD viewport by default.
   **Vertex data unavailable** on older payloads without vertex data). Explicit
   modes make a single precise pick: the ordinary box gesture is off, a
   disallowed kind counts as a miss, the status pill shows e.g. **Edge · Body 2
-  · Edge 7**, and `Esc` clears the picked item first. Filters are local to the
+  · Edge 7**, and `Esc` first dismisses a visible selection action bar, then
+  clears the picked item. Filters are local to the
   current model, reset to Auto on document replacement, never change the
   document, dirty state, undo history or geometry, and suspend automatically
   while a tool pick mode is active.
@@ -322,10 +325,16 @@ it opens it in the CAD viewport by default.
 - **Section plane** (bottom bar): slices the model open along an X,
   Y, or Z plane. A popover offers axis buttons, **Flip**, and a slider that
   slides the plane across the model's bounding box. Sectioning is visual
-  only — exports are unaffected. Click the button again or press `Esc` to
-  exit. The shading and section popovers share one slot: opening one closes
-  the other, and picking a mode, pressing `Esc`, or clicking the canvas
-  closes it.
+  only — exports are unaffected. Clicks, hover, **Select Other**, Alt+click
+  cycling, box selection, measuring, edges/vertices, and feature/sketch/
+  drawing pick modes all use the geometry retained on the visible side of
+  the cut: clipped-away foreground geometry neither wins a pick nor blocks a
+  surface behind it, and the cut itself creates no cap face or synthetic
+  vertex. Changing axis, flip, offset, or section state clears stale hover,
+  menus, pending picks, and highlights. Click the button again or press `Esc`
+  to exit. The shading and section popovers share one slot: opening one
+  closes the other, and picking a mode, pressing `Esc`, or clicking the
+  canvas closes it.
 - **Explode view** (bottom bar): the **Explode** slider (0–100%)
   moves every solid away from the model center along the direction to its
   own centroid, so a fused multi-part body (for example a circular pattern)
@@ -365,9 +374,21 @@ it opens it in the CAD viewport by default.
   document, so it survives save/reopen and rides undo/redo. Click a row to
   restore that camera; the hover trash button deletes it. Named views are
   display-only and never rebuild geometry.
-- **Fit**: `F` or the fit button frames the whole model; with a solid selected
-  it frames that selection instead — `.` and double-clicking a solid also fit
-  the selection.
+- **Fit**: `F` or the fit button frames the whole model when nothing is
+  selected, or the union of all visible selected solids (including a grouped
+  **Body** selection) when something is selected — `.` and double-clicking a
+  solid fit that solid directly. Framing keeps the current viewing direction,
+  respects the active section's retained geometry plus exploded and posed
+  positions, and leaves hidden solids and ghosts out. With no visible
+  selected target, the view is unchanged and the viewport explains **No
+  visible selected parts to fit**.
+- **Previous View** (context menu, disabled with a reason when empty): restores
+  the camera position, target, and up vector from before the last Fit, standard
+  view, orientation-cube snap, or named-view recall. The viewport keeps up to
+  10 poses in memory, clears them when the model/document is replaced, and
+  never saves them, creates a named view, dirty the document, or consume Undo.
+  Recalling a previous view does not push the current camera back onto the
+  stack.
 - **Context menu**: right-click the canvas (no pick mode or sketch session
   active) for a context menu instead of the browser default. On a solid it
   offers **Edit Feature…** (the solid is attributed to the latest feature that
@@ -375,11 +396,14 @@ it opens it in the CAD viewport by default.
   **Find in Feature Tree** (selects the owning feature and opens the panel;
   omitted for unattributed solids), **Appearance…** (per-body display color
   and opacity, see [Bodies](#bodies)), **Measure Distance / Angle / Radius**,
-  **Fit to Solid** (`F`), **Hide / Isolate Solid** plus bulk variants for a
-  multi-selection, and **Clear Selection** (`Esc`) while something is selected;
+  **Fit to Solid** (`F`) — or **Fit Selected (N)** and **Isolate Selected (N)**
+  for a multi-selection — **Hide / Isolate Solid** plus bulk variants,
+  **Previous View** (disabled with a reason when no pose is stored), and
+  **Clear Selection** (`Esc`) while something is selected;
   on empty space it offers **Clear Selection** first when a selection exists,
-  then **Fit All**, **Show All Solids** (disabled when nothing is hidden), a
-  **Section View** toggle, and **Reset Explode** (disabled at 0%). Shortcut
+  then **Fit All**, **Previous View**, **Show All Solids** (disabled when
+  nothing is hidden; this also ends isolation), a **Section View** toggle,
+  and **Reset Explode** (disabled at 0%). Shortcut
   hints appear only for real bindings. It closes on a click elsewhere or `Esc`;
   with no menu open, `Esc` clears the current selection.
 - **Select Other**: when more than one face lies under the pointer (nested or
@@ -402,6 +426,33 @@ it opens it in the CAD viewport by default.
   Right-clicking a selected solid then offers **Hide /
   Isolate Selected (N)** for the whole set alongside the single-solid items;
   empty-space click clears (plain click only).
+- **Isolation**: **Hide** hides the picked solid(s) or body, and **Isolate**
+  hides everything else; both are available from the context menu, the Model
+  Outline hover actions, and the selection action bar. While an isolation
+  session is active, the viewport shows an **Isolated · Exit** status chip and
+  the Model Outline shows **Exit Isolation**; choosing either restores the
+  exact hidden set that was in effect before the first Isolate. Re-isolating
+  replaces the temporary view while keeping that original starting set, and
+  manual Hide/Show during isolation changes only the temporary view. **Show
+  All Solids** reveals everything and ends the session. None of this changes
+  the document, dirty flag, history, or exports, and a rebuilt/replaced model
+  invalidates the saved set.
+- **Selection actions**: after a deliberate viewport pick or box selection, a
+  compact action bar appears beside the selection with up to three relevant
+  actions plus **More** (the existing context menu). A planar face of an
+  editable body offers **Sketch on Face**, **Measure**, and **Fit**; a curved
+  face offers **Measure**, **Fit**, and **Hide**; a real edge offers
+  **Fillet**, **Chamfer**, and **Measure** (the chosen edge is passed once
+  into the editor, without adding tangent-chain edges); a vertex offers
+  **Measure** and **Fit**; solids/bodies/multi-selections offer **Fit
+  Selected (N)**, **Isolate**, and **Hide**; script/STEP models never invent
+  feature IDs and offer only applicable view/measure actions. Choosing an
+  action never edits the model just by showing the bar, and cancelling the
+  editor leaves the selection unchanged. The bar hides during orbit/drag,
+  active tools, sketch, dialogs, menus, search, **Q**, loading, or model
+  replacement; `Esc` dismisses the bar first and keeps the selection, and the
+  next `Esc` follows normal selection rules. A prefill is one-shot — it is
+  never remembered by Repeat or command history.
 - Press `Tab` to enter sketch mode and `Tab` again to leave it; the labeled
   **Finish Sketch** pill at the top-right does the same. The blue dot beside
   the pill marks unsaved document changes.
@@ -510,6 +561,23 @@ viewport has focus):
 - **Polygon** (`Y`) — center and vertex clicks (`M` cycles sides 3–12);
   **Arc Slot** (`U`) — center, start, end, and width clicks.
 - Rectangle modes (`M` while drawing): corner, center, or rounded.
+- **Typed placement dimensions** — while placing a rectangle (corner or
+  center), rounded rectangle, line, or circle, a live readout near the cursor
+  shows the current width/height, length/angle, or radius in document units
+  (angle in degrees). Type a digit or `.` to start entering values; the first
+  key is kept. Use `Tab`/`Shift+Tab` between fields and `Enter` or **Apply**
+  to finish, or **Enter dimensions** on the readout. For a rectangle the
+  typed width and height lock the full outer spans as driving dimensions
+  (rounded rectangles dimension the outer span, not the shortened straight
+  edges); for a circle the radius is driving; for a line the length drives
+  the point distance while the typed angle sets initial orientation only —
+  it is marked **placement only** and does not become a persistent
+  constraint. Literal numbers and existing local or inherited parameter
+  names are accepted; partial input is preserved until you apply, and
+  invalid/undefined/conflicting values keep the fields editable with the
+  first issue focused. `Esc` leaves entry first, then cancels the placement
+  on the next press. Typing disables the duplicate auto-dimension prompt so
+  a typed gesture produces exactly one result.
 
 ### Transform selection
 
@@ -899,7 +967,19 @@ commands in the Feature Tree:
 4. For a different **End**, the geometry sets the length. **Up to first** and
    **Up to last** offer an **Up-to body**. For **Up to face**, click **Pick face**
    and select the limiting face in the viewport.
-5. For a valid blind pad, enable **Preview**. The status changes from **Building…**
+5. For a blind pad, **Adjust in viewport** beside **Length** draws a drag
+   handle anchored on the sketch plane normal (or the validated explicit axis)
+   with the selected profile center; symmetric and two-sided pads show mirrored
+   grips and drag the total length as twice the half-span delta. The handle
+   updates the same draft text as typing, shows the unit suffix and precision,
+   and is unavailable with a reason for non-blind ends, unresolved/unaligned
+   datums, invalid drafts, or transformed instances. Drag updates the guide;
+   release keeps the value for further editing, and `Esc` during a drag
+   restores the exact pre-drag text, with a second `Esc` leaving adjustment.
+   The editor stays visible (an untouched centered dialog moves aside if it
+   would cover the handle; drag it back or use **Reset Position**). Only
+   **Create** or **Save** commits one Undo entry.
+6. For a valid blind pad, enable **Preview**. The status changes from **Building…**
    to **Ready** or explains why the build failed. Correct highlighted fields, then
    choose **Create** or **Save**. **Cancel** discards the draft and preview.
 
@@ -912,7 +992,10 @@ always-reachable footer with preview status plus **Create** or **Save** and
 **Cancel**. **Pocket** shows the target body, sketch, length (blind only) and
 direction; change **End** for **Through all**, **Up to first**, **Up to last**
 or **Up to face** (pick a limiting face), and expand **Extent and draft** for
-symmetric, two-sided and draft angle controls. **Revolve** and **Groove** show
+symmetric, two-sided and draft angle controls. Blind pockets offer **Adjust in
+viewport** on their positive extrusion axis; **Through all** and up-to ends
+derive their depth from geometry, so the control is disabled with a reason
+rather than guessing a handle. **Revolve** and **Groove** show
 the profile, target body (Groove stays on an existing body), axis, angle
 (0–360° inclusive) and end condition; the diagram distinguishes a partial arc
 from a full revolution. Entering an invalid field keeps the draft open,
@@ -932,7 +1015,11 @@ a new body — and a refused creation leaves no temporary body or undo step. Whe
 clears and the dialog says why: an invalid draft names its problem on the
 dialog's preview-failure line, and shapes that need the live body (non-blind
 ends, subtractive sweep/pipe/loft/helix/primitives, imported bodies) say so
-beside the Preview control instead of offering a dead toggle. A preview build that
+beside the Preview control instead of offering a dead toggle. Dimension-handle drags
+use the same draft setter and preview pipeline: input changes immediately cancel pending
+ghost requests, pointer moves are coalesced to one update per animation frame, stale
+preview results are discarded, and with **Preview** off the guide still follows the drag
+without any backend request. A preview build that
 fails or times out in the backend likewise clears its ghost. Boolean dialogs ask for a
 target body, one or more tool bodies, and whether to keep the tool bodies after
 the operation. Tool bodies can also be picked in the viewport: click **Pick in
@@ -961,7 +1048,13 @@ They are available from the document toolbar and the Feature Tree **Add** menu.
    chain** before picking to add every edge of the same solid that continues
    tangent to the picked edge (15° tolerance), instead of only the clicked edge.
    `Esc` cancels an active pick before closing the editor.
-3. Enter a **Radius**. The corner diagram shows the affected edge.
+3. Enter a **Radius**. The corner diagram shows the affected edge. **Adjust
+   in viewport** draws a labelled radius ruler at the midpoint of the picked
+   edge on the fixed pre-preview body with one shared value for all selected
+   edges; dragging updates only the radius draft. It explains when preview is
+   unavailable instead of offering a dead handle — for example an edit whose
+   original pre-fillet edge was already consumed, an ambiguous occurrence, a
+   degenerate edge, or a transformed instance.
 4. Click **Create** to add the fillet feature. Invalid values focus the first
    field and keep every entered value; a refusal from the model keeps the
    dialog open.
@@ -1431,8 +1524,18 @@ Topological references sometimes become ambiguous or unmatched after a parametri
 edit. The feature tree shows an **ambiguous** or **unmatched** badge; click the
 badge to open the repair popover. It lists the current fingerprint and the top
 scoring candidate(s) from the rebuilt B-rep — unmatched references also offer up
-to three best candidates. Picking a candidate updates the reference fingerprint
-in place and triggers a rebuild so you can verify the repair.
+to three best candidates. Focusing or hovering a candidate (including by keyboard)
+highlights its matched face or edge in the viewport with a distinct transient
+overlay; moving between rows swaps the highlight, and leaving, pressing `Esc`,
+closing the popover, hiding/sectioning the target, editing the document, or
+rebuilding clears it. `Esc` closes the focused popover even when a workbench
+keybinding would otherwise consume it. This preview never changes the selection
+or document.
+Picking a candidate updates the reference fingerprint in place and triggers a
+rebuild so you can verify the repair; **Apply** rechecks the build/revision and
+refuses a stale candidate. When the current tessellation cannot prove a unique
+match, the popover says **Preview unavailable for this build** while textual
+repair remains available; candidate IDs are never guessed from ordinals.
 
 ### Export as Python
 
@@ -1762,6 +1865,9 @@ stay short **Undo** and **Redo**, while their tooltips, menu labels, command
 search results and accessible names name the next step — for example **Undo
 Create Pad**, **Redo Change radius**, **Undo Move 3 sketch entities** or
 **Undo Delete Pad A and 2 dependents**. A cascading delete is one step.
+Creating an additive feature with a new body is also one step: Undo removes
+the generated feature and body together while keeping the sketch; an
+explicitly added body stays a separate undo step.
 Inside sketch mode, undo/redo are session-local: the same chords (plus the
 sketch toolbar's Undo/Redo buttons, named for the next sketch action) step
 through individual tools, drags, constraints, dimensions, parameters, and
@@ -1772,7 +1878,58 @@ step. Undo and redo rebuild exactly like a normal edit.
 
 ## Save and rebuild
 
-- **Save CAD Document** writes the JSON file. Saving does not rebuild.
+- **Save CAD Document** writes the JSON file. Saving does not rebuild. Saves are
+  snapshot-guarded: if the document changes while a Save As dialog or write is
+  pending, the file may contain that earlier snapshot, but the newer edits,
+  URI, dirty state, recent-model order, and build stay with the current
+  document and you are told what happened. A failed or cancelled save changes
+  nothing.
+- **Switching models safely** — creating a blank/template/sample/component
+  document, opening a native, STEP/BREP or Python model from the picker,
+  welcome card, recent list, explorer, or command, importing, restoring a
+  recovery copy, or replacing a built model all confirm before replacing work.
+  If a sketch or feature editor is open, return to it or explicitly discard the
+  live session first; if the document has unsaved edits, the dialog offers
+  **Save and continue**, **Discard changes**, or **Cancel** (initial focus).
+  Cancelling Save As or a cancelled/failed dialog cancels the switch and
+  preserves Undo, history, camera, selection, and the current document.
+  Malformed target documents fail validation before any prompt or replacement.
+  Component and example documents write their destination before replacing the
+  current model; a failed write keeps your current work unchanged. Closing the
+  CAD viewport while a sketch or feature editor is open also prompts: return to
+  it or discard the live session (the document itself stays available).
+  Cancelled file pickers leave the current model and in-flight state intact.
+  Reopening the same dirty file never silently reloads it; clean unchanged
+  documents switch directly.
+- **Local recovery copies** (opt-in): enable workspace setting **Nuke CAD: Keep
+  local recovery** (`nukeCad.keepLocalRecovery`, default off) to store unsaved
+  CAD drafts in this workspace's device/browser-profile IndexedDB. Captures
+  cover committed unsaved document edits and stable completed sketch work, at
+  a 1 s idle delay/5 s maximum interval, with 8 MiB per record, five drafts and
+  32 MiB per workspace, and 7-day retention. Hidden sets, undo stacks, previews,
+  tessellation, script text, credentials, and partial drags/field text are not
+  stored, and recovery content never enters recent models, preferences, logs,
+  or source files. When drafts exist, the no-document welcome card shows
+  **Recover unsaved work** above recent models with the draft name, time,
+  saved/untitled origin, and workspace scope; if a model has already reopened,
+  a nonblocking notification points to **Recover CAD Drafts** instead of
+  interrupting it. **Recover CAD Drafts** in the Command Palette opens the list
+  at any time, and **Clear CAD Recovery Copies** clears this workspace's records. **Open copy** validates/migrates the draft,
+  passes the normal replacement prompt, and opens a fresh dirty document with
+  no backing file and no old history (named e.g. `Bracket recovered`, with
+  source warnings and relative-asset notes); it never writes the source,
+  builds, runs a script, or saves automatically. Save it yourself with **Save
+  CAD Document As**; the draft stays until a matching save succeeds or you
+  explicitly **Discard copy** / **Clear recovery copies**. **Later** leaves copies
+  untouched and hides the welcome list until you open **Recover CAD Drafts**.
+  Turning recovery off asks whether to delete existing copies or keep them. Private/incognito
+  storage or no open workspace is reported honestly (use Save As) rather than
+  claiming crash protection. Copies are per workspace and per writing window;
+  simultaneous windows keep separate labelled drafts rather than overwriting
+  each other. Automatic checkpoints notify once per draft set rather than on
+  every save tick, saving a recovered copy removes only that exact draft, and
+  completed sketch geometry is captured when it finishes even if another
+  gesture starts before the checkpoint timer runs.
 - **Rebuild CAD Geometry** runs the document builder, writes the STEP/tessellation
   artifacts, and refreshes the viewport. The document is also rebuilt when it is
   first opened.

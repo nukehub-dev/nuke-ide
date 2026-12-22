@@ -27,33 +27,111 @@
 
 import * as React from '@theia/core/shared/react';
 import { NukeCheckbox, NukeDialog, NukeFormRow, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
-import type { ExtrudeParams } from '../../../common/cad-document';
+import type { ExtrudeParams, FeatureDef } from '../../../common/cad-document';
 import type { FeatureCreationDialogProps } from './cad-sketch-overlay';
+import {
+    padDraftWithHandleText,
+    resolvePadAnchor,
+    type DimensionAnchorResolution,
+    type DimensionHandleViewAvailability,
+    type ResolvedSketchPlane
+} from './dimension-anchors';
+import type { DimensionHandleDescriptor, DimensionHandleScaling } from './dimension-handle';
 import { headerRegionTarget, useDraggablePanel } from './draggable-panel';
+import {
+    createDimensionHandleUpdateHandler,
+    DimensionAdjustButton,
+    DimensionAdjustmentStatus,
+    dimensionAdjustmentDialogStyle,
+    useCadDocumentSnapshot,
+    useDimensionAdjustment,
+    useDimensionAdjustmentFocus,
+    useEditorEscape
+} from './feature-editor-dialogs';
 import { padDraft, type PadDraft, validatePad } from './pad-draft';
 import { featurePreviewFailureText, subscribeFeaturePreviewResults } from './sweep-pipe';
+import type { ParsedTessData } from './tess-reuse';
 
 const header = headerRegionTarget('.nuke-dialog-header');
 
-export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement {
+/** Narrow optional create-mode seed; edit mode always derives from the stored params. */
+export interface PadDialogProps extends FeatureCreationDialogProps {
+    readonly initialDraft?: Partial<PadDraft>;
+    /** Current viewport tessellation generation (descriptor geometry provenance). */
+    readonly meshGeneration?: number;
+    /** Current viewport tessellation (accepted for coordinator parity; Pad anchors only need document datums). */
+    readonly tessData?: ParsedTessData;
+    /** Reject unsupported transformed assembly instance poses. */
+    readonly transformedInstance?: boolean;
+    /** Optional resolved sketch frame; otherwise resolved from document datums. */
+    readonly resolvedSketchPlane?: ResolvedSketchPlane;
+    /** Display-state restrictions supplied by the viewport coordinator. */
+    readonly dimensionHandleView?: DimensionHandleViewAvailability;
+    /** Display/draft decimal precision preference for handle updates. */
+    readonly lengthDecimals?: number;
+    /** Latest active handle descriptor; undefined on leave/cancel/close/unmount. */
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    /** Optional pointer-drag lifecycle notification for the coordinator. */
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
+}
+
+/** Resolve the initial Pad draft: stored edit params win, then initialDraft, then defaults. */
+export function padDialogInitialDraft(editFeature: FeatureDef | undefined, initialDraft: Partial<PadDraft> | undefined): PadDraft {
+    const base = padDraft(editFeature?.params as ExtrudeParams | undefined);
+    if (editFeature !== undefined || initialDraft === undefined) {
+        return base;
+    }
+    const next: PadDraft = { ...base };
+    if (initialDraft.length !== undefined) next.length = initialDraft.length;
+    if (initialDraft.axis !== undefined) next.axis = initialDraft.axis;
+    if (initialDraft.end !== undefined) next.end = initialDraft.end;
+    if (initialDraft.symmetric !== undefined) next.symmetric = initialDraft.symmetric;
+    if (initialDraft.twoSided !== undefined) next.twoSided = initialDraft.twoSided;
+    if (initialDraft.angle !== undefined) next.angle = initialDraft.angle;
+    if (initialDraft.upToBody !== undefined) next.upToBody = initialDraft.upToBody;
+    if (initialDraft.upToFace !== undefined) {
+        next.upToFace = JSON.parse(JSON.stringify(initialDraft.upToFace)) as PadDraft['upToFace'];
+    }
+    return next;
+}
+
+export function PadDialog(props: PadDialogProps): React.ReactElement {
     const { editFeature, documentStore, sketchId, onPreviewChange } = props;
-    const doc = documentStore.document;
+    const snapshot = useCadDocumentSnapshot(documentStore);
+    const doc = snapshot.document;
     const bodies = doc?.bodies ?? [];
     const bodyOptions = bodies.map(({ id, name }) => ({ value: id, label: name }));
-    const [bodyId, setBodyId] = React.useState(editFeature?.body ?? props.initialBodyId ?? bodies[0]?.id ?? '');
+    const initialBodyId = editFeature?.body ?? props.initialBodyId ?? bodies[0]?.id ?? '';
+    const [bodyId, setBodyId] = React.useState(initialBodyId);
     const body = bodies.find((candidate) => candidate.id === bodyId);
     // Keep manual labels per target so switching bodies cannot silently rename another body.
     const [labels, setLabels] = React.useState<ReadonlyMap<string, string>>(new Map());
     const label = labels.get(bodyId) ?? (body ? (body.label ?? '') : 'pad_1');
-    const [draft, setDraft] = React.useState(() => padDraft(editFeature?.params as ExtrudeParams | undefined));
+    const [draft, setDraft] = React.useState<PadDraft>(() => padDialogInitialDraft(editFeature, props.initialDraft));
     const change = (fields: Partial<PadDraft>): void => setDraft((previous) => ({ ...previous, ...fields }));
     const blind = draft.end === 'blind';
     const [showOptions, setShowOptions] = React.useState(draft.symmetric || draft.twoSided || Number(draft.angle) !== 0);
     const [preview, setPreview] = React.useState(false);
     const [previewState, setPreviewState] = React.useState('Building…');
+    const sessionKey = `${editFeature?.id ?? ''}|${props.initialBodyId ?? ''}|${JSON.stringify(props.initialDraft ?? null)}`;
+    const sessionKeyRef = React.useRef(sessionKey);
+    React.useEffect(() => {
+        if (sessionKeyRef.current === sessionKey) {
+            return;
+        }
+        sessionKeyRef.current = sessionKey;
+        const nextDraft = padDialogInitialDraft(editFeature, props.initialDraft);
+        setDraft(nextDraft);
+        setBodyId(initialBodyId);
+        setLabels(new Map());
+        setShowOptions(nextDraft.symmetric || nextDraft.twoSided || Number(nextDraft.angle) !== 0);
+        setPreview(false);
+        setPreviewState('Building…');
+    }, [sessionKey]);
     const drag = useDraggablePanel({ canDrag: header, canResetFrom: header });
     const picking = props.dressUpPickMode?.type === 'pad' && props.dressUpPickMode.selecting === 'face';
     const fields = React.useRef<HTMLDivElement>(null);
+    const { adjustButtonRef, dimensionInputRef, focusAdjustTarget } = useDimensionAdjustmentFocus();
     const id = React.useId();
     const result = React.useMemo(() => validatePad(draft), [draft]);
     const invalid = result.ok ? undefined : result.field;
@@ -65,6 +143,59 @@ export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement
     );
     const optionsOpen = showOptions || invalid === 'angle';
     const canPreview = blind && result.ok && sketchId !== undefined;
+    const units = doc?.units ?? 'model units';
+    const resolution = React.useMemo<DimensionAnchorResolution>(() => {
+        const scaling: DimensionHandleScaling = draft.symmetric ? 'symmetric' : draft.twoSided ? 'two-sided' : 'total';
+        if (doc === undefined) {
+            return {
+                ok: false,
+                fieldKind: 'padLength',
+                scaling,
+                unavailableReason: 'Open a CAD document before adjusting Pad length in the viewport.'
+            };
+        }
+        return resolvePadAnchor({
+            document: doc,
+            sketchId,
+            draft,
+            instance: props.transformedInstance === true ? { transformed: true } : undefined,
+            resolvedPlane: props.resolvedSketchPlane
+        });
+    }, [doc, sketchId, draft, props.transformedInstance, props.resolvedSketchPlane]);
+    const applyDimensionUpdate = createDimensionHandleUpdateHandler<PadDraft>({
+        onDraftChange: setDraft,
+        withHandleText: padDraftWithHandleText,
+        onInvalidatePreview: onPreviewChange === undefined ? undefined : () => onPreviewChange(undefined)
+    });
+    const adjustment = useDimensionAdjustment({
+        resolution,
+        editorToken: `pad-editor:${id}`,
+        documentEpoch: snapshot.documentEpoch,
+        revision: snapshot.revision,
+        geometryGeneration: props.meshGeneration ?? snapshot.revision,
+        text: draft.length,
+        unitLabel: units,
+        decimals: props.lengthDecimals,
+        view: props.dimensionHandleView,
+        picking,
+        connected: props.onDimensionHandleChange !== undefined,
+        onUpdateDraft: applyDimensionUpdate,
+        onDimensionHandleChange: props.onDimensionHandleChange,
+        onDimensionHandleDraggingChange: props.onDimensionHandleDraggingChange
+    });
+    const leaveAdjustment = React.useCallback((): void => {
+        adjustment.leave();
+        focusAdjustTarget();
+    }, [adjustment.leave, focusAdjustTarget]);
+    const requestCancel = (): void => {
+        adjustment.leave();
+        props.onCancel();
+    };
+    useEditorEscape(picking, props.onDressUpPickCancel, requestCancel, {
+        active: adjustment.active,
+        dragging: adjustment.dragging,
+        onLeave: leaveAdjustment
+    });
 
     React.useEffect(() => {
         if (!preview || !canPreview || !result.ok || !onPreviewChange) {
@@ -99,24 +230,25 @@ export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement
         }
     };
     const split = draft.symmetric || draft.twoSided;
-    const units = doc?.units ?? 'model units';
     const extent = split ? Number(draft.length) / 2 : draft.length;
     const extentUnits = doc?.units ?? (Number(extent) === 1 ? 'model unit' : 'model units');
     return (
         <NukeDialog
             title={editFeature ? 'Edit Pad' : 'Pad'}
-            onClose={props.onCancel}
-            modal={!picking}
-            closeOnEscape={!picking}
-            className={drag.position !== undefined ? 'cad-pad-dialog nuke-dialog-dragged' : 'cad-pad-dialog'}
-            style={drag.style}
+            onClose={requestCancel}
+            modal={!picking && !adjustment.active}
+            closeOnEscape={false}
+            className={`cad-pad-dialog${drag.position !== undefined ? ' nuke-dialog-dragged' : ''}${
+                adjustment.active ? ' cad-dimension-adjusting' : ''
+            }`}
+            style={dimensionAdjustmentDialogStyle(adjustment.active, drag.style)}
             rootProps={{ ref: drag.panelRef, ...drag.handleProps }}
             footer={
                 <>
                     <button className="theia-button" disabled={sketchId === undefined || picking} onClick={submit}>
                         <span aria-hidden="true" className="codicon codicon-check" /> {editFeature ? 'Save' : 'Create'}
                     </button>
-                    <button className="theia-button secondary" onClick={props.onCancel}>
+                    <button className="theia-button secondary" onClick={requestCancel}>
                         <span aria-hidden="true" className="codicon codicon-close" /> Cancel
                     </button>
                 </>
@@ -152,6 +284,7 @@ export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement
                 )}
                 <NukeFormRow label="Length" className="cad-feature-dialog-row">
                     <input
+                        ref={dimensionInputRef}
                         type="text"
                         inputMode="decimal"
                         data-nuke-dialog-initial-focus={blind ? true : undefined}
@@ -164,8 +297,22 @@ export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement
                         onChange={(e) => change({ length: e.target.value })}
                     />
                     <span id={id + '-units'}>{units}</span>
+                    <DimensionAdjustButton
+                        adjustment={adjustment}
+                        fieldLabel="Length"
+                        idPrefix={id}
+                        onToggle={adjustment.active ? leaveAdjustment : adjustment.enter}
+                        buttonRef={adjustButtonRef}
+                    />
                 </NukeFormRow>
                 {invalid === 'length' && error}
+                <DimensionAdjustmentStatus
+                    adjustment={adjustment}
+                    idPrefix={id}
+                    dragged={drag.position !== undefined}
+                    onLeave={leaveAdjustment}
+                    onResetPosition={drag.resetPosition}
+                />
                 <NukeFormRow label="Direction" className="cad-feature-dialog-row">
                     <NukeSelect
                         ariaLabel="Direction"
@@ -229,11 +376,16 @@ export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement
                                 className="theia-button secondary"
                                 aria-invalid={invalid === 'face'}
                                 aria-describedby={invalid === 'face' ? messageId : undefined}
-                                onClick={() =>
-                                    picking
-                                        ? props.onDressUpPickCancel()
-                                        : props.onStartDressUpPick('pad', 'face', (upToFace) => change({ upToFace }))
-                                }
+                                onClick={() => {
+                                    if (picking) {
+                                        props.onDressUpPickCancel();
+                                        return;
+                                    }
+                                    if (adjustment.active) {
+                                        adjustment.leave();
+                                    }
+                                    props.onStartDressUpPick('pad', 'face', (upToFace) => change({ upToFace }));
+                                }}
                             >
                                 {picking ? 'Cancel pick' : 'Pick face'}
                             </button>

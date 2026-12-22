@@ -95,6 +95,16 @@ export namespace NukeCadCommands {
         label: nls.localize('nuke/cad/saveDocumentAs', 'Save CAD Document As...')
     };
 
+    export const RECOVER_CAD_DRAFTS: Command = {
+        id: 'nuke.cad.recoverDrafts',
+        label: nls.localize('nuke/cad/recoverDrafts', 'Recover CAD Drafts')
+    };
+
+    export const CLEAR_RECOVERY_COPIES: Command = {
+        id: 'nuke.cad.clearRecoveryCopies',
+        label: nls.localize('nuke/cad/clearRecoveryCopies', 'Clear CAD Recovery Copies')
+    };
+
     export const OPEN_FEATURE_TREE: Command = {
         id: 'nuke.cad.openFeatureTree',
         label: nls.localize('nuke/cad/openFeatureTree', 'Open Feature Tree')

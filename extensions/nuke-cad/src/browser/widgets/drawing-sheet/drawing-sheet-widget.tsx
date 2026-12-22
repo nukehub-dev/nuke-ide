@@ -59,8 +59,6 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import { Message } from '@theia/core/lib/browser';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { CommandService } from '@theia/core/lib/common/command';
-import { FileDialogService } from '@theia/filesystem/lib/browser';
-import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { NukeCadBackendService } from '../../../common/nuke-cad-protocol';
 import { NukeCadCommands } from '../../commands';
 import { validateTopologyRef, type TopologyRef } from '../../../common/topology-refs';
@@ -93,7 +91,7 @@ import {
     type DrawingViewOutput
 } from '../../../common/cad-drawing';
 import { CadDocumentStore } from '../../document/cad-document-store';
-import { ensureNukeCadExtension } from '../cad-viewport/cad-save-path';
+import { CadDocumentSaveService } from '../../document/cad-document-save-service';
 import { openContextMenu, type ContextMenuItem } from '../cad-viewport/viewport-context-menu';
 import {
     buildDrawingSheetMenu,
@@ -139,11 +137,8 @@ export class DrawingSheetWidget extends ReactWidget {
     @inject(NukeCadBackendService)
     protected readonly backendService: NukeCadBackendService;
 
-    @inject(FileService)
-    protected readonly fileService: FileService;
-
-    @inject(FileDialogService)
-    protected readonly fileDialogService: FileDialogService;
+    @inject(CadDocumentSaveService)
+    protected readonly documentSaveService: CadDocumentSaveService;
 
     private tool: DrawingTool = 'select';
     private dimensionKind: DrawingDimensionKind = 'distance';
@@ -338,41 +333,21 @@ export class DrawingSheetWidget extends ReactWidget {
         }
     }
 
-    /** Save the shared CAD document, including its drawings block. */
+    /** Save the shared CAD document through the guarded save service. */
     private async saveDocument(forceDialog = false): Promise<boolean> {
-        const doc = this.documentStore.document;
-        if (doc === undefined) {
-            this.messageService.warn('No CAD document is active.');
-            return false;
-        }
-        const existing = this.documentStore.uri !== undefined ? new URI(this.documentStore.uri) : undefined;
-        let uri = existing !== undefined && !forceDialog ? existing : undefined;
-        if (uri === undefined) {
-            uri = await this.fileDialogService.showSaveDialog({
-                title: 'Save CAD Document',
-                inputValue: existing?.path.base ?? `${doc.name}.nuke-cad`,
-                filters: { 'CAD Document': ['nuke-cad'] }
-            });
-            if (uri === undefined) {
-                return false;
-            }
-            uri = uri.withPath(ensureNukeCadExtension(uri.path.toString()));
-        }
-        const json = this.documentStore.toJson();
-        if (json === undefined) {
-            return false;
-        }
-        try {
-            await this.fileService.write(uri, json);
-            this.documentStore.setUri(uri.toString());
-            this.documentStore.markSaved();
-            this.messageService.info(`Saved ${uri.path.base}`);
+        const result = await this.documentSaveService.save({ forceDialog });
+        if (result.ok) {
+            this.messageService.info(`Saved ${new URI(result.uri).path.base}`);
             return true;
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            this.messageService.error(`Failed to save the CAD document: ${message}`);
-            return false;
         }
+        if (result.reason === 'no-document') {
+            this.messageService.warn('No CAD document is active.');
+        } else if (result.reason === 'error') {
+            this.messageService.error(`Failed to save the CAD document: ${result.message ?? 'unknown error'}`);
+        } else if (result.reason === 'stale') {
+            this.messageService.warn(result.message);
+        }
+        return false;
     }
 
     private async refreshDrawing(): Promise<void> {
@@ -388,10 +363,16 @@ export class DrawingSheetWidget extends ReactWidget {
         if (sheet === undefined) {
             return;
         }
+        const sourceEpoch = this.documentStore.documentEpoch;
+        const sourceRevision = this.documentStore.revision;
         if (this.documentStore.dirty && !(await this.saveDocument())) {
             return;
         }
-        if (generation !== this.buildGeneration) {
+        if (
+            generation !== this.buildGeneration ||
+            this.documentStore.documentEpoch !== sourceEpoch ||
+            this.documentStore.revision !== sourceRevision
+        ) {
             return;
         }
         const documentPath = this.documentFilePath();

@@ -40,8 +40,19 @@ import * as React from '@theia/core/shared/react';
 import type { ExtrudeParams, FeatureDef, FeatureParams, FeatureType, FilletParams, RevolveParams } from '../../../common/cad-document';
 import type { TopologyRef } from '../../../common/topology-refs';
 import type { CadDocumentStore } from '../../document/cad-document-store';
+import type { DimensionHandleDescriptor } from './dimension-handle';
+import type { DimensionHandleViewAvailability, FilletPrePreviewSource, ResolvedSketchPlane } from './dimension-anchors';
 import type { DressUpPickMode } from './dress-up-pick';
-import { ChamferDialog, FilletDialog, PocketDialog, RevolveDialog } from './feature-editor-dialogs';
+import {
+    ChamferDialog,
+    FilletDialog,
+    PocketDialog,
+    RevolveDialog,
+    prefilledEditorDraft,
+    resolveFeatureEditorPrefill,
+    useCadDocumentSnapshot
+} from './feature-editor-dialogs';
+import type { ParsedTessData } from './tess-reuse';
 import {
     applyDraftUpdate,
     chamferDraft,
@@ -57,6 +68,7 @@ import {
     type PocketDraft,
     type RevolveDraft
 } from './feature-editor-drafts';
+import type { FeatureEditorPrefill } from './selection-action-context';
 import { featurePreviewFailureText, subscribeFeaturePreviewResults, type FeaturePreviewRequest } from './sweep-pipe';
 
 const NEW_BODY_VALUE = '__new_body__';
@@ -72,6 +84,8 @@ export interface FeatureEditorHostProps {
     readonly type: MigratedFeatureEditorType;
     readonly editFeature?: FeatureDef;
     readonly initialBodyId?: string;
+    /** Optional create-mode prefill from a consumed selection-action creation context. */
+    readonly prefill?: FeatureEditorPrefill;
     readonly sketchId?: string;
     readonly documentStore: CadDocumentStore;
     readonly dressUpPickMode?: DressUpPickMode;
@@ -87,11 +101,31 @@ export interface FeatureEditorHostProps {
     ) => void;
     readonly onDressUpPickCancel?: () => void;
     readonly onPreviewChange?: (request: FeaturePreviewRequest | undefined) => void;
+    /** Current viewport tessellation generation (descriptor geometry provenance). */
+    readonly meshGeneration?: number;
+    /** Current viewport tessellation; pre-feature edge source for create-mode Fillet adjustment. */
+    readonly tessData?: ParsedTessData;
+    /** Verified fixed pre-feature edge source; required to adjust an existing Fillet edit. */
+    readonly filletPreFeatureSource?: FilletPrePreviewSource;
+    /** Reject unsupported transformed assembly instance poses. */
+    readonly transformedInstance?: boolean;
+    /** Assembly occurrence scope for Fillet edge resolution. */
+    readonly occurrenceId?: string;
+    /** Optional resolved sketch frame; otherwise resolved from document datums. */
+    readonly resolvedSketchPlane?: ResolvedSketchPlane;
+    /** Display-state restrictions supplied by the viewport coordinator. */
+    readonly dimensionHandleView?: DimensionHandleViewAvailability;
+    /** Display/draft decimal precision preference for handle updates. */
+    readonly lengthDecimals?: number;
+    /** Latest active handle descriptor; undefined on leave/cancel/close/unmount. */
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    /** Optional pointer-drag lifecycle notification for the coordinator. */
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
 }
 
-type AnyDraft = PocketDraft | RevolveDraft | FilletDraft | ChamferDraft;
+export type FeatureEditorDraft = PocketDraft | RevolveDraft | FilletDraft | ChamferDraft;
 
-function initialDraft(type: MigratedFeatureEditorType, editFeature: FeatureDef | undefined): AnyDraft {
+function initialDraft(type: MigratedFeatureEditorType, editFeature: FeatureDef | undefined): FeatureEditorDraft {
     const params = editFeature?.params as unknown;
     switch (type) {
         case 'pocket':
@@ -106,30 +140,99 @@ function initialDraft(type: MigratedFeatureEditorType, editFeature: FeatureDef |
     }
 }
 
+/** Initial create/edit state resolved from an optional one-shot selection prefill. */
+export interface FeatureEditorInitialState {
+    readonly draft: FeatureEditorDraft;
+    readonly bodyId: string;
+    readonly prefillApplied: boolean;
+}
+
+export function featureEditorInitialState(input: {
+    readonly type: MigratedFeatureEditorType;
+    readonly editFeature?: FeatureDef;
+    readonly initialBodyId?: string;
+    readonly prefill?: FeatureEditorPrefill;
+    readonly availableBodyIds: readonly string[];
+}): FeatureEditorInitialState {
+    const { type, editFeature, availableBodyIds } = input;
+    const resolvedPrefill = editFeature === undefined ? resolveFeatureEditorPrefill(type, input.prefill, availableBodyIds) : undefined;
+    let draft: FeatureEditorDraft;
+    if (editFeature !== undefined) {
+        draft = initialDraft(type, editFeature);
+    } else if (resolvedPrefill !== undefined && (type === 'fillet' || type === 'chamfer')) {
+        draft = prefilledEditorDraft(type, resolvedPrefill);
+    } else {
+        draft = initialDraft(type, editFeature);
+    }
+    let bodyId: string;
+    if (editFeature !== undefined) {
+        bodyId = editFeature.body;
+    } else if (resolvedPrefill !== undefined) {
+        bodyId = resolvedPrefill.bodyId;
+    } else if (input.initialBodyId !== undefined && availableBodyIds.includes(input.initialBodyId)) {
+        bodyId = input.initialBodyId;
+    } else if (availableBodyIds.length > 0) {
+        bodyId = availableBodyIds[0];
+    } else {
+        // Only additive Revolve may create a new body; the others require one.
+        bodyId = type === 'revolve' ? NEW_BODY_VALUE : '';
+    }
+    return { draft, bodyId, prefillApplied: resolvedPrefill !== undefined };
+}
+
+export function featureEditorSessionKey(
+    type: MigratedFeatureEditorType,
+    editFeature: FeatureDef | undefined,
+    prefill: FeatureEditorPrefill | undefined,
+    availableBodyIds: readonly string[]
+): string {
+    const resolved = editFeature === undefined ? resolveFeatureEditorPrefill(type, prefill, availableBodyIds) : undefined;
+    return [
+        type,
+        editFeature?.id ?? '',
+        editFeature !== undefined ? JSON.stringify(editFeature.params) : '',
+        resolved?.bodyId ?? '',
+        resolved !== undefined ? JSON.stringify(resolved.edges) : ''
+    ].join('|');
+}
+
 export function FeatureEditorHost(props: FeatureEditorHostProps): React.ReactElement {
     const { type, editFeature, documentStore } = props;
-    const doc = documentStore.document;
+    const snapshot = useCadDocumentSnapshot(documentStore);
+    const doc = snapshot.document;
     const bodies = doc?.bodies ?? [];
+    const availableBodyIds = bodies.map((body) => body.id);
     const bodyOptions = bodies.map((body) => ({ value: body.id, label: body.name }));
-    const [draft, setDraft] = React.useState<AnyDraft>(() => initialDraft(type, editFeature));
-    const [bodyId, setBodyId] = React.useState<string>(() => {
-        if (editFeature !== undefined) {
-            return editFeature.body;
-        }
-        if (props.initialBodyId !== undefined && bodies.some((body) => body.id === props.initialBodyId)) {
-            return props.initialBodyId;
-        }
-        if (bodies.length > 0) {
-            return bodies[0].id;
-        }
-        // Only additive Revolve may create a new body; the others require one.
-        return type === 'revolve' ? NEW_BODY_VALUE : '';
-    });
+    const sessionKey = featureEditorSessionKey(type, editFeature, props.prefill, availableBodyIds);
+    const makeInitialState = (): FeatureEditorInitialState =>
+        featureEditorInitialState({
+            type,
+            editFeature,
+            initialBodyId: props.initialBodyId,
+            prefill: props.prefill,
+            availableBodyIds
+        });
+    const [draft, setDraft] = React.useState<FeatureEditorDraft>(() => makeInitialState().draft);
+    const [bodyId, setBodyId] = React.useState<string>(() => makeInitialState().bodyId);
     const [label, setLabel] = React.useState(`${type}_1`);
     const [previewEnabled, setPreviewEnabled] = React.useState(false);
     const [previewStatus, setPreviewStatus] = React.useState('Building…');
     const [submitError, setSubmitError] = React.useState<string | undefined>(undefined);
     const submittingRef = React.useRef(false);
+    const sessionKeyRef = React.useRef(sessionKey);
+    React.useEffect(() => {
+        if (sessionKeyRef.current === sessionKey) {
+            return;
+        }
+        sessionKeyRef.current = sessionKey;
+        const next = makeInitialState();
+        setDraft(next.draft);
+        setBodyId(next.bodyId);
+        setLabel(`${type}_1`);
+        setPreviewEnabled(false);
+        setPreviewStatus('Building…');
+        setSubmitError(undefined);
+    }, [sessionKey]);
 
     const sketchId = editFeature?.sketchId ?? props.sketchId;
     const sketchDef = sketchId !== undefined ? doc?.sketches.find((sketch) => sketch.id === sketchId) : undefined;
@@ -233,6 +336,9 @@ export function FeatureEditorHost(props: FeatureEditorHostProps): React.ReactEle
     const startEdgePick = (callback: (ref: TopologyRef) => void, tangentChain: boolean): void => {
         props.onStartDressUpPick?.(type, 'edge', callback, tangentChain);
     };
+    const invalidatePreview = React.useCallback((): void => {
+        props.onPreviewChange?.(undefined);
+    }, [props.onPreviewChange]);
 
     const common = {
         editFeatureId: editFeature?.id,
@@ -254,12 +360,27 @@ export function FeatureEditorHost(props: FeatureEditorHostProps): React.ReactEle
         onPreviewEnabledChange: props.onPreviewChange === undefined ? undefined : setPreviewEnabled,
         previewStatus: previewEnabled ? previewStatus : undefined,
         onCancel: props.onCancel,
-        onCancelPick: props.onDressUpPickCancel
+        onCancelPick: props.onDressUpPickCancel,
+        document: doc,
+        documentEpoch: snapshot.documentEpoch,
+        revision: snapshot.revision,
+        meshGeneration: props.meshGeneration ?? snapshot.revision,
+        tessData: props.tessData,
+        filletPreFeatureSource: props.filletPreFeatureSource,
+        transformedInstance: props.transformedInstance,
+        occurrenceId: props.occurrenceId,
+        resolvedSketchPlane: props.resolvedSketchPlane,
+        dimensionHandleView: props.dimensionHandleView,
+        lengthDecimals: props.lengthDecimals,
+        onDimensionHandleChange: props.onDimensionHandleChange,
+        onDimensionHandleDraggingChange: props.onDimensionHandleDraggingChange,
+        onInvalidatePreview: invalidatePreview
     };
 
     if (type === 'pocket') {
         return (
             <PocketDialog
+                key={sessionKey}
                 {...common}
                 draft={draft as PocketDraft}
                 onDraftChange={(update) => setDraft((previous) => applyDraftUpdate(previous as PocketDraft, update))}
@@ -271,6 +392,7 @@ export function FeatureEditorHost(props: FeatureEditorHostProps): React.ReactEle
     if (type === 'revolve' || type === 'groove') {
         return (
             <RevolveDialog
+                key={sessionKey}
                 {...common}
                 variant={type === 'groove' ? 'groove' : 'revolve'}
                 draft={draft as RevolveDraft}
@@ -283,6 +405,7 @@ export function FeatureEditorHost(props: FeatureEditorHostProps): React.ReactEle
     if (type === 'fillet') {
         return (
             <FilletDialog
+                key={sessionKey}
                 {...common}
                 draft={draft as FilletDraft}
                 onDraftChange={(update) => setDraft((previous) => applyDraftUpdate(previous as FilletDraft, update))}
@@ -293,6 +416,7 @@ export function FeatureEditorHost(props: FeatureEditorHostProps): React.ReactEle
     }
     return (
         <ChamferDialog
+            key={sessionKey}
             {...common}
             draft={draft as ChamferDraft}
             onDraftChange={(update) => setDraft((previous) => applyDraftUpdate(previous as ChamferDraft, update))}

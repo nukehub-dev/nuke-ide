@@ -53,6 +53,7 @@ import {
     shouldUsePartialPlan,
     type AssemblyInstanceDraft,
     type CachedDocumentResult,
+    type DocumentMutationResult,
     type ImportBodyDraft,
     uniqueFeatureId
 } from './cad-document-store';
@@ -4039,52 +4040,584 @@ describe('CadDocumentStore template documents', () => {
 });
 
 describe('addFeatureWithNewBody', () => {
-    const padDraft = (id: string): Omit<FeatureDef, 'body'> => ({
+    const padDraft = (id: string, overrides: Partial<Omit<FeatureDef, 'body'>> = {}): Omit<FeatureDef, 'body'> => ({
         id,
         name: id,
         type: 'pad',
         params: { length: 1 },
         suppressed: false,
-        dependsOn: []
+        dependsOn: [],
+        ...overrides
     });
 
-    it('commits the body and feature as two undo entries and applies only the new body label', () => {
+    function stateSnapshot(store: CadDocumentStore): Record<string, unknown> {
+        return {
+            documentJson: store.toJson(),
+            dirty: store.dirty,
+            revision: store.revision,
+            epoch: store.documentEpoch,
+            drawingVersion: store.drawingVersion,
+            selection: store.selection,
+            canUndo: store.canUndo,
+            canRedo: store.canRedo,
+            undoDescription: store.nextUndoDescription,
+            redoDescription: store.nextRedoDescription
+        };
+    }
+
+    function storeWithRedoFuture(): CadDocumentStore {
         const store = new CadDocumentStore();
-        expect(store.loadDocument(minimalDoc({ bodies: [{ id: 'body-1', name: 'Fuel', label: 'fuel' }] })).success).toBe(true);
-        store.markSaved();
-        const result = store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad-new'));
+        expect(
+            store.loadDocument(
+                minimalDoc({
+                    bodies: [{ id: 'body-1', name: 'Fuel', label: 'fuel' }],
+                    sketches: [sketch('sketch-1')]
+                })
+            ).success
+        ).toBe(true);
+        expect(store.addFeature(feature('pad-existing', 'pad', [], 'sketch-1')).success).toBe(true);
+        expect(store.setParameter('depth', 2).success).toBe(true);
+        expect(store.undo().success).toBe(true);
+        store.selectSketch('sketch-1');
+        store.selectFeature('pad-existing');
+        store.selectBody('body-1');
+        expect(store.markSaved().success).toBe(true);
+        expect(store.nextUndoDescription).toBe('Create Pad pad-existing');
+        expect(store.nextRedoDescription).toBe('Change parameter depth');
+        return store;
+    }
+
+    function expectAtomicRefusal(
+        store: CadDocumentStore,
+        invoke: () => DocumentMutationResult<{ bodyId: string; featureId: string }>,
+        expected: { errorContains?: string; issuePath?: string }
+    ): void {
+        const before = stateSnapshot(store);
+        let changes = 0;
+        const unsubscribe = store.onChange(() => changes++);
+        const result = invoke();
+        unsubscribe();
+
+        expect(result.success).toBe(false);
+        expect(result.value).toBeUndefined();
+        if (expected.errorContains !== undefined) {
+            expect(result.error).toContain(expected.errorContains);
+        }
+        expect(result.issues?.length ?? 0).toBeGreaterThan(0);
+        if (expected.issuePath !== undefined) {
+            expect(result.issues?.some((issue) => issue.path === expected.issuePath)).toBe(true);
+        }
+        expect(changes).toBe(0);
+        expect(stateSnapshot(store)).toEqual(before);
+    }
+
+    it('commits the body and feature once, and one undo/redo round-trips both with identical IDs and labels', () => {
+        const store = new CadDocumentStore();
+        expect(
+            store.loadDocument(
+                minimalDoc({
+                    bodies: [
+                        { id: 'body-1', name: 'Fuel', label: 'fuel' },
+                        { id: 'body-2', name: 'Clad', label: 'clad' }
+                    ],
+                    sketches: [sketch('sketch-1')]
+                })
+            ).success
+        ).toBe(true);
+        store.selectSketch('sketch-1');
+        expect(store.markSaved().success).toBe(true);
+
+        const beforeJson = store.toJson();
+        const beforeSnapshot = stateSnapshot(store);
+        const revisionBefore = store.revision;
+        const epochBefore = store.documentEpoch;
+        const observed: Array<{ bodyIds: string[]; featureIds: string[]; selection: unknown; revision: number }> = [];
+        store.onChange(() => {
+            observed.push({
+                bodyIds: store.document?.bodies.map((entry) => entry.id) ?? [],
+                featureIds: store.document?.features.map((entry) => entry.id) ?? [],
+                selection: store.selection,
+                revision: store.revision
+            });
+        });
+
+        const draft = padDraft('pad-new', { sketchId: 'sketch-1' });
+        const draftParams = draft.params;
+        const result = store.addFeatureWithNewBody('Pad body', 'pad_1', draft);
+
         expect(result.success).toBe(true);
-        const bodyId = result.success && result.value !== undefined ? result.value.bodyId : '';
-        const body = store.document?.bodies.find((entry) => entry.id === bodyId);
-        expect(body?.label).toBe('pad_1');
-        expect(store.document?.bodies.find((entry) => entry.id === 'body-1')?.label).toBe('fuel');
-        expect(store.document?.features.map((entry) => entry.id)).toEqual(['pad-new']);
+        expect(result.value).toEqual({ bodyId: 'body-3', featureId: 'pad-new' });
+        const bodyId = result.value!.bodyId;
+        const featureId = result.value!.featureId;
+        expect(observed).toEqual([
+            {
+                bodyIds: ['body-1', 'body-2', bodyId],
+                featureIds: [featureId],
+                selection: {
+                    selectedSketchId: 'sketch-1',
+                    selectedBodyId: bodyId,
+                    selectedFeatureId: featureId
+                },
+                revision: revisionBefore + 1
+            }
+        ]);
+        expect(store.revision).toBe(revisionBefore + 1);
+        expect(store.documentEpoch).toBe(epochBefore);
+        expect(store.drawingVersion).toBe(beforeSnapshot.drawingVersion);
+        expect(store.dirty).toBe(true);
+        expect(store.nextUndoDescription).toBe('Create Pad pad-new');
+        expect(store.canRedo).toBe(false);
+        expect(store.selection).toEqual({
+            selectedSketchId: 'sketch-1',
+            selectedBodyId: bodyId,
+            selectedFeatureId: featureId
+        });
+        expect(store.document!.bodies.find((entry) => entry.id === bodyId)).toMatchObject({
+            id: bodyId,
+            name: 'Pad body',
+            label: 'pad_1'
+        });
+        expect(store.document!.bodies.find((entry) => entry.id === 'body-1')?.label).toBe('fuel');
+        expect(store.document!.bodies.find((entry) => entry.id === 'body-2')?.label).toBe('clad');
+        expect(store.document!.features).toContainEqual({
+            ...draft,
+            body: bodyId,
+            params: { length: 1 },
+            dependsOn: []
+        });
+        expect(draftParams).toEqual({ length: 1 });
+        expect('body' in draft).toBe(false);
+        const afterCreateJson = store.toJson();
+        expect(afterCreateJson).not.toBe(beforeJson);
 
+        const revisionAfterCreate = store.revision;
         expect(store.undo().success).toBe(true);
-        expect(store.document?.features).toHaveLength(0);
-        expect(store.document?.bodies.some((entry) => entry.id === bodyId)).toBe(true);
-        expect(store.undo().success).toBe(true);
-        expect(store.document?.bodies.map((entry) => entry.id)).toEqual(['body-1']);
+        expect(store.revision).toBe(revisionAfterCreate + 1);
+        expect(store.documentEpoch).toBe(epochBefore);
+        expect(store.document!.bodies.map((entry) => entry.id)).toEqual(['body-1', 'body-2']);
+        expect(store.document!.features).toHaveLength(0);
+        expect(store.document!.sketches.map((entry) => entry.id)).toEqual(['sketch-1']);
+        expect(store.toJson()).toBe(beforeJson);
+        expect(store.nextRedoDescription).toBe('Create Pad pad-new');
+        const afterUndoJson = store.toJson();
+
+        const revisionAfterUndo = store.revision;
+        expect(store.redo().success).toBe(true);
+        expect(store.revision).toBe(revisionAfterUndo + 1);
+        expect(store.documentEpoch).toBe(epochBefore);
+        expect(store.toJson()).toBe(afterCreateJson);
+        expect(store.toJson()).not.toBe(afterUndoJson);
+        expect(store.document!.bodies.map((entry) => entry.id)).toEqual(['body-1', 'body-2', bodyId]);
+        expect(store.document!.bodies.find((entry) => entry.id === bodyId)?.label).toBe('pad_1');
+        expect(store.document!.features.map((entry) => entry.id)).toEqual([featureId]);
+        expect(store.selection.selectedSketchId).toBe('sketch-1');
     });
 
-    it('leaves document, selection, dirty state, revision and undo history untouched on refusal', () => {
+    it('accepts custom and absent labels and preserves existing body labels', () => {
         const store = new CadDocumentStore();
-        expect(store.loadDocument(minimalDoc()).success).toBe(true);
-        expect(store.addFeature(feature('pad1', 'pad')).success).toBe(true);
-        store.markSaved();
-        const beforeDocument = JSON.stringify(store.document);
-        const beforeRevision = store.revision;
-        const beforeSelection = store.selection;
+        expect(store.loadDocument(minimalDoc({ bodies: [{ id: 'body-1', name: 'Existing', label: 'keep' }] })).success).toBe(true);
 
-        const refused = store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad1'));
-        expect(refused.success).toBe(false);
-        expect(JSON.stringify(store.document)).toBe(beforeDocument);
-        expect(store.revision).toBe(beforeRevision);
-        expect(store.dirty).toBe(false);
-        expect(store.selection).toEqual(beforeSelection);
-        // The refused creation added no undo step: one Undo restores the prior state.
+        const labeled = store.addFeatureWithNewBody('Labeled body', 'custom_label', padDraft('pad-labeled'));
+        expect(labeled.success).toBe(true);
+        expect(labeled.value?.bodyId).toBe('body-2');
+        expect(store.document!.bodies.find((entry) => entry.id === 'body-2')).toMatchObject({
+            id: 'body-2',
+            name: 'Labeled body',
+            label: 'custom_label'
+        });
+        expect(store.document!.bodies.find((entry) => entry.id === 'body-1')?.label).toBe('keep');
+
+        const unlabeled = store.addFeatureWithNewBody('Unlabeled body', undefined, padDraft('pad-unlabeled'));
+        expect(unlabeled.success).toBe(true);
+        expect(unlabeled.value?.bodyId).toBe('body-3');
+        expect(store.document!.bodies.find((entry) => entry.id === 'body-3')).toMatchObject({
+            id: 'body-3',
+            name: 'Unlabeled body'
+        });
+        expect(store.document!.bodies.find((entry) => entry.id === 'body-3')?.label).toBeUndefined();
+        const serialized = JSON.parse(store.toJson()!) as NukeCadDocument;
+        const serializedUnlabeled = serialized.bodies.find((entry) => entry.id === 'body-3');
+        expect(serializedUnlabeled).toBeDefined();
+        expect('label' in serializedUnlabeled!).toBe(false);
+        expect(serialized.bodies.find((entry) => entry.id === 'body-1')?.label).toBe('keep');
+        expect(serialized.features.map((entry) => entry.id)).toEqual(['pad-labeled', 'pad-unlabeled']);
+    });
+
+    it('skips a colliding generated body id and preserves multiple existing bodies', () => {
+        const store = new CadDocumentStore();
+        expect(
+            store.loadDocument(
+                minimalDoc({
+                    bodies: [
+                        { id: 'body-1', name: 'First' },
+                        { id: 'body-3', name: 'Third' }
+                    ]
+                })
+            ).success
+        ).toBe(true);
+
+        const result = store.addFeatureWithNewBody('Pad body', undefined, padDraft('pad-collision'));
+
+        expect(result.success).toBe(true);
+        expect(result.value).toEqual({ bodyId: 'body-4', featureId: 'pad-collision' });
+        expect(store.document!.bodies.map((entry) => entry.id)).toEqual(['body-1', 'body-3', 'body-4']);
+        expect(store.document!.bodies.map((entry) => entry.name)).toEqual(['First', 'Third', 'Pad body']);
+        expect(store.document!.features[0].body).toBe('body-4');
         expect(store.undo().success).toBe(true);
-        expect(store.document?.features).toHaveLength(0);
-        expect(store.document?.bodies.map((entry) => entry.id)).toEqual(['body-1']);
+        expect(store.document!.bodies.map((entry) => entry.id)).toEqual(['body-1', 'body-3']);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.bodies.map((entry) => entry.id)).toEqual(['body-1', 'body-3', 'body-4']);
+        expect(store.document!.features[0].body).toBe('body-4');
+    });
+
+    it('keeps explicit addBody followed by addFeature as two undo entries', () => {
+        const store = new CadDocumentStore();
+        expect(store.createDocument('manual').success).toBe(true);
+        const bodyResult = store.addBody('Manual body', 'manual_label');
+        expect(bodyResult.success).toBe(true);
+        const bodyId = bodyResult.value!;
+        expect(store.addFeature({ ...padDraft('pad-manual'), body: bodyId }).success).toBe(true);
+        expect(store.document!.bodies).toHaveLength(1);
+        expect(store.document!.features).toHaveLength(1);
+        expect(store.document!.bodies[0]).toMatchObject({ id: bodyId, name: 'Manual body', label: 'manual_label' });
+
+        expect(store.nextUndoDescription).toBe('Create Pad pad-manual');
+        expect(store.undo().success).toBe(true);
+        expect(store.document!.features).toHaveLength(0);
+        expect(store.document!.bodies.map((entry) => entry.id)).toEqual([bodyId]);
+        expect(store.nextUndoDescription).toBe('Create body Manual body');
+        expect(store.undo().success).toBe(true);
+        expect(store.document!.bodies).toHaveLength(0);
+        expect(store.canUndo).toBe(false);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.bodies).toHaveLength(1);
+        expect(store.document!.features).toHaveLength(0);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.features).toHaveLength(1);
+    });
+
+    it('refuses a duplicate feature id without touching bytes, state, history, selection, redo branch or events', () => {
+        const store = storeWithRedoFuture();
+        expectAtomicRefusal(store, () => store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad-existing')), {
+            errorContains: "duplicate id 'pad-existing'",
+            issuePath: 'features[1].id'
+        });
+        expect(store.undo().success).toBe(true);
+        expect(store.document!.features).toHaveLength(0);
+        expect(store.document!.bodies.map((entry) => entry.id)).toEqual(['body-1']);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.features.map((entry) => entry.id)).toEqual(['pad-existing']);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.parameters.depth).toBe(2);
+    });
+
+    it('refuses invalid feature params without touching bytes, state, history, selection, redo branch or events', () => {
+        const store = storeWithRedoFuture();
+        expectAtomicRefusal(
+            store,
+            () => store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad-invalid', { params: { length: -1 } })),
+            {
+                errorContains: 'length',
+                issuePath: 'features[1].params.length'
+            }
+        );
+        expect(store.canRedo).toBe(true);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.parameters.depth).toBe(2);
+    });
+
+    it('refuses invalid body names and labels with the same validation as addBody', () => {
+        const store = storeWithRedoFuture();
+        expectAtomicRefusal(store, () => store.addFeatureWithNewBody(123 as unknown as string, 'pad_1', padDraft('pad-bad-name')), {
+            errorContains: 'name must be a string',
+            issuePath: 'bodies[1].name'
+        });
+        expectAtomicRefusal(store, () => store.addFeatureWithNewBody('Pad body', 42 as unknown as string, padDraft('pad-bad-label')), {
+            errorContains: 'label must be a string',
+            issuePath: 'bodies[1].label'
+        });
+        expect(store.canRedo).toBe(true);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.parameters.depth).toBe(2);
+    });
+
+    it('refuses without an active document and changes nothing', () => {
+        const store = new CadDocumentStore();
+        const result = store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad-new'));
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe('No active document');
+        expect(result.value).toBeUndefined();
+        expect(store.hasDocument).toBe(false);
+        expect(store.revision).toBe(0);
+        expect(store.documentEpoch).toBe(0);
+        expect(store.dirty).toBe(false);
+        expect(store.selection).toEqual({});
+        expect(store.canUndo).toBe(false);
+        expect(store.canRedo).toBe(false);
+    });
+
+    it('clears an existing redo future on committed creation', () => {
+        const store = storeWithRedoFuture();
+        const revisionBefore = store.revision;
+
+        const result = store.addFeatureWithNewBody('Pad body', undefined, padDraft('pad-new'));
+
+        expect(result.success).toBe(true);
+        expect(store.canRedo).toBe(false);
+        expect(store.nextRedoDescription).toBeUndefined();
+        expect(store.revision).toBe(revisionBefore + 1);
+        expect(store.redo().success).toBe(false);
+        expect(store.revision).toBe(revisionBefore + 1);
+        expect(store.document!.features.map((entry) => entry.id)).toEqual(['pad-existing', 'pad-new']);
+        expect(store.document!.features.find((entry) => entry.id === 'pad-existing')?.body).toBe('body-1');
+        expect(store.undo().success).toBe(true);
+        expect(store.document!.features.map((entry) => entry.id)).toEqual(['pad-existing']);
+        expect(store.redo().success).toBe(true);
+        expect(store.document!.features.map((entry) => entry.id)).toEqual(['pad-existing', 'pad-new']);
+    });
+
+    it('keeps the combined creation as one entry at the document history depth boundary', () => {
+        const store = new CadDocumentStore();
+        expect(store.createDocument('depth-boundary').success).toBe(true);
+        for (let i = 1; i <= DOCUMENT_HISTORY_DEPTH - 1; i++) {
+            expect(store.setParameter('n', i).success).toBe(true);
+        }
+        let changes = 0;
+        store.onChange(() => changes++);
+
+        const result = store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad-boundary'));
+
+        expect(result.success).toBe(true);
+        expect(changes).toBe(1);
+        expect(store.document!.bodies).toHaveLength(1);
+        expect(store.document!.features).toHaveLength(1);
+        let undos = 0;
+        expect(store.undo().success).toBe(true);
+        undos++;
+        expect(store.document!.bodies).toHaveLength(0);
+        expect(store.document!.features).toHaveLength(0);
+        while (store.canUndo) {
+            expect(store.undo().success).toBe(true);
+            undos++;
+        }
+        expect(undos).toBe(DOCUMENT_HISTORY_DEPTH);
+        expect(store.document!.parameters.n).toBeUndefined();
+    });
+
+    it('prunes the oldest history entry when the combined creation pushes past the depth cap', () => {
+        const store = new CadDocumentStore();
+        expect(store.createDocument('depth-overflow').success).toBe(true);
+        for (let i = 1; i <= DOCUMENT_HISTORY_DEPTH; i++) {
+            expect(store.setParameter('n', i).success).toBe(true);
+        }
+
+        const result = store.addFeatureWithNewBody('Pad body', 'pad_1', padDraft('pad-overflow'));
+
+        expect(result.success).toBe(true);
+        let undos = 0;
+        expect(store.undo().success).toBe(true);
+        undos++;
+        expect(store.document!.bodies).toHaveLength(0);
+        expect(store.document!.features).toHaveLength(0);
+        while (store.canUndo) {
+            expect(store.undo().success).toBe(true);
+            undos++;
+        }
+        expect(undos).toBe(DOCUMENT_HISTORY_DEPTH);
+        expect(store.document!.parameters.n).toBe(1);
+    });
+});
+
+describe('guarded save snapshots and replacement', () => {
+    function dirtyStoreWithHistory(): CadDocumentStore {
+        const store = new CadDocumentStore();
+        expect(store.loadDocument(minimalDoc({ name: 'source', sketches: [sketch('s1')] })).success).toBe(true);
+        store.setUri('file:///work/source.nuke-cad');
+        expect(store.addBody('Existing').success).toBe(true);
+        expect(store.markSaved().success).toBe(true);
+        expect(store.addBody('Edited').success).toBe(true);
+        store.selectSketch('s1');
+        store.selectBody(store.document!.bodies[1].id);
+        return store;
+    }
+
+    function snapshotState(store: CadDocumentStore): Record<string, unknown> {
+        return {
+            json: store.toJson(),
+            uri: store.uri,
+            dirty: store.dirty,
+            revision: store.revision,
+            epoch: store.documentEpoch,
+            selection: store.selection,
+            canUndo: store.canUndo,
+            canRedo: store.canRedo,
+            undoDescription: store.nextUndoDescription,
+            redoDescription: store.nextRedoDescription,
+            drawingVersion: store.drawingVersion
+        };
+    }
+
+    it('captures epoch, revision, URI and exact JSON for the active document', () => {
+        const store = new CadDocumentStore();
+        expect(store.captureDocumentSnapshot()).toBeUndefined();
+        expect(store.isDocumentSnapshotCurrent({ epoch: 0, revision: 0, json: '{}' })).toBe(false);
+
+        expect(store.loadDocument(minimalDoc({ name: 'guard' })).success).toBe(true);
+        store.setUri('file:///work/guard.nuke-cad');
+        expect(store.addParameter('width', 10).success).toBe(true);
+        const snapshot = store.captureDocumentSnapshot()!;
+
+        expect(snapshot).toEqual({
+            epoch: store.documentEpoch,
+            revision: store.revision,
+            uri: 'file:///work/guard.nuke-cad',
+            json: store.toJson()
+        });
+        expect(store.isDocumentSnapshotCurrent(snapshot)).toBe(true);
+        expect(store.commitSavedSnapshot(snapshot, 'file:///work/guard.nuke-cad')).toEqual({ success: true });
+    });
+
+    it('commits URI and clean state atomically in one event without bumping revision or history', () => {
+        const store = dirtyStoreWithHistory();
+        const revisionBefore = store.revision;
+        const epochBefore = store.documentEpoch;
+        const selectionBefore = store.selection;
+        const snapshot = store.captureDocumentSnapshot()!;
+        const observed: Array<{ uri?: string; dirty: boolean; revision: number; bodyCount: number }> = [];
+        store.onChange(() => {
+            observed.push({
+                uri: store.uri,
+                dirty: store.dirty,
+                revision: store.revision,
+                bodyCount: store.document?.bodies.length ?? 0
+            });
+        });
+
+        const result = store.commitSavedSnapshot(snapshot, 'file:///work/guard.nuke-cad');
+
+        expect(result).toEqual({ success: true });
+        expect(observed).toEqual([
+            {
+                uri: 'file:///work/guard.nuke-cad',
+                dirty: false,
+                revision: revisionBefore,
+                bodyCount: 3
+            }
+        ]);
+        expect(store.uri).toBe('file:///work/guard.nuke-cad');
+        expect(store.dirty).toBe(false);
+        expect(store.revision).toBe(revisionBefore);
+        expect(store.documentEpoch).toBe(epochBefore);
+        expect(store.selection).toEqual(selectionBefore);
+        expect(store.canUndo).toBe(true);
+        expect(store.undo().success).toBe(true);
+        expect(store.document!.bodies).toHaveLength(2);
+    });
+
+    it('rejects stale save commits after an edit, replacement, URI change, or JSON drift without mutation', () => {
+        const scenarios: Array<{ name: string; mutate: (store: CadDocumentStore) => void }> = [
+            {
+                name: 'edit',
+                mutate: (store) => {
+                    expect(store.addBody('Later').success).toBe(true);
+                }
+            },
+            {
+                name: 'replacement',
+                mutate: (store) => {
+                    expect(store.loadDocument(minimalDoc({ name: 'other' })).success).toBe(true);
+                }
+            },
+            {
+                name: 'uri change',
+                mutate: (store) => {
+                    store.setUri('file:///work/other.nuke-cad');
+                }
+            },
+            {
+                name: 'JSON drift',
+                mutate: (store) => {
+                    // This sync mutates the document without bumping revision or URI.
+                    expect(store.syncSketchExternalRefsForEdit('s1', [faceRef('pad1')]).success).toBe(true);
+                }
+            }
+        ];
+
+        for (const scenario of scenarios) {
+            const store = dirtyStoreWithHistory();
+            const snapshot = store.captureDocumentSnapshot()!;
+            scenario.mutate(store);
+            const before = snapshotState(store);
+            let changes = 0;
+            store.onChange(() => changes++);
+            const result = store.commitSavedSnapshot(snapshot, 'file:///work/stale.nuke-cad');
+            expect(result.success, scenario.name).toBe(false);
+            expect(result.success ? undefined : result.reason, scenario.name).toBe('stale');
+            expect(changes, scenario.name).toBe(0);
+            expect(snapshotState(store), scenario.name).toEqual(before);
+        }
+    });
+
+    it('reports no-document when committing a save snapshot without an active document', () => {
+        const store = new CadDocumentStore();
+        const result = store.commitSavedSnapshot({ epoch: 0, revision: 0, json: '{}' }, 'file:///work/none.nuke-cad');
+        expect(result).toEqual({ success: false, reason: 'no-document', error: 'No active document' });
+        expect(store.uri).toBeUndefined();
+        expect(store.revision).toBe(0);
+    });
+
+    it('installs a prepared replacement atomically with URI and clean state, resetting derived state', () => {
+        const store = dirtyStoreWithHistory();
+        const epochBefore = store.documentEpoch;
+        const revisionBefore = store.revision;
+        const selectionBefore = store.selection;
+        const candidate = minimalDoc({ name: 'replacement', bodies: [{ id: 'body-9', name: 'New' }] });
+        let changes = 0;
+        store.onChange(() => changes++);
+
+        const result = store.replaceDocument(candidate, {
+            uri: 'file:///work/replacement.nuke-cad',
+            expected: { epoch: epochBefore, revision: revisionBefore }
+        });
+
+        expect(result.success).toBe(true);
+        expect(changes).toBe(1);
+        expect(store.document!.name).toBe('replacement');
+        expect(store.uri).toBe('file:///work/replacement.nuke-cad');
+        expect(store.dirty).toBe(false);
+        expect(store.documentEpoch).toBe(epochBefore + 1);
+        expect(store.revision).toBe(revisionBefore + 1);
+        expect(store.selection).toEqual({});
+        expect(store.selection).not.toEqual(selectionBefore);
+        expect(store.canUndo).toBe(false);
+        expect(store.canRedo).toBe(false);
+        expect(store.drawingVersion).toBe(0);
+        candidate.name = 'mutated after install';
+        expect(store.document!.name).toBe('replacement');
+    });
+
+    it('rejects invalid or stale replacements without changing the current document', () => {
+        const store = dirtyStoreWithHistory();
+        const before = snapshotState(store);
+        let changes = 0;
+        store.onChange(() => changes++);
+
+        const invalid = store.replaceDocument({ ...minimalDoc(), version: 999 } as unknown as NukeCadDocument, {
+            uri: 'file:///work/invalid.nuke-cad'
+        });
+        expect(invalid.success).toBe(false);
+        expect(invalid.issues?.length ?? 0).toBeGreaterThan(0);
+        expect(changes).toBe(0);
+        expect(snapshotState(store)).toEqual(before);
+
+        const stale = store.replaceDocument(minimalDoc({ name: 'stale' }), {
+            uri: 'file:///work/stale.nuke-cad',
+            expected: { epoch: store.documentEpoch, revision: store.revision + 1 }
+        });
+        expect(stale.success).toBe(false);
+        expect(stale.error).toContain('changed');
+        expect(changes).toBe(0);
+        expect(snapshotState(store)).toEqual(before);
     });
 });

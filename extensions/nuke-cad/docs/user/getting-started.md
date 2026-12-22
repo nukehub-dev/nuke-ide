@@ -226,6 +226,15 @@ overlap … but are not merged by a boolean`) carry a **Fuse** button when the
 - `nukeCad.displayFacetingTolerance` (default `0.01`) controls the coarser
   viewport preview for STEP imports and `.nuke-cad` documents. It never
   affects DAGMC or FEM exports.
+- `nukeCad.keepLocalRecovery` (default `false`, workspace-scoped) keeps local
+  copies of unsaved CAD work in this workspace's device/browser-profile
+  IndexedDB so an interrupted edit or sketch can be recovered after reload.
+  Copies never overwrite source files or enter recent history; the welcome card
+  shows **Recover unsaved work**, and **Recover CAD Drafts** / **Clear CAD
+  Recovery Copies** in the Command Palette manage them explicitly. Turning the
+  setting off asks whether to delete or keep existing copies. Without a
+  workspace or with private/unavailable storage, Save As is the only durable
+  path.
 
 ## Export artifacts
 

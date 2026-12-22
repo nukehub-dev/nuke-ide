@@ -36,6 +36,7 @@
  */
 
 import type { NukeContextAction } from 'nuke-core/lib/common/nuke-context-action-protocol';
+import { PREVIOUS_VIEW_DISABLED_REASON } from '../../viewer-core/camera-history';
 import { type MeasureToolMode } from './measure-tool';
 
 /** Feature fields the attribution needs; structural subset of `FeatureDef`. */
@@ -71,6 +72,9 @@ export type ViewportContextMenuAction =
     | { readonly kind: 'editFeature'; readonly featureId: string }
     | { readonly kind: 'measure'; readonly tool: MeasureToolMode }
     | { readonly kind: 'fitSolid'; readonly solidId: number }
+    | { readonly kind: 'fitSelected'; readonly solidIds: readonly number[] }
+    | { readonly kind: 'previousView' }
+    | { readonly kind: 'exitIsolation' }
     | { readonly kind: 'hideSolid'; readonly solidId: number }
     | { readonly kind: 'isolateSolid'; readonly solidId: number }
     | { readonly kind: 'hideSolids'; readonly solidIds: readonly number[] }
@@ -117,6 +121,10 @@ export interface ViewportContextMenuInput {
     readonly explodeFactor: number;
     /** Hidden-solid count; gates Show All Solids. Defaults to 0. */
     readonly hiddenCount?: number;
+    /** Whether an isolation session exists; gates Exit Isolation and Show All reset. Defaults to false. */
+    readonly isolationActive?: boolean;
+    /** Number of stored previous camera poses; gates Previous View. Defaults to 0. */
+    readonly previousViewCount?: number;
     /** Whether the section view is active; flips the section toggle label. Defaults to false. */
     readonly sectionActive?: boolean;
     /**
@@ -152,6 +160,9 @@ export function buildNukeAiContextMenuItems(actions: readonly NukeContextAction[
 /** Hit-test-dependent menu contents; solid menu vs empty-space menu. */
 export function buildViewportContextMenu(input: ViewportContextMenuInput): readonly ViewportContextMenuItem[] {
     const hasSelection = input.hasSelection === true;
+    const isolationActive = input.isolationActive === true;
+    const previousViewCount = input.previousViewCount ?? 0;
+    const previousViewDisabled = previousViewCount <= 0;
     const nukeAiItems = buildNukeAiContextMenuItems(input.nukeAiActions ?? []);
     if (input.solid !== undefined) {
         const { solidId, featureId, bodyId } = input.solid;
@@ -217,8 +228,25 @@ export function buildViewportContextMenu(input: ViewportContextMenuInput): reado
                 label: 'Fit to Solid',
                 icon: 'codicon-zoom-in',
                 separatorAbove: true,
-                hint: 'F',
+                ...(bulkIds === undefined ? { hint: 'F' } : {}),
                 action: { kind: 'fitSolid', solidId }
+            },
+            ...(bulkIds !== undefined
+                ? [
+                      {
+                          label: `Fit Selected (${bulkIds.length})`,
+                          icon: 'codicon-zoom-in',
+                          hint: 'F',
+                          action: { kind: 'fitSelected', solidIds: bulkIds } as const
+                      }
+                  ]
+                : []),
+            {
+                label: 'Previous View',
+                icon: 'codicon-history',
+                disabled: previousViewDisabled ? true : undefined,
+                reason: previousViewDisabled ? PREVIOUS_VIEW_DISABLED_REASON : undefined,
+                action: { kind: 'previousView' }
             },
             {
                 label: 'Hide Solid',
@@ -243,6 +271,16 @@ export function buildViewportContextMenu(input: ViewportContextMenuInput): reado
                           label: `Isolate Selected (${bulkIds.length})`,
                           icon: 'codicon-filter',
                           action: { kind: 'isolateSolids', solidIds: bulkIds } as const
+                      }
+                  ]
+                : []),
+            ...(isolationActive
+                ? [
+                      {
+                          label: 'Exit Isolation',
+                          icon: 'codicon-debug-step-out',
+                          separatorAbove: true,
+                          action: { kind: 'exitIsolation' } as const
                       }
                   ]
                 : []),
@@ -277,6 +315,13 @@ export function buildViewportContextMenu(input: ViewportContextMenuInput): reado
         // not the Fit All binding.
         { label: 'Fit All', icon: 'codicon-zoom-out', action: { kind: 'fitAll' } },
         {
+            label: 'Previous View',
+            icon: 'codicon-history',
+            disabled: previousViewDisabled ? true : undefined,
+            reason: previousViewDisabled ? PREVIOUS_VIEW_DISABLED_REASON : undefined,
+            action: { kind: 'previousView' }
+        },
+        {
             label: 'Reset Explode',
             icon: 'codicon-discard',
             disabled: input.explodeFactor <= 0 ? true : undefined,
@@ -286,9 +331,18 @@ export function buildViewportContextMenu(input: ViewportContextMenuInput): reado
             label: 'Show All Solids',
             icon: 'codicon-eye',
             separatorAbove: true,
-            disabled: hiddenCount <= 0 ? true : undefined,
+            disabled: hiddenCount <= 0 && !isolationActive ? true : undefined,
             action: { kind: 'showAll' }
         },
+        ...(isolationActive
+            ? [
+                  {
+                      label: 'Exit Isolation',
+                      icon: 'codicon-debug-step-out',
+                      action: { kind: 'exitIsolation' } as const
+                  }
+              ]
+            : []),
         {
             label: sectionActive ? 'Hide Section View' : 'Show Section View',
             icon: 'codicon-nuke-cad-section',
@@ -300,11 +354,13 @@ export function buildViewportContextMenu(input: ViewportContextMenuInput): reado
 
 /**
  * Parent dispatch sketch (not wired — the widget owns this):
- * hideSolid -> stateManager.setHiddenSolidIds([...hidden, solidId])
- * isolateSolid -> setHiddenSolidIds(summaries.map(s => s.solidId).filter(id => id !== solidId))
- * hideSolids -> setHiddenSolidIds([...hidden, ...solidIds])
- * isolateSolids -> setHiddenSolidIds(allSolidIds.filter(id => !keep.has(id))) over the bodies owning solidIds
- * showAll -> stateManager.setHiddenSolidIds([])
+ * hideSolid/hideSolids -> stateManager.hideSolids(ids)
+ * isolateSolid/isolateSolids -> stateManager.isolateSolids(resolved occurrence-aware targets)
+ * showAll -> stateManager.showAllSolids()
+ * exitIsolation -> stateManager.exitIsolation()
+ * fitSolid -> fit only the hit solid
+ * fitSelected -> fit the union of visible selected solid ids
+ * previousView -> cameraHistory.previous() + setCameraState(pose)
  * toggleSection -> onSetSectionActive(!sectionActive)
  * clearSelection -> onClearSelection() (document selection + viewport highlight)
  * revealFeature -> onRevealFeature(featureId) (select in the tree, then open its panel)

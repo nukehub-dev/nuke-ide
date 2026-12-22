@@ -27,14 +27,17 @@
 
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
+import { sectionDistanceTolerance, type SectionBoundingBox } from '../../viewer-core/section-plane';
 import {
     buildTopologyRef,
     dedupeFaceCandidates,
     pointerToNdc,
     projectHitToFaceUv,
+    raycastFace,
     raycastFaceCandidates,
     type FacePickCandidate
 } from './face-picker';
+import { createSectionHitFilter, sectionClipFromState, type SectionClip } from './section-geometry';
 
 function makeRect(x: number, y: number, width: number, height: number): DOMRect {
     return {
@@ -48,6 +51,49 @@ function makeRect(x: number, y: number, width: number, height: number): DOMRect 
         bottom: y + height,
         toJSON: () => ({})
     } as DOMRect;
+}
+
+function clipFor(
+    axis: 'x' | 'y' | 'z',
+    fraction: number,
+    flip: boolean,
+    box: SectionBoundingBox = { min: [-1, -1, -2], max: [1, 1, 2] }
+): SectionClip {
+    const clip = sectionClipFromState({ axis, flip, fraction }, box);
+    if (clip === undefined) {
+        throw new Error('expected a clip');
+    }
+    return clip;
+}
+
+function axisPlaneMesh(axis: 'x' | 'y' | 'z', coordinate: number, solidId: number, faceId: number): THREE.Mesh {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    if (axis === 'x') {
+        mesh.rotation.y = Math.PI / 2;
+        mesh.position.x = coordinate;
+    } else if (axis === 'y') {
+        mesh.rotation.x = Math.PI / 2;
+        mesh.position.y = coordinate;
+    } else {
+        mesh.position.z = coordinate;
+    }
+    mesh.userData = { solidId, faceId };
+    mesh.updateMatrixWorld(true);
+    return mesh;
+}
+
+function cameraAlong(axis: 'x' | 'y' | 'z'): THREE.PerspectiveCamera {
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+    if (axis === 'x') {
+        camera.position.set(10, 0, 0);
+    } else if (axis === 'y') {
+        camera.position.set(0, 10, 0);
+    } else {
+        camera.position.set(0, 0, 10);
+    }
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld(true);
+    return camera;
 }
 
 describe('face-picker', () => {
@@ -253,6 +299,165 @@ describe('face-picker', () => {
 
         it('returns no candidates when the ray misses', () => {
             expect(raycastFaceCandidates([], raycasterOf([]), ndc, camera)).toEqual([]);
+        });
+    });
+
+    describe('section-filtered face raycasts', () => {
+        it('converts the study ray for both orientations and leaves unsectioned order unchanged', () => {
+            const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+            camera.position.set(0, 0, 6);
+            camera.updateMatrixWorld(true);
+            const meshes = [1, -1].map((z, index) => axisPlaneMesh('z', z, index + 1, 1));
+            const ndc = { x: 0, y: 0 };
+            const box = { min: [-1, -1, -2], max: [1, 1, 2] };
+
+            const unfilteredHit = raycastFace(meshes, new THREE.Raycaster(), ndc, camera);
+            expect(unfilteredHit?.solidId).toBe(1);
+            expect(unfilteredHit?.point?.z).toBeCloseTo(1, 6);
+            const unfilteredCandidates = raycastFaceCandidates(meshes, new THREE.Raycaster(), ndc, camera);
+            expect(unfilteredCandidates.map((candidate) => candidate.solidId)).toEqual([1, 2]);
+            expect(unfilteredCandidates[0].distance).toBeCloseTo(5, 6);
+            expect(unfilteredCandidates[1].distance).toBeCloseTo(7, 6);
+
+            for (const flip of [false, true]) {
+                const clip = sectionClipFromState({ axis: 'z', flip, fraction: 0.5 }, box);
+                if (clip === undefined) {
+                    throw new Error('expected a clip');
+                }
+                const filter = createSectionHitFilter(clip);
+                const expected = flip ? 1 : 2;
+                const hit = raycastFace(meshes, new THREE.Raycaster(), ndc, camera, filter);
+                expect(hit?.solidId).toBe(expected);
+                const candidates = raycastFaceCandidates(meshes, new THREE.Raycaster(), ndc, camera, 16, filter);
+                expect(candidates.map((candidate) => candidate.solidId)).toEqual([expected]);
+            }
+        });
+
+        it('supports X/Y/Z, offsets 0/0.5/1 and both orientations with real meshes', () => {
+            const box = { min: [0, 0, 0], max: [2, 2, 2] };
+            const ndc = { x: 0, y: 0 };
+            for (const axis of ['x', 'y', 'z'] as const) {
+                for (const fraction of [0, 0.5, 1]) {
+                    const offset = fraction * 2;
+                    const low = axisPlaneMesh(axis, offset - 0.5, 1, 1);
+                    const high = axisPlaneMesh(axis, offset + 0.5, 2, 1);
+                    const camera = cameraAlong(axis);
+                    const unfiltered = raycastFace([low, high], new THREE.Raycaster(), ndc, camera);
+                    expect(unfiltered?.solidId).toBe(2);
+                    for (const flip of [false, true]) {
+                        const filter = createSectionHitFilter(clipFor(axis, fraction, flip, box));
+                        const expected = flip ? 2 : 1;
+                        expect(raycastFace([low, high], new THREE.Raycaster(), ndc, camera, filter)?.solidId).toBe(expected);
+                        const candidates = raycastFaceCandidates([low, high], new THREE.Raycaster(), ndc, camera, 16, filter);
+                        expect(candidates.map((candidate) => candidate.solidId)).toEqual([expected]);
+                    }
+                }
+            }
+        });
+
+        it('keeps coplanar and grazing face hits within tolerance', () => {
+            const clip = clipFor('z', 0.5, false);
+            const tolerance = sectionDistanceTolerance({ min: [-1, -1, -2], max: [1, 1, 2] });
+            expect(clip.tolerance).toBe(tolerance);
+            const filter = createSectionHitFilter(clip);
+            const camera = cameraAlong('z');
+            for (const [z, visible] of [
+                [0, true],
+                [tolerance * 0.5, true],
+                [tolerance * 2, false],
+                [-1, true]
+            ] as const) {
+                const mesh = axisPlaneMesh('z', z, 1, 1);
+                const hit = raycastFace([mesh], new THREE.Raycaster(), { x: 0, y: 0 }, camera, filter);
+                expect(hit !== undefined).toBe(visible);
+            }
+        });
+
+        it('filters before dedupe when the nearest intersection on a face is clipped', () => {
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute(
+                'position',
+                new THREE.BufferAttribute(
+                    new Float32Array([-1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1, -1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1]),
+                    3
+                )
+            );
+            geometry.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]), 1));
+            const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+            mesh.userData = { solidId: 2, faceId: 7, bodyId: 'body-b' };
+            mesh.updateMatrixWorld(true);
+            const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+            camera.position.set(0, 0, 6);
+            camera.updateMatrixWorld(true);
+            const filter = createSectionHitFilter(clipFor('z', 0.5, false));
+
+            const unfiltered = raycastFace([mesh], new THREE.Raycaster(), { x: 0, y: 0 }, camera);
+            expect(unfiltered?.solidId).toBe(2);
+            expect(unfiltered?.point?.z).toBeCloseTo(1, 6);
+
+            const filtered = raycastFace([mesh], new THREE.Raycaster(), { x: 0, y: 0 }, camera, filter);
+            expect(filtered?.solidId).toBe(2);
+            expect(filtered?.faceId).toBe(7);
+            expect(filtered?.point?.z).toBeCloseTo(-1, 6);
+
+            const candidates = raycastFaceCandidates([mesh], new THREE.Raycaster(), { x: 0, y: 0 }, camera, 16, filter);
+            expect(candidates).toHaveLength(1);
+            expect(candidates[0].solidId).toBe(2);
+            expect(candidates[0].faceId).toBe(7);
+            expect(candidates[0].distance).toBeCloseTo(7, 6);
+            expect(candidates[0].point?.z).toBeCloseTo(-1, 6);
+        });
+
+        it('filters 17 clipped candidates before applying the 16-item limit', () => {
+            const camera = {} as THREE.Camera;
+            const ndc = { x: 0, y: 0 };
+            const meshes: THREE.Mesh[] = [];
+            const intersections: { object: THREE.Mesh; distance: number; point: THREE.Vector3 }[] = [];
+            for (let index = 1; index <= 17; index++) {
+                const object = { userData: { solidId: index, faceId: 1 } } as unknown as THREE.Mesh;
+                meshes.push(object);
+                intersections.push({ object, distance: index, point: new THREE.Vector3(0, 0, 1) });
+            }
+            const visible = { userData: { solidId: 18, faceId: 1 } } as unknown as THREE.Mesh;
+            meshes.push(visible);
+            intersections.push({ object: visible, distance: 18, point: new THREE.Vector3(0, 0, -1) });
+            const raycaster = {
+                setFromCamera: () => undefined,
+                intersectObjects: () => intersections
+            } as unknown as THREE.Raycaster;
+            const filter = createSectionHitFilter(clipFor('z', 0.5, false));
+
+            expect(raycastFace(meshes, raycaster, ndc, camera, filter)?.solidId).toBe(18);
+            const candidates = raycastFaceCandidates(
+                meshes,
+                {
+                    setFromCamera: () => undefined,
+                    intersectObjects: () => intersections
+                } as unknown as THREE.Raycaster,
+                ndc,
+                camera,
+                16,
+                filter
+            );
+            expect(candidates.map((candidate) => `${candidate.solidId}:${candidate.faceId}`)).toEqual(['18:1']);
+        });
+
+        it('skips clipped foreground occluders and ignores hidden solids omitted from the pick pool', () => {
+            const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+            camera.position.set(0, 0, 6);
+            camera.updateMatrixWorld(true);
+            const clippedOccluder = axisPlaneMesh('z', 1, 1, 1);
+            const hiddenOccluder = axisPlaneMesh('z', 0.5, 2, 1);
+            const visible = axisPlaneMesh('z', -1, 3, 1);
+            const filter = createSectionHitFilter(clipFor('z', 0.5, false));
+            const pickable = [clippedOccluder, visible];
+            expect(hiddenOccluder.userData.solidId).toBe(2);
+            expect(raycastFace(pickable, new THREE.Raycaster(), { x: 0, y: 0 }, camera, filter)?.solidId).toBe(3);
+            expect(
+                raycastFaceCandidates(pickable, new THREE.Raycaster(), { x: 0, y: 0 }, camera, 16, filter).map(
+                    (candidate) => candidate.solidId
+                )
+            ).toEqual([3]);
         });
     });
 

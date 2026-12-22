@@ -39,9 +39,10 @@
 import * as THREE from 'three';
 import { validateTopologyRef, type TopologyRef, type EdgeFingerprint } from '../../../common/topology-refs';
 import { type DrawingDimensionKind } from '../../../common/cad-drawing';
-import { pointerToNdc } from './face-picker';
+import { pointerToNdc, type FacePickFilter, type PickPoint3D } from './face-picker';
 
 export { pointerToNdc };
+export type { PickPoint3D };
 
 /** Per-edge tessellation data consumed by the viewport. */
 export interface TessEdgeData {
@@ -60,6 +61,95 @@ export interface EdgePickHit {
     readonly bodyId?: string;
     readonly line: THREE.Line;
     readonly fingerprint?: EdgeFingerprint;
+}
+
+/** Retained world-space subsegment returned by an edge/line pick filter. */
+export interface PickSegment3D {
+    readonly start: PickPoint3D;
+    readonly end: PickPoint3D;
+}
+
+/**
+ * Optional world-space visibility filter for line raycasts.
+ *
+ * `acceptsPoint` checks the original closest point on the line. When that
+ * point is clipped, `clipSegment` supplies the retained subsegment so a
+ * crossing line is still pickable up to the cut and never masked just because
+ * one endpoint lies outside.
+ */
+export interface EdgePickFilter extends FacePickFilter {
+    readonly clipSegment?: (start: PickPoint3D, end: PickPoint3D) => PickSegment3D | undefined;
+}
+
+/** One line raycast hit after optional visibility filtering. */
+export interface LinePickHit {
+    readonly line: THREE.Line;
+    /** Ray distance in world units; nearest retained hit wins. */
+    readonly distance: number;
+    /** World-space hit point on the line/retained subsegment. */
+    readonly point: THREE.Vector3;
+}
+
+function isFinitePickPoint<T extends PickPoint3D>(point: T | undefined): point is T {
+    return point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+}
+
+/**
+ * Resolve the world-space endpoints of the line segment that produced a
+ * three.js Line intersection. Handles non-indexed lines/line segments/loops
+ * (the CAD tessellation shape) and indexed buffers.
+ */
+function readLineSegmentWorld(object: THREE.Line, intersectionIndex: number, outStart: THREE.Vector3, outEnd: THREE.Vector3): boolean {
+    const geometry = object.geometry as THREE.BufferGeometry | undefined;
+    const attribute = geometry?.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (geometry === undefined || attribute === undefined || attribute.count < 2) {
+        return false;
+    }
+    const drawStart = Math.max(0, geometry.drawRange.start);
+    const indexAttribute = geometry.getIndex();
+    let a = intersectionIndex;
+    let b = -1;
+    const lineLoop = (object as unknown as { isLineLoop?: boolean }).isLineLoop === true;
+    if (indexAttribute !== null) {
+        const drawEnd = Math.min(indexAttribute.count, geometry.drawRange.start + geometry.drawRange.count);
+        const step = (object as unknown as { isLineSegments?: boolean }).isLineSegments === true ? 2 : 1;
+        for (let i = drawStart; i + 1 < drawEnd; i += step) {
+            if (indexAttribute.getX(i) === a) {
+                b = indexAttribute.getX(i + 1);
+                break;
+            }
+        }
+        if (b < 0 && lineLoop && drawEnd - drawStart >= 2 && indexAttribute.getX(drawEnd - 1) === a) {
+            b = indexAttribute.getX(drawStart);
+        }
+    } else {
+        const drawEnd = Math.min(attribute.count, geometry.drawRange.start + geometry.drawRange.count);
+        if (a < drawStart || a >= drawEnd) {
+            return false;
+        }
+        b = a + 1;
+        if (lineLoop && a === drawEnd - 1) {
+            b = drawStart;
+        }
+        if (b < drawStart || b >= drawEnd) {
+            return false;
+        }
+    }
+    if (a < 0 || a >= attribute.count || b < 0 || b >= attribute.count) {
+        return false;
+    }
+    outStart.fromBufferAttribute(attribute, a);
+    outStart.applyMatrix4(object.matrixWorld);
+    outEnd.fromBufferAttribute(attribute, b);
+    outEnd.applyMatrix4(object.matrixWorld);
+    return (
+        Number.isFinite(outStart.x) &&
+        Number.isFinite(outStart.y) &&
+        Number.isFinite(outStart.z) &&
+        Number.isFinite(outEnd.x) &&
+        Number.isFinite(outEnd.y) &&
+        Number.isFinite(outEnd.z)
+    );
 }
 
 /**
@@ -104,26 +194,105 @@ export function buildEdgeLine(solidId: number, edge: TessEdgeData, material: THR
 }
 
 /**
- * Raycast against the viewport edge lines and return the closest hit.
+ * Raycast against line objects and return the nearest retained hit.
  *
- * ``lines`` is expected to be the array of per-edge lines built by
- * {@link buildEdgeLine}; each line's ``userData`` carries ``solidId``,
- * ``edgeId``, ``bodyId`` and the geometric fingerprint.
+ * Without `filter` this is the original nearest-intersection pick, preserving
+ * unsectioned ordering and allocation behavior. With `filter`, invisible
+ * intersections are rejected before selecting the nearest; when the original
+ * closest point on a line is clipped but the segment crosses the cut, the
+ * retained subsegment is tested against the same threshold instead of masking
+ * the whole crossing line. Shared by edge and curve pick paths.
  */
-export function raycastEdge(
+export function raycastLine(
     lines: readonly THREE.Line[],
     raycaster: THREE.Raycaster,
     ndc: { x: number; y: number },
     camera: THREE.Camera,
-    threshold = 0.05
-): EdgePickHit | undefined {
+    threshold = 0.05,
+    filter?: EdgePickFilter
+): LinePickHit | undefined {
     raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
     raycaster.params.Line = { threshold };
     const intersects = raycaster.intersectObjects([...lines], false);
     if (intersects.length === 0) {
         return undefined;
     }
-    const object = intersects[0].object;
+    if (filter === undefined) {
+        const first = intersects[0];
+        return {
+            line: first.object as THREE.Line,
+            distance: first.distance,
+            point: first.point
+        };
+    }
+    let best: { order: number; line: THREE.Line; distance: number; point: THREE.Vector3 } | undefined;
+    const startWorld = new THREE.Vector3();
+    const endWorld = new THREE.Vector3();
+    const clippedStart = new THREE.Vector3();
+    const clippedEnd = new THREE.Vector3();
+    const rayPoint = new THREE.Vector3();
+    const segmentPoint = new THREE.Vector3();
+    const thresholdSq = threshold * threshold;
+    for (let order = 0; order < intersects.length; order++) {
+        const intersection = intersects[order];
+        const line = intersection.object as THREE.Line;
+        const originalPoint = intersection.point;
+        if (!isFinitePickPoint(originalPoint)) {
+            continue;
+        }
+        let candidateDistance: number | undefined;
+        let candidatePoint: THREE.Vector3 | undefined;
+        if (filter.acceptsPoint(originalPoint)) {
+            const distance = Number.isFinite(intersection.distance)
+                ? intersection.distance
+                : raycaster.ray.origin.distanceTo(originalPoint);
+            const nearOk = !Number.isFinite(raycaster.near) || distance >= raycaster.near;
+            const farOk = !Number.isFinite(raycaster.far) || distance <= raycaster.far;
+            if (Number.isFinite(distance) && distance >= 0 && nearOk && farOk) {
+                candidateDistance = distance;
+                candidatePoint = originalPoint;
+            }
+        } else if (
+            filter.clipSegment !== undefined &&
+            typeof intersection.index === 'number' &&
+            Number.isFinite(thresholdSq) &&
+            readLineSegmentWorld(line, intersection.index, startWorld, endWorld)
+        ) {
+            const clipped = filter.clipSegment(startWorld, endWorld);
+            if (clipped !== undefined && isFinitePickPoint(clipped.start) && isFinitePickPoint(clipped.end)) {
+                clippedStart.set(clipped.start.x, clipped.start.y, clipped.start.z);
+                clippedEnd.set(clipped.end.x, clipped.end.y, clipped.end.z);
+                const distanceSq = raycaster.ray.distanceSqToSegment(clippedStart, clippedEnd, rayPoint, segmentPoint);
+                if (Number.isFinite(distanceSq) && distanceSq <= thresholdSq) {
+                    const distance = raycaster.ray.origin.distanceTo(rayPoint);
+                    const nearOk = !Number.isFinite(raycaster.near) || distance >= raycaster.near;
+                    const farOk = !Number.isFinite(raycaster.far) || distance <= raycaster.far;
+                    if (Number.isFinite(distance) && distance >= 0 && nearOk && farOk && isFinitePickPoint(segmentPoint)) {
+                        candidateDistance = distance;
+                        candidatePoint = segmentPoint;
+                    }
+                }
+            }
+        }
+        if (candidateDistance === undefined || candidatePoint === undefined) {
+            continue;
+        }
+        if (best === undefined || candidateDistance < best.distance || (candidateDistance === best.distance && order < best.order)) {
+            best = {
+                order,
+                line,
+                distance: candidateDistance,
+                point: candidatePoint === segmentPoint ? candidatePoint.clone() : candidatePoint
+            };
+        }
+    }
+    if (best === undefined) {
+        return undefined;
+    }
+    return { line: best.line, distance: best.distance, point: best.point };
+}
+
+function toEdgePickHit(object: THREE.Object3D): EdgePickHit | undefined {
     const data = object.userData as {
         solidId?: number;
         edgeId?: number;
@@ -140,6 +309,39 @@ export function raycastEdge(
         line: object as THREE.Line,
         fingerprint: data.fingerprint
     };
+}
+
+/**
+ * Raycast against the viewport edge lines and return the closest retained hit.
+ *
+ * ``lines`` is expected to be the array of per-edge lines built by
+ * {@link buildEdgeLine}; each line's ``userData`` carries ``solidId``,
+ * ``edgeId``, ``bodyId`` and the geometric fingerprint. The optional `filter`
+ * keeps existing threshold call sites source compatible; omitting it runs the
+ * original nearest-intersection path unchanged.
+ */
+export function raycastEdge(
+    lines: readonly THREE.Line[],
+    raycaster: THREE.Raycaster,
+    ndc: { x: number; y: number },
+    camera: THREE.Camera,
+    threshold = 0.05,
+    filter?: EdgePickFilter
+): EdgePickHit | undefined {
+    if (filter === undefined) {
+        raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
+        raycaster.params.Line = { threshold };
+        const intersects = raycaster.intersectObjects([...lines], false);
+        if (intersects.length === 0) {
+            return undefined;
+        }
+        return toEdgePickHit(intersects[0].object);
+    }
+    const hit = raycastLine(lines, raycaster, ndc, camera, threshold, filter);
+    if (hit === undefined) {
+        return undefined;
+    }
+    return toEdgePickHit(hit.line);
 }
 
 /** Reusable highlighter that overlays a brighter, thicker line on the hovered edge. */
@@ -190,6 +392,13 @@ export class EdgeHighlighter {
     clear(): void {
         this.highlighted = undefined;
         this.highlightLine.visible = false;
+    }
+
+    /** Keep the edge overlay clipped like the rendered section edge lines. */
+    setClippingPlanes(planes: readonly THREE.Plane[] | null): void {
+        const material = this.highlightLine.material as THREE.LineBasicMaterial;
+        material.clippingPlanes = planes === null ? null : [...planes];
+        material.needsUpdate = true;
     }
 
     /** True when an edge is currently highlighted. */

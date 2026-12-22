@@ -73,7 +73,7 @@ import {
 } from '../../common/component-templates';
 import { NukeCadPreferences } from '../nuke-cad-preferences';
 import { AI_AUTHORING_PREFERENCE } from './nuke-cad-authoring-constants';
-import { CadDocumentStore } from '../document/cad-document-store';
+import { CadDocumentStore, type DocumentSnapshot } from '../document/cad-document-store';
 import { CadDocumentSaveService } from '../document/cad-document-save-service';
 import { NukeCadFrontendService } from '../nuke-cad-frontend-service';
 import { NukeCadSketchEditService } from '../sketch/sketch-edit-service';
@@ -372,9 +372,16 @@ export class NukeCadCreationCapabilities implements NukeCapabilityContribution {
                 };
             }
         }
+        const source = this.captureCreationSource();
         const target = await this.resolveTarget(request.value.path, context.workspaceRoots);
         if (!target.ok) {
             return { ok: false, message: target.message };
+        }
+        if (!this.creationSourceCurrent(source)) {
+            return {
+                ok: false,
+                message: 'The active CAD document changed while choosing the new document destination; the new document was not created.'
+            };
         }
         if ((await sha256Hex(JSON.stringify(proposal.document))) !== proposal.templateHash) {
             return { ok: false, message: 'The prepared CAD document changed after the preview. Prepare the creation again.' };
@@ -387,20 +394,43 @@ export class NukeCadCreationCapabilities implements NukeCapabilityContribution {
                 .join('; ');
             return { ok: false, message: `The prepared CAD document is invalid: ${details}` };
         }
-        const previous = this.store.document !== undefined ? this.store.toJson() : undefined;
-        const previousUri = this.store.uri;
+        if (!this.creationSourceCurrent(source)) {
+            return {
+                ok: false,
+                message: 'The active CAD document changed while choosing the new document destination; the new document was not created.'
+            };
+        }
+        const previous = source.snapshot?.json;
+        const previousUri = source.snapshot?.uri;
         const documentName = path.basename(target.path, '.nuke-cad');
-        const install = this.store.createTemplateDocument(documentName, proposal.document);
+        const candidate = JSON.parse(JSON.stringify(proposal.document)) as NukeCadDocument;
+        candidate.name = documentName;
+        const install = this.store.replaceDocument(candidate, {
+            uri: new URI(target.path).toString(),
+            dirty: true,
+            expected: { epoch: source.epoch, revision: source.revision }
+        });
         if (!install.success) {
             return { ok: false, message: install.error || 'The CAD store rejected the new document.' };
         }
-        this.store.setUri(new URI(target.path).toString());
+        const installedEpoch = this.store.documentEpoch;
+        const installedRevision = this.store.revision;
+        const installedUri = this.store.uri;
+        const installedJson = this.store.toJson();
         const saved = await this.saveService.save({ targetPath: target.path });
         if (!saved.ok) {
-            if (previous !== undefined) {
-                await this.restoreDocument(previous, previousUri);
-            } else {
-                this.store.createDocument('Untitled');
+            const stillCreatedDocument =
+                installedJson !== undefined &&
+                this.store.documentEpoch === installedEpoch &&
+                this.store.revision === installedRevision &&
+                this.store.uri === installedUri &&
+                this.store.toJson() === installedJson;
+            if (stillCreatedDocument) {
+                if (previous !== undefined) {
+                    await this.restoreDocument(previous, previousUri);
+                } else {
+                    this.store.createDocument('Untitled');
+                }
             }
             return { ok: false, message: saved.message || 'The new CAD document could not be saved.' };
         }
@@ -467,6 +497,37 @@ export class NukeCadCreationCapabilities implements NukeCapabilityContribution {
             candidate = prepared.result.afterDocument;
         }
         return { ok: true, document: candidate };
+    }
+
+    /** Capture active source identity before any asynchronous destination work. */
+    protected captureCreationSource(): {
+        readonly snapshot?: DocumentSnapshot;
+        readonly epoch: number;
+        readonly revision: number;
+        readonly dirty: boolean;
+    } {
+        return {
+            snapshot: this.store.captureDocumentSnapshot(),
+            epoch: this.store.documentEpoch,
+            revision: this.store.revision,
+            dirty: this.store.dirty
+        };
+    }
+
+    /** True while the active document still matches the captured source identity. */
+    protected creationSourceCurrent(source: {
+        readonly snapshot?: DocumentSnapshot;
+        readonly epoch: number;
+        readonly revision: number;
+        readonly dirty: boolean;
+    }): boolean {
+        if (this.store.documentEpoch !== source.epoch || this.store.revision !== source.revision || this.store.dirty !== source.dirty) {
+            return false;
+        }
+        if (source.snapshot !== undefined) {
+            return this.store.isDocumentSnapshotCurrent(source.snapshot);
+        }
+        return this.store.document === undefined;
     }
 
     /** Use the caller's path, or open the save dialog when none was supplied. */

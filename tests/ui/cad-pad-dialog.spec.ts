@@ -39,7 +39,7 @@ test('Pad corrects invalid fields, previews a rectangle and edits it in one undo
     const length = dialog.getByLabel('Length', { exact: true });
     const create = dialog.getByRole('button', { name: 'Create' });
     const preview = dialog.getByRole('checkbox', { name: 'Preview' });
-    const status = dialog.getByRole('status');
+    const status = dialog.locator('.cad-pad-preview [role="status"]');
     const select = async (name: string, value: string): Promise<void> => {
         await dialog.getByRole('combobox', { name, exact: true }).click();
         await page.locator('.nuke-select-list').getByText(value, { exact: true }).click({ timeout: 5000 });

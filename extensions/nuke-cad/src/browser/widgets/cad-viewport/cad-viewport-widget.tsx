@@ -68,6 +68,31 @@ import {
 import type { FestimMeshQualityAssessment } from '../../../common/festim-mesh-quality';
 import { NUKE_FESTIM_MESH_HANDOFF_COMMAND, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
 import { NukeCadStateManager, CadModel, CadSelection, sandboxedGeometryResult } from '../../state/nuke-cad-state-manager';
+import { resolveIsolationTargetIds, type IsolationStatusDescriptor, type IsolationTargetSolid } from '../../state/solid-isolation';
+import { CadFeatureTreeWidget } from '../feature-tree/feature-tree-widget';
+import { SelectionActionBar } from './selection-action-bar';
+import {
+    buildSelectionActions,
+    createBoxSelectionActionAnchor,
+    createPointerSelectionActionAnchor,
+    recheckSelectionActionAvailability,
+    type SelectionActionAnchor,
+    type SelectionActionDescriptor,
+    type SelectionActionGeometryTarget,
+    type SelectionActionModelInput,
+    type SelectionActionSectionState
+} from './selection-actions-model';
+import {
+    featureEditorPrefillFromContext,
+    sketchOnFacePrefillFromContext,
+    type FeatureEditorPrefill,
+    type SketchOnFacePrefill
+} from './selection-action-context';
+import { stampReferenceResults, type RepairPreviewProvenance } from '../../geometry/repair-preview';
+import type { RepairPreviewRequest } from '../feature-tree/repair-preview-model';
+import { RecoveryService, type RecoveryServiceStatus, type RecoveryWorkspace } from '../../document/recovery-service';
+import type { RecoveryDraftDescriptor } from '../../document/recovery-model';
+import { RecoveryDraftList, RecoveryPurgeDialog } from './recovery-drafts-ui';
 import { FestimMeshExportService, type FestimMeshExportOptions } from '../../mesh/festim-mesh-export-service';
 import { buildSolidSummaries } from '../outline-panel/solid-summaries';
 import { addSolidsToSelection, selectionSolidIds, toggleSolidSelection } from '../outline-panel/outline-interactions';
@@ -94,10 +119,12 @@ import { ensureNukeCadExtension } from './cad-save-path';
 import { documentRelativeAssemblyPart, importedPartStorage, projectPartPath } from './cad-import-path';
 import { CadSketchOverlay, type DatumDraft } from './cad-sketch-overlay';
 import { DocumentTemplatePicker } from './document-template-picker';
+import { DocumentReplaceDialog, hasLiveModelingSession, type DocumentReplacePromptState } from './document-replace-dialog';
 import { FirstSolidDocument, firstSolidStep } from './first-solid-guide';
 import { CadDocumentStore, createSketchId, computeDependsOn, getAssemblySection, uniqueFeatureId } from '../../document/cad-document-store';
 import type { DocumentMutationResult } from '../../document/cad-document-store';
-import { CadDocumentSaveService } from '../../document/cad-document-save-service';
+import { CadDocumentSaveService, type CadDocumentSaveResult } from '../../document/cad-document-save-service';
+import { CadDocumentReplacementCoordinator, decideSameFileOpen, prepareNativeDocument } from '../../document/document-replacement';
 import { RecentModelsService } from '../../document/recent-models-service';
 import { RepeatTargetState, type RepeatTarget } from '../../repeat-target';
 import {
@@ -133,7 +160,7 @@ import {
     instantiateComponentTemplate,
     type ComponentTemplate
 } from '../../../common/component-templates';
-import { SAMPLE_PROJECTS, getSampleProject, type SampleProject } from '../../../common/sample-projects';
+import { SAMPLE_PROJECTS, createSampleDocument, getSampleProject, type SampleProject } from '../../../common/sample-projects';
 import {
     W7X_GEOMETRY_ASSET,
     W7X_IMPORT_MAX_SOLIDS,
@@ -158,6 +185,7 @@ import {
     type W7xShapeStudyConfig
 } from '../../../common/w7x-shape-study';
 import {
+    validateNukeCadDocument,
     type SketchDef,
     type FeatureDef,
     type FeatureType,
@@ -168,7 +196,7 @@ import {
     type DocumentUnits,
     type ImportSourceFormat
 } from '../../../common/cad-document';
-import { type TopologyRef } from '../../../common/topology-refs';
+import { type EdgeFingerprint, type FaceFingerprint, type TopologyRef } from '../../../common/topology-refs';
 import {
     FaceHighlighter,
     type FacePickCandidate,
@@ -181,12 +209,15 @@ import {
 } from './face-picker';
 import { cadViewportColors, resolveViewportBackground, type ViewportBackgroundStyle } from './viewport-colors';
 import { applyNavigationStyle, type NavigationStyle } from './navigation-styles';
+import { frameBoundsForCamera } from '../../viewer-core/camera-framing';
+import { CameraHistory, type CameraPose } from '../../viewer-core/camera-history';
 import {
     EdgeHighlighter,
     type EdgePickHit,
     buildEdgeLine,
     buildEdgeTopologyRef,
     raycastEdge,
+    raycastLine,
     cancelDrawingDimensionPick,
     drawingDimensionTargetsNeeded,
     getDrawingDimensionPickRequest,
@@ -211,11 +242,37 @@ import {
     DEFAULT_SECTION_FRACTION,
     SECTION_AXES,
     clampSectionFraction,
-    sectionPlaneFromBox,
     sectionStatusLabel,
     type SectionAxis,
     type SectionState
 } from './section-plane';
+import {
+    RetainedBoundsCache,
+    classifySectionBounds,
+    retainedPolylineBounds,
+    clipSectionSegment,
+    createRetainedSegment,
+    createSectionHitFilter,
+    isPointRetained,
+    retainedMeshBounds,
+    sectionClipFromState,
+    sectionClipKey,
+    type SectionClip,
+    type SectionHitFilter
+} from './section-geometry';
+import {
+    DimensionHandleSession,
+    dimensionHandleGeometry,
+    dimensionHandleIdentityOf,
+    dimensionHandleViewDisabledReason,
+    isDimensionHandleIdentityCurrent,
+    projectDimensionWorldPoint,
+    type DimensionHandleCamera,
+    type DimensionHandleDescriptor,
+    type DimensionHandleIdentity,
+    type DimensionHandlePointer,
+    type ValidDimensionHandleDescriptor
+} from './dimension-handle';
 import {
     MEASURE_CLEAR_NOTE,
     createMeasureAngle,
@@ -267,6 +324,7 @@ import {
 import {
     SELECTION_FILTER_MODES,
     allowsBoxSelection,
+    createSelectionDetail,
     decideSelectionClick,
     decideSelectionEscape,
     groupBodySelectionSolidIds,
@@ -350,6 +408,8 @@ export interface CadCameraState {
 export interface CadCameraApi {
     readonly getCameraState: () => CadCameraState;
     readonly setCameraState: (state: CadCameraState) => void;
+    /** Recall a saved named view while pushing the current pose onto Previous View history. */
+    readonly recallCameraState?: (state: CadCameraState) => void;
 }
 
 function isFiniteCameraVector(value: unknown): value is CurvePoint {
@@ -522,6 +582,9 @@ export class CadViewportWidget extends ReactWidget {
     @inject(CadDocumentSaveService)
     protected readonly documentSaveService: CadDocumentSaveService;
 
+    @inject(RecoveryService)
+    protected readonly recoveryService: RecoveryService;
+
     @inject(RecentModelsService)
     protected readonly recentModelsService: RecentModelsService;
 
@@ -619,6 +682,39 @@ export class CadViewportWidget extends ReactWidget {
     private openingRecentUri?: string;
     /** Window-local last successful creation target (never persisted, no arguments). */
     private readonly repeatTargetState = new RepeatTargetState();
+    /** Guarded replacement coordinator for prepares/installs and lifecycle events. */
+    private replacementCoordinatorValue: CadDocumentReplacementCoordinator | undefined;
+    /** Feature Tree companion panel for repair preview host/invalidation. */
+    private featureTreePanel?: CadFeatureTreeWidget;
+    /** Accepted build provenance for reference repair preview mapping. */
+    private repairPreviewProvenance?: RepairPreviewProvenance;
+    private pendingRepairProvenance?: RepairPreviewProvenance;
+    private repairPreviewBuildCounter = 0;
+    private repairPreviewMeshCounter = 0;
+    /** Transient repair candidate highlight passed to the scene overlay. */
+    private repairPreviewRequest?: RepairPreviewRequest;
+    /** Current viewport section state mirrored for repair visibility checks. */
+    private currentSectionState?: SectionState;
+    /** One-shot selection-action prefill for the next Fillet/Chamfer editor. */
+    private featureEditorPrefill?: FeatureEditorPrefill;
+    private recoveryDrafts: readonly RecoveryDraftDescriptor[] = [];
+    private recoveryInvalidCount = 0;
+    private recoveryStatus?: RecoveryServiceStatus;
+    private recoveryBusy = false;
+    private recoveryDialogOpen = false;
+    private recoveryPurgePrompt?: { readonly storedDraftCount: number };
+    private recoveryPurgeBusy = false;
+    private recoveryConfirmDiscard?: RecoveryDraftDescriptor;
+    private recoveryConfirmClear = false;
+    private recoveryNotifiedKey?: string;
+    private recoveryWelcomeHidden = false;
+    private recoveryWelcomeHiddenKey?: string;
+    private unregisterRecoverySketch?: () => void;
+    private restoredRecoveryDraft?: { readonly descriptor: RecoveryDraftDescriptor; readonly documentJson: string };
+    /** Active save/live-session confirmation shown before a model switch. */
+    private replacePrompt?: DocumentReplacePromptState;
+    private replacePromptResolve?: (proceed: boolean) => void;
+    private replacePromptPreviousFocus?: HTMLElement;
 
     /** True while the datum picker is waiting for the user to choose a plane. */
     sketchSetupVisible = false;
@@ -716,6 +812,177 @@ export class CadViewportWidget extends ReactWidget {
     /** True while the shape-study confirmation plans, installs, saves, and rebuilds. */
     private w7xShapeStudyBusy = false;
 
+    private get replacementCoordinator(): CadDocumentReplacementCoordinator {
+        if (this.replacementCoordinatorValue === undefined) {
+            this.replacementCoordinatorValue = new CadDocumentReplacementCoordinator(this.documentStore);
+        }
+        return this.replacementCoordinatorValue;
+    }
+
+    private currentDocumentDisplayName(): string {
+        return this.documentStore.document?.name ?? 'Untitled';
+    }
+
+    private liveModelingSessionActive(): boolean {
+        return hasLiveModelingSession({
+            sketchActive: this.sketchController?.isActive === true,
+            sketchSetupVisible: this.sketchSetupVisible,
+            sketchEntering: this.sketchEntering,
+            featureDialogOpen: this.featureCreationType !== undefined || this.editingFeatureId !== undefined
+        });
+    }
+
+    private promptDocumentReplacement(kind: 'dirty' | 'live', targetLabel: string): Promise<boolean> {
+        if (this.replacePrompt !== undefined) {
+            return Promise.resolve(false);
+        }
+        return new Promise<boolean>((resolve) => {
+            this.replacePromptPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+            this.replacePrompt = {
+                kind,
+                documentName: this.currentDocumentDisplayName(),
+                targetLabel
+            };
+            this.replacePromptResolve = resolve;
+            this.update();
+        });
+    }
+
+    private clearReplacePrompt(proceed: boolean): void {
+        const resolve = this.replacePromptResolve;
+        const previousFocus = this.replacePromptPreviousFocus;
+        this.replacePrompt = undefined;
+        this.replacePromptResolve = undefined;
+        this.replacePromptPreviousFocus = undefined;
+        this.update();
+        resolve?.(proceed);
+        if (!proceed && previousFocus !== undefined) {
+            window.setTimeout(() => {
+                if (previousFocus.isConnected) {
+                    previousFocus.focus({ preventScroll: true });
+                }
+            }, 0);
+        }
+    }
+
+    /**
+     * Confirm replacing the active model. A live sketch/editor must be returned
+     * to or explicitly discarded first; a dirty document then offers Save and
+     * continue, Discard changes, or Cancel. Cancel/Escape/backdrop never discard.
+     */
+    private async confirmDocumentReplacement(targetLabel: string): Promise<boolean> {
+        if (this.liveModelingSessionActive()) {
+            const proceed = await this.promptDocumentReplacement('live', targetLabel);
+            if (!proceed) {
+                return false;
+            }
+        }
+        if (this.documentStore.dirty) {
+            return this.promptDocumentReplacement('dirty', targetLabel);
+        }
+        return true;
+    }
+
+    private async discardLiveSession(): Promise<void> {
+        if (this.sketchController?.isActive === true) {
+            await this.sketchController.exitSketch();
+            this.editingSketchId = undefined;
+            this.facePickMode = undefined;
+        }
+        this.sketchSetupVisible = false;
+        this.sketchEntering = false;
+        if (this.featureCreationType !== undefined || this.editingFeatureId !== undefined) {
+            this.handleCancelFeatureCreation();
+        }
+        this.update();
+    }
+
+    protected readonly handleReplacePromptCancel = (): void => {
+        if (this.replacePrompt?.busy === true) {
+            return;
+        }
+        this.clearReplacePrompt(false);
+    };
+
+    protected readonly handleReplacePromptDiscard = (): void => {
+        const prompt = this.replacePrompt;
+        if (prompt === undefined || prompt.busy === true) {
+            return;
+        }
+        if (prompt.kind === 'live') {
+            this.replacePrompt = { ...prompt, busy: true, error: undefined };
+            this.update();
+            void this.discardLiveSession()
+                .catch((error) => {
+                    const message = error instanceof Error ? error.message : String(error);
+                    if (this.replacePrompt !== undefined) {
+                        this.replacePrompt = { ...prompt, busy: false, error: message };
+                        this.update();
+                    }
+                })
+                .finally(() => {
+                    if (this.replacePrompt?.kind === 'live') {
+                        this.clearReplacePrompt(true);
+                    }
+                });
+            return;
+        }
+        this.clearReplacePrompt(true);
+    };
+
+    protected readonly handleReplacePromptSave = async (): Promise<void> => {
+        const prompt = this.replacePrompt;
+        if (prompt === undefined || prompt.kind !== 'dirty' || prompt.busy === true) {
+            return;
+        }
+        const needsDialog = this.documentStore.uri === undefined;
+        if (needsDialog) {
+            // Unmount the modal prompt before Theia's native Save As dialog so
+            // the picker cannot be blocked behind the dialog backdrop.
+            this.replacePrompt = undefined;
+        } else {
+            this.replacePrompt = { ...prompt, busy: true, error: undefined };
+        }
+        this.update();
+        if (needsDialog) {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+        let result: CadDocumentSaveResult;
+        try {
+            result = await this.documentSaveService.save({ forceDialog: needsDialog });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (this.replacePromptResolve !== undefined) {
+                this.replacePrompt = { ...prompt, busy: false, error: message };
+                this.update();
+            }
+            return;
+        }
+        if (this.replacePromptResolve === undefined) {
+            return;
+        }
+        if (result.ok) {
+            this.unsavedSketchWarningShown = false;
+            this.recordRecentModel(result.uri);
+            this.consumeRestoredRecoveryDraftOnSave();
+            this.clearReplacePrompt(true);
+            return;
+        }
+        if (result.reason === 'cancelled') {
+            this.replacePrompt = undefined;
+            this.clearReplacePrompt(false);
+            return;
+        }
+        const message =
+            result.reason === 'no-document'
+                ? 'No CAD document is active.'
+                : result.reason === 'error'
+                  ? (result.message ?? 'Failed to save the CAD document.')
+                  : result.message;
+        this.replacePrompt = { ...prompt, busy: false, error: message };
+        this.update();
+    };
+
     /** Toggle viewport section mode (nav-cluster button). */
     protected readonly handleSetSectionActive = (active: boolean): void => {
         this.sectionActive = active;
@@ -728,62 +995,553 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
     };
 
+    private isolationTargets(): IsolationTargetSolid[] {
+        const occurrenceBySolid = new Map<number, string>();
+        for (const face of this.tessData?.faces ?? []) {
+            if (face.instanceId !== undefined && !occurrenceBySolid.has(face.solidId)) {
+                occurrenceBySolid.set(face.solidId, face.instanceId);
+            }
+        }
+        return (this.tessData?.solids ?? []).map((solid) => ({
+            solidId: solid.solidId,
+            bodyId: solid.bodyId,
+            occurrenceId: occurrenceBySolid.get(solid.solidId)
+        }));
+    }
+
+    private reportVisibilityResult(result: { readonly success: boolean; readonly error?: string }): void {
+        if (!result.success && result.error !== undefined) {
+            this.messageService.warn(result.error);
+        }
+    }
+
     /** Context-menu entry: hide one solid (viewport state, never document state). */
     protected readonly handleHideSolid = (solidId: number): void => {
-        if (this.stateManager.isSolidHidden(solidId)) {
-            return;
-        }
-        this.stateManager.setHiddenSolidIds([...this.stateManager.hiddenSolidIds, solidId]);
+        this.reportVisibilityResult(this.stateManager.hideSolids([solidId]));
     };
 
     /**
-     * Context-menu entry: isolate the body owning the solid (falling back to
-     * the solid alone when the build produced no body id, e.g. script/STEP).
+     * Context-menu entry: isolate the occurrence-aware body owning the solid
+     * (falling back to the solid alone for unlabelled STEP/script geometry).
      */
     protected readonly handleIsolateSolid = (solidId: number): void => {
-        const solids = this.tessData?.solids ?? [];
-        const bodyId = solids.find((solid) => solid.solidId === solidId)?.bodyId;
-        const keep =
-            bodyId === undefined
-                ? new Set([solidId])
-                : new Set(solids.filter((solid) => solid.bodyId === bodyId).map((solid) => solid.solidId));
-        this.stateManager.setHiddenSolidIds(solids.map((solid) => solid.solidId).filter((id) => !keep.has(id)));
+        const targets = resolveIsolationTargetIds([solidId], this.isolationTargets());
+        this.reportVisibilityResult(this.stateManager.isolateSolids(targets));
     };
 
-    /** Context-menu entry: reveal every hidden solid. */
+    /** Context-menu entry: reveal every hidden solid and end isolation. */
     protected readonly handleShowAllSolids = (): void => {
-        this.stateManager.setHiddenSolidIds([]);
+        this.stateManager.showAllSolids();
+    };
+
+    /** Context-menu/status entry: restore the pre-isolation hidden set. */
+    protected readonly handleExitIsolation = (): void => {
+        this.reportVisibilityResult(this.stateManager.exitIsolation());
     };
 
     /** Context-menu entry: hide every solid in a multi-selection (viewport state, never document state). */
     protected readonly handleHideSolids = (solidIds: readonly number[]): void => {
-        const hidden = new Set(this.stateManager.hiddenSolidIds);
-        for (const solidId of solidIds) {
-            hidden.add(solidId);
-        }
-        this.stateManager.setHiddenSolidIds([...hidden]);
+        this.reportVisibilityResult(this.stateManager.hideSolids(solidIds));
     };
 
-    /**
-     * Context-menu entry: isolate the bodies owning a multi-selection (same
-     * body-grouping as single isolate, unioned over the set).
-     */
+    /** Context-menu entry: isolate the occurrence-aware bodies owning a multi-selection. */
     protected readonly handleIsolateSolids = (solidIds: readonly number[]): void => {
-        const solids = this.tessData?.solids ?? [];
-        const keep = new Set<number>();
-        for (const solidId of solidIds) {
-            const bodyId = solids.find((solid) => solid.solidId === solidId)?.bodyId;
-            if (bodyId === undefined) {
-                keep.add(solidId);
-            } else {
-                for (const solid of solids) {
-                    if (solid.bodyId === bodyId) {
-                        keep.add(solid.solidId);
-                    }
+        const targets = resolveIsolationTargetIds(solidIds, this.isolationTargets());
+        this.reportVisibilityResult(this.stateManager.isolateSolids(targets));
+    };
+
+    protected readonly getIsolationActive = (): boolean => this.stateManager.isIsolated;
+
+    private recoveryWorkspace(): RecoveryWorkspace | undefined {
+        const roots = this.workspaceService.tryGetRoots?.() ?? [];
+        const root = roots[0]?.resource;
+        const id = root?.toString();
+        if (id === undefined || id.length === 0) {
+            return undefined;
+        }
+        const rootPath = root?.path?.toString();
+        const label = root?.path?.name ?? rootPath?.split('/').pop();
+        return {
+            id,
+            ...(label !== undefined && label.length > 0 ? { label } : {}),
+            ...(rootPath !== undefined && rootPath.length > 0 ? { rootPath } : {})
+        };
+    }
+
+    private async syncRecoveryWorkspace(): Promise<void> {
+        try {
+            await this.recoveryService.setWorkspace(this.recoveryWorkspace());
+        } catch (error) {
+            console.warn('[CadViewport] Recovery workspace unavailable:', error);
+        }
+        await this.refreshRecoveryDrafts();
+    }
+
+    private async rememberRecoverySourceVersion(uriString: string | undefined): Promise<boolean> {
+        if (uriString === undefined || uriString.length === 0) {
+            return false;
+        }
+        try {
+            const stat = await this.fileService.resolve(new URI(uriString));
+            if (stat.isDirectory) {
+                return false;
+            }
+            const version = `${stat.mtime ?? 0}:${stat.size ?? 0}`;
+            this.recoveryService.rememberSourceVersion(uriString, version);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    private async refreshRecoveryDrafts(): Promise<void> {
+        try {
+            const listed = await this.recoveryService.listDrafts();
+            const sourceUris = [
+                ...new Set(listed.drafts.map((draft) => draft.sourceUri).filter((uri): uri is string => uri !== undefined))
+            ];
+            let refreshed = false;
+            for (const sourceUri of sourceUris) {
+                if (await this.rememberRecoverySourceVersion(sourceUri)) {
+                    refreshed = true;
                 }
             }
+            if (refreshed && sourceUris.length > 0) {
+                const updated = await this.recoveryService.listDrafts();
+                this.recoveryDrafts = updated.drafts;
+                this.recoveryInvalidCount = updated.invalid.length;
+            } else {
+                this.recoveryDrafts = listed.drafts;
+                this.recoveryInvalidCount = listed.invalid.length;
+            }
+        } catch (error) {
+            console.warn('[CadViewport] Failed to list recovery drafts:', error);
         }
-        this.stateManager.setHiddenSolidIds(solids.map((solid) => solid.solidId).filter((id) => !keep.has(id)));
+        this.applyRecoveryServiceSnapshot();
+    }
+
+    /** Mirror service cache/status after onChange without re-entering listDrafts. */
+    private applyRecoveryServiceSnapshot(): void {
+        this.recoveryDrafts = this.recoveryService.getCachedDrafts();
+        const status = this.recoveryService.getStatus();
+        this.recoveryInvalidCount = status.invalidCount;
+        this.recoveryStatus = status;
+        const hasRecoverable = this.recoveryDrafts.length > 0 || this.recoveryInvalidCount > 0;
+        const newestDraft = this.recoveryDrafts[0];
+        const latestKey = `${newestDraft?.draftId ?? 'invalid'}:${newestDraft?.writerId ?? ''}:${newestDraft?.sequence ?? 0}:${this.recoveryInvalidCount}`;
+        if (this.recoveryWelcomeHiddenKey !== latestKey) {
+            this.recoveryWelcomeHiddenKey = latestKey;
+            this.recoveryWelcomeHidden = false;
+        }
+        const activeModel = this.documentStore.hasDocument || this.stateManager.model !== undefined;
+        if (hasRecoverable && activeModel) {
+            // Notify once per workspace/draft set; routine checkpoints advance
+            // sequence/updatedAt without creating a repeated notification.
+            const draftSetKey = this.recoveryDrafts
+                .map((draft) => `${draft.draftId}:${draft.writerId}`)
+                .sort()
+                .join(',');
+            const key = `${status.workspaceId ?? ''}|${draftSetKey}|${this.recoveryInvalidCount}`;
+            if (this.recoveryNotifiedKey !== key) {
+                this.recoveryNotifiedKey = key;
+                this.messageService.info(
+                    'Local CAD recovery copies are available for this workspace. Run Recover CAD Drafts to review them; source files are unchanged.',
+                    { timeout: 6000 }
+                );
+            }
+        } else if (!hasRecoverable) {
+            this.recoveryNotifiedKey = undefined;
+        }
+        this.update();
+    }
+
+    private async handleRecoveryPreferenceChange(): Promise<void> {
+        const enabled = this.preferences['nukeCad.keepLocalRecovery'] === true;
+        const change = await this.recoveryService.setEnabled(enabled);
+        if (change.requiresPurgeDecision) {
+            this.recoveryPurgePrompt = { storedDraftCount: change.storedDraftCount };
+        } else if (enabled) {
+            this.recoveryPurgePrompt = undefined;
+        }
+        await this.refreshRecoveryDrafts();
+    }
+
+    protected readonly handleRecoveryPurgeDelete = async (): Promise<void> => {
+        if (this.recoveryPurgeBusy) {
+            return;
+        }
+        this.recoveryPurgeBusy = true;
+        this.update();
+        try {
+            const result = await this.recoveryService.setEnabled(false, { purgeExisting: true });
+            if (!result.enabled) {
+                this.recoveryPurgePrompt = undefined;
+            }
+        } finally {
+            this.recoveryPurgeBusy = false;
+            await this.refreshRecoveryDrafts();
+        }
+    };
+
+    protected readonly handleRecoveryPurgeKeep = async (): Promise<void> => {
+        if (this.recoveryPurgeBusy) {
+            return;
+        }
+        this.recoveryPurgeBusy = true;
+        this.update();
+        try {
+            await this.recoveryService.setEnabled(false, { purgeExisting: false });
+            this.recoveryPurgePrompt = undefined;
+        } finally {
+            this.recoveryPurgeBusy = false;
+            await this.refreshRecoveryDrafts();
+        }
+    };
+
+    private consumeRestoredRecoveryDraftOnSave(): void {
+        const restored = this.restoredRecoveryDraft;
+        const document = this.documentStore.document;
+        if (restored === undefined || document === undefined) {
+            return;
+        }
+        try {
+            if (JSON.stringify(document) !== JSON.stringify(JSON.parse(restored.documentJson) as unknown)) {
+                return;
+            }
+        } catch {
+            return;
+        }
+        const descriptor = restored.descriptor;
+        this.restoredRecoveryDraft = undefined;
+        // Delete only the exact record revision that was restored. Looking up
+        // the latest token here would let a save of an older recovered copy
+        // erase newer work written by another window for the same draft.
+        void this.recoveryService
+            .discardDraft(
+                {
+                    draftId: descriptor.draftId,
+                    writerId: descriptor.writerId,
+                    sequence: descriptor.sequence,
+                    updatedAt: descriptor.updatedAt
+                },
+                { expected: descriptor.token }
+            )
+            .finally(() => void this.refreshRecoveryDrafts());
+    }
+
+    /** Command-palette entry: ask to clear this workspace's recovery copies. */
+    public requestClearRecoveryCopies(): void {
+        this.recoveryDialogOpen = true;
+        this.recoveryConfirmClear = true;
+        this.update();
+        void this.refreshRecoveryDrafts();
+    }
+
+    protected readonly handleOpenRecoveryDraft = async (descriptor: RecoveryDraftDescriptor): Promise<void> => {
+        if (this.recoveryBusy) {
+            return;
+        }
+        this.recoveryBusy = true;
+        this.update();
+        try {
+            const result = await this.recoveryService.restoreDraft(
+                {
+                    draftId: descriptor.draftId,
+                    writerId: descriptor.writerId,
+                    sequence: descriptor.sequence,
+                    updatedAt: descriptor.updatedAt
+                },
+                { expected: descriptor.token }
+            );
+            if (!result.ok) {
+                this.messageService.warn(result.error);
+                return;
+            }
+            const proceed = await this.confirmDocumentReplacement(`restore ${descriptor.draftName}`);
+            if (!proceed) {
+                return;
+            }
+            const warnings = result.warnings.filter((warning) => warning !== result.sourceWarning);
+            const restoredDocument = JSON.parse(JSON.stringify(result.document)) as NukeCadDocument;
+            restoredDocument.name = result.suggestedCopyName.replace(/\.nuke-cad$/i, '') || restoredDocument.name;
+            let restoreSketchId: string | undefined;
+            if (result.sketchHint !== undefined) {
+                const hint = result.sketchHint;
+                const datumExists =
+                    restoredDocument.datums.some((datum) => datum.id === hint.datumId) ||
+                    ['datum-xy', 'datum-yz', 'datum-xz'].includes(hint.datumId);
+                if (datumExists) {
+                    const existingIndex = restoredDocument.sketches.findIndex((sketch) => sketch.id === hint.sketchId);
+                    const mergedSketch = JSON.parse(JSON.stringify(hint.sketch)) as SketchDef;
+                    if (existingIndex >= 0) {
+                        restoredDocument.sketches[existingIndex] = mergedSketch;
+                    } else {
+                        restoredDocument.sketches.push(mergedSketch);
+                    }
+                    restoreSketchId = hint.sketchId;
+                } else {
+                    warnings.push('The unfinished sketch datum could not be resumed; the recovered document was kept without it.');
+                }
+            }
+            const prepared = prepareNativeDocument(restoredDocument);
+            if (!prepared.ok) {
+                this.messageService.warn(prepared.error || 'The recovered CAD document could not be validated.');
+                return;
+            }
+            const coordinator = this.replacementCoordinator;
+            const request = coordinator.beginRequest();
+            if (!coordinator.claimRequest(request)) {
+                return;
+            }
+            const commit = coordinator.commitPreparedDocument(request, prepared.candidate, { dirty: true });
+            if (!commit.ok) {
+                this.messageService.error(commit.error);
+                return;
+            }
+            this.resetViewportModel();
+            this.resetSketchSavePromptState();
+            if (typeof this.handleCancelFeatureCreation === 'function') {
+                this.handleCancelFeatureCreation();
+            }
+            this.editingSketchId = undefined;
+            this.sketchSetupVisible = false;
+            this.sketchEntering = false;
+            this.facePickMode = undefined;
+            this.recoveryService.adoptRestoredDraft(descriptor.draftId, descriptor.sequence, descriptor.createdAt);
+            this.restoredRecoveryDraft = { descriptor, documentJson: prepared.candidate.json };
+            this.recoveryDialogOpen = false;
+            this.update();
+            this.messageService.info(
+                `Recovered “${result.displayName}” as an unsaved copy. Use Save CAD Document As to choose a destination (for example ${result.suggestedCopyName}).`
+            );
+            if (result.sourceWarning !== undefined) {
+                this.messageService.warn(result.sourceWarning);
+            }
+            if (warnings.length > 0) {
+                this.messageService.warn(warnings.join(' '));
+            }
+            if (restoreSketchId !== undefined) {
+                this.handleEditSketch(restoreSketchId);
+            }
+        } finally {
+            this.recoveryBusy = false;
+            await this.refreshRecoveryDrafts();
+        }
+    };
+
+    protected readonly handleDiscardRecoveryDraft = (descriptor: RecoveryDraftDescriptor): void => {
+        this.recoveryConfirmDiscard = descriptor;
+        this.update();
+    };
+
+    protected readonly handleConfirmDiscardRecoveryDraft = async (): Promise<void> => {
+        const descriptor = this.recoveryConfirmDiscard;
+        if (descriptor === undefined || this.recoveryBusy) {
+            return;
+        }
+        this.recoveryBusy = true;
+        this.recoveryConfirmDiscard = undefined;
+        this.update();
+        try {
+            const result = await this.recoveryService.discardDraft(
+                {
+                    draftId: descriptor.draftId,
+                    writerId: descriptor.writerId,
+                    sequence: descriptor.sequence,
+                    updatedAt: descriptor.updatedAt
+                },
+                { expected: descriptor.token }
+            );
+            if (!result.ok) {
+                this.messageService.warn(result.error);
+            }
+        } finally {
+            this.recoveryBusy = false;
+            await this.refreshRecoveryDrafts();
+        }
+    };
+
+    protected readonly handleRequestClearRecoveryDrafts = (): void => {
+        this.recoveryConfirmClear = true;
+        this.update();
+    };
+
+    protected readonly handleConfirmClearRecoveryDrafts = async (): Promise<void> => {
+        if (this.recoveryBusy) {
+            return;
+        }
+        this.recoveryBusy = true;
+        this.recoveryConfirmClear = false;
+        this.update();
+        try {
+            const result = await this.recoveryService.clearWorkspaceDrafts();
+            if (!result.ok) {
+                this.messageService.warn(result.error);
+            }
+        } finally {
+            this.recoveryBusy = false;
+            await this.refreshRecoveryDrafts();
+        }
+    };
+
+    protected readonly handleCancelRecoveryConfirmation = (): void => {
+        this.recoveryConfirmDiscard = undefined;
+        this.recoveryConfirmClear = false;
+        this.update();
+    };
+
+    /** Open the recovery draft manager from the command palette. */
+    public openRecoveryDrafts(): void {
+        this.recoveryDialogOpen = true;
+        this.update();
+        void this.refreshRecoveryDrafts();
+    }
+
+    protected readonly handleCloseRecoveryDrafts = (): void => {
+        this.recoveryDialogOpen = false;
+        this.update();
+    };
+
+    protected readonly handleLaterRecoveryDraft = (): void => {
+        this.recoveryWelcomeHidden = true;
+        this.recoveryDialogOpen = false;
+        this.update();
+    };
+
+    protected readonly handleApplyFeaturePrefill = (prefill: FeatureEditorPrefill): void => {
+        if (this.featureCreationType !== undefined) {
+            return;
+        }
+        this.featureEditorPrefill = prefill;
+        this.editingFeatureId = undefined;
+        this.featureCreationType = prefill.type;
+        this.featureCreationBodyId = prefill.bodyId;
+        this.featurePreviewToken++;
+        this.previewTessData = undefined;
+        this.update();
+    };
+
+    protected readonly handleApplySketchPrefill = (prefill: SketchOnFacePrefill): void => {
+        this.editingSketchId = undefined;
+        this.sketchSetupVisible = false;
+        this.facePickMode = undefined;
+        this.sketchEntering = true;
+        this.update();
+        void this.doEnterSketch('face', prefill.offset, prefill.reference);
+    };
+
+    private finalizeRepairPreviewProvenance(): void {
+        this.repairPreviewMeshCounter += 1;
+        const pending = this.pendingRepairProvenance;
+        this.pendingRepairProvenance = undefined;
+        if (
+            pending === undefined ||
+            pending.documentEpoch !== this.documentStore.documentEpoch ||
+            pending.revision !== this.documentStore.revision
+        ) {
+            this.repairPreviewProvenance = undefined;
+            return;
+        }
+        const provenance: RepairPreviewProvenance = { ...pending, meshGeneration: this.repairPreviewMeshCounter };
+        this.repairPreviewProvenance = provenance;
+        const current = this.documentStore.getReferenceResults();
+        if (current.length > 0) {
+            this.documentStore.setReferenceResults(stampReferenceResults(current, provenance));
+        }
+    }
+
+    private configureRepairPreviewHost(): void {
+        const tree = this.featureTreePanel;
+        if (tree === undefined) {
+            return;
+        }
+        tree.setRepairPreviewHost({
+            getCurrentProvenance: () => this.repairPreviewProvenance,
+            getTessellation: () => this.tessData,
+            isHidden: (target) => this.stateManager.isSolidHidden(target.solidId),
+            isSectionClipped: (target) => this.isRepairTargetSectionClipped(target),
+            onRepairPreviewChange: (request) => this.handleRepairPreviewChange(request)
+        });
+    }
+
+    private isRepairTargetSectionClipped(target: {
+        readonly kind: 'face' | 'edge';
+        readonly solidId: number;
+        readonly faceId?: number;
+        readonly edgeId?: number;
+        readonly duplicateEdgeIds?: readonly number[];
+    }): boolean {
+        const section = this.currentSectionState;
+        const tess = this.tessData;
+        if (section === undefined || tess === undefined) {
+            return false;
+        }
+        const clip = sectionClipFromState(section, tess.boundingBox);
+        if (clip === undefined) {
+            return false;
+        }
+        if (target.kind === 'face' && target.faceId !== undefined) {
+            const face = tess.faces.find((row) => row.solidId === target.solidId && row.faceId === target.faceId);
+            if (face === undefined) {
+                return true;
+            }
+            return retainedMeshBounds(clip, face.positions, face.indices) === undefined;
+        }
+        if (target.kind === 'edge') {
+            const ids = new Set<number>(target.duplicateEdgeIds ?? (target.edgeId !== undefined ? [target.edgeId] : []));
+            if (target.edgeId !== undefined) {
+                ids.add(target.edgeId);
+            }
+            const rows = tess.edges.filter((row) => row.solidId === target.solidId && ids.has(row.edgeId));
+            if (rows.length === 0) {
+                return true;
+            }
+            return rows.every((row) => retainedPolylineBounds(clip, row.positions) === undefined);
+        }
+        return false;
+    }
+
+    private handleRepairPreviewChange(request: RepairPreviewRequest | undefined): void {
+        if (request === undefined || request.resolution.status !== 'unique') {
+            if (this.repairPreviewRequest !== undefined) {
+                this.repairPreviewRequest = undefined;
+                this.update();
+            }
+            return;
+        }
+        const provenance = this.repairPreviewProvenance;
+        const current =
+            provenance !== undefined &&
+            provenance.buildSucceeded &&
+            request.documentEpoch === provenance.documentEpoch &&
+            request.revision === provenance.revision &&
+            request.buildGeneration === provenance.buildGeneration &&
+            request.meshGeneration === provenance.meshGeneration &&
+            request.documentEpoch === this.documentStore.documentEpoch &&
+            request.revision === this.documentStore.revision;
+        this.repairPreviewRequest = current ? request : undefined;
+        this.update();
+    }
+
+    private invalidateRepairPreview(): void {
+        if (this.repairPreviewRequest !== undefined) {
+            this.repairPreviewRequest = undefined;
+            this.update();
+        }
+        this.featureTreePanel?.invalidateRepairPreview();
+    }
+
+    protected readonly handleSectionStateChange = (section: SectionState | undefined): void => {
+        const previous = this.currentSectionState;
+        const changed =
+            (previous === undefined) !== (section === undefined) ||
+            (previous !== undefined &&
+                section !== undefined &&
+                (previous.axis !== section.axis || previous.flip !== section.flip || previous.fraction !== section.fraction));
+        this.currentSectionState = section;
+        if (changed) {
+            this.invalidateRepairPreview();
+        }
     };
 
     /**
@@ -1059,7 +1817,13 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
     };
 
-    protected readonly handleCreateDocument = (templateId: string): void => {
+    protected readonly handleCreateDocument = async (templateId: string): Promise<void> => {
+        this.templatePickerOpen = false;
+        this.update();
+        const proceed = await this.confirmDocumentReplacement('create a new document');
+        if (!proceed) {
+            return;
+        }
         // The document store survives closing the viewport, so this flow can
         // arrive with the previous model still on screen and a restore/build
         // in flight. Drop that model and its late result before installing the
@@ -1068,7 +1832,6 @@ export class CadViewportWidget extends ReactWidget {
         this.clearViewportModel();
         this.documentStore.createDocument('Untitled', templateId);
         this.editingSketchId = undefined;
-        this.templatePickerOpen = false;
         // A fresh document has no build to be stale against.
         this.buildStale = false;
         this.update();
@@ -1111,25 +1874,76 @@ export class CadViewportWidget extends ReactWidget {
         }
         const uri = requested.withPath(ensureNukeCadExtension(requested.path.toString()));
         const documentName = uri.path.name.length > 0 ? uri.path.name : template.name;
+        const proceed = await this.confirmDocumentReplacement(`create ${documentName}`);
+        if (!proceed) {
+            return;
+        }
+        await this.writeAndInstallPreparedDocument(
+            uri,
+            instantiateComponentTemplate(template, documentName),
+            () => `Failed to create the ${template.name} component.`,
+            `Failed to save the component template`
+        );
+    }
+
+    /**
+     * Write a freshly prepared document to its target first, then install it
+     * only if the active document was not edited while the asynchronous write
+     * was pending. A failed or stale write leaves the current model intact.
+     */
+    private async writeAndInstallPreparedDocument(
+        uri: URI,
+        candidate: NukeCadDocument,
+        invalidMessage: () => string,
+        failurePrefix: string
+    ): Promise<void> {
+        const validation = validateNukeCadDocument(candidate);
+        if (!validation.valid) {
+            const detail = validation.issues
+                .slice(0, 3)
+                .map((issue) => `${issue.path || 'document'}: ${issue.message}`)
+                .join('; ');
+            this.messageService.error(detail.length > 0 ? detail : invalidMessage());
+            return;
+        }
+        const sourceEpoch = this.documentStore.documentEpoch ?? 0;
+        const sourceRevision = this.documentStore.revision ?? 0;
+        try {
+            await this.fileService.write(uri, JSON.stringify(candidate, null, 2));
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.messageService.error(`${failurePrefix}: ${message}`);
+            return;
+        }
+        if ((this.documentStore.documentEpoch ?? 0) !== sourceEpoch || (this.documentStore.revision ?? 0) !== sourceRevision) {
+            this.messageService.error(
+                `${failurePrefix}: wrote ${uri.path.base}, but the active CAD document changed while writing; it was left untouched.`
+            );
+            return;
+        }
         this.clearViewportModel();
-        const result = this.documentStore.createTemplateDocument(documentName, instantiateComponentTemplate(template, documentName));
+        const result = this.documentStore.replaceDocument(candidate, {
+            uri: uri.toString(),
+            dirty: false,
+            expected: { epoch: sourceEpoch, revision: sourceRevision }
+        });
         if (!result.success) {
-            this.messageService.error(result.error || `Failed to create the ${template.name} component.`);
+            this.messageService.error(result.error || invalidMessage());
             return;
         }
         this.clearSaveRebuildTimer();
-        this.documentStore.setUri(uri.toString());
         this.editingSketchId = undefined;
         this.sketchSetupVisible = false;
         this.buildStale = false;
-        this.rebuildTracker.reset();
+        this.rebuildTracker?.reset?.();
+        this.recordRecentModel(uri.toString());
+        void this.rememberRecoverySourceVersion(uri.toString());
         this.update();
         try {
-            await this.saveDocument(false);
             await this.rebuildDocument();
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.messageService.error(`Failed to save the component template: ${message}`);
+            this.messageService.error(`${failurePrefix}: ${message}`);
         }
     }
 
@@ -1182,26 +1996,21 @@ export class CadViewportWidget extends ReactWidget {
         }
         const uri = requested.withPath(ensureNukeCadExtension(requested.path.toString()));
         const documentName = uri.path.name.length > 0 ? uri.path.name : sample.name;
-        this.clearViewportModel();
-        const result = this.documentStore.createSampleDocument(documentName, sampleId);
-        if (!result.success) {
-            this.messageService.error(result.error || 'Failed to create the example project.');
+        const proceed = await this.confirmDocumentReplacement(`create ${documentName}`);
+        if (!proceed) {
             return;
         }
-        this.clearSaveRebuildTimer();
-        this.documentStore.setUri(uri.toString());
-        this.editingSketchId = undefined;
-        this.sketchSetupVisible = false;
-        this.buildStale = false;
-        this.rebuildTracker.reset();
-        this.update();
-        try {
-            await this.saveDocument(false);
-            await this.rebuildDocument();
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            this.messageService.error(`Failed to save the example project: ${message}`);
+        const candidate = createSampleDocument(sampleId, documentName);
+        if (candidate === undefined) {
+            this.messageService.error('Failed to create the example project.');
+            return;
         }
+        await this.writeAndInstallPreparedDocument(
+            uri,
+            candidate,
+            () => 'Failed to create the example project.',
+            'Failed to save the example project'
+        );
     }
 
     protected readonly handleCancelTemplatePicker = (): void => {
@@ -1209,9 +2018,15 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
     };
 
-    protected readonly handleSaveDocument = (): Promise<void> => this.saveDocument(false);
+    protected readonly handleSaveDocument = async (): Promise<void> => {
+        if ((await this.saveDocument(false)) === false) {
+            return;
+        }
+    };
 
-    protected readonly handleSaveDocumentAs = (): Promise<void> => this.saveDocument(true);
+    protected readonly handleSaveDocumentAs = async (): Promise<void> => {
+        await this.saveDocument(true);
+    };
 
     protected readonly handleSketchSavePromptSave = (): void => {
         void this.saveSketchFromPrompt();
@@ -1667,11 +2482,18 @@ export class CadViewportWidget extends ReactWidget {
                 return;
             }
 
+            const documentName = dialog.targetUri.path.name.length > 0 ? dialog.targetUri.path.name : W7X_STUDY_DEFAULT_NAME;
+            this.w7xStudyDialog = undefined;
+            this.update();
+            const proceed = await this.confirmDocumentReplacement(`create ${documentName}`);
+            if (!proceed) {
+                this.w7xStudyDialog = dialog;
+                this.update();
+                return;
+            }
             // A study can reuse the name of an older document; its material
             // sidecar would reference selectors the new assembly does not have.
             await this.removeStaleRegionManifest(dialog.targetUri);
-
-            const documentName = dialog.targetUri.path.name.length > 0 ? dialog.targetUri.path.name : W7X_STUDY_DEFAULT_NAME;
             this.clearViewportModel();
             const created = this.documentStore.createDocument(documentName);
             if (!created.success) {
@@ -1728,7 +2550,9 @@ export class CadViewportWidget extends ReactWidget {
             this.update();
 
             try {
-                await this.saveDocument(false);
+                if ((await this.saveDocument(false)) === false) {
+                    return;
+                }
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 this.messageService.error(`Failed to save the W7-X coil-study document: ${message}`);
@@ -1816,6 +2640,14 @@ export class CadViewportWidget extends ReactWidget {
                 return;
             }
 
+            this.w7xShapeStudyDialog = undefined;
+            this.update();
+            const proceed = await this.confirmDocumentReplacement(`create ${documentName}`);
+            if (!proceed) {
+                this.w7xShapeStudyDialog = dialog;
+                this.update();
+                return;
+            }
             this.clearViewportModel();
             const loaded = this.documentStore.loadDocument(document);
             if (!loaded.success) {
@@ -1832,7 +2664,9 @@ export class CadViewportWidget extends ReactWidget {
             this.update();
 
             try {
-                await this.saveDocument(false);
+                if ((await this.saveDocument(false)) === false) {
+                    return;
+                }
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 this.messageService.error(`Failed to save the W7-X coil shape-study document: ${message}`);
@@ -1973,6 +2807,16 @@ export class CadViewportWidget extends ReactWidget {
             }
             if (dialog.createDocument) {
                 const name = dialog.targetUri.path.name.length > 0 ? dialog.targetUri.path.name : dialog.sourceLabel;
+                if (this.documentStore.hasDocument) {
+                    this.importBodyDialog = undefined;
+                    this.update();
+                    const proceed = await this.confirmDocumentReplacement(`create ${name}`);
+                    if (!proceed) {
+                        this.importBodyDialog = dialog;
+                        this.update();
+                        return;
+                    }
+                }
                 this.clearViewportModel();
                 const created = this.documentStore.createDocument(name);
                 if (!created.success) {
@@ -1997,7 +2841,9 @@ export class CadViewportWidget extends ReactWidget {
             this.update();
 
             try {
-                await this.saveDocument(false);
+                if ((await this.saveDocument(false)) === false) {
+                    return;
+                }
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 this.messageService.error(`Failed to save the CAD document: ${message}`);
@@ -2095,7 +2941,9 @@ export class CadViewportWidget extends ReactWidget {
         }
         if (changedSources > 0) {
             try {
-                await this.saveDocument(false);
+                if ((await this.saveDocument(false)) === false) {
+                    return;
+                }
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 this.messageService.error(`Failed to save the refreshed CAD document: ${message}`);
@@ -2311,7 +3159,9 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
 
         try {
-            await this.saveDocument(false);
+            if ((await this.saveDocument(false)) === false) {
+                return;
+            }
         } catch (error) {
             this.setLoading(false);
             const message = error instanceof Error ? error.message : String(error);
@@ -2374,6 +3224,12 @@ export class CadViewportWidget extends ReactWidget {
             clearStaleRegionManifest?: boolean;
         }
     ): Promise<void> {
+        if (options?.forceNewDocument === true && this.documentStore.hasDocument) {
+            const proceed = await this.confirmDocumentReplacement(`import ${imported.path.base}`);
+            if (!proceed) {
+                return;
+            }
+        }
         let partSource = imported;
         if (options?.copySource === true) {
             const storage = importedPartStorage(targetUri.path.toString(), imported.path.toString());
@@ -2435,7 +3291,9 @@ export class CadViewportWidget extends ReactWidget {
         }
         this.documentStore.setUri(targetUri.toString());
         try {
-            await this.saveDocument(false);
+            if ((await this.saveDocument(false)) === false) {
+                return;
+            }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             this.messageService.error(`Failed to save the CAD document: ${message}`);
@@ -3163,6 +4021,7 @@ export class CadViewportWidget extends ReactWidget {
         this.featureCreationType = undefined;
         this.featureCreationBodyId = undefined;
         this.editingFeatureId = undefined;
+        this.featureEditorPrefill = undefined;
         this.dressUpPickMode = undefined;
         this.dressUpPickCallback = undefined;
         this.holePickMode = undefined;
@@ -3203,6 +4062,7 @@ export class CadViewportWidget extends ReactWidget {
         this.title.iconClass = 'codicon codicon-nuke-cad-cube';
 
         this.toDispose.push(this.stateManager.onModelChange((model) => this.handleModelChange(model)));
+        this.toDispose.push(this.stateManager.onVisibilityChange(() => this.update()));
         this.toDispose.push(this.monacoWorkspace.onDidSaveTextDocument((document) => this.onModelScriptSaved(document)));
         this.toDispose.push(Disposable.create(() => this.clearSaveRebuildTimer()));
         this.activeDocumentEpoch = this.documentStore.documentEpoch;
@@ -3214,6 +4074,24 @@ export class CadViewportWidget extends ReactWidget {
             })
         );
         this.toDispose.push(Disposable.create(() => this.repeatTargetState.clear()));
+        this.toDispose.push(Disposable.create(this.recoveryService.onChange(() => this.applyRecoveryServiceSnapshot())));
+        this.toDispose.push(Disposable.create(() => this.unregisterRecoverySketch?.()));
+        const workspaceScope = this.workspaceService as unknown as {
+            readonly onWorkspaceLocationChanged?: (listener: () => void) => { dispose(): void } | (() => void);
+        };
+        if (typeof workspaceScope.onWorkspaceLocationChanged === 'function') {
+            const disposable = workspaceScope.onWorkspaceLocationChanged(() => void this.syncRecoveryWorkspace());
+            this.toDispose.push(
+                Disposable.create(() => {
+                    if (typeof disposable === 'function') {
+                        disposable();
+                    } else {
+                        disposable.dispose();
+                    }
+                })
+            );
+        }
+        void this.workspaceService.ready.then(() => this.syncRecoveryWorkspace());
         this.toDispose.push(this.contextActions.onDidChange(() => this.update()));
         this.toDispose.push(
             Disposable.create(
@@ -3239,6 +4117,10 @@ export class CadViewportWidget extends ReactWidget {
         // React/scene chrome, so the same subscription re-renders them.
         this.toDispose.push(
             this.preferences.onPreferenceChanged((event) => {
+                if (event.preferenceName === 'nukeCad.keepLocalRecovery') {
+                    void this.handleRecoveryPreferenceChange();
+                    return;
+                }
                 if (
                     event.preferenceName === 'nukeCad.lengthDecimals' ||
                     event.preferenceName === 'nukeCad.angleDecimals' ||
@@ -3293,6 +4175,9 @@ export class CadViewportWidget extends ReactWidget {
         for (const id of ['nuke-cad-outline-panel-widget', 'nuke-cad-feature-tree-widget']) {
             try {
                 const panel = await this.widgetManager.getOrCreateWidget(id);
+                if (panel instanceof CadFeatureTreeWidget) {
+                    this.featureTreePanel = panel;
+                }
                 if (!panel.isAttached) {
                     await this.shell.addWidget(panel, { area: 'right' });
                 } else {
@@ -3302,6 +4187,7 @@ export class CadViewportWidget extends ReactWidget {
                 console.warn(`[CadViewport] Failed to reveal companion panel '${id}':`, error);
             }
         }
+        this.configureRepairPreviewHost();
         // Adding/revealing a widget does not expand a collapsed side panel or
         // select its tab. Expand, select the Feature Tree, then return focus to
         // the viewport so its keyboard shortcuts stay live.
@@ -3340,6 +4226,13 @@ export class CadViewportWidget extends ReactWidget {
         // singleton always provides both methods.
         this.stateManager?.setModel?.(undefined);
         this.stateManager?.setSolidSummaries?.([]);
+        this.repairPreviewProvenance = undefined;
+        this.pendingRepairProvenance = undefined;
+        this.repairPreviewRequest = undefined;
+        this.featureEditorPrefill = undefined;
+        this.unregisterRecoverySketch?.();
+        this.unregisterRecoverySketch = undefined;
+        this.featureTreePanel?.invalidateRepairPreview();
         this.tessData = undefined;
         this.loadedTessPath = undefined;
         this.loading = false;
@@ -3465,7 +4358,12 @@ export class CadViewportWidget extends ReactWidget {
             this.messageService.warn('Open the CAD viewport before restoring a named view.');
             return;
         }
-        this.cameraApi.setCameraState({ position: view.position, target: view.target, up: view.up });
+        const state = { position: view.position, target: view.target, up: view.up };
+        if (this.cameraApi.recallCameraState !== undefined) {
+            this.cameraApi.recallCameraState(state);
+        } else {
+            this.cameraApi.setCameraState(state);
+        }
     }
 
     /**
@@ -3488,19 +4386,24 @@ export class CadViewportWidget extends ReactWidget {
     }
 
     /** Save the active document, prompting for a path when needed. */
-    async saveDocument(forceDialog = false): Promise<void> {
+    async saveDocument(forceDialog = false): Promise<boolean> {
         const result = await this.documentSaveService.save({ forceDialog });
         if (result.ok) {
             this.unsavedSketchWarningShown = false;
             this.recordRecentModel(result.uri);
+            this.consumeRestoredRecoveryDraftOnSave();
+            void this.rememberRecoverySourceVersion(result.uri);
             this.messageService.info(`Saved ${new URI(result.uri).path.base}`);
-            return;
+            return true;
         }
         if (result.reason === 'no-document') {
             this.messageService.warn('No CAD document is active.');
         } else if (result.reason === 'error') {
             this.messageService.error(result.message ?? 'Failed to save the CAD document.');
+        } else if (result.reason === 'stale') {
+            this.messageService.warn(result.message);
         }
+        return false;
     }
 
     /** Open the feature creation dialog for the given feature type. */
@@ -3708,7 +4611,9 @@ export class CadViewportWidget extends ReactWidget {
         try {
             const doc = this.documentStore.document;
             if (doc !== undefined && (this.documentStore.dirty || this.documentStore.uri === undefined)) {
-                await this.saveDocument(false);
+                if ((await this.saveDocument(false)) === false) {
+                    return;
+                }
                 if (this.documentStore.uri === undefined || generation !== this.festimMeshGeneration) {
                     return;
                 }
@@ -3836,9 +4741,9 @@ export class CadViewportWidget extends ReactWidget {
             return;
         }
         if (this.documentStore.dirty || this.documentStore.uri === undefined) {
-            await this.saveDocument();
-            if (this.documentStore.uri === undefined) {
-                return; // User cancelled the save dialog.
+            const saved = await this.saveDocument();
+            if (saved === false || this.documentStore.uri === undefined) {
+                return; // Cancelled, failed or stale save: do not build another revision.
             }
         }
         const filePath = new URI(this.documentStore.uri).path.toString();
@@ -3908,7 +4813,22 @@ export class CadViewportWidget extends ReactWidget {
             this.pendingPartialJobId = undefined;
             this.documentStore.setFeatureResults(result.featureResults ?? []);
             this.documentStore.setProjectedPrimitives(result.projectedPrimitives);
-            this.documentStore.setReferenceResults(result.referenceResults ?? []);
+            if (result.success) {
+                this.repairPreviewBuildCounter += 1;
+                const provenance: RepairPreviewProvenance = {
+                    documentEpoch: this.documentStore.documentEpoch,
+                    revision,
+                    buildGeneration: this.repairPreviewBuildCounter,
+                    meshGeneration: this.repairPreviewMeshCounter,
+                    buildSucceeded: true
+                };
+                this.pendingRepairProvenance = provenance;
+                this.documentStore.setReferenceResults(stampReferenceResults(result.referenceResults ?? [], provenance));
+            } else {
+                this.pendingRepairProvenance = undefined;
+                this.repairPreviewProvenance = undefined;
+                this.documentStore.setReferenceResults([]);
+            }
             this.buildWarnings = result.warnings ?? [];
             const rows = buildFailures(doc.features, result.featureResults ?? []);
             const failures = rows.length > 0 && revision === this.documentStore.revision ? { revision, rows } : undefined;
@@ -4133,6 +5053,22 @@ export class CadViewportWidget extends ReactWidget {
                 inheritedParameters,
                 reference
             );
+            this.unregisterRecoverySketch?.();
+            const controller = this.sketchController;
+            if (controller !== undefined) {
+                this.unregisterRecoverySketch = this.recoveryService.registerSketchSource({
+                    mode: existingSketch !== undefined ? 'edit' : 'new',
+                    sketchId: sketchDef.id,
+                    datumId: sketchDef.datumId,
+                    baselineRevision: this.documentStore.revision,
+                    baselineSequence: controller.getStableSketchSequence(),
+                    source: {
+                        getStableSketch: () => controller.getStableSketchSnapshot(),
+                        getStableSketchSequence: () => controller.getStableSketchSequence(),
+                        onStableSketch: (listener) => controller.onStableSketch(({ sequence, sketch }) => listener({ sequence, sketch }))
+                    }
+                });
+            }
             // The sketch toolbar replaces the document ribbon, so the button
             // that started the session is gone. Put focus back on the viewport
             // or the single-key tool shortcuts stay inert until the first click.
@@ -4146,6 +5082,8 @@ export class CadViewportWidget extends ReactWidget {
             this.sketchEntering = false;
             this.facePickMode = undefined;
             this.editingSketchId = undefined;
+            this.unregisterRecoverySketch?.();
+            this.unregisterRecoverySketch = undefined;
             this.update();
         } finally {
             if (this.sketchEntering) {
@@ -4176,6 +5114,8 @@ export class CadViewportWidget extends ReactWidget {
         }
         this.editingSketchId = undefined;
         await this.sketchController?.exitSketch();
+        this.unregisterRecoverySketch?.();
+        this.unregisterRecoverySketch = undefined;
         this.sketchSetupVisible = false;
         this.facePickMode = undefined;
         const doc = this.documentStore.document;
@@ -4238,7 +5178,13 @@ export class CadViewportWidget extends ReactWidget {
             return;
         }
         try {
-            await this.saveDocument(false);
+            const saved = await this.saveDocument(false);
+            if (!saved) {
+                if (generation === this.sketchSavePromptGeneration && this.documentStore.hasDocument) {
+                    this.showSketchSavePrompt(dirtyIds);
+                }
+                return;
+            }
         } catch (error) {
             if (generation !== this.sketchSavePromptGeneration) {
                 return;
@@ -4300,9 +5246,19 @@ export class CadViewportWidget extends ReactWidget {
         }
         if (this.activeDocumentEpoch !== this.documentStore.documentEpoch || !this.documentStore.hasDocument) {
             this.activeDocumentEpoch = this.documentStore.documentEpoch;
+            this.repairPreviewProvenance = undefined;
+            this.repairPreviewRequest = undefined;
+            this.featureTreePanel?.invalidateRepairPreview();
             if (this.featureCreationType !== undefined || this.previewTessData !== undefined) {
                 this.handleCancelFeatureCreation();
             }
+        } else if (
+            this.repairPreviewRequest !== undefined &&
+            (this.repairPreviewRequest.revision !== this.documentStore.revision ||
+                this.repairPreviewRequest.documentEpoch !== this.documentStore.documentEpoch)
+        ) {
+            this.repairPreviewRequest = undefined;
+            this.featureTreePanel?.invalidateRepairPreview();
         }
         if (!this.documentStore.hasDocument) {
             // A closed document must not leave the save prompt mounted.
@@ -4391,6 +5347,12 @@ export class CadViewportWidget extends ReactWidget {
      */
     private invalidateTessellation(): void {
         this.loadedTessPath = undefined;
+        this.repairPreviewProvenance = undefined;
+        this.pendingRepairProvenance = undefined;
+        if (this.repairPreviewRequest !== undefined) {
+            this.repairPreviewRequest = undefined;
+            this.update();
+        }
     }
 
     private handleModelChange(model: CadModel | undefined): void {
@@ -4449,6 +5411,7 @@ export class CadViewportWidget extends ReactWidget {
             );
         }
         this.loadedTessPath = path;
+        this.finalizeRepairPreviewProvenance();
         this.stateManager.setSolidSummaries(buildSolidSummaries(this.tessData.solids));
         this.tessLoadInFlight = false;
         this.loading = false;
@@ -4494,8 +5457,57 @@ export class CadViewportWidget extends ReactWidget {
      * Delegates to the document load path, which reloads the tessellation
      * after the build.
      */
-    public async openModel(uri: URI): Promise<void> {
-        await this.openDocumentModel(uri, uri.path.toString());
+    public async openModel(uri: URI, options: { readonly replacementConfirmed?: boolean } = {}): Promise<void> {
+        await this.openDocumentModel(uri, uri.path.toString(), this.beginModelOpen(), options.replacementConfirmed === true);
+    }
+
+    /** Confirmation hook for other open routes (explorer open handler). */
+    public confirmModelReplacement(targetLabel: string): Promise<boolean> {
+        return this.confirmDocumentReplacement(targetLabel);
+    }
+
+    /**
+     * Whether opening another model would need a user decision. Programmatic
+     * callers must reject with a structured error instead of opening dialogs.
+     */
+    public requiresInteractiveReplacement(): boolean {
+        return this.documentStore.dirty === true || this.liveModelingSessionActive();
+    }
+
+    /** Capture the active document/model identity before an async built-model load. */
+    private captureModelOpenSource(): {
+        readonly hasDocument: boolean;
+        readonly hasModel: boolean;
+        readonly epoch: number;
+        readonly revision: number;
+    } {
+        return {
+            hasDocument: this.documentStore.hasDocument === true,
+            hasModel: this.stateManager.model !== undefined,
+            epoch: this.documentStore.documentEpoch ?? 0,
+            revision: this.documentStore.revision ?? 0
+        };
+    }
+
+    /**
+     * True when the open generation still owns the load and the active native
+     * document has not been edited/replaced/rebuilt-model state changed while
+     * geometry was loading. Prevents a late STEP/Python result discarding edits.
+     */
+    private isModelOpenCurrentWithSource(
+        generation: number,
+        source: { readonly hasDocument: boolean; readonly hasModel: boolean; readonly epoch: number; readonly revision: number }
+    ): boolean {
+        if (generation !== this.documentOpenGeneration) {
+            return false;
+        }
+        const current = this.captureModelOpenSource();
+        return (
+            current.hasDocument === source.hasDocument &&
+            current.hasModel === source.hasModel &&
+            current.epoch === source.epoch &&
+            current.revision === source.revision
+        );
     }
 
     /**
@@ -4570,10 +5582,23 @@ export class CadViewportWidget extends ReactWidget {
             return this.openDocumentModel(uri, filePath, generation);
         }
 
+        // Replacing a native document or another built model requires the same
+        // deliberate decision before any script/sandbox work starts.
+        if (this.documentStore.hasDocument || this.stateManager.model !== undefined) {
+            const proceed = await this.confirmDocumentReplacement(`open ${uri.path.base}`);
+            if (!proceed) {
+                return false;
+            }
+            if (!this.isModelOpenCurrent(generation)) {
+                return false;
+            }
+        }
+
+        const sourceIntent = this.captureModelOpenSource();
         if (ext === '.py' && this.preferences['nukeCad.scriptAuthoringEnabled'] === true) {
             this.setLoading(true, 'Building CAD geometry in the sandbox...');
             try {
-                return await this.openSandboxedScriptFromDialog(filePath, uri, generation);
+                return await this.openSandboxedScriptFromDialog(filePath, uri, generation, sourceIntent);
             } finally {
                 if (generation === this.documentOpenGeneration) {
                     this.setLoading(false);
@@ -4593,10 +5618,25 @@ export class CadViewportWidget extends ReactWidget {
                 exportDagmc: sourceType === 'script' ? undefined : false,
                 exportMesh: sourceType === 'script' ? undefined : false
             });
-            if (generation !== this.documentOpenGeneration) {
+            if (!this.isModelOpenCurrentWithSource(generation, sourceIntent)) {
+                if (generation === this.documentOpenGeneration) {
+                    this.messageService.warn('The active CAD document changed while the model was loading; the new model was not opened.');
+                }
                 return false;
             }
             if (result.success) {
+                if (this.documentStore.hasDocument) {
+                    this.documentStore.closeDocument();
+                }
+                if (this.tessData !== undefined || this.stateManager.model !== undefined) {
+                    this.resetViewportModel();
+                    if (typeof this.handleCancelFeatureCreation === 'function') {
+                        this.handleCancelFeatureCreation();
+                    }
+                    this.editingSketchId = undefined;
+                    this.sketchSetupVisible = false;
+                    this.sketchEntering = false;
+                }
                 this.stateManager.setModel({
                     scriptPath: filePath,
                     result,
@@ -4612,7 +5652,7 @@ export class CadViewportWidget extends ReactWidget {
             this.messageService.error(message);
             return false;
         } catch (error) {
-            if (generation !== this.documentOpenGeneration) {
+            if (!this.isModelOpenCurrentWithSource(generation, sourceIntent)) {
                 return false;
             }
             const message = error instanceof Error ? error.message : String(error);
@@ -4690,12 +5730,17 @@ export class CadViewportWidget extends ReactWidget {
         void this.recentModelsService?.clear();
     };
 
-    private async openSandboxedScriptFromDialog(filePath: string, uri: URI, generation: number): Promise<boolean> {
+    private async openSandboxedScriptFromDialog(
+        filePath: string,
+        uri: URI,
+        generation: number,
+        sourceIntent: { readonly hasDocument: boolean; readonly hasModel: boolean; readonly epoch: number; readonly revision: number }
+    ): Promise<boolean> {
         let status: Awaited<ReturnType<NukeCadBackendService['getScriptSandboxStatus']>>;
         try {
             status = await this.backendService.getScriptSandboxStatus();
         } catch (error) {
-            if (generation !== this.documentOpenGeneration) {
+            if (!this.isModelOpenCurrentWithSource(generation, sourceIntent)) {
                 return false;
             }
             const message = `The bubblewrap script sandbox could not be probed: ${error instanceof Error ? error.message : String(error)}`;
@@ -4703,7 +5748,7 @@ export class CadViewportWidget extends ReactWidget {
             this.messageService.error(message);
             return false;
         }
-        if (generation !== this.documentOpenGeneration) {
+        if (!this.isModelOpenCurrentWithSource(generation, sourceIntent)) {
             return false;
         }
         if (!status.available) {
@@ -4727,7 +5772,7 @@ export class CadViewportWidget extends ReactWidget {
         const outputDirectory = path.join(workspaceRoot, '.nuke-ide', 'ai', 'cad-scripts', `open-${globalThis.crypto.randomUUID()}`, 'out');
         try {
             await this.fileService.createFolder(new URI(outputDirectory), { fromUserGesture: false }).catch(() => undefined);
-            if (!this.isModelOpenCurrent(generation)) {
+            if (!this.isModelOpenCurrentWithSource(generation, sourceIntent)) {
                 return false;
             }
             const result = await this.backendService.buildSandboxedScript({
@@ -4741,7 +5786,7 @@ export class CadViewportWidget extends ReactWidget {
                 fileSizeLimitMb: 512,
                 jobId: `cad-ai-script-open-${globalThis.crypto.randomUUID()}`
             });
-            if (generation !== this.documentOpenGeneration) {
+            if (!this.isModelOpenCurrentWithSource(generation, sourceIntent)) {
                 return false;
             }
             if (!result.success) {
@@ -4751,6 +5796,16 @@ export class CadViewportWidget extends ReactWidget {
                 return false;
             }
             const geometry = sandboxedGeometryResult(result);
+            if (this.documentStore.hasDocument) {
+                this.documentStore.closeDocument();
+            }
+            if (this.tessData !== undefined || this.stateManager.model !== undefined) {
+                this.resetViewportModel();
+                this.handleCancelFeatureCreation();
+                this.editingSketchId = undefined;
+                this.sketchSetupVisible = false;
+                this.sketchEntering = false;
+            }
             this.stateManager.setModel({
                 scriptPath: filePath,
                 result: geometry,
@@ -4762,7 +5817,7 @@ export class CadViewportWidget extends ReactWidget {
             this.messageService.info(`Loaded ${geometry.solidCount ?? 0} solids, ${geometry.triangleCount ?? 0} triangles`);
             return true;
         } catch (error) {
-            if (generation !== this.documentOpenGeneration) {
+            if (!this.isModelOpenCurrentWithSource(generation, sourceIntent)) {
                 return false;
             }
             const message = error instanceof Error ? error.message : String(error);
@@ -4772,37 +5827,121 @@ export class CadViewportWidget extends ReactWidget {
         }
     }
 
-    private async openDocumentModel(uri: URI, filePath: string, generation = this.beginModelOpen()): Promise<boolean> {
-        // Opening another file supersedes any load or rebuild still in flight.
-        // Clear the previous viewport before the first await, then keep a
-        // generation token so a slower read cannot load an older document
-        // over the newer one.
-        this.resetViewportModel();
+    private async openDocumentModel(
+        uri: URI,
+        filePath: string,
+        generation = this.beginModelOpen(),
+        replacementConfirmed = false
+    ): Promise<boolean> {
+        // Read and validate the candidate before touching the current model or
+        // viewport. A malformed file, cancelled choice or failed replacement
+        // leaves the active document, camera, selection and history intact.
+        if (!this.isModelOpenCurrent(generation)) {
+            return false;
+        }
+        const targetUri = uri.toString();
+        const sourceBeforeRead = this.captureModelOpenSource();
         this.setLoading(true, 'Loading CAD document...');
         try {
             const content = await this.fileService.read(uri);
             if (generation !== this.documentOpenGeneration) {
                 return false;
             }
-            const json = JSON.parse(content.value.toString()) as unknown;
-            const result = this.documentStore.loadDocument(json);
-            if (!result.success) {
-                this.buildError = result.error || 'Failed to load .nuke-cad document.';
+            if (replacementConfirmed && !this.isModelOpenCurrentWithSource(generation, sourceBeforeRead)) {
+                this.messageService.warn('The active CAD document changed while the model was loading; the new model was not opened.');
+                return false;
+            }
+            let json: unknown;
+            try {
+                json = JSON.parse(content.value.toString()) as unknown;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                this.buildError = `Failed to load .nuke-cad document: ${message}`;
                 this.messageService.error(this.buildError);
                 return false;
             }
+            const prepared = prepareNativeDocument(json);
+            if (!prepared.ok) {
+                this.buildError = prepared.error || 'Failed to load .nuke-cad document.';
+                this.messageService.error(this.buildError);
+                return false;
+            }
+            const activeJson = this.documentStore.document !== undefined ? JSON.stringify(this.documentStore.document, null, 2) : undefined;
+            const same = decideSameFileOpen({
+                activeUri: this.documentStore.uri,
+                targetUri,
+                activeJson,
+                candidateJson: prepared.candidate.json,
+                dirty: this.documentStore.dirty
+            });
+            if (same.action === 'no-op') {
+                if (same.reason === 'dirty-document-preserved') {
+                    this.messageService.info('The document is already open with unsaved changes; save a copy or discard them first.');
+                }
+                return true;
+            }
+            const wasDirty = this.documentStore.dirty;
+            const sourceUriBefore = this.documentStore.uri;
+            let proceed = replacementConfirmed;
+            if (!proceed) {
+                const sourceBeforeConfirm = this.captureModelOpenSource();
+                proceed = await this.confirmDocumentReplacement(`open ${uri.path.base}`);
+                if (!proceed) {
+                    return false;
+                }
+                if (!this.isModelOpenCurrentWithSource(generation, sourceBeforeConfirm)) {
+                    this.messageService.warn('The active CAD document changed while the model was loading; the new model was not opened.');
+                    return false;
+                }
+            }
+            if (generation !== this.documentOpenGeneration) {
+                return false;
+            }
+            // Save and continue may have just written the very file being opened:
+            // the active document now matches it, so reloading would lose nothing
+            // and could only reintroduce a pre-save snapshot.
+            const savedDuringGuard = wasDirty && !this.documentStore.dirty;
+            if (savedDuringGuard && this.documentStore.uri === targetUri) {
+                return true;
+            }
+            if (savedDuringGuard && sourceUriBefore === targetUri) {
+                return true;
+            }
+            const coordinator = this.replacementCoordinator;
+            const request = coordinator.beginRequest();
+            if (!coordinator.claimRequest(request)) {
+                return false;
+            }
+            if (!this.isModelOpenCurrent(generation)) {
+                coordinator.cancelRequest(request);
+                return false;
+            }
+            const commit = coordinator.commitPreparedDocument(request, prepared.candidate, { uri: targetUri, dirty: false });
+            if (!commit.ok) {
+                this.buildError = commit.error;
+                this.messageService.error(commit.error);
+                return false;
+            }
+            this.resetViewportModel();
             this.resetSketchSavePromptState();
-            this.documentStore.setUri(uri.toString());
-            this.documentStore.markSaved();
+            if (typeof this.handleCancelFeatureCreation === 'function') {
+                this.handleCancelFeatureCreation();
+            }
+            this.editingSketchId = undefined;
+            this.sketchSetupVisible = false;
+            this.sketchEntering = false;
+            this.facePickMode = undefined;
             // The load is accepted: record the recent entry once (before the
             // build, so a later feature build error does not hide the file).
-            this.recordRecentModel(uri.toString());
+            this.recordRecentModel(targetUri);
+            void this.rememberRecoverySourceVersion(targetUri);
             // Opening a document always builds, in both rebuild modes.
             this.buildStale = false;
             this.rebuildTracker.reset();
             // A fresh open must not trust any tessellation left on screen:
             // the build rewrites the same `<stem>.tess.json` path.
             this.invalidateTessellation();
+            this.setLoading(true, 'Loading CAD document...');
             const doc = this.documentStore.document;
             if (doc !== undefined && (await this.tryOpenFastPath(uri, filePath, doc, generation))) {
                 return true;
@@ -4853,6 +5992,7 @@ export class CadViewportWidget extends ReactWidget {
             this.stateManager.setModel({ scriptPath: filePath, result: { success: true, scriptPath: filePath }, manifest: undefined });
             this.tessData = tessData;
             this.loadedTessPath = undefined;
+            this.finalizeRepairPreviewProvenance();
             this.stateManager.setSolidSummaries(buildSolidSummaries(this.tessData.solids));
             this.tessLoadInFlight = false;
             this.loading = false;
@@ -4868,13 +6008,36 @@ export class CadViewportWidget extends ReactWidget {
         }
     }
 
-    /** Closing the viewport also closes its companion panels (stale without a model). */
+    private closeConfirmedAfterPrompt = false;
+
+    /**
+     * Closing the viewport preserves the singleton document, but an unfinished
+     * sketch or feature editor cannot be restored after disposal: require an
+     * explicit return or discard decision first.
+     */
     protected override onCloseRequest(msg: Message): void {
+        if (!this.closeConfirmedAfterPrompt && this.liveModelingSessionActive()) {
+            void this.confirmCloseWithLiveSession();
+            return;
+        }
+        this.closeConfirmedAfterPrompt = false;
         this.resetSketchSavePromptState();
         super.onCloseRequest(msg);
         for (const id of ['nuke-cad-outline-panel-widget', 'nuke-cad-feature-tree-widget']) {
             this.widgetManager.getWidgets(id).forEach((w) => w.close());
         }
+    }
+
+    private async confirmCloseWithLiveSession(): Promise<void> {
+        if (this.replacePrompt !== undefined) {
+            return;
+        }
+        const proceed = await this.promptDocumentReplacement('live', 'close the CAD viewport');
+        if (!proceed) {
+            return;
+        }
+        this.closeConfirmedAfterPrompt = true;
+        this.close();
     }
 
     protected render(): React.ReactNode {
@@ -5037,6 +6200,7 @@ export class CadViewportWidget extends ReactWidget {
                 onRenameInstance={this.handleRenameInstance}
                 onSelectInstance={this.handleSelectInstance}
                 previewTessData={this.previewTessData}
+                meshGeneration={this.repairPreviewMeshCounter}
                 ghostPreview={this.ghostPreview}
                 onPreviewChange={this.handleFeaturePreviewChange}
                 sectionActive={this.sectionActive}
@@ -5048,6 +6212,35 @@ export class CadViewportWidget extends ReactWidget {
                 onHideSolids={this.handleHideSolids}
                 onIsolateSolids={this.handleIsolateSolids}
                 onShowAllSolids={this.handleShowAllSolids}
+                onExitIsolation={this.handleExitIsolation}
+                getIsolationActive={this.getIsolationActive}
+                isolationStatus={this.stateManager.isolationStatus}
+                hiddenSolidIds={this.stateManager.hiddenSolidIds}
+                featureEditorPrefill={this.featureEditorPrefill}
+                onApplyFeaturePrefill={this.handleApplyFeaturePrefill}
+                onApplySketchPrefill={this.handleApplySketchPrefill}
+                recoveryDrafts={this.recoveryDrafts}
+                recoveryInvalidCount={this.recoveryInvalidCount}
+                recoveryStatus={this.recoveryStatus}
+                recoveryDialogOpen={this.recoveryDialogOpen}
+                recoveryBusy={this.recoveryBusy}
+                recoveryPurgePrompt={this.recoveryPurgePrompt}
+                recoveryPurgeBusy={this.recoveryPurgeBusy}
+                recoveryConfirmDiscard={this.recoveryConfirmDiscard}
+                recoveryConfirmClear={this.recoveryConfirmClear}
+                recoveryWelcomeHidden={this.recoveryWelcomeHidden}
+                onLaterRecoveryDraft={this.handleLaterRecoveryDraft}
+                onOpenRecoveryDraft={(draft) => void this.handleOpenRecoveryDraft(draft)}
+                onDiscardRecoveryDraft={this.handleDiscardRecoveryDraft}
+                onConfirmDiscardRecoveryDraft={() => void this.handleConfirmDiscardRecoveryDraft()}
+                onRequestClearRecoveryDrafts={this.handleRequestClearRecoveryDrafts}
+                onConfirmClearRecoveryDrafts={() => void this.handleConfirmClearRecoveryDrafts()}
+                onCancelRecoveryConfirmation={this.handleCancelRecoveryConfirmation}
+                onCloseRecoveryDrafts={this.handleCloseRecoveryDrafts}
+                onRecoveryPurgeDelete={() => void this.handleRecoveryPurgeDelete()}
+                onRecoveryPurgeKeep={() => void this.handleRecoveryPurgeKeep()}
+                repairPreviewRequest={this.repairPreviewRequest}
+                onSectionStateChange={this.handleSectionStateChange}
                 onClearSelection={this.handleClearSelection}
                 onRevealFeature={this.handleRevealFeature}
                 appearanceTarget={this.appearanceTarget}
@@ -5062,6 +6255,10 @@ export class CadViewportWidget extends ReactWidget {
                 onRemoveAppearanceFromBodies={this.handleRemoveAppearanceFromBodies}
                 onSaveAppearancePreset={this.handleSaveAppearancePreset}
                 onDeleteAppearancePreset={this.handleDeleteAppearancePreset}
+                replacePrompt={this.replacePrompt}
+                onReplacePromptCancel={this.handleReplacePromptCancel}
+                onReplacePromptDiscard={this.handleReplacePromptDiscard}
+                onReplacePromptSave={() => void this.handleReplacePromptSave()}
                 messageService={this.messageService}
             />
         );
@@ -5078,10 +6275,19 @@ interface FailedFeatures {
     readonly rows: readonly BuildFailure[];
 }
 
+interface SelectionActionCapture {
+    readonly trigger: 'viewport-pick' | 'box-selection';
+    readonly detail?: SelectionDetail;
+    readonly anchor?: SelectionActionAnchor;
+    readonly target?: SelectionActionGeometryTarget;
+}
+
 interface CadViewportComponentProps {
     readonly loading: boolean;
     readonly loadingMessage: string;
     readonly tessData?: TessData;
+    /** Accepted viewport tessellation generation for descriptor provenance. */
+    readonly meshGeneration?: number;
     readonly error?: string;
     readonly failedFeatures?: FailedFeatures;
     readonly warnings: readonly string[];
@@ -5106,6 +6312,11 @@ interface CadViewportComponentProps {
     /** Open one prompt action through the neutral NukeAI command. */
     readonly onExecuteAskAi: (action: NukeAskAiActionLike) => void;
     readonly messageService: MessageService;
+    /** Active confirmation before replacing the current model, if any. */
+    readonly replacePrompt?: DocumentReplacePromptState;
+    readonly onReplacePromptCancel: () => void;
+    readonly onReplacePromptDiscard: () => void;
+    readonly onReplacePromptSave: () => void;
     readonly templatePickerOpen: boolean;
     readonly sketchAutoDimension: boolean;
     /** Show text under ribbon action icons; false renders compact icon buttons. */
@@ -5286,6 +6497,35 @@ interface CadViewportComponentProps {
     readonly onHideSolids: (solidIds: readonly number[]) => void;
     readonly onIsolateSolids: (solidIds: readonly number[]) => void;
     readonly onShowAllSolids: () => void;
+    readonly onExitIsolation: () => void;
+    readonly getIsolationActive: () => boolean;
+    readonly isolationStatus: IsolationStatusDescriptor;
+    readonly repairPreviewRequest?: RepairPreviewRequest;
+    readonly onSectionStateChange?: (section: SectionState | undefined) => void;
+    readonly hiddenSolidIds: readonly number[];
+    readonly featureEditorPrefill?: FeatureEditorPrefill;
+    readonly onApplyFeaturePrefill: (prefill: FeatureEditorPrefill) => void;
+    readonly onApplySketchPrefill: (prefill: SketchOnFacePrefill) => void;
+    readonly recoveryDrafts: readonly RecoveryDraftDescriptor[];
+    readonly recoveryInvalidCount: number;
+    readonly recoveryStatus?: RecoveryServiceStatus;
+    readonly recoveryDialogOpen: boolean;
+    readonly recoveryBusy: boolean;
+    readonly recoveryPurgePrompt?: { readonly storedDraftCount: number };
+    readonly recoveryPurgeBusy: boolean;
+    readonly recoveryConfirmDiscard?: RecoveryDraftDescriptor;
+    readonly recoveryConfirmClear: boolean;
+    readonly recoveryWelcomeHidden: boolean;
+    readonly onLaterRecoveryDraft: () => void;
+    readonly onOpenRecoveryDraft: (draft: RecoveryDraftDescriptor) => void;
+    readonly onDiscardRecoveryDraft: (draft: RecoveryDraftDescriptor) => void;
+    readonly onConfirmDiscardRecoveryDraft: () => void;
+    readonly onRequestClearRecoveryDrafts: () => void;
+    readonly onConfirmClearRecoveryDrafts: () => void;
+    readonly onCancelRecoveryConfirmation: () => void;
+    readonly onCloseRecoveryDrafts: () => void;
+    readonly onRecoveryPurgeDelete: () => void;
+    readonly onRecoveryPurgeKeep: () => void;
     /** Viewport context menu/Escape: clear the document and viewport selection. */
     readonly onClearSelection: () => void;
     /** Viewport context menu: select a feature and reveal the Feature Tree. */
@@ -5329,6 +6569,15 @@ interface StartModelLauncherProps {
     readonly onOpenRecentModel?: (uri: string) => void;
     readonly onRemoveRecentModel?: (uri: string) => void;
     readonly onClearRecentModels?: () => void;
+    readonly recoveryDrafts?: readonly RecoveryDraftDescriptor[];
+    readonly recoveryInvalidCount?: number;
+    readonly recoveryStatus?: RecoveryServiceStatus;
+    readonly recoveryBusy?: boolean;
+    readonly recoveryHidden?: boolean;
+    readonly onLaterRecoveryDraft?: () => void;
+    readonly onOpenRecoveryDraft?: (draft: RecoveryDraftDescriptor) => void;
+    readonly onDiscardRecoveryDraft?: (draft: RecoveryDraftDescriptor) => void;
+    readonly onClearRecoveryDrafts?: () => void;
 }
 
 interface SketchSavePromptProps {
@@ -5468,6 +6717,22 @@ function StartModelLauncher(props: StartModelLauncherProps): React.ReactElement 
                     </button>
                 </div>
             </div>
+            {props.recoveryHidden !== true &&
+                ((props.recoveryDrafts?.length ?? 0) > 0 ||
+                    (props.recoveryInvalidCount ?? 0) > 0 ||
+                    props.recoveryStatus?.storage.available === false) && (
+                    <RecoveryDraftList
+                        drafts={props.recoveryDrafts ?? []}
+                        invalidCount={props.recoveryInvalidCount ?? 0}
+                        status={props.recoveryStatus}
+                        compact
+                        busy={props.recoveryBusy === true}
+                        onOpen={(draft) => props.onOpenRecoveryDraft?.(draft)}
+                        onDiscard={(draft) => props.onDiscardRecoveryDraft?.(draft)}
+                        onLater={() => props.onLaterRecoveryDraft?.()}
+                        onClear={() => props.onClearRecoveryDrafts?.()}
+                    />
+                )}
             {recents.length > 0 && (
                 <div className="cad-viewport-recent-models" role="region" aria-label="Recent models">
                     <div className="cad-viewport-recent-header">
@@ -5609,6 +6874,21 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     /** Transient picked-item detail from the viewport (one geometry generation). */
     const [selectionDetail, setSelectionDetail] = React.useState<SelectionDetail | undefined>(undefined);
     const [selectionNotice, setSelectionNotice] = React.useState<string | undefined>(undefined);
+    const [currentModelSelection, setCurrentModelSelection] = React.useState<CadSelection>({});
+    const [selectionActionCapture, setSelectionActionCapture] = React.useState<SelectionActionCapture | undefined>();
+    const [selectionBarDismissed, setSelectionBarDismissed] = React.useState(false);
+    const [dimensionHandleDescriptor, setDimensionHandleDescriptor] = React.useState<DimensionHandleDescriptor | undefined>();
+    const [dimensionHandleDragging, setDimensionHandleDragging] = React.useState(false);
+    const handleDimensionHandleChange = React.useCallback((descriptor: DimensionHandleDescriptor | undefined): void => {
+        setDimensionHandleDescriptor(descriptor);
+        if (descriptor === undefined) {
+            setDimensionHandleDragging(false);
+        }
+    }, []);
+    const handleDimensionHandleDraggingChange = React.useCallback((dragging: boolean): void => {
+        setDimensionHandleDragging(dragging);
+    }, []);
+    const selectionBarEscapeRef = React.useRef<() => boolean>(() => false);
     const hasVertexSelectionData = React.useMemo(
         () => props.tessData !== undefined && hasTessellationVertexData(props.tessData.solids),
         [props.tessData]
@@ -5616,12 +6896,27 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const handleSelectionDetailChange = React.useCallback((detail: SelectionDetail | undefined, notice?: string): void => {
         setSelectionDetail(detail);
         setSelectionNotice(notice);
+        if (detail === undefined) {
+            setSelectionActionCapture(undefined);
+        }
+    }, []);
+    const captureSelectionAction = React.useCallback((capture: SelectionActionCapture | undefined): void => {
+        setSelectionActionCapture(capture);
+        if (capture !== undefined) {
+            setSelectionBarDismissed(false);
+        }
     }, []);
     const changeSelectionFilter = React.useCallback((mode: SelectionFilterMode): void => {
         setSelectionFilter(mode);
         setSelectionDetail(undefined);
         setSelectionNotice(undefined);
+        setSelectionActionCapture(undefined);
+        setSelectionBarDismissed(false);
     }, []);
+    React.useEffect(() => {
+        const disposable = props.subscribeSelection((selection) => setCurrentModelSelection(selection));
+        return () => disposable.dispose();
+    }, [props.subscribeSelection]);
     // The sketch view temporarily unmounts the assembly panel. Keep the user's choice for this document.
     const [assemblyPanel, setAssemblyPanel] = React.useState<{ epoch: number; collapsed: boolean }>();
     const documentEpoch = props.documentStore.documentEpoch;
@@ -5676,7 +6971,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         setConnectorTriads?: (triads: readonly ConnectorTriad[]) => void;
         setPreviewTessellation?: (tessData?: TessData) => void;
         setGhostTessellation?: (tessData?: TessData, changedSolidIds?: readonly number[]) => void;
+        setRepairPreviewRequest?: (request?: RepairPreviewRequest) => void;
         fitView?: () => void;
+        fitSelectedSolids?: (solidIds: readonly number[]) => boolean;
         zoomView?: (factor: number) => void;
         setStandardView?: (view: 'iso' | 'top' | 'front' | 'right') => void;
         snapView?: (direction: readonly [number, number, number]) => void;
@@ -5692,6 +6989,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         setMeasurementDecimals?: (decimals: MeasurementDecimals) => void;
         setAutoDimensionEnabled?: (enabled: boolean) => void;
         setSelectionFilterMode?: (mode: SelectionFilterMode) => void;
+        setDimensionHandle?: (descriptor: DimensionHandleDescriptor | undefined) => void;
     }>({});
 
     /** Active standard view name for the shared badge (`User` after orbiting, `Top` after snapping). */
@@ -5736,6 +7034,25 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         setMeasurePending(undefined);
         setMeasureVertex(undefined);
     }, []);
+
+    // A changed section can clip an in-progress measurement anchor; drop the
+    // pending points while keeping completed and pinned measurements.
+    React.useEffect(() => {
+        if (!props.sectionActive || props.tessData === undefined) {
+            return;
+        }
+        const clip = sectionClipFromState({ axis: sectionAxis, flip: sectionFlip, fraction: sectionFraction }, props.tessData.boundingBox);
+        if (clip === undefined) {
+            return;
+        }
+        const pending = measurePendingRef.current;
+        const vertex = measureVertexRef.current;
+        const pendingClipped = pending !== undefined && !isPointRetained(clip, pending[0], pending[1], pending[2]);
+        const vertexClipped = vertex !== undefined && !isPointRetained(clip, vertex[0], vertex[1], vertex[2]);
+        if (pendingClipped || vertexClipped) {
+            clearMeasurePendings();
+        }
+    }, [props.sectionActive, sectionAxis, sectionFlip, sectionFraction, props.tessData, clearMeasurePendings]);
 
     const handleMeasureDeactivate = React.useCallback((): void => {
         clearMeasurePendings();
@@ -6088,6 +7405,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 props.onHideSolids,
                 props.onIsolateSolids,
                 props.onShowAllSolids,
+                props.onExitIsolation,
+                props.getIsolationActive,
                 props.onClearSelection,
                 props.onRevealFeature,
                 props.onOpenAppearance,
@@ -6096,7 +7415,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 handleViewCubeUpdate,
                 handleViewNameChange,
                 selectionFilterRef.current,
-                handleSelectionDetailChange
+                handleSelectionDetailChange,
+                captureSelectionAction,
+                () => selectionBarEscapeRef.current()
             );
             if (disposed) {
                 api.cleanup();
@@ -6115,7 +7436,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.setConnectorTriads = api.setConnectorTriads;
             viewportApi.current.setPreviewTessellation = api.setPreviewTessellation;
             viewportApi.current.setGhostTessellation = api.setGhostTessellation;
+            viewportApi.current.setRepairPreviewRequest = api.setRepairPreviewRequest;
             viewportApi.current.fitView = api.fitView;
+            viewportApi.current.fitSelectedSolids = api.fitSelectedSolids;
             viewportApi.current.zoomView = api.zoomView;
             viewportApi.current.setStandardView = api.setStandardView;
             viewportApi.current.snapView = api.snapView;
@@ -6131,7 +7454,12 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.setMeasurementDecimals = api.setMeasurementDecimals;
             viewportApi.current.setAutoDimensionEnabled = api.setAutoDimensionEnabled;
             viewportApi.current.setSelectionFilterMode = api.setSelectionFilterMode;
-            props.onCameraApiReady({ getCameraState: api.getCameraState, setCameraState: api.setCameraState });
+            viewportApi.current.setDimensionHandle = api.setDimensionHandle;
+            props.onCameraApiReady({
+                getCameraState: api.getCameraState,
+                setCameraState: api.setCameraState,
+                recallCameraState: api.recallCameraState
+            });
             api.setFacePickMode(props.facePickMode);
             api.setDressUpPickMode(props.dressUpPickMode);
             api.setHolePickMode(props.holePickMode ?? false);
@@ -6159,7 +7487,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.setConnectorTriads = undefined;
             viewportApi.current.setPreviewTessellation = undefined;
             viewportApi.current.setGhostTessellation = undefined;
+            viewportApi.current.setRepairPreviewRequest = undefined;
             viewportApi.current.fitView = undefined;
+            viewportApi.current.fitSelectedSolids = undefined;
             viewportApi.current.zoomView = undefined;
             viewportApi.current.setStandardView = undefined;
             viewportApi.current.snapView = undefined;
@@ -6175,6 +7505,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.setMeasurementDecimals = undefined;
             viewportApi.current.setAutoDimensionEnabled = undefined;
             viewportApi.current.setSelectionFilterMode = undefined;
+            viewportApi.current.setDimensionHandle = undefined;
             props.onCameraApiReady(undefined);
             cleanup?.();
         };
@@ -6249,6 +7580,14 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     }, [props.ghostPreview, controller]);
 
     React.useEffect(() => {
+        viewportApi.current.setRepairPreviewRequest?.(props.repairPreviewRequest);
+    }, [props.repairPreviewRequest, controller]);
+
+    React.useEffect(() => {
+        props.onSectionStateChange?.(props.sectionActive ? { axis: sectionAxis, flip: sectionFlip, fraction: sectionFraction } : undefined);
+    }, [props.sectionActive, sectionAxis, sectionFlip, sectionFraction, props.onSectionStateChange]);
+
+    React.useEffect(() => {
         viewportApi.current.updateSelectedCurve?.(props.selectedCurveId);
     }, [props.selectedCurveId, controller]);
 
@@ -6261,6 +7600,17 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     React.useEffect(() => {
         viewportApi.current.setExplodeFactor?.(explodeFactor);
     }, [explodeFactor, controller]);
+
+    React.useEffect(() => {
+        viewportApi.current.setDimensionHandle?.(dimensionHandleDescriptor);
+    }, [dimensionHandleDescriptor, controller]);
+
+    React.useEffect(() => {
+        if (props.featureCreationType === undefined && props.editingFeatureId === undefined) {
+            setDimensionHandleDescriptor(undefined);
+            setDimensionHandleDragging(false);
+        }
+    }, [props.featureCreationType, props.editingFeatureId]);
 
     React.useEffect(() => {
         viewportApi.current.setAutoDimensionEnabled?.(props.sketchAutoDimension);
@@ -6510,6 +7860,324 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             </div>
         ) : undefined;
 
+    const replaceDialog =
+        props.replacePrompt !== undefined ? (
+            <DocumentReplaceDialog
+                prompt={props.replacePrompt}
+                onCancel={props.onReplacePromptCancel}
+                onDiscard={props.onReplacePromptDiscard}
+                onSaveAndContinue={props.onReplacePromptSave}
+            />
+        ) : undefined;
+
+    const selectionStamp = {
+        documentEpoch: props.documentStore.documentEpoch,
+        documentRevision: props.documentStore.revision,
+        meshGeneration: selectionDetail?.generation ?? 0
+    };
+    const dimensionHandleView = React.useMemo(() => (explodeFactor > 0 ? { exploded: true } : undefined), [explodeFactor]);
+    const editorOccurrenceId = selectionDetail?.occurrenceId;
+    const editorTransformedInstance = editorOccurrenceId !== undefined;
+    const makeSelectionActionInput = (trigger?: SelectionActionCapture['trigger']): SelectionActionModelInput => {
+        const clip =
+            props.sectionActive && props.tessData !== undefined
+                ? sectionClipFromState({ axis: sectionAxis, flip: sectionFlip, fraction: sectionFraction }, props.tessData.boundingBox)
+                : undefined;
+        const section: SelectionActionSectionState | undefined = props.sectionActive
+            ? {
+                  active: true,
+                  ...(clip !== undefined
+                      ? { acceptsPoint: (point) => isPointRetained(clip, point[0], point[1], point[2]) }
+                      : { selectionRetained: false })
+              }
+            : undefined;
+        const modalOpen =
+            props.replacePrompt !== undefined ||
+            props.sketchSavePromptOpen ||
+            props.importBodyDialog !== undefined ||
+            props.festimMeshDialog !== undefined ||
+            props.festimMeshQualityDialog !== undefined ||
+            props.w7xStudyDialog !== undefined ||
+            props.w7xShapeStudyDialog !== undefined;
+        return {
+            hasModel: props.tessData !== undefined || props.documentStore.hasDocument,
+            document: props.documentStore.document,
+            stamp: selectionStamp,
+            trigger: trigger ?? selectionActionCapture?.trigger,
+            detail: selectionDetail,
+            selection: currentModelSelection,
+            visibleSolidIds: props.tessData?.solids.map((solid) => solid.solidId) ?? [],
+            hiddenSolidIds: props.hiddenSolidIds,
+            ghostSolidIds: props.ghostPreview?.tessData?.solids.map((solid) => solid.solidId) ?? [],
+            target: selectionActionCapture?.target,
+            anchor: selectionActionCapture?.anchor,
+            interactions: {
+                sketchActive,
+                toolActive:
+                    props.featureCreationType !== undefined ||
+                    props.dressUpPickMode !== undefined ||
+                    props.facePickMode !== undefined ||
+                    props.holePickMode === true ||
+                    props.curvePickMode === true ||
+                    props.booleanToolPickMode === true ||
+                    props.connectorPickMode !== undefined ||
+                    props.drawingDimensionPickMode !== undefined,
+                measureActive,
+                popupOpen: openPopover !== undefined || shortcutBar !== undefined,
+                shortcutReferenceOpen: false,
+                helpOpen: false,
+                loading: props.loading,
+                featureEditorOpen: props.featureCreationType !== undefined,
+                adjustmentActive: dimensionHandleDescriptor !== undefined,
+                dragActive: dimensionHandleDragging,
+                contextMenuOpen: false,
+                modalOpen,
+                rebuildPending: false,
+                buildStale: props.buildStale
+            },
+            ...(section !== undefined ? { section } : {}),
+            measureTool: activeMeasureTool,
+            measureSupported: props.tessData !== undefined,
+            measureAcceptsPoint: activeMeasureTool !== 'radius'
+        };
+    };
+    const selectionActionModel =
+        selectionActionCapture !== undefined && !selectionBarDismissed
+            ? buildSelectionActions(makeSelectionActionInput())
+            : {
+                  visible: false,
+                  selectionKind: 'none' as const,
+                  actions: [],
+                  primaryActions: [],
+                  overflowActions: []
+              };
+    selectionBarEscapeRef.current = (): boolean => {
+        if (!selectionActionModel.visible) {
+            return false;
+        }
+        setSelectionBarDismissed(true);
+        return true;
+    };
+    const dismissSelectionActionBar = (): void => {
+        setSelectionBarDismissed(true);
+    };
+    const activateSelectionAction = (action: SelectionActionDescriptor): void => {
+        const freshInput = makeSelectionActionInput(selectionActionCapture?.trigger);
+        const recheck = recheckSelectionActionAvailability(action, freshInput);
+        if (!recheck.available) {
+            if (recheck.reason !== undefined) {
+                setSelectionNotice(recheck.reason);
+            }
+            setSelectionBarDismissed(true);
+            return;
+        }
+        const freshAction = recheck.action ?? action;
+        const context = freshAction.creationContext;
+        if (freshAction.id === 'fillet' || freshAction.id === 'chamfer') {
+            const prefill = featureEditorPrefillFromContext(context);
+            if (prefill !== undefined) {
+                props.onApplyFeaturePrefill(prefill);
+            }
+        } else if (freshAction.id === 'sketchOnFace') {
+            const prefill = sketchOnFacePrefillFromContext(context);
+            if (prefill !== undefined) {
+                props.onApplySketchPrefill(prefill);
+            }
+        } else if (freshAction.id === 'measure') {
+            const measureContext = context?.kind === 'measure' ? context : undefined;
+            const tool = measureContext?.tool ?? 'distance';
+            clearMeasurePendings();
+            setMeasureViewNotice(undefined);
+            measureToolRef.current = tool;
+            setMeasureTool(tool);
+            if (measureContext?.point !== undefined && tool !== 'radius') {
+                const point: MeasurePoint3D = [measureContext.point[0], measureContext.point[1], measureContext.point[2]];
+                measurePendingRef.current = point;
+                setMeasurePending(point);
+            }
+            setMeasureActive(true);
+        } else if (freshAction.id === 'fit' || freshAction.id === 'fitSelected') {
+            const ids = freshAction.context.targetSolidIds;
+            if (ids.length > 0) {
+                viewportApi.current.fitSelectedSolids?.(ids);
+            } else {
+                viewportApi.current.fitView?.();
+            }
+        } else if (freshAction.id === 'hide') {
+            props.onHideSolids(freshAction.context.targetSolidIds);
+        } else if (freshAction.id === 'isolate') {
+            props.onIsolateSolids(freshAction.context.targetSolidIds);
+        }
+        setSelectionBarDismissed(true);
+    };
+    const selectionBarStyle: React.CSSProperties | undefined = (() => {
+        const anchor = selectionActionModel.anchor;
+        if (anchor === undefined) {
+            return undefined;
+        }
+        const width = containerRef.current?.clientWidth ?? 800;
+        const height = Math.max(containerRef.current?.clientHeight ?? 600, 1);
+        let x = anchor.kind === 'pointer' ? anchor.pointer.x + 14 : anchor.bounds.right + 8;
+        let y = anchor.kind === 'pointer' ? anchor.pointer.y + 14 : anchor.release.y + 8;
+        if (x + 300 > width) {
+            x = Math.max(8, x - 320);
+        }
+        if (y + 48 > height) {
+            y = Math.max(8, y - 60);
+        }
+        return { left: `${Math.max(8, x)}px`, top: `${Math.max(8, y)}px` };
+    })();
+    const renderSelectionMoreMenu = (request: {
+        readonly overflowActions: readonly SelectionActionDescriptor[];
+        readonly close: () => void;
+    }): React.ReactNode =>
+        request.overflowActions.map((action) => (
+            <button
+                key={action.id}
+                type="button"
+                role="menuitem"
+                className="cad-selection-action-overflow-item"
+                aria-label={
+                    action.enabled ? action.accessibleLabel : `${action.accessibleLabel} — ${action.disabledReason ?? action.tooltip}`
+                }
+                aria-disabled={action.enabled ? undefined : true}
+                disabled={!action.enabled}
+                onClick={() => {
+                    request.close();
+                    activateSelectionAction(action);
+                }}
+            >
+                <span className={`codicon ${action.icon}`} aria-hidden="true" />
+                <span>{action.label}</span>
+            </button>
+        ));
+    const selectionActionBar =
+        selectionActionModel.visible && selectionActionCapture !== undefined ? (
+            <SelectionActionBar
+                model={selectionActionModel}
+                onActivate={activateSelectionAction}
+                onDismiss={dismissSelectionActionBar}
+                renderMoreMenu={renderSelectionMoreMenu}
+                compact={(containerRef.current?.clientWidth ?? 800) < 520}
+                style={selectionBarStyle}
+            />
+        ) : undefined;
+
+    const recoveryDraftList = (
+        <RecoveryDraftList
+            drafts={props.recoveryDrafts}
+            invalidCount={props.recoveryInvalidCount}
+            status={props.recoveryStatus}
+            busy={props.recoveryBusy}
+            onOpen={props.onOpenRecoveryDraft}
+            onDiscard={props.onDiscardRecoveryDraft}
+            onLater={props.onLaterRecoveryDraft}
+            onClear={props.onRequestClearRecoveryDrafts}
+        />
+    );
+    const recoveryDialog = props.recoveryDialogOpen ? (
+        <NukeDialog
+            title="Recover CAD drafts"
+            className="cad-recovery-drafts-dialog"
+            onClose={props.onCloseRecoveryDrafts}
+            footer={
+                <button type="button" className="theia-button secondary" onClick={props.onCloseRecoveryDrafts}>
+                    Close
+                </button>
+            }
+        >
+            {props.recoveryDrafts.length > 0 || props.recoveryInvalidCount > 0 ? (
+                recoveryDraftList
+            ) : (
+                <p>No local recovery copies are available for this workspace.</p>
+            )}
+            <p className="cad-recovery-scope-note">
+                Recovery copies stay on this device/browser profile for this workspace. Source files are never changed automatically.
+            </p>
+        </NukeDialog>
+    ) : undefined;
+    const recoveryPurgeDialog =
+        props.recoveryPurgePrompt !== undefined ? (
+            <RecoveryPurgeDialog
+                storedDraftCount={props.recoveryPurgePrompt.storedDraftCount}
+                busy={props.recoveryPurgeBusy}
+                onDelete={props.onRecoveryPurgeDelete}
+                onKeep={props.onRecoveryPurgeKeep}
+            />
+        ) : undefined;
+    const recoveryDiscardDialog =
+        props.recoveryConfirmDiscard !== undefined ? (
+            <NukeDialog
+                title="Discard recovery copy?"
+                className="cad-recovery-confirm-dialog"
+                onClose={props.onCancelRecoveryConfirmation}
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={props.recoveryBusy}
+                            onClick={props.onConfirmDiscardRecoveryDraft}
+                        >
+                            Discard copy
+                        </button>
+                        <button
+                            type="button"
+                            className="theia-button"
+                            data-nuke-dialog-initial-focus
+                            disabled={props.recoveryBusy}
+                            onClick={props.onCancelRecoveryConfirmation}
+                        >
+                            Cancel
+                        </button>
+                    </>
+                }
+            >
+                <p>
+                    Permanently delete the local recovery copy “{props.recoveryConfirmDiscard.draftName}” for this workspace? The source
+                    file is not deleted.
+                </p>
+            </NukeDialog>
+        ) : undefined;
+    const recoveryClearDialog = props.recoveryConfirmClear ? (
+        <NukeDialog
+            title="Clear recovery copies?"
+            className="cad-recovery-confirm-dialog"
+            onClose={props.onCancelRecoveryConfirmation}
+            footer={
+                <>
+                    <button
+                        type="button"
+                        className="theia-button secondary"
+                        disabled={props.recoveryBusy}
+                        onClick={props.onConfirmClearRecoveryDrafts}
+                    >
+                        Clear copies
+                    </button>
+                    <button
+                        type="button"
+                        className="theia-button"
+                        data-nuke-dialog-initial-focus
+                        disabled={props.recoveryBusy}
+                        onClick={props.onCancelRecoveryConfirmation}
+                    >
+                        Cancel
+                    </button>
+                </>
+            }
+        >
+            <p>Permanently delete all local recovery copies for this workspace? Source files are not deleted.</p>
+        </NukeDialog>
+    ) : undefined;
+    const recoveryDialogs = (
+        <>
+            {recoveryDialog}
+            {recoveryPurgeDialog}
+            {recoveryDiscardDialog}
+            {recoveryClearDialog}
+        </>
+    );
+
     // Keep recent rows reachable until a model is accepted. Other loads retain the full overlay.
     const openingRecent = props.openingRecentUri !== undefined && !props.documentStore.hasDocument;
     if (props.loading && props.tessData === undefined && !openingRecent) {
@@ -6517,6 +8185,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             <div ref={containerRef} tabIndex={-1} className="cad-viewport loading">
                 {banners}
                 <NukeLoadingOverlay message={props.loadingMessage} subMessage="This may take a moment for large models" />
+                {replaceDialog}
+                {recoveryDialogs}
             </div>
         );
     }
@@ -6541,6 +8211,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             setupVisible={props.sketchSetupVisible}
             featureCreationType={props.featureCreationType}
             featureCreationBodyId={props.featureCreationBodyId}
+            featureEditorPrefill={props.featureEditorPrefill}
             editFeature={editFeature}
             facePickMode={props.facePickMode}
             dressUpPickMode={props.dressUpPickMode}
@@ -6550,6 +8221,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             repeatTarget={props.repeatTarget}
             onClearCommandHistory={props.onClearCommandHistory}
             sketchAutoDimension={props.sketchAutoDimension}
+            lengthDecimals={props.lengthDecimals}
+            angleDecimals={props.angleDecimals}
             ribbonLabels={props.ribbonLabels}
             ribbonPins={props.ribbonPins}
             onToggleRibbonPin={props.onToggleRibbonPin}
@@ -6593,6 +8266,13 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             onStartBooleanToolPick={props.onStartBooleanToolPick}
             onBooleanToolPickCancel={props.onBooleanToolPickCancel}
             onPreviewChange={props.onPreviewChange}
+            tessData={props.tessData}
+            meshGeneration={props.meshGeneration}
+            transformedInstance={editorTransformedInstance}
+            occurrenceId={editorOccurrenceId}
+            dimensionHandleView={dimensionHandleView}
+            onDimensionHandleChange={handleDimensionHandleChange}
+            onDimensionHandleDraggingChange={handleDimensionHandleDraggingChange}
             measureActive={measureActive}
             measureCount={modeMeasurements.length}
             measureListOpen={measureListOpen}
@@ -6748,7 +8428,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
               : `${selectionFilter[0].toUpperCase()}${selectionFilter.slice(1)} select: single pick · box selection off`;
     const statusHints = [
         measureViewNotice,
-        selectionDetailText,
+        selectionFilter === 'auto' ? undefined : selectionDetailText,
         selectionModeHint,
         selectionNotice,
         shadingMode === 'edgesOnly' ? 'Edges-only: face/solid picking disabled' : undefined,
@@ -7007,6 +8687,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 {sketchOverlay}
                 {templatePicker}
                 {sketchSavePrompt}
+                {replaceDialog}
+                {recoveryDialogs}
                 {importBodyDialog}
                 {festimMeshOptionsDialog}
                 {festimMeshQualityDialog}
@@ -7042,11 +8724,22 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                         onOpenRecentModel={props.onOpenRecentModel}
                         onRemoveRecentModel={props.onRemoveRecentModel}
                         onClearRecentModels={props.onClearRecentModels}
+                        recoveryDrafts={props.recoveryDrafts}
+                        recoveryInvalidCount={props.recoveryInvalidCount}
+                        recoveryStatus={props.recoveryStatus}
+                        recoveryBusy={props.recoveryBusy}
+                        recoveryHidden={props.recoveryWelcomeHidden}
+                        onLaterRecoveryDraft={props.onLaterRecoveryDraft}
+                        onOpenRecoveryDraft={props.onOpenRecoveryDraft}
+                        onDiscardRecoveryDraft={props.onDiscardRecoveryDraft}
+                        onClearRecoveryDrafts={props.onRequestClearRecoveryDrafts}
                     />
                 </div>
                 {sketchOverlay}
                 {templatePicker}
                 {sketchSavePrompt}
+                {replaceDialog}
+                {recoveryDialogs}
                 {importBodyDialog}
                 {festimMeshOptionsDialog}
                 {festimMeshQualityDialog}
@@ -7077,12 +8770,23 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                             onOpenModel={props.onOpenModel}
                             onImportCad={props.onImportCad}
                             onImportCadBody={props.onImportCadBody}
+                            recoveryDrafts={props.recoveryDrafts}
+                            recoveryInvalidCount={props.recoveryInvalidCount}
+                            recoveryStatus={props.recoveryStatus}
+                            recoveryBusy={props.recoveryBusy}
+                            recoveryHidden={props.recoveryWelcomeHidden}
+                            onLaterRecoveryDraft={props.onLaterRecoveryDraft}
+                            onOpenRecoveryDraft={props.onOpenRecoveryDraft}
+                            onDiscardRecoveryDraft={props.onDiscardRecoveryDraft}
+                            onClearRecoveryDrafts={props.onRequestClearRecoveryDrafts}
                         />
                     </div>
                 )}
                 {sketchOverlay}
                 {templatePicker}
                 {sketchSavePrompt}
+                {replaceDialog}
+                {recoveryDialogs}
                 {importBodyDialog}
                 {festimMeshOptionsDialog}
                 {festimMeshQualityDialog}
@@ -7098,6 +8802,20 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             {props.loading && <NukeLoadingOverlay message={props.loadingMessage} />}
             {setupPendingOverlay}
             {navCluster}
+            {selectionActionBar}
+            {props.isolationStatus.active && (
+                <Tooltip content="Restore the hidden set from before isolation" position="left">
+                    <button
+                        type="button"
+                        className="theia-button secondary cad-viewport-isolation-status"
+                        aria-label={props.isolationStatus.actionLabel}
+                        onClick={props.onExitIsolation}
+                    >
+                        <span className="codicon codicon-filter" aria-hidden="true" />
+                        <span>{props.isolationStatus.statusText}</span>
+                    </button>
+                </Tooltip>
+            )}
             {guideCard}
             {viewCube}
             {viewBadge}
@@ -7105,6 +8823,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             {sketchOverlay}
             {templatePicker}
             {sketchSavePrompt}
+            {replaceDialog}
+            {recoveryDialogs}
             {importBodyDialog}
             {festimMeshOptionsDialog}
             {festimMeshQualityDialog}
@@ -7396,12 +9116,15 @@ interface ViewportApi {
     readonly setConnectorTriads: (triads: readonly ConnectorTriad[]) => void;
     readonly setPreviewTessellation: (tessData?: TessData) => void;
     readonly setGhostTessellation: (tessData?: TessData, changedSolidIds?: readonly number[]) => void;
+    readonly setRepairPreviewRequest: (request?: RepairPreviewRequest) => void;
     readonly setOriginAxes: (axes: OriginAxesVisibility, suppressed?: boolean) => void;
     readonly fitView: () => void;
+    readonly fitSelectedSolids: (solidIds: readonly number[]) => boolean;
     readonly zoomView: (factor: number) => void;
     readonly setStandardView: (view: 'iso' | 'top' | 'front' | 'right') => void;
     readonly getCameraState: () => CadCameraState;
     readonly setCameraState: (state: CadCameraState) => void;
+    readonly recallCameraState: (state: CadCameraState) => void;
     readonly setShading: (mode: ShadingMode) => void;
     readonly setGhostOpacity: (value: number) => void;
     readonly setViewportBackground: (style: ViewportBackgroundStyle) => void;
@@ -7414,6 +9137,7 @@ interface ViewportApi {
     readonly setMeasurementDecimals: (decimals: MeasurementDecimals) => void;
     readonly setAutoDimensionEnabled: (enabled: boolean) => void;
     readonly setSelectionFilterMode: (mode: SelectionFilterMode) => void;
+    readonly setDimensionHandle: (descriptor: DimensionHandleDescriptor | undefined) => void;
 }
 
 function initViewport(
@@ -7483,6 +9207,8 @@ function initViewport(
     onHideSolids: (solidIds: readonly number[]) => void,
     onIsolateSolids: (solidIds: readonly number[]) => void,
     onShowAllSolids: () => void,
+    onExitIsolation: () => void,
+    getIsolationActive: () => boolean,
     onClearSelection: () => void,
     onRevealFeature: (featureId: string) => void,
     onOpenBodyAppearance: (bodyId: string) => void,
@@ -7491,7 +9217,9 @@ function initViewport(
     onViewCubeUpdate: (quaternion: readonly [number, number, number, number]) => void,
     onViewNameChange: (name: string) => void,
     initialSelectionFilter: SelectionFilterMode,
-    onSelectionDetailChange: (detail: SelectionDetail | undefined, notice?: string) => void
+    onSelectionDetailChange: (detail: SelectionDetail | undefined, notice?: string) => void,
+    onSelectionActionCapture?: (capture: SelectionActionCapture | undefined) => void,
+    onSelectionActionEscape?: () => boolean
 ): ViewportApi {
     const width = container.clientWidth || 400;
     const height = container.clientHeight || 300;
@@ -7551,8 +9279,9 @@ function initViewport(
     // stay disabled, so hover+click accumulates the selection without moving
     // the view; plain gestures are untouched.
     let additiveModifierHeld = false;
+    let dimensionHandleDragging = false;
     const applyControlsEnabled = (): void => {
-        controls.enabled = !additiveModifierHeld;
+        controls.enabled = !additiveModifierHeld && !dimensionHandleDragging;
     };
 
     const modelGroup = new THREE.Group();
@@ -7573,6 +9302,13 @@ function initViewport(
     ghostGroup.name = 'cad-ghost';
     scene.add(ghostGroup);
     let ghostMeshes: THREE.Mesh[] = [];
+
+    // Transient reference-repair candidate highlight. Owns only its overlay
+    // objects/materials; source mesh/line geometry is borrowed read-only.
+    const repairPreviewGroup = new THREE.Group();
+    repairPreviewGroup.name = 'cad-repair-preview';
+    scene.add(repairPreviewGroup);
+    let repairPreviewMaterials: THREE.Material[] = [];
 
     // Connector-frame triads for mate authoring: one RGB triad per connector
     // at its solved assembly pose. Shown during connector-pick mode (hover
@@ -7705,6 +9441,21 @@ function initViewport(
     // Section mode: plane recomputed from this tessellation's bounding box.
     let currentTessData: TessData | undefined = tessData;
     let activeSection: SectionState | undefined;
+    const cameraHistory = new CameraHistory();
+    let cameraHistoryEpoch = documentStore.documentEpoch;
+    const currentCameraPose = (): CameraPose => ({
+        position: [camera.position.x, camera.position.y, camera.position.z],
+        target: [controls.target.x, controls.target.y, controls.target.z],
+        up: [camera.up.x, camera.up.y, camera.up.z]
+    });
+    const captureCameraBefore = (nextPose?: CameraPose): void => {
+        cameraHistory.captureBeforeDiscontinuousMove(currentCameraPose(), nextPose);
+    };
+    let sectionClip: SectionClip | undefined;
+    let sectionFilter: SectionHitFilter | undefined;
+    let sectionKey = 'off';
+    let poseRevision = 0;
+    const retainedBoundsCache = new RetainedBoundsCache();
     // Explode view: per-solid, transform-only viewport state. Offsets are
     // re-planned from the new payload after every buildModel; never document
     // state, never geometry edits (the reuse pool is untouched).
@@ -7806,7 +9557,7 @@ function initViewport(
             return Number.POSITIVE_INFINITY;
         }
         const cam = controller.getActiveCamera();
-        const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, cam, 1);
+        const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, cam, 1, sectionFilter);
         return candidates.length > 0 ? candidates[0].distance : Number.POSITIVE_INFINITY;
     };
 
@@ -7835,43 +9586,66 @@ function initViewport(
         const faceDistance = nearestFaceDistanceAt(ndc);
         type EdgeCandidate = PickedEdgeCandidate & { readonly distancePx: number; readonly depth: number; readonly tieBreakId: string };
         const candidates: EdgeCandidate[] = [];
+        const clipped = createRetainedSegment();
         for (const line of pickableEdgeLines()) {
             const attribute = line.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
             if (attribute === undefined || attribute.count < 2) {
                 continue;
             }
             line.updateWorldMatrix(true, false);
-            let prevScreen: { x: number; y: number } | undefined;
             let prevWorld: THREE.Vector3 | undefined;
             for (let i = 0; i < attribute.count; i++) {
                 const world = new THREE.Vector3().fromBufferAttribute(attribute, i).applyMatrix4(line.matrixWorld);
-                const screen = projectWorldPoint(world, viewProjection, cam, rect.width, rect.height);
-                if (screen !== undefined && prevScreen !== undefined && prevWorld !== undefined) {
-                    const dx = screen.x - prevScreen.x;
-                    const dy = screen.y - prevScreen.y;
-                    const lengthSq = dx * dx + dy * dy;
-                    const t = lengthSq > 0 ? Math.max(0, Math.min(1, ((px - prevScreen.x) * dx + (py - prevScreen.y) * dy) / lengthSq)) : 0;
-                    const distancePx = Math.hypot(px - (prevScreen.x + t * dx), py - (prevScreen.y + t * dy));
-                    if (distancePx <= EDGE_PICK_TOLERANCE_PX) {
-                        const closest = prevWorld.clone().lerp(world, t);
-                        const depth = raycaster.ray.origin.distanceTo(closest);
-                        const occlusionTolerance = worldPerPixelAt(closest, rect.height) * 2;
-                        if (depth <= faceDistance + occlusionTolerance) {
-                            const solidId = line.userData.solidId as number;
-                            const edgeId = line.userData.edgeId as number;
-                            const occurrenceId = instanceIdForSolid(solidId);
-                            candidates.push({
-                                hit: { solidId, kind: 'edge', localId: edgeId, occurrenceId },
-                                line,
-                                point: closest,
-                                distancePx,
-                                depth,
-                                tieBreakId: selectionCandidateTieBreakId(solidId, 'edge', edgeId, occurrenceId)
-                            });
+                if (prevWorld !== undefined) {
+                    let start = prevWorld;
+                    let end = world;
+                    if (sectionClip !== undefined) {
+                        const retained = clipSectionSegment(
+                            sectionClip,
+                            prevWorld.x,
+                            prevWorld.y,
+                            prevWorld.z,
+                            world.x,
+                            world.y,
+                            world.z,
+                            clipped
+                        );
+                        if (retained === undefined) {
+                            prevWorld = world;
+                            continue;
+                        }
+                        start = new THREE.Vector3(...retained.start);
+                        end = new THREE.Vector3(...retained.end);
+                    }
+                    const prevScreen = projectWorldPoint(start, viewProjection, cam, rect.width, rect.height);
+                    const screen = projectWorldPoint(end, viewProjection, cam, rect.width, rect.height);
+                    if (screen !== undefined && prevScreen !== undefined) {
+                        const dx = screen.x - prevScreen.x;
+                        const dy = screen.y - prevScreen.y;
+                        const lengthSq = dx * dx + dy * dy;
+                        const t =
+                            lengthSq > 0 ? Math.max(0, Math.min(1, ((px - prevScreen.x) * dx + (py - prevScreen.y) * dy) / lengthSq)) : 0;
+                        const distancePx = Math.hypot(px - (prevScreen.x + t * dx), py - (prevScreen.y + t * dy));
+                        if (distancePx <= EDGE_PICK_TOLERANCE_PX) {
+                            const closest = start.clone().lerp(end, t);
+                            const depth = raycaster.ray.origin.distanceTo(closest);
+                            const occlusionTolerance = worldPerPixelAt(closest, rect.height) * 2;
+                            if (depth <= faceDistance + occlusionTolerance) {
+                                const solidId = line.userData.solidId as number;
+                                const edgeId = line.userData.edgeId as number;
+                                const occurrenceId = instanceIdForSolid(solidId);
+                                candidates.push({
+                                    hit: { solidId, kind: 'edge', localId: edgeId, occurrenceId },
+                                    line,
+                                    point: closest,
+                                    distancePx,
+                                    depth,
+                                    tieBreakId: selectionCandidateTieBreakId(solidId, 'edge', edgeId, occurrenceId)
+                                });
+                            }
                         }
                     }
                 }
-                prevScreen = screen;
                 prevWorld = world;
             }
         }
@@ -7918,6 +9692,9 @@ function initViewport(
             const occurrenceId = instanceIdForSolid(solid.solidId);
             for (let i = 0; i + 2 < vertices.length; i += 3) {
                 const world = new THREE.Vector3(vertices[i], vertices[i + 1], vertices[i + 2]).applyMatrix4(mesh.matrixWorld);
+                if (sectionClip !== undefined && !isPointRetained(sectionClip, world.x, world.y, world.z)) {
+                    continue;
+                }
                 const screen = projectWorldPoint(world, viewProjection, cam, rect.width, rect.height);
                 if (screen === undefined) {
                     continue;
@@ -7967,6 +9744,57 @@ function initViewport(
         );
     };
 
+    const solidBodyId = (solidId: number): string | undefined => {
+        const solid = currentTessData?.solids.find((entry) => entry.solidId === solidId);
+        if (solid?.bodyId !== undefined) {
+            return solid.bodyId;
+        }
+        return currentTessData?.faces.find((entry) => entry.solidId === solidId)?.bodyId;
+    };
+
+    const pointObject = (point: THREE.Vector3 | undefined): { x: number; y: number; z: number } | undefined =>
+        point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)
+            ? { x: point.x, y: point.y, z: point.z }
+            : undefined;
+
+    const pointerActionAnchor = (
+        event: MouseEvent,
+        point: THREE.Vector3,
+        solidId: number,
+        occurrenceId?: string
+    ): SelectionActionAnchor | undefined => {
+        const rect = renderer.domElement.getBoundingClientRect();
+        return createPointerSelectionActionAnchor({
+            pointer: { x: event.clientX - rect.left, y: event.clientY - rect.top },
+            world: { x: point.x, y: point.y, z: point.z },
+            solidId,
+            ...(occurrenceId !== undefined ? { occurrenceId } : {})
+        });
+    };
+
+    const faceActionTarget = (
+        solidId: number,
+        faceId: number,
+        occurrenceId: string | undefined,
+        fingerprint: FaceFingerprint | undefined,
+        point: THREE.Vector3 | undefined,
+        bodyId?: string
+    ): SelectionActionGeometryTarget => {
+        const world = pointObject(point);
+        return {
+            solidId,
+            localId: faceId,
+            ...(occurrenceId !== undefined ? { occurrenceId } : {}),
+            ...((bodyId ?? solidBodyId(solidId) !== undefined) ? { bodyId: bodyId ?? solidBodyId(solidId) } : {}),
+            ...(world !== undefined ? { point: [world.x, world.y, world.z] } : {}),
+            face: {
+                planar: fingerprint?.surfaceType === 'plane',
+                ...(fingerprint !== undefined ? { fingerprint } : {}),
+                ...(world !== undefined ? { point: [world.x, world.y, world.z] } : {})
+            }
+        };
+    };
+
     const applySelectionDetailHighlight = (): void => {
         if (!selectionToolActive()) {
             if (selectionFilterMode === 'edge') {
@@ -7999,7 +9827,13 @@ function initViewport(
 
     const applyPickedDetail = (
         detail: SelectionDetail,
-        options: { readonly line?: THREE.Line; readonly vertexPoint?: MeasurePoint3D; readonly additive?: boolean }
+        options: {
+            readonly line?: THREE.Line;
+            readonly vertexPoint?: MeasurePoint3D;
+            readonly additive?: boolean;
+            readonly target?: SelectionActionGeometryTarget;
+            readonly anchor?: SelectionActionAnchor;
+        }
     ): void => {
         activeSelectionDetail = detail;
         selectionHoverEdge = undefined;
@@ -8030,6 +9864,12 @@ function initViewport(
         selectionHoverEdge = options.line;
         applySelectionDetailHighlight();
         onSelectionDetailChange(detail);
+        onSelectionActionCapture?.({
+            trigger: 'viewport-pick',
+            detail,
+            ...(options.target !== undefined ? { target: options.target } : {}),
+            ...(options.anchor !== undefined ? { anchor: options.anchor } : {})
+        });
         renderScene();
     };
 
@@ -8537,6 +10377,484 @@ function initViewport(
     };
 
     let controller: SketchModeController;
+
+    // Dedicated viewport dimension-handle surface. The editor owns the draft
+    // and descriptor; this layer only projects/draws the guide and owns one
+    // captured pointer while dragging. All coordinates are container-relative
+    // CSS pixels, and the camera/pointer/start value are frozen at pointerdown.
+    const dimensionHandleLayer = document.createElement('div');
+    dimensionHandleLayer.className = 'cad-dimension-handle-layer';
+    dimensionHandleLayer.style.display = 'none';
+    container.appendChild(dimensionHandleLayer);
+    const dimensionHandleWitness = document.createElement('div');
+    dimensionHandleWitness.className = 'cad-dimension-handle-witness';
+    const dimensionHandleMirroredWitness = document.createElement('div');
+    dimensionHandleMirroredWitness.className = 'cad-dimension-handle-witness cad-dimension-handle-witness-mirrored';
+    const dimensionHandleMirroredGrip = document.createElement('div');
+    dimensionHandleMirroredGrip.className = 'cad-dimension-handle-grip cad-dimension-handle-grip-mirrored';
+    const dimensionHandleGrip = document.createElement('button');
+    dimensionHandleGrip.type = 'button';
+    dimensionHandleGrip.className = 'cad-dimension-handle-grip';
+    const dimensionHandleReadout = document.createElement('div');
+    dimensionHandleReadout.className = 'cad-dimension-handle-readout';
+    const dimensionHandleAnchorDot = document.createElement('div');
+    dimensionHandleAnchorDot.className = 'cad-dimension-handle-anchor';
+    const dimensionHandleDisabled = document.createElement('div');
+    dimensionHandleDisabled.className = 'cad-dimension-handle-unavailable';
+    dimensionHandleDisabled.setAttribute('role', 'status');
+    dimensionHandleDisabled.style.display = 'none';
+    dimensionHandleLayer.append(
+        dimensionHandleWitness,
+        dimensionHandleMirroredWitness,
+        dimensionHandleAnchorDot,
+        dimensionHandleMirroredGrip,
+        dimensionHandleGrip,
+        dimensionHandleReadout,
+        dimensionHandleDisabled
+    );
+
+    const dimensionHandleSession = new DimensionHandleSession();
+    let activeDimensionHandle: DimensionHandleDescriptor | undefined;
+    let dimensionHandleLastDragValue: number | undefined;
+    let dimensionHandleCapturedPointerId: number | undefined;
+    let dimensionHandleRaf: number | undefined;
+    let dimensionHandlePendingPointer:
+        | {
+              readonly pointerId: number;
+              readonly clientX: number;
+              readonly clientY: number;
+              readonly rawClientX: number;
+              readonly rawClientY: number;
+              readonly rect: DOMRect;
+          }
+        | undefined;
+    let dimensionHandleFrozenCamera: THREE.Camera | undefined;
+    let dimensionHandleFrozenRect: DOMRect | undefined;
+    let dimensionHandleDragIdentity: DimensionHandleIdentity | undefined;
+    let dimensionHandleAnnouncedDisabledReason: string | undefined;
+    const dimensionHandleMatrix = new THREE.Matrix4();
+    const dimensionHandleCameraPosition = new THREE.Vector3();
+    const dimensionHandleRaycaster = new THREE.Raycaster();
+
+    const dimensionHandleCameraFor = (cam: THREE.Camera): DimensionHandleCamera => {
+        const width = Math.max(container.clientWidth || 1, 1);
+        const height = Math.max(container.clientHeight || 1, 1);
+        cam.updateMatrixWorld();
+        cam.getWorldPosition(dimensionHandleCameraPosition);
+        const viewProjection = dimensionHandleMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).elements;
+        const isOrtho = (cam as unknown as { isOrthographicCamera?: boolean }).isOrthographicCamera === true;
+        if (isOrtho) {
+            const ortho = cam as THREE.OrthographicCamera;
+            return {
+                position: {
+                    x: dimensionHandleCameraPosition.x,
+                    y: dimensionHandleCameraPosition.y,
+                    z: dimensionHandleCameraPosition.z
+                },
+                projection: 'orthographic',
+                orthoWorldHeight: Math.max((ortho.top - ortho.bottom) / Math.max(ortho.zoom, 1e-9), 1e-9),
+                viewportWidth: width,
+                viewportHeight: height,
+                viewProjection: Array.from(viewProjection)
+            };
+        }
+        const perspective = cam as THREE.PerspectiveCamera;
+        return {
+            position: {
+                x: dimensionHandleCameraPosition.x,
+                y: dimensionHandleCameraPosition.y,
+                z: dimensionHandleCameraPosition.z
+            },
+            projection: 'perspective',
+            fovYDegrees: perspective.fov,
+            viewportWidth: width,
+            viewportHeight: height,
+            viewProjection: Array.from(viewProjection)
+        };
+    };
+
+    const dimensionPointerRay = (
+        clientX: number,
+        clientY: number,
+        rect: DOMRect,
+        frozenCamera: THREE.Camera
+    ): { readonly origin: { x: number; y: number; z: number }; readonly direction: { x: number; y: number; z: number } } | undefined => {
+        if (rect.width <= 0 || rect.height <= 0) {
+            return undefined;
+        }
+        const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+        try {
+            dimensionHandleRaycaster.setFromCamera(ndc, frozenCamera);
+        } catch {
+            return undefined;
+        }
+        const origin = dimensionHandleRaycaster.ray.origin;
+        const direction = dimensionHandleRaycaster.ray.direction;
+        if (
+            !Number.isFinite(origin.x) ||
+            !Number.isFinite(origin.y) ||
+            !Number.isFinite(origin.z) ||
+            !Number.isFinite(direction.x) ||
+            !Number.isFinite(direction.y) ||
+            !Number.isFinite(direction.z)
+        ) {
+            return undefined;
+        }
+        return {
+            origin: { x: origin.x, y: origin.y, z: origin.z },
+            direction: { x: direction.x, y: direction.y, z: direction.z }
+        };
+    };
+
+    const dimensionHandleIsViewDisabled = (
+        descriptor: ValidDimensionHandleDescriptor,
+        cameraInfo: DimensionHandleCamera
+    ): { readonly reason?: string; readonly anchorVisible: boolean } => {
+        const exploded = explodeFactor > 0;
+        const clipped =
+            sectionClip !== undefined && !isPointRetained(sectionClip, descriptor.anchor.x, descriptor.anchor.y, descriptor.anchor.z);
+        const projected = projectDimensionWorldPoint(descriptor.anchor, cameraInfo);
+        const behindCamera = !projected.visible;
+        const reason = dimensionHandleViewDisabledReason({
+            exploded,
+            anchorClippedBySection: clipped,
+            anchorBehindCamera: behindCamera
+        });
+        return { reason, anchorVisible: projected.visible };
+    };
+
+    const positionDimensionHandleLine = (
+        element: HTMLDivElement,
+        from: { readonly x: number; readonly y: number },
+        to: { readonly x: number; readonly y: number }
+    ): void => {
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const length = Math.hypot(dx, dy);
+        element.style.display = length > 0.5 ? '' : 'none';
+        element.style.left = `${from.x}px`;
+        element.style.top = `${from.y}px`;
+        element.style.width = `${Math.max(length, 0)}px`;
+        element.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+    };
+
+    const updateDimensionHandleOverlay = (): void => {
+        const descriptor = activeDimensionHandle;
+        if (descriptor === undefined) {
+            dimensionHandleLayer.style.display = 'none';
+            dimensionHandleAnnouncedDisabledReason = undefined;
+            return;
+        }
+        dimensionHandleLayer.style.display = 'block';
+        const cam = controller?.getActiveCamera?.() ?? camera;
+        const cameraInfo = dimensionHandleCameraFor(cam);
+        if (!descriptor.valid) {
+            dimensionHandleGrip.style.display = 'none';
+            dimensionHandleMirroredGrip.style.display = 'none';
+            dimensionHandleWitness.style.display = 'none';
+            dimensionHandleMirroredWitness.style.display = 'none';
+            dimensionHandleAnchorDot.style.display = 'none';
+            dimensionHandleReadout.style.display = 'none';
+            dimensionHandleDisabled.style.display = '';
+            dimensionHandleDisabled.textContent = descriptor.disabledReason;
+            dimensionHandleDisabled.style.left = `${Math.round(cameraInfo.viewportWidth / 2)}px`;
+            dimensionHandleDisabled.style.top = `12px`;
+            return;
+        }
+        const viewCheck = dimensionHandleIsViewDisabled(descriptor, cameraInfo);
+        if (viewCheck.reason !== undefined) {
+            dimensionHandleGrip.style.display = 'none';
+            dimensionHandleMirroredGrip.style.display = 'none';
+            dimensionHandleWitness.style.display = 'none';
+            dimensionHandleMirroredWitness.style.display = 'none';
+            dimensionHandleAnchorDot.style.display = 'none';
+            dimensionHandleReadout.style.display = 'none';
+            dimensionHandleDisabled.style.display = '';
+            dimensionHandleDisabled.textContent = viewCheck.reason;
+            dimensionHandleDisabled.style.left = `${Math.round(cameraInfo.viewportWidth / 2)}px`;
+            dimensionHandleDisabled.style.top = `12px`;
+            if (dimensionHandleAnnouncedDisabledReason !== viewCheck.reason) {
+                dimensionHandleAnnouncedDisabledReason = viewCheck.reason;
+                descriptor.callbacks.announce?.(viewCheck.reason);
+            }
+            return;
+        }
+        dimensionHandleAnnouncedDisabledReason = undefined;
+        dimensionHandleDisabled.style.display = 'none';
+        const value =
+            dimensionHandleLastDragValue !== undefined && dimensionHandleSession.isDragging
+                ? dimensionHandleLastDragValue
+                : descriptor.value;
+        let geometry;
+        try {
+            geometry = dimensionHandleGeometry(descriptor, value);
+        } catch {
+            dimensionHandleGrip.style.display = 'none';
+            dimensionHandleMirroredGrip.style.display = 'none';
+            dimensionHandleWitness.style.display = 'none';
+            dimensionHandleMirroredWitness.style.display = 'none';
+            dimensionHandleAnchorDot.style.display = 'none';
+            dimensionHandleReadout.style.display = 'none';
+            dimensionHandleDisabled.style.display = '';
+            dimensionHandleDisabled.textContent = 'The dimension handle could not be projected.';
+            dimensionHandleDisabled.style.left = `${Math.round(cameraInfo.viewportWidth / 2)}px`;
+            dimensionHandleDisabled.style.top = '12px';
+            return;
+        }
+        const anchorScreen = projectDimensionWorldPoint(geometry.anchor, cameraInfo);
+        const handleScreen = projectDimensionWorldPoint(geometry.handle, cameraInfo);
+        if (!anchorScreen.visible || !handleScreen.visible) {
+            dimensionHandleGrip.style.display = 'none';
+            dimensionHandleMirroredGrip.style.display = 'none';
+            dimensionHandleWitness.style.display = 'none';
+            dimensionHandleMirroredWitness.style.display = 'none';
+            dimensionHandleAnchorDot.style.display = 'none';
+            dimensionHandleReadout.style.display = 'none';
+            dimensionHandleDisabled.style.display = '';
+            dimensionHandleDisabled.textContent = 'The dimension handle anchor is behind the camera.';
+            dimensionHandleDisabled.style.left = `${Math.round(cameraInfo.viewportWidth / 2)}px`;
+            dimensionHandleDisabled.style.top = '12px';
+            return;
+        }
+        const clampX = (x: number): number => Math.min(Math.max(x, 8), cameraInfo.viewportWidth - 8);
+        const clampY = (y: number): number => Math.min(Math.max(y, 8), cameraInfo.viewportHeight - 8);
+        const handlePos = { x: clampX(handleScreen.x), y: clampY(handleScreen.y) };
+        const anchorPos = { x: anchorScreen.x, y: anchorScreen.y };
+        dimensionHandleAnchorDot.style.display = '';
+        dimensionHandleAnchorDot.style.left = `${anchorPos.x}px`;
+        dimensionHandleAnchorDot.style.top = `${anchorPos.y}px`;
+        positionDimensionHandleLine(dimensionHandleWitness, anchorPos, handlePos);
+        dimensionHandleGrip.style.display = '';
+        dimensionHandleGrip.style.left = `${handlePos.x}px`;
+        dimensionHandleGrip.style.top = `${handlePos.y}px`;
+        dimensionHandleGrip.disabled = false;
+        dimensionHandleGrip.setAttribute('aria-label', `${geometry.label}. Drag to adjust.`);
+        dimensionHandleGrip.dataset.fieldKind = descriptor.fieldKind;
+        dimensionHandleGrip.dataset.editorToken = descriptor.editorToken;
+        const axisDx = handlePos.x - anchorPos.x;
+        const axisDy = handlePos.y - anchorPos.y;
+        dimensionHandleGrip.style.cursor = Math.abs(axisDy) > Math.abs(axisDx) ? 'ns-resize' : 'ew-resize';
+        if (geometry.mirroredHandle !== undefined) {
+            const mirroredScreen = projectDimensionWorldPoint(geometry.mirroredHandle, cameraInfo);
+            if (mirroredScreen.visible) {
+                const mirroredPos = { x: clampX(mirroredScreen.x), y: clampY(mirroredScreen.y) };
+                positionDimensionHandleLine(dimensionHandleMirroredWitness, anchorPos, mirroredPos);
+                dimensionHandleMirroredGrip.style.display = '';
+                dimensionHandleMirroredGrip.style.left = `${mirroredPos.x}px`;
+                dimensionHandleMirroredGrip.style.top = `${mirroredPos.y}px`;
+            } else {
+                dimensionHandleMirroredGrip.style.display = 'none';
+                dimensionHandleMirroredWitness.style.display = 'none';
+            }
+        } else {
+            dimensionHandleMirroredGrip.style.display = 'none';
+            dimensionHandleMirroredWitness.style.display = 'none';
+        }
+        dimensionHandleReadout.style.display = '';
+        dimensionHandleReadout.textContent = geometry.readout;
+        dimensionHandleReadout.style.left = `${clampX(handlePos.x + 16)}px`;
+        dimensionHandleReadout.style.top = `${clampY(handlePos.y - 28)}px`;
+    };
+
+    const clearDimensionHandleDragState = (): void => {
+        if (dimensionHandleRaf !== undefined) {
+            cancelAnimationFrame(dimensionHandleRaf);
+            dimensionHandleRaf = undefined;
+        }
+        dimensionHandlePendingPointer = undefined;
+        if (dimensionHandleCapturedPointerId !== undefined) {
+            const pointerId = dimensionHandleCapturedPointerId;
+            dimensionHandleCapturedPointerId = undefined;
+            try {
+                if (dimensionHandleGrip.hasPointerCapture(pointerId)) {
+                    dimensionHandleGrip.releasePointerCapture(pointerId);
+                }
+            } catch {
+                // Capture may already be gone.
+            }
+        }
+        dimensionHandleFrozenCamera = undefined;
+        dimensionHandleFrozenRect = undefined;
+        dimensionHandleDragIdentity = undefined;
+        dimensionHandleLastDragValue = undefined;
+        if (dimensionHandleDragging) {
+            dimensionHandleDragging = false;
+            applyControlsEnabled();
+        }
+        updateDimensionHandleOverlay();
+    };
+
+    const processDimensionHandlePendingMove = (): void => {
+        const pending = dimensionHandlePendingPointer;
+        dimensionHandlePendingPointer = undefined;
+        if (pending === undefined || !dimensionHandleSession.isDragging) {
+            return;
+        }
+        const frozenCamera = dimensionHandleFrozenCamera;
+        if (frozenCamera === undefined) {
+            return;
+        }
+        const ray = dimensionPointerRay(pending.rawClientX, pending.rawClientY, pending.rect, frozenCamera);
+        const pointer: DimensionHandlePointer = {
+            pointerId: pending.pointerId,
+            clientX: pending.clientX,
+            clientY: pending.clientY,
+            ...(ray !== undefined ? { ray } : {})
+        };
+        const result = dimensionHandleSession.move(pointer, dimensionHandleDragIdentity);
+        if (result.kind === 'update') {
+            dimensionHandleLastDragValue = result.update.value;
+            if (result.update.changed) {
+                dimensionHandleReadout.textContent = result.update.readout;
+            }
+            updateDimensionHandleOverlay();
+        } else if (result.kind === 'stale') {
+            clearDimensionHandleDragState();
+        }
+    };
+
+    const onDimensionHandlePointerDown = (event: PointerEvent): void => {
+        if (event.button !== 0 || event.pointerId === undefined || dimensionHandleSession.isDragging) {
+            return;
+        }
+        const descriptor = activeDimensionHandle;
+        if (descriptor === undefined || !descriptor.valid) {
+            return;
+        }
+        const cam = controller.getActiveCamera();
+        const cameraInfo = dimensionHandleCameraFor(cam);
+        const viewCheck = dimensionHandleIsViewDisabled(descriptor, cameraInfo);
+        if (viewCheck.reason !== undefined) {
+            descriptor.callbacks.announce?.(viewCheck.reason);
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = container.getBoundingClientRect();
+        const frozen = cam.clone() as THREE.Camera;
+        frozen.position.copy(cam.position);
+        frozen.quaternion.copy(cam.quaternion);
+        frozen.scale.copy(cam.scale);
+        frozen.matrixWorld.copy(cam.matrixWorld);
+        frozen.matrixWorldInverse.copy(cam.matrixWorldInverse);
+        frozen.projectionMatrix.copy(cam.projectionMatrix);
+        frozen.projectionMatrixInverse.copy(cam.projectionMatrixInverse);
+        const ray = dimensionPointerRay(event.clientX, event.clientY, rect, frozen);
+        const pointer: DimensionHandlePointer = {
+            pointerId: event.pointerId,
+            clientX: event.clientX - rect.left,
+            clientY: event.clientY - rect.top,
+            ...(ray !== undefined ? { ray } : {})
+        };
+        const identity = dimensionHandleIdentityOf(descriptor);
+        const started = dimensionHandleSession.begin(descriptor, cameraInfo, pointer, { screenRulerDirection: { x: 0, y: -1 } }, identity);
+        if (started.kind !== 'started') {
+            if (started.kind === 'unavailable') {
+                descriptor.callbacks.announce?.(started.reason);
+            }
+            return;
+        }
+        dimensionHandleDragging = true;
+        dimensionHandleFrozenCamera = frozen;
+        dimensionHandleFrozenRect = rect;
+        dimensionHandleDragIdentity = identity;
+        dimensionHandleLastDragValue = descriptor.value;
+        dimensionHandleCapturedPointerId = event.pointerId;
+        try {
+            dimensionHandleGrip.setPointerCapture(event.pointerId);
+        } catch {
+            // Pointer capture is best-effort; window blur/up still clean up.
+        }
+        applyControlsEnabled();
+        dimensionHandleGrip.classList.add('dragging');
+        descriptor.callbacks.announce?.(`Adjusting ${descriptor.label ?? descriptor.fieldKind}.`);
+        updateDimensionHandleOverlay();
+    };
+
+    const onDimensionHandlePointerMove = (event: PointerEvent): void => {
+        if (!dimensionHandleSession.isDragging || event.pointerId !== dimensionHandleSession.activePointerId) {
+            return;
+        }
+        const rect = dimensionHandleFrozenRect ?? container.getBoundingClientRect();
+        dimensionHandlePendingPointer = {
+            pointerId: event.pointerId,
+            clientX: event.clientX - rect.left,
+            clientY: event.clientY - rect.top,
+            rawClientX: event.clientX,
+            rawClientY: event.clientY,
+            rect
+        };
+        event.preventDefault();
+        if (dimensionHandleRaf === undefined) {
+            dimensionHandleRaf = requestAnimationFrame(() => {
+                dimensionHandleRaf = undefined;
+                processDimensionHandlePendingMove();
+            });
+        }
+    };
+
+    const onDimensionHandlePointerUp = (event: PointerEvent): void => {
+        if (!dimensionHandleSession.isDragging || event.pointerId !== dimensionHandleSession.activePointerId) {
+            return;
+        }
+        event.preventDefault();
+        processDimensionHandlePendingMove();
+        dimensionHandleSession.end(event.pointerId, dimensionHandleDragIdentity);
+        dimensionHandleGrip.classList.remove('dragging');
+        clearDimensionHandleDragState();
+    };
+
+    const onDimensionHandleLostCapture = (event: PointerEvent): void => {
+        if (!dimensionHandleSession.isDragging || event.pointerId !== dimensionHandleSession.activePointerId) {
+            return;
+        }
+        processDimensionHandlePendingMove();
+        dimensionHandleSession.lostCapture(event.pointerId);
+        dimensionHandleGrip.classList.remove('dragging');
+        clearDimensionHandleDragState();
+    };
+
+    const onDimensionHandleWindowBlur = (): void => {
+        if (!dimensionHandleSession.isDragging) {
+            return;
+        }
+        dimensionHandleSession.blur();
+        dimensionHandleGrip.classList.remove('dragging');
+        clearDimensionHandleDragState();
+    };
+
+    dimensionHandleGrip.addEventListener('pointerdown', onDimensionHandlePointerDown);
+    dimensionHandleGrip.addEventListener('pointermove', onDimensionHandlePointerMove);
+    dimensionHandleGrip.addEventListener('pointerup', onDimensionHandlePointerUp);
+    dimensionHandleGrip.addEventListener('pointercancel', onDimensionHandleLostCapture);
+    dimensionHandleGrip.addEventListener('lostpointercapture', onDimensionHandleLostCapture);
+    window.addEventListener('blur', onDimensionHandleWindowBlur);
+
+    const setDimensionHandle = (descriptor: DimensionHandleDescriptor | undefined): void => {
+        if (descriptor === undefined) {
+            if (dimensionHandleSession.isDragging) {
+                dimensionHandleSession.editorClose();
+                dimensionHandleGrip.classList.remove('dragging');
+                clearDimensionHandleDragState();
+            }
+            activeDimensionHandle = undefined;
+            updateDimensionHandleOverlay();
+            return;
+        }
+        if (dimensionHandleSession.isDragging) {
+            const activeIdentity = dimensionHandleSession.activeIdentity;
+            const nextIdentity = dimensionHandleIdentityOf(descriptor);
+            if (!descriptor.valid || (activeIdentity !== undefined && !isDimensionHandleIdentityCurrent(activeIdentity, nextIdentity))) {
+                dimensionHandleSession.finish('geometry-change');
+                dimensionHandleGrip.classList.remove('dragging');
+                clearDimensionHandleDragState();
+            }
+        }
+        activeDimensionHandle = descriptor;
+        dimensionHandleLastDragValue = undefined;
+        updateDimensionHandleOverlay();
+    };
+
     const renderScene = (): void => {
         const cam = controller.getActiveCamera();
         // World-origin axes are document-mode chrome that need a loaded model:
@@ -8564,6 +10882,7 @@ function initViewport(
         // flash newly created measure markers at their initial unit scale.
         cam.updateMatrixWorld();
         updateMeasureOverlays();
+        updateDimensionHandleOverlay();
         renderer.render(scene, cam);
         updateViewCube();
     };
@@ -8621,15 +10940,48 @@ function initViewport(
     // Single source of truth for all material fiddling: shading-mode changes,
     // ghost-opacity changes, section changes, and fresh rebuilds funnel through
     // here so the active mode, opacity, and clipping plane survive model rebuilds.
+    const clearRepairPreviewOverlay = (): void => {
+        while (repairPreviewGroup.children.length > 0) {
+            repairPreviewGroup.remove(repairPreviewGroup.children[0]);
+        }
+        for (const material of repairPreviewMaterials) {
+            material.dispose();
+        }
+        repairPreviewMaterials = [];
+    };
+
     const computeSectionPlanes = (): THREE.Plane[] | null => {
-        if (activeSection === undefined || currentTessData === undefined) {
+        const previousKey = sectionKey;
+        const nextClip =
+            activeSection !== undefined && currentTessData !== undefined
+                ? sectionClipFromState(activeSection, currentTessData.boundingBox)
+                : undefined;
+        const nextKey = sectionClipKey(activeSection, currentTessData?.boundingBox);
+        sectionClip = nextClip;
+        sectionFilter = nextClip === undefined ? undefined : createSectionHitFilter(nextClip);
+        if (nextKey !== previousKey) {
+            sectionKey = nextKey;
+            retainedBoundsCache.clear();
+            closeViewportOverlays();
+            faceHighlighter.clear();
+            edgeHighlighter.clear();
+            selectionHoverEdge = undefined;
+            selectionHoverVertex = undefined;
+            curvePickHoverId = undefined;
+            measureHover = undefined;
+            if (activeSelectionDetail !== undefined) {
+                clearActiveSelectionDetail(true);
+            }
+        }
+        if (nextClip === undefined) {
             return null;
         }
-        const plane = sectionPlaneFromBox(activeSection, currentTessData.boundingBox);
-        return [new THREE.Plane(new THREE.Vector3(...plane.normal), plane.constant)];
+        return [new THREE.Plane(new THREE.Vector3(...nextClip.plane.normal), nextClip.plane.constant)];
     };
     const applyShading = (): void => {
         const clippingPlanes = computeSectionPlanes();
+        faceHighlighter.setClippingPlanes(clippingPlanes);
+        edgeHighlighter.setClippingPlanes(clippingPlanes);
         const flags = meshShadingFlags(shading, ghostOpacity);
         // Flags are role-wide: bodies without overrides share the two core
         // materials, so the shading mode lands on the materials directly;
@@ -8669,7 +11021,76 @@ function initViewport(
         applyCurveVisibility();
         edgeLineMaterial.clippingPlanes = clippingPlanes;
         edgeLineMaterial.needsUpdate = true;
+        curveLineMaterial.clippingPlanes = clippingPlanes;
+        curveLineMaterial.needsUpdate = true;
+        curveLineHighlightMaterial.clippingPlanes = clippingPlanes;
+        curveLineHighlightMaterial.needsUpdate = true;
         applyHighlight();
+    };
+
+    const setRepairPreviewRequest = (request?: RepairPreviewRequest): void => {
+        clearRepairPreviewOverlay();
+        if (request === undefined || request.resolution.status !== 'unique') {
+            renderScene();
+            return;
+        }
+        const target = request.resolution.target;
+        modelGroup.updateMatrixWorld(true);
+        const planes = computeSectionPlanes();
+        if (target.kind === 'face') {
+            const source = meshes.find(
+                (mesh) =>
+                    mesh.userData.solidId === target.solidId &&
+                    mesh.userData.faceId === target.faceId &&
+                    (target.occurrenceId === undefined || (mesh.userData.instanceId as string | undefined) === target.occurrenceId)
+            );
+            if (source !== undefined) {
+                const material = new THREE.MeshBasicMaterial({
+                    color: new THREE.Color('#ffb74d'),
+                    transparent: true,
+                    opacity: 0.5,
+                    depthTest: true,
+                    depthWrite: false,
+                    side: THREE.DoubleSide,
+                    polygonOffset: true,
+                    polygonOffsetFactor: -1,
+                    polygonOffsetUnits: -1
+                });
+                material.clippingPlanes = planes;
+                material.needsUpdate = true;
+                repairPreviewMaterials.push(material);
+                const overlay = new THREE.Mesh(source.geometry, material);
+                overlay.name = 'cad-repair-preview-face';
+                overlay.matrixAutoUpdate = false;
+                overlay.matrix.copy(source.matrixWorld);
+                overlay.renderOrder = 1001;
+                repairPreviewGroup.add(overlay);
+            }
+        } else {
+            const ids = new Set<number>(target.duplicateEdgeIds ?? (target.edgeId !== undefined ? [target.edgeId] : [target.rowId]));
+            if (target.edgeId !== undefined) {
+                ids.add(target.edgeId);
+            }
+            const sources = edgeLines.filter((line) => line.userData.solidId === target.solidId && ids.has(line.userData.edgeId as number));
+            for (const source of sources) {
+                const material = new THREE.LineBasicMaterial({
+                    color: new THREE.Color('#ffb74d'),
+                    transparent: true,
+                    opacity: 0.95,
+                    depthTest: true
+                });
+                material.clippingPlanes = planes;
+                material.needsUpdate = true;
+                repairPreviewMaterials.push(material);
+                const overlay = new THREE.Line(source.geometry, material);
+                overlay.name = 'cad-repair-preview-edge';
+                overlay.matrixAutoUpdate = false;
+                overlay.matrix.copy(source.matrixWorld);
+                overlay.renderOrder = 1002;
+                repairPreviewGroup.add(overlay);
+            }
+        }
+        renderScene();
     };
 
     /**
@@ -8766,6 +11187,8 @@ function initViewport(
     let instanceGroups: THREE.Group[] = [];
 
     const applyInstanceGroups = (): void => {
+        poseRevision++;
+        retainedBoundsCache.clear();
         for (const group of instanceGroups) {
             modelGroup.remove(group);
         }
@@ -8903,6 +11326,8 @@ function initViewport(
      * so the zero write is unconditional.
      */
     const applyExplode = (): void => {
+        poseRevision++;
+        retainedBoundsCache.clear();
         if (explodeFactor <= 0 || currentTessData === undefined) {
             for (const mesh of meshes) {
                 mesh.position.set(0, 0, 0);
@@ -8952,6 +11377,11 @@ function initViewport(
     };
 
     const buildModel = (data?: TessData): void => {
+        clearRepairPreviewOverlay();
+        if (data === undefined || documentStore.documentEpoch !== cameraHistoryEpoch) {
+            cameraHistory.clear();
+            cameraHistoryEpoch = documentStore.documentEpoch;
+        }
         // A rebuild is a new geometry generation: transient picked details
         // never survive it (their ids are positional).
         selectionGeneration += 1;
@@ -9155,63 +11585,138 @@ function initViewport(
     };
 
     /** Fit the camera to one solid's bounding box along the current view direction. */
-    const fitToSolid = (solidId: number): void => {
-        const box = new THREE.Box3();
-        let found = false;
-        // Instance groups carry the solved Mat4 on the parent; refresh world
-        // matrices so per-instance framing uses posed geometry.
+    /** World-space bounds of visible solids (or selected visible ones), clipped to the section. */
+    const collectFramingBounds = (solidIds?: ReadonlySet<number>): THREE.Box3 | undefined => {
+        if (currentTessData === undefined || meshes.length === 0) {
+            return undefined;
+        }
         modelGroup.updateMatrixWorld(true);
+        const bounds = new THREE.Box3();
+        const meshBox = new THREE.Box3();
+        const min = new THREE.Vector3();
+        const max = new THREE.Vector3();
+        const boxSectionKey = sectionClipKey(activeSection, currentTessData.boundingBox);
+        let found = false;
         for (const mesh of meshes) {
-            if (mesh.userData.solidId !== solidId) {
+            const solidId = mesh.userData.solidId as number;
+            if (hiddenSolidIds.has(solidId)) {
+                continue;
+            }
+            if (solidIds !== undefined && !solidIds.has(solidId)) {
                 continue;
             }
             if (mesh.geometry.boundingBox === null) {
                 mesh.geometry.computeBoundingBox();
             }
-            box.expandByObject(mesh);
+            meshBox.setFromObject(mesh);
+            if (meshBox.isEmpty()) {
+                continue;
+            }
+            const clip = sectionClip;
+            if (clip !== undefined) {
+                const relation = classifySectionBounds(
+                    clip,
+                    [meshBox.min.x, meshBox.min.y, meshBox.min.z],
+                    [meshBox.max.x, meshBox.max.y, meshBox.max.z]
+                );
+                if (relation === 'clipped') {
+                    continue;
+                }
+                if (relation === 'straddling') {
+                    const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+                    if (position === undefined) {
+                        continue;
+                    }
+                    const retained = retainedBoundsCache.getOrCompute(mesh, mesh.geometry, boxSectionKey, String(poseRevision), () =>
+                        retainedMeshBounds(
+                            clip,
+                            position.array as ArrayLike<number>,
+                            (mesh.geometry.index?.array as ArrayLike<number> | undefined) ?? undefined,
+                            mesh.matrixWorld.elements
+                        )
+                    );
+                    if (retained === undefined) {
+                        continue;
+                    }
+                    min.set(retained.min[0], retained.min[1], retained.min[2]);
+                    max.set(retained.max[0], retained.max[1], retained.max[2]);
+                    bounds.expandByPoint(min);
+                    bounds.expandByPoint(max);
+                    found = true;
+                    continue;
+                }
+            }
+            bounds.union(meshBox);
             found = true;
         }
-        if (!found) {
-            return;
-        }
-        const center = box.getCenter(new THREE.Vector3());
-        const diag = box.getSize(new THREE.Vector3()).length();
+        return found && !bounds.isEmpty() ? bounds : undefined;
+    };
+
+    const frameCameraToBounds = (bounds: THREE.Box3): boolean => {
         const direction = camera.position.clone().sub(controls.target);
         if (direction.length() < 1e-6) {
             direction.set(1, -1, 1);
         }
-        camera.position.copy(
-            direction
-                .normalize()
-                .multiplyScalar(diag * 1.75)
-                .add(center)
-        );
-        controls.target.copy(center);
-        camera.lookAt(center);
+        const result = frameBoundsForCamera({
+            bounds: {
+                min: [bounds.min.x, bounds.min.y, bounds.min.z],
+                max: [bounds.max.x, bounds.max.y, bounds.max.z]
+            },
+            target: [controls.target.x, controls.target.y, controls.target.z],
+            direction: [direction.x, direction.y, direction.z],
+            up: [camera.up.x, camera.up.y, camera.up.z],
+            verticalFovDegrees: camera.fov,
+            zoom: camera.zoom,
+            aspect: (container.clientWidth || 400) / Math.max(container.clientHeight || 300, 1)
+        });
+        if (!result.ok) {
+            return false;
+        }
+        captureCameraBefore({ position: result.position, target: result.target, up: result.up });
+        camera.position.set(...result.position);
+        controls.target.set(...result.target);
+        camera.lookAt(controls.target);
         controls.update();
         renderScene();
+        return true;
+    };
+
+    const fitToSolid = (solidId: number): boolean => {
+        const bounds = collectFramingBounds(new Set([solidId]));
+        return bounds !== undefined && frameCameraToBounds(bounds);
+    };
+
+    const fitSelectedSolids = (solidIds: readonly number[]): boolean => {
+        const unique = new Set(solidIds.filter((id) => Number.isInteger(id) && id > 0));
+        if (unique.size === 0) {
+            messageService.warn('No visible selected parts to fit');
+            return false;
+        }
+        const bounds = collectFramingBounds(unique);
+        if (bounds === undefined) {
+            messageService.warn('No visible selected parts to fit');
+            return false;
+        }
+        return frameCameraToBounds(bounds);
     };
 
     /** Fit the whole model along the current view direction, ignoring selection. */
-    const fitAllView = (): void => {
-        const direction = camera.position.clone().sub(controls.target);
-        if (direction.length() < 1e-6) {
-            direction.set(1, -1, 1);
+    const fitAllView = (): boolean => {
+        const bounds = collectFramingBounds();
+        if (bounds !== undefined) {
+            return frameCameraToBounds(bounds);
         }
-        direction
-            .normalize()
-            .multiplyScalar(lastDiag * 1.75)
-            .add(lastCenter);
-        camera.position.copy(direction);
-        controls.target.copy(lastCenter);
-        camera.lookAt(lastCenter);
-        controls.update();
-        renderScene();
+        return false;
     };
 
     const fitView = (): void => {
-        if (currentSelection.solidId !== undefined) {
-            fitToSolid(currentSelection.solidId);
+        const selected = [
+            ...(currentSelection.solidIds ?? []),
+            ...(currentSelection.solidId !== undefined ? [currentSelection.solidId] : [])
+        ];
+        const unique = [...new Set(selected)];
+        if (unique.length > 0) {
+            fitSelectedSolids(unique);
             return;
         }
         fitAllView();
@@ -9244,17 +11749,21 @@ function initViewport(
     };
 
     const setViewDirection = (dir: readonly [number, number, number]): void => {
-        onViewNameChange(viewNameForDirection(dir));
         const viewDir = new THREE.Vector3(...dir).normalize();
-        camera.position.copy(
-            viewDir
-                .clone()
-                .multiplyScalar(lastDiag * 1.75)
-                .add(lastCenter)
-        );
+        const nextPosition = viewDir
+            .clone()
+            .multiplyScalar(lastDiag * 1.75)
+            .add(lastCenter);
         // Top/bottom views look straight down the Z orbit pole; they re-pole
         // the controls around Y (map-style) so mouse orbiting stays live.
         const desiredUp = Math.abs(viewDir.z) > 0.999 ? VIEW_UP_Y : VIEW_UP_Z;
+        captureCameraBefore({
+            position: [nextPosition.x, nextPosition.y, nextPosition.z],
+            target: [lastCenter.x, lastCenter.y, lastCenter.z],
+            up: [desiredUp.x, desiredUp.y, desiredUp.z]
+        });
+        onViewNameChange(viewNameForDirection(dir));
+        camera.position.copy(nextPosition);
         if (!controlsUp.equals(desiredUp)) {
             recreateControls(desiredUp);
         }
@@ -9320,6 +11829,21 @@ function initViewport(
         renderScene();
     };
 
+    const recallCameraState = (state: CadCameraState): void => {
+        const next: CameraPose = { position: [...state.position], target: [...state.target], up: [...state.up] };
+        captureCameraBefore(next);
+        setCameraState(state);
+    };
+
+    const restorePreviousView = (): boolean => {
+        const pose = cameraHistory.previous();
+        if (pose === undefined) {
+            return false;
+        }
+        setCameraState({ position: [...pose.position], target: [...pose.target], up: [...pose.up] });
+        return true;
+    };
+
     const setShading = (mode: ShadingMode): void => {
         shading = mode;
         applyShading();
@@ -9370,6 +11894,7 @@ function initViewport(
     // Any manual orbit/zoom/pan leaves the standard views; the badge picks the
     // change up on the next render (OrbitControls fires 'change' throughout).
     const onViewInteractionStart = (): void => {
+        onSelectionActionCapture?.(undefined);
         onViewNameChange('User');
     };
     controls.addEventListener('start', onViewInteractionStart);
@@ -9557,9 +12082,43 @@ function initViewport(
         const boxed = new Set<number>();
         const box = new THREE.Box3();
         const center = new THREE.Vector3();
+        modelGroup.updateMatrixWorld(true);
+        const boxSectionKey = sectionClipKey(activeSection, currentTessData?.boundingBox);
         for (const mesh of pickableMeshes()) {
             box.setFromObject(mesh);
-            box.getCenter(center);
+            let useBoxCenter = true;
+            if (sectionClip !== undefined) {
+                const relation = classifySectionBounds(sectionClip, [box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]);
+                if (relation === 'clipped') {
+                    continue;
+                }
+                if (relation === 'straddling') {
+                    const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+                    if (position === undefined) {
+                        continue;
+                    }
+                    const retained = retainedBoundsCache.getOrCompute(mesh, mesh.geometry, boxSectionKey, String(poseRevision), () =>
+                        retainedMeshBounds(
+                            sectionClip as SectionClip,
+                            position.array as ArrayLike<number>,
+                            (mesh.geometry.index?.array as ArrayLike<number> | undefined) ?? undefined,
+                            mesh.matrixWorld.elements
+                        )
+                    );
+                    if (retained === undefined) {
+                        continue;
+                    }
+                    center.set(
+                        (retained.min[0] + retained.max[0]) / 2,
+                        (retained.min[1] + retained.max[1]) / 2,
+                        (retained.min[2] + retained.max[2]) / 2
+                    );
+                    useBoxCenter = false;
+                }
+            }
+            if (useBoxCenter) {
+                box.getCenter(center);
+            }
             // Behind the camera the projection flips; drop those faces.
             const inCamera = center.clone().applyMatrix4(camera.matrixWorldInverse);
             if (inCamera.z >= 0) {
@@ -9576,6 +12135,13 @@ function initViewport(
             return;
         }
         onSelect(addSolidsToSelection(currentSelection, [...boxed]));
+        const anchor = createBoxSelectionActionAnchor({
+            bounds: { left: minX, top: minY, right: maxX, bottom: maxY },
+            release: { x, y }
+        });
+        if (anchor !== undefined) {
+            onSelectionActionCapture?.({ trigger: 'box-selection', anchor });
+        }
     };
     renderer.domElement.addEventListener('pointerdown', onBoxSelectPointerDown);
     window.addEventListener('pointermove', onBoxSelectPointerMove);
@@ -9588,12 +12154,16 @@ function initViewport(
     window.addEventListener('pointercancel', onBoxSelectPointerCancel);
 
     const onClick = (event: MouseEvent) => {
+        if (dimensionHandleSession.isDragging) {
+            return;
+        }
         // A rubber-band drag ends with a click event too; the box already
         // applied the selection, so there is nothing left to pick.
         if (suppressClickAfterBox) {
             suppressClickAfterBox = false;
             return;
         }
+        onSelectionActionCapture?.(undefined);
         // Canvas clicks never need a bottom-bar popover open; the popover
         // buttons live outside the canvas so this cannot eat their presses.
         onClosePopover();
@@ -9609,7 +12179,7 @@ function initViewport(
                 // Radius picks edges, which stay visible and pickable under
                 // edges-only shading. Non-circular picks warn instead of
                 // committing a bogus number.
-                const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera);
+                const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera, undefined, sectionFilter);
                 if (hit !== undefined) {
                     const result = edgeRadius({
                         curveType: hit.fingerprint?.curveType,
@@ -9631,7 +12201,7 @@ function initViewport(
                 // Faces are hidden under edges-only shading; the hint pill explains why clicks no-op.
                 return;
             }
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined && hit.point !== undefined) {
                 measureHover = undefined;
                 onMeasurePoint([hit.point.x, hit.point.y, hit.point.z]);
@@ -9643,14 +12213,14 @@ function initViewport(
         const ndc = pointerToNdc(event.clientX, event.clientY, rect);
         if (activeDressUpPickMode !== undefined) {
             if (activeDressUpPickMode.selecting === 'edge') {
-                const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera);
+                const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera, undefined, sectionFilter);
                 if (hit !== undefined) {
                     edgeHighlighter.clear();
                     onEdgePick(hit, activeDressUpPickMode.tangentChain === true ? edgeLines : undefined);
                 }
             } else {
                 // Faces are hidden under edges-only shading; face picking no-ops.
-                const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+                const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
                 if (hit !== undefined) {
                     faceHighlighter.clear();
                     onFacePickDressUp(hit);
@@ -9659,7 +12229,7 @@ function initViewport(
             return;
         }
         if (activeHolePickMode) {
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.clear();
                 onHolePick(hit);
@@ -9667,13 +12237,9 @@ function initViewport(
             return;
         }
         if (activeCurvePickMode) {
-            pointer.x = ndc.x;
-            pointer.y = ndc.y;
-            raycaster.setFromCamera(pointer, camera);
-            raycaster.params.Line.threshold = Math.max(lastDiag * 0.01, 1e-3);
-            const intersects = raycaster.intersectObjects(pickableCurveLines(), false);
-            if (intersects.length > 0) {
-                const picked = intersects[0].object.userData.curveId;
+            const hit = raycastLine(pickableCurveLines(), raycaster, ndc, camera, Math.max(lastDiag * 0.01, 1e-3), sectionFilter);
+            if (hit !== undefined) {
+                const picked = hit.line.userData.curveId;
                 curvePickHoverId = undefined;
                 applyCurveHighlight();
                 onCurvePick(typeof picked === 'string' ? picked : '');
@@ -9683,7 +12249,7 @@ function initViewport(
         if (activeBooleanToolPickMode) {
             // Boolean tool pick mirrors dress-up face picking, but stays
             // active across clicks: each body toggles in the tool list.
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.clear();
                 onBooleanToolPick(hit);
@@ -9694,7 +12260,7 @@ function initViewport(
             // Drawing-dimension pick mirrors dress-up edge picking, but stays
             // active across picks (distance needs two edges): the sheet
             // commits the dimension and cancels the broker request.
-            const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera);
+            const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera, undefined, sectionFilter);
             if (hit !== undefined) {
                 edgeHighlighter.clear();
                 onDrawingDimensionEdgePick(hit);
@@ -9705,7 +12271,7 @@ function initViewport(
             // Connector pick mirrors dress-up: click a part face to pick its
             // nearest connector (guarded by `resolveConnectorPick` against
             // deleted instances); right-click/Escape cancels.
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined && hit.point !== undefined) {
                 const connectorId = nearestConnectorToHit(hit);
                 faceHighlighter.clear();
@@ -9716,7 +12282,7 @@ function initViewport(
             return;
         }
         if (activeFacePickMode !== undefined) {
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.clear();
                 onFacePick(hit);
@@ -9732,38 +12298,71 @@ function initViewport(
             let hit: SelectionClickHit | undefined;
             let pickedLine: THREE.Line | undefined;
             let pickedVertex: MeasurePoint3D | undefined;
+            let actionTarget: SelectionActionGeometryTarget | undefined;
+            let actionAnchor: SelectionActionAnchor | undefined;
             if (selectionFilterMode === 'body') {
-                const faceHit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+                const faceHit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
                 if (faceHit !== undefined) {
                     const occurrenceId = instanceIdForSolid(faceHit.solidId);
                     hit = { solidId: faceHit.solidId, kind: 'solid', localId: faceHit.solidId, occurrenceId };
+                    const world = pointObject(faceHit.point);
+                    actionTarget = {
+                        solidId: faceHit.solidId,
+                        localId: faceHit.solidId,
+                        ...(occurrenceId !== undefined ? { occurrenceId } : {}),
+                        ...((faceHit.bodyId ?? solidBodyId(faceHit.solidId) !== undefined)
+                            ? { bodyId: faceHit.bodyId ?? solidBodyId(faceHit.solidId) }
+                            : {}),
+                        ...(world !== undefined ? { point: [world.x, world.y, world.z] } : {})
+                    };
+                    if (faceHit.point !== undefined) {
+                        actionAnchor = pointerActionAnchor(event, faceHit.point, faceHit.solidId, occurrenceId);
+                    }
                 }
             } else if (selectionFilterMode === 'face') {
                 if (event.altKey) {
-                    const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, camera);
+                    const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, camera, 16, sectionFilter);
                     if (candidates.length > 1) {
                         const currentIndex = candidates.findIndex(
                             (candidate) =>
                                 candidate.solidId === activeSelectionDetail?.solidId && candidate.faceId === activeSelectionDetail?.localId
                         );
                         const next = candidates[(currentIndex + 1) % candidates.length];
+                        const occurrenceId = instanceIdForSolid(next.solidId);
                         hit = {
                             solidId: next.solidId,
                             kind: 'face',
                             localId: next.faceId,
-                            occurrenceId: instanceIdForSolid(next.solidId)
+                            occurrenceId
                         };
+                        const fingerprint = next.mesh.userData.fingerprint as FaceFingerprint | undefined;
+                        actionTarget = faceActionTarget(next.solidId, next.faceId, occurrenceId, fingerprint, next.point, next.bodyId);
+                        if (next.point !== undefined) {
+                            actionAnchor = pointerActionAnchor(event, next.point, next.solidId, occurrenceId);
+                        }
                     }
                 }
                 if (hit === undefined) {
-                    const faceHit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+                    const faceHit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
                     if (faceHit !== undefined) {
+                        const occurrenceId = instanceIdForSolid(faceHit.solidId);
                         hit = {
                             solidId: faceHit.solidId,
                             kind: 'face',
                             localId: faceHit.faceId,
-                            occurrenceId: instanceIdForSolid(faceHit.solidId)
+                            occurrenceId
                         };
+                        actionTarget = faceActionTarget(
+                            faceHit.solidId,
+                            faceHit.faceId,
+                            occurrenceId,
+                            faceHit.fingerprint,
+                            faceHit.point,
+                            faceHit.bodyId
+                        );
+                        if (faceHit.point !== undefined) {
+                            actionAnchor = pointerActionAnchor(event, faceHit.point, faceHit.solidId, occurrenceId);
+                        }
                     }
                 }
             } else if (selectionFilterMode === 'edge') {
@@ -9772,12 +12371,41 @@ function initViewport(
                     hit = picked.hit;
                     pickedLine = picked.line;
                     pickedVertex = undefined;
+                    const occurrenceId = picked.hit.occurrenceId;
+                    const world = pointObject(picked.point);
+                    const fingerprint = picked.line.userData.fingerprint as EdgeFingerprint | undefined;
+                    actionTarget = {
+                        solidId: picked.hit.solidId,
+                        localId: picked.hit.localId,
+                        ...(occurrenceId !== undefined ? { occurrenceId } : {}),
+                        ...((picked.line.userData.bodyId as string | undefined) !== undefined
+                            ? { bodyId: picked.line.userData.bodyId as string }
+                            : solidBodyId(picked.hit.solidId) !== undefined
+                              ? { bodyId: solidBodyId(picked.hit.solidId) }
+                              : {}),
+                        ...(world !== undefined ? { point: [world.x, world.y, world.z] } : {}),
+                        edge: {
+                            ...(fingerprint !== undefined ? { fingerprint } : {}),
+                            ...(world !== undefined ? { point: [world.x, world.y, world.z] } : {})
+                        }
+                    };
+                    actionAnchor = pointerActionAnchor(event, picked.point, picked.hit.solidId, occurrenceId);
                 }
             } else if (selectionFilterMode === 'vertex') {
                 const picked = pickVertexAtPointer(event.clientX, event.clientY);
                 if (picked !== undefined) {
                     hit = picked.hit;
                     pickedVertex = [picked.point.x, picked.point.y, picked.point.z];
+                    const occurrenceId = picked.hit.occurrenceId;
+                    actionTarget = {
+                        solidId: picked.hit.solidId,
+                        localId: picked.hit.localId,
+                        ...(occurrenceId !== undefined ? { occurrenceId } : {}),
+                        ...(solidBodyId(picked.hit.solidId) !== undefined ? { bodyId: solidBodyId(picked.hit.solidId) } : {}),
+                        point: pickedVertex,
+                        vertex: { point: pickedVertex }
+                    };
+                    actionAnchor = pointerActionAnchor(event, picked.point, picked.hit.solidId, occurrenceId);
                 }
             }
             const decision = decideSelectionClick({
@@ -9789,15 +12417,23 @@ function initViewport(
                 hasVertexData
             });
             if (decision.action === 'select-detail') {
-                applyPickedDetail(decision.detail, { line: pickedLine, vertexPoint: pickedVertex, additive });
+                applyPickedDetail(decision.detail, {
+                    line: pickedLine,
+                    vertexPoint: pickedVertex,
+                    additive,
+                    ...(actionTarget !== undefined ? { target: actionTarget } : {}),
+                    ...(actionAnchor !== undefined ? { anchor: actionAnchor } : {})
+                });
             } else if (decision.action === 'clear-selection') {
                 clearActiveSelectionDetail(false);
                 selectionExpectedSelection = {};
                 onSelect({});
                 onSelectionDetailChange(undefined);
+                onSelectionActionCapture?.(undefined);
                 renderScene();
             } else if (decision.action === 'unavailable') {
                 onSelectionDetailChange(undefined, decision.reason);
+                onSelectionActionCapture?.(undefined);
             }
             return;
         }
@@ -9806,7 +12442,7 @@ function initViewport(
         // candidates fall through to the normal click path. Ctrl/Cmd additive
         // picks are untouched whenever Alt is not held.
         if (event.altKey) {
-            const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, camera);
+            const candidates = raycastFaceCandidates(pickableMeshes(), raycaster, ndc, camera, 16, sectionFilter);
             if (candidates.length > 1) {
                 documentStore.selectCurve(undefined);
                 const currentIndex = candidates.findIndex(
@@ -9825,20 +12461,70 @@ function initViewport(
         documentStore.selectCurve(undefined);
         // Hidden solids and edges-only shading remove their meshes from the
         // pick pool; a click on them degrades to an empty-space click.
-        const intersects = raycaster.intersectObjects(pickableMeshes(), false);
-        if (intersects.length > 0) {
-            const data = intersects[0].object.userData;
-            const solidId = data.solidId as number;
+        const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
+        if (hit !== undefined) {
+            const solidId = hit.solidId;
+            const occurrenceId = instanceIdForSolid(solidId);
+            const world = pointObject(hit.point);
             if (event.ctrlKey || event.metaKey) {
                 // Additive pick: toggle the solid inside the multi-selection
                 // (same bookkeeping as outline Ctrl+click); empty space never
                 // clears an additive click.
-                onSelect(toggleSolidSelection(currentSelection, solidId, true));
+                const nextSelection = toggleSolidSelection(currentSelection, solidId, true);
+                const nextIds = selectionSolidIds(nextSelection);
+                if (nextIds.length === 0) {
+                    clearActiveSelectionDetail(true);
+                    selectionExpectedSelection = {};
+                    onSelect({});
+                    onSelectionActionCapture?.(undefined);
+                    renderScene();
+                    return;
+                }
+                const solidDetail = createSelectionDetail('auto', selectionGeneration, solidId, 'solid', solidId, occurrenceId);
+                if (solidDetail === undefined) {
+                    onSelect(nextSelection);
+                    return;
+                }
+                activeSelectionDetail = solidDetail;
+                selectionHoverEdge = undefined;
+                selectionHoverVertex = undefined;
+                selectionSelectedVertex = undefined;
+                documentStore.selectCurve(undefined);
+                selectionExpectedSelection = nextSelection;
+                onSelect(nextSelection);
+                applySelectionDetailHighlight();
+                onSelectionDetailChange(solidDetail);
+                const target: SelectionActionGeometryTarget = {
+                    solidId,
+                    localId: solidId,
+                    ...(occurrenceId !== undefined ? { occurrenceId } : {}),
+                    ...((hit.bodyId ?? solidBodyId(solidId)) !== undefined ? { bodyId: hit.bodyId ?? solidBodyId(solidId) } : {}),
+                    ...(world !== undefined ? { point: [world.x, world.y, world.z] } : {})
+                };
+                const anchor = hit.point !== undefined ? pointerActionAnchor(event, hit.point, solidId, occurrenceId) : undefined;
+                onSelectionActionCapture?.({
+                    trigger: 'viewport-pick',
+                    detail: solidDetail,
+                    target,
+                    ...(anchor !== undefined ? { anchor } : {})
+                });
+                renderScene();
+                return;
+            }
+            const detail = createSelectionDetail('auto', selectionGeneration, solidId, 'face', hit.faceId, occurrenceId);
+            if (detail !== undefined) {
+                applyPickedDetail(detail, {
+                    target: faceActionTarget(solidId, hit.faceId, occurrenceId, hit.fingerprint, hit.point, hit.bodyId),
+                    ...(hit.point !== undefined ? { anchor: pointerActionAnchor(event, hit.point, solidId, occurrenceId) } : {})
+                });
             } else {
-                onSelect({ solidId, faceId: data.faceId as number });
+                onSelect({ solidId, faceId: hit.faceId });
             }
         } else if (!event.ctrlKey && !event.metaKey) {
+            clearActiveSelectionDetail(true);
             onSelect({});
+            onSelectionActionCapture?.(undefined);
+            renderScene();
         }
     };
     renderer.domElement.addEventListener('click', onClick);
@@ -9846,6 +12532,9 @@ function initViewport(
     // Double-click a solid to select it and frame it. In sketch mode a
     // double-click finishes the in-progress entity (B-spline pole gesture).
     const onDblClick = (event: MouseEvent): void => {
+        if (dimensionHandleSession.isDragging) {
+            return;
+        }
         if (controller.isActive) {
             controller.finishInProgress().catch((err) => {
                 console.error('[CAD] finish in-progress failed:', err);
@@ -9865,14 +12554,10 @@ function initViewport(
         }
         const rect = renderer.domElement.getBoundingClientRect();
         const ndc = pointerToNdc(event.clientX, event.clientY, rect);
-        pointer.x = ndc.x;
-        pointer.y = ndc.y;
-        raycaster.setFromCamera(pointer, camera);
-        const intersects = raycaster.intersectObjects(pickableMeshes(), false);
-        if (intersects.length > 0) {
-            const data = intersects[0].object.userData;
-            onSelect({ solidId: data.solidId as number, faceId: data.faceId as number });
-            fitToSolid(data.solidId as number);
+        const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
+        if (hit !== undefined) {
+            onSelect({ solidId: hit.solidId, faceId: hit.faceId });
+            fitToSolid(hit.solidId);
         }
     };
     renderer.domElement.addEventListener('dblclick', onDblClick);
@@ -9885,7 +12570,7 @@ function initViewport(
             const rect = renderer.domElement.getBoundingClientRect();
             const ndc = pointerToNdc(event.clientX, event.clientY, rect);
             if (measureState.tool === 'radius') {
-                const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera);
+                const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera, undefined, sectionFilter);
                 if (hit !== undefined) {
                     edgeHighlighter.highlight(hit.line);
                 } else {
@@ -9897,7 +12582,7 @@ function initViewport(
             if (shading === 'edgesOnly') {
                 measureHover = undefined;
             } else {
-                const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+                const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
                 measureHover = hit?.point !== undefined ? [hit.point.x, hit.point.y, hit.point.z] : undefined;
             }
             renderScene();
@@ -9906,7 +12591,7 @@ function initViewport(
         const rect = renderer.domElement.getBoundingClientRect();
         const ndc = pointerToNdc(event.clientX, event.clientY, rect);
         if (activeDressUpPickMode?.selecting === 'edge') {
-            const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera);
+            const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera, undefined, sectionFilter);
             if (hit !== undefined) {
                 edgeHighlighter.highlight(hit.line);
             } else {
@@ -9916,7 +12601,7 @@ function initViewport(
             return;
         }
         if (activeDressUpPickMode?.selecting === 'face') {
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.highlight(hit.mesh);
             } else {
@@ -9926,7 +12611,7 @@ function initViewport(
             return;
         }
         if (activeHolePickMode) {
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.highlight(hit.mesh);
             } else {
@@ -9936,12 +12621,8 @@ function initViewport(
             return;
         }
         if (activeCurvePickMode) {
-            pointer.x = ndc.x;
-            pointer.y = ndc.y;
-            raycaster.setFromCamera(pointer, camera);
-            raycaster.params.Line.threshold = Math.max(lastDiag * 0.01, 1e-3);
-            const intersects = raycaster.intersectObjects(pickableCurveLines(), false);
-            const hoverId = intersects.length > 0 ? (intersects[0].object.userData.curveId as string | undefined) : undefined;
+            const hit = raycastLine(pickableCurveLines(), raycaster, ndc, camera, Math.max(lastDiag * 0.01, 1e-3), sectionFilter);
+            const hoverId = hit !== undefined ? (hit.line.userData.curveId as string | undefined) : undefined;
             if (hoverId !== curvePickHoverId) {
                 curvePickHoverId = hoverId;
                 applyCurveHighlight();
@@ -9950,7 +12631,7 @@ function initViewport(
             return;
         }
         if (activeBooleanToolPickMode) {
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.highlight(hit.mesh);
             } else {
@@ -9960,7 +12641,7 @@ function initViewport(
             return;
         }
         if (activeDrawingDimensionPickMode) {
-            const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera);
+            const hit = raycastEdge(pickableEdgeLines(), raycaster, ndc, camera, undefined, sectionFilter);
             if (hit !== undefined) {
                 edgeHighlighter.highlight(hit.line);
             } else {
@@ -9970,7 +12651,7 @@ function initViewport(
             return;
         }
         if (activeConnectorPickMode) {
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.highlight(hit.mesh);
             } else {
@@ -9980,7 +12661,7 @@ function initViewport(
             return;
         }
         if (activeFacePickMode !== undefined) {
-            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera, sectionFilter);
             if (hit !== undefined) {
                 faceHighlighter.highlight(hit.mesh);
             } else {
@@ -10075,6 +12756,10 @@ function initViewport(
     };
 
     const onContextMenu = (event: MouseEvent): void => {
+        if (dimensionHandleSession.isDragging) {
+            event.preventDefault();
+            return;
+        }
         if (
             activeFacePickMode === undefined &&
             activeDressUpPickMode === undefined &&
@@ -10110,17 +12795,18 @@ function initViewport(
                 return;
             }
             event.preventDefault();
+            onSelectionActionCapture?.(undefined);
             closeViewportOverlays();
             const rect = renderer.domElement.getBoundingClientRect();
             const ndc = pointerToNdc(event.clientX, event.clientY, rect);
             const pickable = pickableMeshes();
-            const hit = raycastFace(pickable, raycaster, ndc, camera);
+            const hit = raycastFace(pickable, raycaster, ndc, camera, sectionFilter);
             // Every distinct face under the pointer feeds Select Other; the
             // nearest one is the normal menu's solid/feature target. Select
             // Other is a face picker: it belongs to Auto and Face modes only.
             const candidates =
                 selectionFilterMode === 'auto' || selectionFilterMode === 'face'
-                    ? raycastFaceCandidates(pickable, raycaster, ndc, camera)
+                    ? raycastFaceCandidates(pickable, raycaster, ndc, camera, 16, sectionFilter)
                     : [];
             contextMenuCandidates = candidates;
             // Attribution: instance → feature via the source body id
@@ -10143,6 +12829,8 @@ function initViewport(
                     solid: hit !== undefined ? { solidId: hit.solidId, featureId, bodyId } : undefined,
                     explodeFactor,
                     hiddenCount: hiddenSolidIds.size,
+                    isolationActive: getIsolationActive(),
+                    previousViewCount: cameraHistory.size,
                     sectionActive: isSectionActive(),
                     selectedIds: currentSelection.solidIds ?? (currentSelection.solidId !== undefined ? [currentSelection.solidId] : []),
                     hasSelection: hasViewportSelection(),
@@ -10175,6 +12863,15 @@ function initViewport(
                             break;
                         case 'isolateSolids':
                             onIsolateSolids(action.solidIds);
+                            break;
+                        case 'exitIsolation':
+                            onExitIsolation();
+                            break;
+                        case 'fitSelected':
+                            fitSelectedSolids(action.solidIds);
+                            break;
+                        case 'previousView':
+                            restorePreviousView();
                             break;
                         case 'fitAll':
                             fitAllView();
@@ -10339,6 +13036,16 @@ function initViewport(
     container.addEventListener('pointerdown', onContainerPointerDown);
 
     const onKeyDown = (event: KeyboardEvent): void => {
+        if (dimensionHandleSession.isDragging) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                dimensionHandleSession.cancel(dimensionHandleSession.activePointerId, dimensionHandleDragIdentity);
+                dimensionHandleGrip.classList.remove('dragging');
+                clearDimensionHandleDragState();
+            }
+            return;
+        }
         if (!viewportHasFocus()) {
             return;
         }
@@ -10421,6 +13128,11 @@ function initViewport(
                     onMeasureDeactivate();
                 }
             }
+            return;
+        }
+        if (event.key === 'Escape' && !controller.isActive && onSelectionActionEscape?.() === true) {
+            event.preventDefault();
+            event.stopPropagation();
             return;
         }
         // A picked selection-filter detail (edge/vertex/body/face) is cleared
@@ -10513,6 +13225,7 @@ function initViewport(
                 !event.metaKey &&
                 !event.altKey &&
                 !event.shiftKey &&
+                !controller.isPlacementEntryActive() &&
                 container.querySelector('.cad-shortcut-reference-panel, .cad-command-search-popover') === null
             ) {
                 event.preventDefault();
@@ -10543,6 +13256,41 @@ function initViewport(
             target instanceof HTMLSelectElement ||
             (target instanceof HTMLElement && target.isContentEditable)
         ) {
+            return;
+        }
+        if (controller.isPlacementEntryActive()) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                controller.cancelPlacementEntry();
+            } else if (event.key === 'Enter') {
+                event.preventDefault();
+                controller.finishInProgress().catch((err) => {
+                    console.error('[CAD] apply placement failed:', err);
+                });
+            }
+            return;
+        }
+        const placementState = controller.getPlacementState();
+        if (
+            placementState?.available === true &&
+            !placementState.active &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            !event.shiftKey &&
+            !event.isComposing &&
+            (event.key === '.' || /^[0-9]$/.test(event.key))
+        ) {
+            event.preventDefault();
+            const started = controller.startPlacementEntry(event.key);
+            if (started.started) {
+                const target = started.focusField ?? placementState.fields[0]?.key;
+                window.requestAnimationFrame(() => {
+                    const input =
+                        target !== undefined ? container.querySelector<HTMLInputElement>(`[data-placement-field="${target}"]`) : null;
+                    (input ?? container.querySelector<HTMLElement>('.cad-sketch-placement-entry input'))?.focus({ preventScroll: true });
+                });
+            }
             return;
         }
         if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -10610,7 +13358,7 @@ function initViewport(
     window.addEventListener('blur', onAdditiveModifierBlur);
 
     const onFitKey = (event: KeyboardEvent): void => {
-        if (!viewportHasFocus()) {
+        if (dimensionHandleSession.isDragging || !viewportHasFocus()) {
             return;
         }
         if (event.key !== 'f' && event.key !== 'F' && event.key !== '.') {
@@ -10652,7 +13400,7 @@ function initViewport(
 
     // Tab toggles sketch mode (enter when idle, exit while sketching).
     const onTabKey = (event: KeyboardEvent): void => {
-        if (!viewportHasFocus()) {
+        if (dimensionHandleSession.isDragging || !viewportHasFocus()) {
             return;
         }
         if (
@@ -10681,6 +13429,9 @@ function initViewport(
         if (target instanceof HTMLElement && target.isContentEditable) {
             return;
         }
+        if (controller.isActive && (controller.isPlacementEntryActive() || controller.getPlacementState()?.active === true)) {
+            return;
+        }
         event.preventDefault();
         // A context menu is an unmanaged DOM child of the persistent container;
         // dismiss it before React swaps the document/sketch branches.
@@ -10694,15 +13445,23 @@ function initViewport(
     // fit/tab keys), and always closes an open bottom-bar popover.
     // Capture phase, for the same Theia keybinding race as onKeyDown.
     const onSectionEscapeKey = (event: KeyboardEvent): void => {
-        if (!viewportHasFocus()) {
+        if (dimensionHandleSession.isDragging || !viewportHasFocus()) {
             return;
         }
         if (event.key !== 'Escape') {
             return;
         }
+        if (event.defaultPrevented) {
+            return;
+        }
         if (container.querySelector('.cad-command-search-popover, .cad-shortcut-reference-panel') !== null) {
             // The overlay's own capture handler closes it and stops the event;
             // never exit section mode on the same press.
+            return;
+        }
+        if (container.querySelector('[role="dialog"]') !== null) {
+            // A modal/non-modal editor or confirmation owns Escape (including
+            // leaving viewport adjustment); never consume it here.
             return;
         }
         if (
@@ -10721,6 +13480,10 @@ function initViewport(
             return;
         }
         if (target instanceof HTMLElement && target.isContentEditable) {
+            return;
+        }
+        const hasPopover = container.querySelector('.cad-viewport-popover') !== null;
+        if (!hasPopover && activeSection === undefined) {
             return;
         }
         event.preventDefault();
@@ -10766,8 +13529,16 @@ function initViewport(
     // applyShading re-applies visibility and re-renders.
     const hiddenSolidsDisposable = subscribeHiddenSolids((ids) => {
         hiddenSolidIds = new Set(ids);
+        faceHighlighter.clear();
+        edgeHighlighter.clear();
+        selectionHoverEdge = undefined;
+        selectionHoverVertex = undefined;
+        curvePickHoverId = undefined;
+        measureHover = undefined;
         if (activeSelectionDetail !== undefined && hiddenSolidIds.has(activeSelectionDetail.solidId)) {
             clearActiveSelectionDetail(true);
+        } else {
+            applySelectionDetailHighlight();
         }
         applyShading();
     });
@@ -10904,12 +13675,15 @@ function initViewport(
         setConnectorTriads,
         setPreviewTessellation,
         setGhostTessellation,
+        setRepairPreviewRequest,
         setOriginAxes,
         fitView,
+        fitSelectedSolids,
         zoomView,
         setStandardView,
         getCameraState,
         setCameraState,
+        recallCameraState,
         setShading,
         setGhostOpacity,
         setColorByMaterial,
@@ -10933,6 +13707,7 @@ function initViewport(
         setAutoDimensionEnabled: (enabled) => {
             controller.setAutoDimensionEnabled(enabled);
         },
+        setDimensionHandle,
         updateMeasureState: (state) => {
             measureState = state;
             if (!state.active) {
@@ -10952,7 +13727,22 @@ function initViewport(
             renderScene();
         },
         cleanup: () => {
+            if (dimensionHandleSession.isDragging) {
+                dimensionHandleSession.finish('dispose');
+            }
+            dimensionHandleDragging = false;
+            clearDimensionHandleDragState();
+            dimensionHandleGrip.removeEventListener('pointerdown', onDimensionHandlePointerDown);
+            dimensionHandleGrip.removeEventListener('pointermove', onDimensionHandlePointerMove);
+            dimensionHandleGrip.removeEventListener('pointerup', onDimensionHandlePointerUp);
+            dimensionHandleGrip.removeEventListener('pointercancel', onDimensionHandleLostCapture);
+            dimensionHandleGrip.removeEventListener('lostpointercapture', onDimensionHandleLostCapture);
+            window.removeEventListener('blur', onDimensionHandleWindowBlur);
+            dimensionHandleLayer.remove();
             closeViewportOverlays();
+            cameraHistory.clear();
+            clearRepairPreviewOverlay();
+            scene.remove(repairPreviewGroup);
             container.classList.remove('cad-viewport-gradient');
             measureLabelLayer.remove();
             scene.remove(measureGroup);

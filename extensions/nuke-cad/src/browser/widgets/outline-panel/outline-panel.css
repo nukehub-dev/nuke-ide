@@ -94,6 +94,18 @@
     font-size: 12px;
 }
 
+.cad-outline-header .outline-exit-isolation-button {
+    gap: 4px;
+    padding: 2px 8px;
+    white-space: nowrap;
+}
+
+.cad-outline-header .view-toggle-button:focus-visible,
+.cad-outline-header .outline-exit-isolation-button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
 .cad-outline-content {
     flex: 1;
     overflow: auto;

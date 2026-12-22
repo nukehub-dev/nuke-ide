@@ -128,6 +128,33 @@ export interface DocumentMutationResult<T = void> {
     readonly value?: T;
 }
 
+/**
+ * Immutable snapshot of the active document used to guard asynchronous save
+ * commits and document replacements. `epoch` identifies the installed
+ * document, `revision` identifies its edit state, `uri` records the backing
+ * file intent, and `json` is the exact serialized payload.
+ */
+export interface DocumentSnapshot {
+    readonly epoch: number;
+    readonly revision: number;
+    readonly uri?: string;
+    readonly json: string;
+}
+
+/** Result of the atomic guarded URI + clean-state save transition. */
+export type DocumentSaveCommitResult =
+    { readonly success: true } | { readonly success: false; readonly reason: 'no-document' | 'stale'; readonly error: string };
+
+/** Options for {@link CadDocumentStore.replaceDocument}. */
+export interface DocumentReplaceOptions {
+    /** Backing file URI of the accepted replacement document. */
+    readonly uri?: string;
+    /** Dirty flag of the accepted replacement document (default false). */
+    readonly dirty?: boolean;
+    /** Source document identity captured before asynchronous preparation. */
+    readonly expected?: { readonly epoch: number; readonly revision: number };
+}
+
 /** Stable selection state tracked by the document store. */
 export interface DocumentSelection {
     /** Id of the selected sketch, if any. */
@@ -1298,7 +1325,17 @@ export class CadDocumentStore {
      * state (history, selection, build outputs, drawing counter) and emitting
      * one change event.
      */
-    private installDocument(document: NukeCadDocument, dirty: boolean): DocumentMutationResult {
+    private installDocument(
+        document: NukeCadDocument,
+        dirty: boolean,
+        options?: { readonly uri?: string; readonly expected?: { readonly epoch: number; readonly revision: number } }
+    ): DocumentMutationResult {
+        if (
+            options?.expected !== undefined &&
+            (this.documentEpochCounter !== options.expected.epoch || this.state.revision !== options.expected.revision)
+        ) {
+            return { success: false, error: 'The active document changed before the replacement could be installed.' };
+        }
         const validation = validateNukeCadDocument(document);
         if (!validation.valid) {
             return { success: false, error: formatIssues(validation.issues), issues: validation.issues };
@@ -1309,7 +1346,7 @@ export class CadDocumentStore {
         this.documentEpochCounter++;
         this.state = {
             document,
-            uri: undefined,
+            uri: options?.uri,
             dirty,
             selection: {},
             featureResults: new Map<string, FeatureResult>(),
@@ -1320,6 +1357,55 @@ export class CadDocumentStore {
         };
         this.emitChange();
         return { success: true };
+    }
+
+    /**
+     * Close the active native document when entering another authoring mode
+     * (for example a STEP or Python built model). Bumps the epoch, clears
+     * history/derived state and emits one change event.
+     */
+    closeDocument(): void {
+        if (this.state.document === undefined) {
+            return;
+        }
+        this.undoStack = [];
+        this.redoStack = [];
+        this.activeSketchSessionIdValue = undefined;
+        this.documentEpochCounter++;
+        this.state = {
+            dirty: false,
+            selection: {},
+            featureResults: new Map<string, FeatureResult>(),
+            projectedPrimitives: new Map<string, Record<string, unknown>[]>(),
+            referenceResults: [],
+            drawingVersion: 0,
+            revision: this.state.revision + 1
+        };
+        this.emitChange();
+    }
+
+    /**
+     * Install a prepared candidate document, guarding against a source change.
+     *
+     * The candidate is deep-cloned, validated, and installed once with its URI
+     * and clean state in a single change event. A stale `expected` identity or
+     * an invalid candidate leaves the active document, history, selection,
+     * URI, and revision untouched.
+     */
+    replaceDocument(document: NukeCadDocument, options: DocumentReplaceOptions = {}): DocumentMutationResult {
+        let clone: NukeCadDocument;
+        try {
+            clone = JSON.parse(JSON.stringify(document)) as NukeCadDocument;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return { success: false, error: `Invalid document candidate: ${message}`, issues: [{ path: '', message }] };
+        }
+        try {
+            return this.installDocument(clone, options.dirty ?? false, { uri: options.uri, expected: options.expected });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return { success: false, error: `Invalid document candidate: ${message}`, issues: [{ path: 'document', message }] };
+        }
     }
 
     /**
@@ -1343,6 +1429,59 @@ export class CadDocumentStore {
             };
         }
         return this.installDocument(document, false);
+    }
+
+    /**
+     * Capture the active document identity and exact JSON payload for a
+     * guarded asynchronous write or replacement decision.
+     */
+    captureDocumentSnapshot(): DocumentSnapshot | undefined {
+        if (this.state.document === undefined) {
+            return undefined;
+        }
+        return {
+            epoch: this.documentEpochCounter,
+            revision: this.state.revision,
+            uri: this.state.uri,
+            json: JSON.stringify(this.state.document, null, 2)
+        };
+    }
+
+    /** Whether a captured snapshot still matches the active document state. */
+    isDocumentSnapshotCurrent(snapshot: DocumentSnapshot): boolean {
+        if (this.state.document === undefined) {
+            return false;
+        }
+        return (
+            this.documentEpochCounter === snapshot.epoch &&
+            this.state.revision === snapshot.revision &&
+            this.state.uri === snapshot.uri &&
+            JSON.stringify(this.state.document, null, 2) === snapshot.json
+        );
+    }
+
+    /**
+     * Atomically assign the saved URI and clear the dirty flag when a write's
+     * snapshot still matches the active document, revision, and URI intent.
+     *
+     * Emits one change event after the combined state transition so listeners
+     * never observe an intermediate URI-only or clean-only state. A stale
+     * snapshot changes nothing, preserving newer edits, selection, and history.
+     */
+    commitSavedSnapshot(snapshot: DocumentSnapshot, uri: string): DocumentSaveCommitResult {
+        if (this.state.document === undefined) {
+            return { success: false, reason: 'no-document', error: 'No active document' };
+        }
+        if (!this.isDocumentSnapshotCurrent(snapshot)) {
+            return {
+                success: false,
+                reason: 'stale',
+                error: 'The document changed while saving; the saved snapshot no longer matches the active document.'
+            };
+        }
+        this.state = { ...this.state, uri, dirty: false };
+        this.emitChange();
+        return { success: true };
     }
 
     /**
@@ -2260,13 +2399,14 @@ export class CadDocumentStore {
     }
 
     /**
-     * Add a new body together with its first feature.
+     * Add a new body together with its first feature in one atomic commit.
      *
-     * The combined candidate document (body + feature) is validated once
-     * before any mutation, so a refused creation leaves the document,
-     * selection, dirty flag, revision and undo history untouched. On success
-     * the body and feature commit as the normal two history entries (create
-     * body, then create feature), preserving the existing undo boundaries.
+     * The combined candidate document (body + feature) is built on a clone and
+     * validated once by the commit path, so a refused creation leaves the
+     * document, selection, dirty flag, revision, epoch, redo stack and undo
+     * history untouched. On success the body and feature become one history
+     * entry and one change event: listeners never observe the body without its
+     * feature, and one Undo removes both while keeping any selected sketch.
      */
     addFeatureWithNewBody(
         bodyName: string,
@@ -2280,29 +2420,22 @@ export class CadDocumentStore {
         const candidate = cloneDocument(check.value!);
         const bodyId = uniqueBodyId(candidate);
         candidate.bodies.push({ id: bodyId, name: bodyName, label: bodyLabel });
-        candidate.features.push({ ...featureDraft, body: bodyId });
-        const validation = validateNukeCadDocument(candidate);
-        if (!validation.valid) {
-            return { success: false, error: formatIssues(validation.issues), issues: validation.issues };
+        const feature: FeatureDef = {
+            ...featureDraft,
+            body: bodyId,
+            params: isRecord(featureDraft.params) ? ({ ...featureDraft.params } as FeatureParams) : featureDraft.params,
+            dependsOn: Array.isArray(featureDraft.dependsOn) ? [...featureDraft.dependsOn] : featureDraft.dependsOn
+        };
+        candidate.features.push(feature);
+        const result = this.commit(candidate, {
+            selectBody: bodyId,
+            selectFeature: feature.id,
+            description: `Create ${cadFeatureDisplayName(feature)}`
+        });
+        if (!result.success) {
+            return { success: false, error: result.error, issues: result.issues };
         }
-        const previousState = this.state;
-        const previousUndo = [...this.undoStack];
-        const previousRedo = [...this.redoStack];
-        const bodyResult = this.addBody(bodyName, bodyLabel);
-        if (!bodyResult.success || bodyResult.value === undefined) {
-            return { success: false, error: bodyResult.error ?? 'Failed to create body.', issues: bodyResult.issues };
-        }
-        const createdBodyId = bodyResult.value;
-        const featureResult = this.addFeature({ ...featureDraft, body: createdBodyId });
-        if (!featureResult.success) {
-            // Defensive: validation above already accepted the combined doc.
-            this.state = previousState;
-            this.undoStack = previousUndo;
-            this.redoStack = previousRedo;
-            this.emitChange();
-            return { success: false, error: featureResult.error, issues: featureResult.issues };
-        }
-        return { success: true, value: { bodyId: createdBodyId, featureId: featureDraft.id } };
+        return { success: true, value: { bodyId, featureId: feature.id } };
     }
 
     /**

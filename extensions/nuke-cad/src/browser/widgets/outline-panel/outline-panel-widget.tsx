@@ -65,6 +65,12 @@ import { type DocumentUnits, type NukeCadDocument, type SavedNamedView } from '.
 import { clampDecimals, MAX_DECIMALS } from '../../../common/number-format';
 import { NukeCadStateManager, CadModel, CadSelection, SolidSummary } from '../../state/nuke-cad-state-manager';
 import {
+    describeIsolationStatus,
+    emptyVisibilityState,
+    toVisibilitySnapshot,
+    type SolidVisibilitySnapshot
+} from '../../state/solid-isolation';
+import {
     CadDocumentStore,
     uniqueFeatureId,
     collectParameterUsages,
@@ -154,6 +160,7 @@ export class CadOutlinePanelWidget extends ReactWidget {
     private selection: CadSelection = {};
     private summaries: readonly SolidSummary[] = [];
     private hiddenSolidIds: readonly number[] = [];
+    private isolationSnapshot: SolidVisibilitySnapshot = toVisibilitySnapshot(emptyVisibilityState());
     private manifestExists = false;
     /** Monotonically increasing token; stale manifest-existence probes are dropped. */
     private manifestCheckToken = 0;
@@ -174,6 +181,7 @@ export class CadOutlinePanelWidget extends ReactWidget {
         this.selection = this.stateManager.selection;
         this.summaries = this.stateManager.solidSummaries;
         this.hiddenSolidIds = this.stateManager.hiddenSolidIds;
+        this.isolationSnapshot = this.stateManager.visibilitySnapshot;
         this.toDispose.push(this.stateManager.onModelChange(() => this.handleModelChange()));
         // Parameter edits commit through the document store (validation + undo
         // + dirty effects unchanged); re-render so the table and used-by column
@@ -193,8 +201,9 @@ export class CadOutlinePanelWidget extends ReactWidget {
             })
         );
         this.toDispose.push(
-            this.stateManager.onHiddenSolidsChange((ids) => {
-                this.hiddenSolidIds = ids;
+            this.stateManager.onVisibilityChange((snapshot) => {
+                this.isolationSnapshot = snapshot;
+                this.hiddenSolidIds = snapshot.hiddenSolidIds;
                 this.update();
             })
         );
@@ -321,7 +330,14 @@ export class CadOutlinePanelWidget extends ReactWidget {
                 manifestFileName={this.manifestFileName}
                 onSelect={(solidId, additive) => this.handleSelect(solidId, additive)}
                 onSelectInstance={(instanceId) => this.handleSelectInstance(instanceId)}
-                onSetHiddenSolids={(ids) => this.stateManager.setHiddenSolidIds(ids)}
+                isolationSnapshot={this.isolationSnapshot}
+                isolationStatusText={describeIsolationStatus(this.isolationSnapshot).statusText}
+                canExitIsolation={this.isolationSnapshot.canExitIsolation}
+                onExitIsolation={() => this.stateManager.exitIsolation()}
+                onHideSolids={(ids) => this.stateManager.hideSolids(ids)}
+                onShowSolids={(ids) => this.stateManager.showSolids(ids)}
+                onIsolateSolids={(ids) => this.stateManager.isolateSolids(ids)}
+                onShowAllSolids={() => this.stateManager.showAllSolids()}
                 onFuseBodies={(bodyA, bodyB) => void this.handleFuseBodies(bodyA, bodyB)}
                 onOpenManifest={() => this.openManifest()}
                 onAddParameter={(name, text) => this.handleAddParameter(name, text)}
@@ -633,7 +649,18 @@ function buildSolidTableRows(model: CadModel | undefined, summaries: readonly So
         }));
 }
 
-interface CadOutlinePanelComponentProps {
+/**
+ * Typed isolation chrome contract shared by the outline component and future
+ * host/status integrations (viewport status action, selection actions).
+ */
+export interface CadOutlineIsolationContract {
+    readonly isolationSnapshot: SolidVisibilitySnapshot;
+    readonly isolationStatusText: string;
+    readonly canExitIsolation: boolean;
+    readonly onExitIsolation: () => void;
+}
+
+interface CadOutlinePanelComponentProps extends CadOutlineIsolationContract {
     readonly model?: CadModel;
     readonly selection: CadSelection;
     readonly summaries: readonly SolidSummary[];
@@ -652,7 +679,10 @@ interface CadOutlinePanelComponentProps {
     readonly manifestFileName: string;
     readonly onSelect: (solidId: number, additive: boolean) => void;
     readonly onSelectInstance: (instanceId: string) => void;
-    readonly onSetHiddenSolids: (ids: readonly number[]) => void;
+    readonly onHideSolids: (ids: readonly number[]) => void;
+    readonly onShowSolids: (ids: readonly number[]) => void;
+    readonly onIsolateSolids: (ids: readonly number[]) => void;
+    readonly onShowAllSolids: () => void;
     readonly onFuseBodies: (bodyA: string, bodyB: string) => void;
     readonly onOpenManifest: () => void;
     /** Spreadsheet mutations; each returns the inline reason on failure (never commits invalid input). */
@@ -770,54 +800,46 @@ function CadOutlinePanelComponent(props: CadOutlinePanelComponentProps): React.R
     const diagnosticGroups = groupDiagnostics(diagnosticWarnings);
     const hiddenIds = props.hiddenSolidIds;
 
-    /** Every solid id the rows map to; the pool the isolate action hides from. */
-    const allMappedSolidIds = React.useMemo(() => {
-        const ids = new Set<number>();
-        for (const row of [...volumeRows, ...surfaceRows]) {
-            for (const solidIndex of row.solidIndices) {
-                ids.add(solidIndex);
-            }
-        }
-        return [...ids];
-    }, [volumeRows, surfaceRows]);
-
     const setRowHidden = (row: OutlineRowData, hidden: boolean): void => {
-        const hiddenSet = new Set(hiddenIds);
-        for (const solidIndex of row.solidIndices) {
-            if (hidden) {
-                hiddenSet.add(solidIndex);
-            } else {
-                hiddenSet.delete(solidIndex);
-            }
+        if (row.solidIndices.length === 0) {
+            return;
         }
-        props.onSetHiddenSolids([...hiddenSet]);
+        if (hidden) {
+            props.onHideSolids(row.solidIndices);
+        } else {
+            props.onShowSolids(row.solidIndices);
+        }
     };
 
     const isolateRow = (row: OutlineRowData): void => {
-        const keep = new Set(row.solidIndices);
-        props.onSetHiddenSolids(allMappedSolidIds.filter((id) => !keep.has(id)));
+        if (row.solidIndices.length === 0) {
+            return;
+        }
+        props.onIsolateSolids(row.solidIndices);
     };
 
     const hideInstanceSolids = (instanceId: string, hidden: boolean): void => {
         const solids = instanceSolidIds(selectorMap, instanceId);
-        const hiddenSet = new Set(hiddenIds);
-        for (const solid of solids) {
-            if (hidden) {
-                hiddenSet.add(solid);
-            } else {
-                hiddenSet.delete(solid);
-            }
+        if (solids.length === 0) {
+            return;
         }
-        props.onSetHiddenSolids([...hiddenSet]);
+        if (hidden) {
+            props.onHideSolids(solids);
+        } else {
+            props.onShowSolids(solids);
+        }
     };
 
     const isolateInstance = (instanceId: string): void => {
-        const keep = new Set(instanceSolidIds(selectorMap, instanceId));
-        props.onSetHiddenSolids(allMappedSolidIds.filter((id) => !keep.has(id)));
+        const solids = instanceSolidIds(selectorMap, instanceId);
+        if (solids.length === 0) {
+            return;
+        }
+        props.onIsolateSolids(solids);
     };
 
     const showAllSolids = (): void => {
-        props.onSetHiddenSolids([]);
+        props.onShowAllSolids();
     };
 
     const isRowHidden = (row: OutlineRowData): boolean =>
@@ -837,9 +859,32 @@ function CadOutlinePanelComponent(props: CadOutlinePanelComponentProps): React.R
                     </div>
                     {model && (
                         <div className="header-actions">
+                            {props.canExitIsolation && (
+                                <Tooltip
+                                    content={
+                                        props.isolationStatusText.length > 0
+                                            ? props.isolationStatusText
+                                            : `Exit isolation (${props.isolationSnapshot.hiddenSolidIds.length} hidden)`
+                                    }
+                                    position="left"
+                                >
+                                    <button
+                                        className="theia-button secondary view-toggle-button outline-exit-isolation-button"
+                                        aria-label="Exit Isolation"
+                                        onClick={props.onExitIsolation}
+                                    >
+                                        <i className="codicon codicon-debug-step-out" aria-hidden="true" />
+                                        <span>Exit Isolation</span>
+                                    </button>
+                                </Tooltip>
+                            )}
                             {hiddenIds.length > 0 && (
                                 <Tooltip content={`Show all solids (${hiddenIds.length} hidden)`} position="left">
-                                    <button className="theia-button secondary view-toggle-button" onClick={showAllSolids}>
+                                    <button
+                                        className="theia-button secondary view-toggle-button"
+                                        aria-label={`Show all solids (${hiddenIds.length} hidden)`}
+                                        onClick={showAllSolids}
+                                    >
                                         <i className="codicon codicon-eye" />
                                     </button>
                                 </Tooltip>

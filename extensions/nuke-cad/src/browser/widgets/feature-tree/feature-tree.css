@@ -355,6 +355,10 @@
     padding: 8px;
 }
 
+.cad-feature-tree-repair-popover:focus {
+    outline: none;
+}
+
 .cad-feature-tree-repair-header {
     display: flex;
     justify-content: space-between;
@@ -419,6 +423,33 @@
     font-size: 11px;
     color: var(--theia-descriptionForeground);
     width: 100%;
+}
+
+.cad-feature-tree-repair-candidate:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.cad-feature-tree-repair-candidate:disabled {
+    opacity: 0.72;
+    cursor: not-allowed;
+}
+
+.cad-feature-tree-repair-candidate-action {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--theia-focusBorder);
+}
+
+.cad-feature-tree-repair-candidate-preview,
+.cad-feature-tree-repair-candidate-reason {
+    font-size: 11px;
+    color: var(--theia-descriptionForeground);
+    width: 100%;
+}
+
+.cad-feature-tree-repair-candidate-reason {
+    color: var(--theia-editorWarning-foreground);
 }
 
 .category-header-main {

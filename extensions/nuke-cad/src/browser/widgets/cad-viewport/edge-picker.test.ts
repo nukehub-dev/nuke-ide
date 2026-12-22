@@ -39,10 +39,12 @@ import {
     pointerToNdc,
     publishDrawingDimensionEdgeHit,
     raycastEdge,
+    raycastLine,
     requestDrawingDimensionPick,
     EdgeHighlighter,
     type DrawingDimensionPickRequest
 } from './edge-picker';
+import { createSectionHitFilter, isPointRetained, sectionClipFromState, type SectionClip } from './section-geometry';
 import type { TopologyRef } from '../../../common/topology-refs';
 
 function makeRect(x: number, y: number, width: number, height: number): DOMRect {
@@ -57,6 +59,22 @@ function makeRect(x: number, y: number, width: number, height: number): DOMRect 
         bottom: y + height,
         toJSON: () => ({})
     } as DOMRect;
+}
+
+function edgeClip(): SectionClip {
+    const clip = sectionClipFromState({ axis: 'z', flip: false, fraction: 0.5 }, { min: [-1, -1, -2], max: [1, 1, 2] });
+    if (clip === undefined) {
+        throw new Error('expected a clip');
+    }
+    return clip;
+}
+
+function edgeLineWithPoints(solidId: number, edgeId: number, points: number[]): THREE.Line {
+    return buildEdgeLine(
+        solidId,
+        { edgeId, positions: new Float32Array(points), pointCount: points.length / 3 },
+        new THREE.LineBasicMaterial()
+    );
 }
 
 describe('edge-picker', () => {
@@ -208,6 +226,104 @@ describe('edge-picker', () => {
             );
             const hit = raycastEdge([line], raycaster, { x: 0, y: 0 }, camera, 0.05);
             expect(hit).toBeUndefined();
+        });
+    });
+
+    describe('section-filtered line raycasts', () => {
+        let camera: THREE.PerspectiveCamera;
+
+        beforeEach(() => {
+            camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+            camera.position.set(0, 0, 5);
+            camera.lookAt(0, 0, 0);
+            camera.updateMatrixWorld(true);
+        });
+
+        it('rejects a clipped nearest line before selecting the retained line behind it', () => {
+            const clipped = edgeLineWithPoints(1, 10, [-1, 0, 1, 1, 0, 1]);
+            const visible = edgeLineWithPoints(2, 11, [-1, 0, -1, 1, 0, -1]);
+            const ndc = { x: 0, y: 0 };
+            expect(raycastEdge([visible, clipped], new THREE.Raycaster(), ndc, camera, 0.1)?.edgeId).toBe(10);
+            const filter = createSectionHitFilter(edgeClip());
+            const hit = raycastEdge([visible, clipped], new THREE.Raycaster(), ndc, camera, 0.1, filter);
+            expect(hit?.solidId).toBe(2);
+            expect(hit?.edgeId).toBe(11);
+        });
+
+        it('clips a crossing line to its retained subsegment when the closest original point is clipped', () => {
+            const clip = edgeClip();
+            const line = edgeLineWithPoints(1, 7, [0, 0.02, -1, 0, 0, 1]);
+            const ndc = { x: 0, y: 0 };
+            const unfiltered = raycastLine([line], new THREE.Raycaster(), ndc, camera, 0.02);
+            expect(unfiltered?.point.z).toBeCloseTo(1, 6);
+            expect(unfiltered?.line.userData.edgeId).toBe(7);
+
+            const pointOnlyFilter = {
+                acceptsPoint: (point: { x: number; y: number; z: number }) => isPointRetained(clip, point.x, point.y, point.z)
+            };
+            expect(raycastEdge([line], new THREE.Raycaster(), ndc, camera, 0.02, pointOnlyFilter)).toBeUndefined();
+
+            const filter = createSectionHitFilter(clip);
+            const clipped = raycastLine([line], new THREE.Raycaster(), ndc, camera, 0.02, filter);
+            expect(clipped?.line.userData.edgeId).toBe(7);
+            expect(clipped?.point.y).toBeCloseTo(0.01, 6);
+            expect(clipped?.point.z).toBeCloseTo(0, 6);
+            expect(raycastEdge([line], new THREE.Raycaster(), ndc, camera, 0.02, filter)?.edgeId).toBe(7);
+            // The retained subsegment is 0.01 away from the center ray, so a tighter threshold rejects it.
+            expect(raycastEdge([line], new THREE.Raycaster(), ndc, camera, 0.005, filter)).toBeUndefined();
+        });
+
+        it('handles a crossing curved-edge polyline segment by segment', () => {
+            const clip = edgeClip();
+            const polyline = edgeLineWithPoints(1, 8, [0, 0.02, -1, 0, 0.01, -0.25, 0, 0, 1]);
+            const ndc = { x: 0, y: 0 };
+            const filter = createSectionHitFilter(clip);
+            const hit = raycastLine([polyline], new THREE.Raycaster(), ndc, camera, 0.02, filter);
+            expect(hit?.line.userData.edgeId).toBe(8);
+            expect(hit?.point.y).toBeCloseTo(0.008, 6);
+            expect(hit?.point.z).toBeCloseTo(0, 6);
+            expect(raycastEdge([polyline], new THREE.Raycaster(), ndc, camera, 0.002, filter)).toBeUndefined();
+        });
+
+        it('supports curve lines through raycastLine with the same filtering', () => {
+            const curve = edgeLineWithPoints(99, 99, [0, 0.02, -1, 0, 0, 1]);
+            curve.userData = { curveId: 'curve-1' };
+            const filter = createSectionHitFilter(edgeClip());
+            const hit = raycastLine([curve], new THREE.Raycaster(), { x: 0, y: 0 }, camera, 0.02, filter);
+            expect(hit?.line.userData.curveId).toBe('curve-1');
+        });
+
+        it('keeps coplanar and grazing edge lines within tolerance', () => {
+            const clip = edgeClip();
+            const filter = createSectionHitFilter(clip);
+            const tolerance = clip.tolerance;
+            const ndc = { x: 0, y: 0 };
+            for (const [z, visible] of [
+                [0, true],
+                [tolerance * 0.5, true],
+                [tolerance * 2, false],
+                [-1, true]
+            ] as const) {
+                const line = edgeLineWithPoints(1, 5, [-1, 0, z, 1, 0, z]);
+                expect(raycastEdge([line], new THREE.Raycaster(), ndc, camera, 0.01, filter) !== undefined).toBe(visible);
+            }
+        });
+
+        it('skips non-finite intersections before choosing the nearest filtered line', () => {
+            const clip = edgeClip();
+            const filter = createSectionHitFilter(clip);
+            const first = edgeLineWithPoints(1, 1, [-1, 0, 1, 1, 0, 1]);
+            const second = edgeLineWithPoints(2, 2, [-1, 0, -1, 1, 0, -1]);
+            const raycaster = {
+                setFromCamera: () => undefined,
+                params: { Line: { threshold: 0.05 } },
+                intersectObjects: () => [
+                    { object: first, distance: 1, point: new THREE.Vector3(NaN, 0, 0), index: 0 },
+                    { object: second, distance: 2, point: new THREE.Vector3(0, 0, -1), index: 0 }
+                ]
+            } as unknown as THREE.Raycaster;
+            const hit = raycastEdge([first, second], raycaster, { x: 0, y: 0 }, camera, 0.05, filter);
+            expect(hit?.edgeId).toBe(2);
         });
     });
 

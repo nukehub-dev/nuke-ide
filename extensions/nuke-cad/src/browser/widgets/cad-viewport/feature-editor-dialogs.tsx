@@ -46,13 +46,33 @@
 import * as React from '@theia/core/shared/react';
 import { NukeCheckbox, NukeDialog, NukeFormRow, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
-import type { ExtrudeParams, FilletParams, RevolveParams } from '../../../common/cad-document';
-import type { TopologyRef } from '../../../common/topology-refs';
+import type { ExtrudeParams, FeatureType, FilletParams, NukeCadDocument, RevolveParams } from '../../../common/cad-document';
+import { validateTopologyRef, type TopologyRef } from '../../../common/topology-refs';
+import {
+    dimensionHandleViewDisabledReason,
+    type DimensionHandleCallbacks,
+    type DimensionHandleDescriptor,
+    type DimensionHandleScaling,
+    type DimensionHandleUpdate
+} from './dimension-handle';
+import {
+    dimensionHandleDescriptorFromAnchor,
+    filletDraftWithHandleText,
+    pocketDraftWithHandleText,
+    resolveFilletAnchor,
+    resolvePocketAnchor,
+    type DimensionAnchorResolution,
+    type DimensionHandleViewAvailability,
+    type FilletPrePreviewSource,
+    type ResolvedSketchPlane
+} from './dimension-anchors';
 import { headerRegionTarget, useDraggablePanel } from './draggable-panel';
 import {
+    chamferDraft,
     chamferPreviewForDraft,
     edgeListKeys,
     featurePreviewStatusText,
+    filletDraft,
     filletPreviewForDraft,
     isFullRevolutionAngle,
     pocketPreviewForDraft,
@@ -69,6 +89,11 @@ import {
     type PocketDraft,
     type RevolveDraft
 } from './feature-editor-drafts';
+import type { FeatureEditorPrefill } from './selection-action-context';
+import type { ParsedTessData } from './tess-reuse';
+
+export const DIMENSION_ADJUSTMENT_NOT_CONNECTED_REASON = 'Viewport adjustment is not connected in this view.';
+export const DIMENSION_ADJUSTMENT_PICKING_REASON = 'Finish or cancel the active viewport pick before adjusting in the viewport.';
 
 const header = headerRegionTarget('.nuke-dialog-header');
 // Matches the FeatureCreationDialog body selector's new-body sentinel.
@@ -87,8 +112,10 @@ function hasExistingBody(bodyId: string | undefined): boolean {
     return bodyId !== undefined && bodyId !== '' && bodyId !== NEW_BODY_VALUE;
 }
 
-function editorDialogClassName(name: string, dragged: boolean): string {
-    const classes = `cad-pad-dialog cad-feature-editor-dialog cad-feature-editor-dialog-${name}`;
+function editorDialogClassName(name: string, dragged: boolean, adjusting = false): string {
+    const classes = `cad-pad-dialog cad-feature-editor-dialog cad-feature-editor-dialog-${name}${
+        adjusting ? ' cad-dimension-adjusting' : ''
+    }`;
     return dragged ? `${classes} nuke-dialog-dragged` : classes;
 }
 
@@ -127,6 +154,32 @@ export interface FeatureEditorDialogProps {
     /** Valid-but-unpreviewable reason (non-blind end, groove without a body, …). */
     readonly previewUnavailableReason?: string;
     readonly onCancel: () => void;
+    /** Plain document snapshot for anchor resolution (host-owned; never a store reference). */
+    readonly document?: NukeCadDocument;
+    readonly documentEpoch?: number;
+    readonly revision?: number;
+    /** Current display tessellation generation, used as descriptor geometry provenance. */
+    readonly meshGeneration?: number;
+    /** Current viewport tessellation; used as pre-feature edge source for create-mode Fillet adjustment. */
+    readonly tessData?: ParsedTessData;
+    /** Verified fixed pre-feature edge source for edit-mode Fillet adjustment; final meshes are rejected. */
+    readonly filletPreFeatureSource?: FilletPrePreviewSource;
+    /** Reject unsupported transformed assembly instance poses. */
+    readonly transformedInstance?: boolean;
+    /** Assembly occurrence scope for Fillet edge resolution. */
+    readonly occurrenceId?: string;
+    /** Optional already-resolved sketch frame (otherwise resolved from document datums). */
+    readonly resolvedSketchPlane?: ResolvedSketchPlane;
+    /** Display-state restrictions supplied by the viewport coordinator. */
+    readonly dimensionHandleView?: DimensionHandleViewAvailability;
+    /** Display/draft decimal precision preference; defaults to the shared handle default. */
+    readonly lengthDecimals?: number;
+    /** Latest active handle descriptor; undefined on leave/cancel/close/unmount. */
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    /** Optional pointer-drag lifecycle notification for the coordinator. */
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
+    /** Internal host hook: immediately invalidate debounced preview tokens on drag updates. */
+    readonly onInvalidatePreview?: () => void;
 }
 
 export interface PocketDialogProps extends FeatureEditorDialogProps {
@@ -163,6 +216,493 @@ export interface ChamferDialogProps extends FeatureEditorDialogProps {
     readonly onCancelPick?: () => void;
 }
 
+/** Narrow validated create-mode prefill consumed by the migrated editors. */
+export interface ResolvedFeatureEditorPrefill {
+    readonly bodyId: string;
+    readonly edges: readonly TopologyRef[];
+    readonly tangentChain: false;
+}
+
+/**
+ * Validate a host prefill against the target editor type and current document
+ * bodies. Invalid/mismatched prefills are ignored so normal defaults remain.
+ */
+export function resolveFeatureEditorPrefill(
+    type: FeatureType | undefined,
+    prefill: FeatureEditorPrefill | undefined,
+    availableBodyIds: readonly string[]
+): ResolvedFeatureEditorPrefill | undefined {
+    if (prefill === undefined || prefill === null || (type !== 'fillet' && type !== 'chamfer')) {
+        return undefined;
+    }
+    if (
+        prefill.type !== type ||
+        prefill.tangentChain !== false ||
+        typeof prefill.bodyId !== 'string' ||
+        prefill.bodyId.length === 0 ||
+        !availableBodyIds.includes(prefill.bodyId) ||
+        !Array.isArray(prefill.edges) ||
+        prefill.edges.length === 0
+    ) {
+        return undefined;
+    }
+    const edges: TopologyRef[] = [];
+    for (const edge of prefill.edges) {
+        if (edge === null || typeof edge !== 'object' || edge.kind !== 'edge' || !validateTopologyRef(edge).valid) {
+            return undefined;
+        }
+        edges.push(JSON.parse(JSON.stringify(edge)) as TopologyRef);
+    }
+    return { bodyId: prefill.bodyId, edges, tangentChain: false };
+}
+
+/**
+ * Seed a create-mode Fillet/Chamfer draft with the exact prefilled edges while
+ * keeping the normal radius/distance/mode defaults and tangentChain false.
+ */
+export function prefilledEditorDraft(type: 'fillet' | 'chamfer', prefill: ResolvedFeatureEditorPrefill): FilletDraft | ChamferDraft {
+    if (type === 'fillet') {
+        return { ...filletDraft({ edges: [...prefill.edges] }), tangentChain: false };
+    }
+    return { ...chamferDraft({ edges: [...prefill.edges] }), tangentChain: false };
+}
+
+/** Minimal document-store surface needed by the editor-side descriptor lifecycle. */
+export interface DimensionDocumentStoreSource {
+    readonly document?: NukeCadDocument;
+    readonly documentEpoch?: number;
+    readonly revision?: number;
+    readonly onChange?: (listener: () => void) => () => void;
+}
+
+export interface CadDocumentSnapshot {
+    readonly document?: NukeCadDocument;
+    readonly documentEpoch: number;
+    readonly revision: number;
+}
+
+function nonNegativeInteger(value: number | undefined): number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0;
+}
+
+/** Read a document snapshot and rerender the editor when the store emits a change. */
+export function useCadDocumentSnapshot(documentStore: DimensionDocumentStoreSource | undefined): CadDocumentSnapshot {
+    const [, setVersion] = React.useState(0);
+    React.useEffect(() => {
+        if (documentStore === undefined || typeof documentStore.onChange !== 'function') {
+            return undefined;
+        }
+        return documentStore.onChange(() => setVersion((version) => version + 1));
+    }, [documentStore]);
+    return {
+        document: documentStore?.document,
+        documentEpoch: nonNegativeInteger(documentStore?.documentEpoch),
+        revision: nonNegativeInteger(documentStore?.revision)
+    };
+}
+
+export interface DimensionAdjustmentAvailability {
+    readonly available: boolean;
+    readonly reason?: string;
+}
+
+/** Decide whether the dimension handle can be opened or dragged from this editor state. */
+export function resolveDimensionAdjustmentAvailability(input: {
+    readonly resolution: DimensionAnchorResolution;
+    readonly view?: DimensionHandleViewAvailability;
+    readonly picking?: boolean;
+    readonly connected: boolean;
+}): DimensionAdjustmentAvailability {
+    if (!input.resolution.ok) {
+        return { available: false, reason: input.resolution.unavailableReason };
+    }
+    const viewReason = dimensionHandleViewDisabledReason(input.view ?? {});
+    if (viewReason !== undefined) {
+        return { available: false, reason: viewReason };
+    }
+    if (input.picking === true) {
+        return { available: false, reason: DIMENSION_ADJUSTMENT_PICKING_REASON };
+    }
+    if (!input.connected) {
+        return { available: false, reason: DIMENSION_ADJUSTMENT_NOT_CONNECTED_REASON };
+    }
+    return { available: true };
+}
+
+/** Escape ownership: active picks cancel first, drag defers, adjustment leaves, then the draft closes. */
+export type EditorEscapeAction = 'cancel-pick' | 'defer-to-drag' | 'leave-adjustment' | 'cancel-dialog';
+
+export function resolveEditorEscapeAction(input: {
+    readonly isPicking?: boolean;
+    readonly adjustmentActive?: boolean;
+    readonly adjustmentDragging?: boolean;
+}): EditorEscapeAction {
+    if (input.isPicking === true) {
+        return 'cancel-pick';
+    }
+    if (input.adjustmentActive === true) {
+        return input.adjustmentDragging === true ? 'defer-to-drag' : 'leave-adjustment';
+    }
+    return 'cancel-dialog';
+}
+
+/** Stable descriptor content key used to avoid redundant emissions on parent rerenders. */
+export function dimensionHandleDescriptorSignature(descriptor: DimensionHandleDescriptor): string {
+    const parts: Array<string | number | boolean | null> = [
+        descriptor.valid,
+        descriptor.valid ? '' : descriptor.disabledReason,
+        descriptor.editorToken,
+        descriptor.documentEpoch,
+        descriptor.revision,
+        descriptor.geometryGeneration,
+        descriptor.fieldKind,
+        descriptor.scaling,
+        descriptor.text,
+        descriptor.label ?? '',
+        descriptor.unitLabel ?? '',
+        descriptor.decimals ?? '',
+        descriptor.draftDecimals ?? '',
+        descriptor.minimum ?? ''
+    ];
+    if (descriptor.valid) {
+        parts.push(
+            descriptor.anchor.x,
+            descriptor.anchor.y,
+            descriptor.anchor.z,
+            descriptor.direction.x,
+            descriptor.direction.y,
+            descriptor.direction.z,
+            descriptor.value
+        );
+    }
+    return JSON.stringify(parts);
+}
+
+/** Build the plain editor descriptor from a resolved anchor using sanitized provenance. */
+export function buildEditorDimensionHandleDescriptor(input: {
+    readonly resolution: DimensionAnchorResolution;
+    readonly editorToken: string;
+    readonly documentEpoch: number;
+    readonly revision: number;
+    readonly geometryGeneration?: number;
+    readonly text: string;
+    readonly unitLabel?: string;
+    readonly decimals?: number;
+    readonly view?: DimensionHandleViewAvailability;
+    readonly callbacks: DimensionHandleCallbacks;
+}): DimensionHandleDescriptor {
+    return dimensionHandleDescriptorFromAnchor(
+        input.resolution,
+        {
+            editorToken: input.editorToken,
+            documentEpoch: nonNegativeInteger(input.documentEpoch),
+            revision: nonNegativeInteger(input.revision),
+            geometryGeneration: nonNegativeInteger(input.geometryGeneration),
+            text: input.text,
+            callbacks: input.callbacks,
+            ...(input.unitLabel !== undefined ? { unitLabel: input.unitLabel } : {}),
+            ...(input.decimals !== undefined ? { decimals: input.decimals, draftDecimals: input.decimals } : {})
+        },
+        input.view ?? {}
+    );
+}
+
+/**
+ * Route a handle field update through the editor's normal draft updater and
+ * invalidate any pending preview request before the draft changes.
+ */
+export function createDimensionHandleUpdateHandler<TDraft>(input: {
+    readonly onDraftChange: (update: DraftUpdate<TDraft>) => void;
+    readonly withHandleText: (draft: TDraft, text: string) => TDraft;
+    readonly onInvalidatePreview?: () => void;
+}): (update: DimensionHandleUpdate) => void {
+    return (update) => {
+        input.onInvalidatePreview?.();
+        input.onDraftChange((previous) => input.withHandleText(previous, update.text));
+    };
+}
+
+export interface UseDimensionAdjustmentOptions {
+    readonly resolution: DimensionAnchorResolution;
+    readonly editorToken: string;
+    readonly documentEpoch: number;
+    readonly revision: number;
+    readonly geometryGeneration?: number;
+    readonly text: string;
+    readonly unitLabel?: string;
+    readonly decimals?: number;
+    readonly view?: DimensionHandleViewAvailability;
+    readonly picking?: boolean;
+    readonly connected: boolean;
+    readonly onUpdateDraft: (update: DimensionHandleUpdate) => void;
+    readonly onDimensionHandleChange?: (descriptor: DimensionHandleDescriptor | undefined) => void;
+    readonly onDimensionHandleDraggingChange?: (dragging: boolean) => void;
+}
+
+export interface DimensionAdjustmentApi {
+    readonly active: boolean;
+    readonly dragging: boolean;
+    readonly available: boolean;
+    readonly unavailableReason?: string;
+    readonly enter: () => void;
+    readonly leave: () => void;
+    readonly toggle: () => void;
+}
+
+/** Own one editor's adjustment mode and emit its descriptor lifecycle. */
+export function useDimensionAdjustment(options: UseDimensionAdjustmentOptions): DimensionAdjustmentApi {
+    const [active, setActive] = React.useState(false);
+    const [dragging, setDraggingState] = React.useState(false);
+    const draggingRef = React.useRef(false);
+    const availability = resolveDimensionAdjustmentAvailability({
+        resolution: options.resolution,
+        view: options.view,
+        picking: options.picking,
+        connected: options.connected
+    });
+    const availabilityRef = React.useRef(availability);
+    availabilityRef.current = availability;
+    const updateDraftRef = React.useRef(options.onUpdateDraft);
+    updateDraftRef.current = options.onUpdateDraft;
+    const handleChangeRef = React.useRef(options.onDimensionHandleChange);
+    handleChangeRef.current = options.onDimensionHandleChange;
+    const draggingChangeRef = React.useRef(options.onDimensionHandleDraggingChange);
+    draggingChangeRef.current = options.onDimensionHandleDraggingChange;
+
+    const callbacks = React.useMemo<DimensionHandleCallbacks>(
+        () => ({
+            applyUpdate: (update) => updateDraftRef.current(update),
+            setDragging: (value) => {
+                if (draggingRef.current === value) {
+                    return;
+                }
+                draggingRef.current = value;
+                setDraggingState(value);
+                draggingChangeRef.current?.(value);
+            }
+        }),
+        []
+    );
+
+    const descriptor = React.useMemo<DimensionHandleDescriptor | undefined>(() => {
+        if (!active || !availability.available) {
+            return undefined;
+        }
+        return buildEditorDimensionHandleDescriptor({
+            resolution: options.resolution,
+            editorToken: options.editorToken,
+            documentEpoch: options.documentEpoch,
+            revision: options.revision,
+            geometryGeneration: options.geometryGeneration,
+            text: options.text,
+            unitLabel: options.unitLabel,
+            decimals: options.decimals,
+            view: options.view,
+            callbacks
+        });
+    }, [
+        active,
+        availability.available,
+        options.resolution,
+        options.editorToken,
+        options.documentEpoch,
+        options.revision,
+        options.geometryGeneration,
+        options.text,
+        options.unitLabel,
+        options.decimals,
+        options.view,
+        callbacks
+    ]);
+    const descriptorRef = React.useRef(descriptor);
+    descriptorRef.current = descriptor;
+    const signature = descriptor === undefined ? '' : dimensionHandleDescriptorSignature(descriptor);
+
+    React.useEffect(() => {
+        if (!active) {
+            return undefined;
+        }
+        return () => {
+            handleChangeRef.current?.(undefined);
+            if (draggingRef.current) {
+                draggingRef.current = false;
+                setDraggingState(false);
+                draggingChangeRef.current?.(false);
+            }
+        };
+    }, [active]);
+
+    React.useEffect(() => {
+        if (!active || descriptorRef.current === undefined) {
+            return;
+        }
+        handleChangeRef.current?.(descriptorRef.current);
+    }, [active, signature]);
+
+    React.useEffect(() => {
+        if (active && !availability.available) {
+            setActive(false);
+        }
+    }, [active, availability.available]);
+
+    const enter = React.useCallback((): void => {
+        if (availabilityRef.current.available) {
+            setActive(true);
+        }
+    }, []);
+    const leave = React.useCallback((): void => {
+        setActive(false);
+        setDraggingState(false);
+        if (draggingRef.current) {
+            draggingRef.current = false;
+            draggingChangeRef.current?.(false);
+        }
+    }, []);
+    const toggle = React.useCallback((): void => {
+        if (active) {
+            leave();
+        } else {
+            enter();
+        }
+    }, [active, leave, enter]);
+
+    return {
+        active,
+        dragging,
+        available: availability.available,
+        ...(availability.reason !== undefined ? { unavailableReason: availability.reason } : {}),
+        enter,
+        leave,
+        toggle
+    };
+}
+
+export interface DimensionAdjustmentFocusApi {
+    readonly adjustButtonRef: React.RefObject<HTMLButtonElement | null>;
+    readonly dimensionInputRef: React.RefObject<HTMLInputElement | null>;
+    readonly focusAdjustTarget: () => void;
+}
+
+/** Shared focus-return target for leaving viewport adjustment. */
+export function useDimensionAdjustmentFocus(): DimensionAdjustmentFocusApi {
+    const adjustButtonRef = React.useRef<HTMLButtonElement | null>(null);
+    const dimensionInputRef = React.useRef<HTMLInputElement | null>(null);
+    const focusAdjustTarget = React.useCallback((): void => {
+        const focus = (): void => {
+            const button = adjustButtonRef.current;
+            if (button !== null && !button.disabled) {
+                button.focus();
+                return;
+            }
+            dimensionInputRef.current?.focus();
+        };
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(focus);
+        } else {
+            focus();
+        }
+    }, []);
+    return { adjustButtonRef, dimensionInputRef, focusAdjustTarget };
+}
+
+/** Keep a draft offset from the centered dialog when adjustment starts untouched. */
+export function dimensionAdjustmentDialogStyle(
+    adjustmentActive: boolean,
+    draggedStyle: React.CSSProperties | undefined
+): React.CSSProperties | undefined {
+    if (draggedStyle !== undefined) {
+        return draggedStyle;
+    }
+    if (!adjustmentActive) {
+        return undefined;
+    }
+    return {
+        position: 'absolute',
+        left: '12px',
+        bottom: '12px',
+        top: 'auto',
+        right: 'auto',
+        maxWidth: 'calc(100% - 24px)',
+        maxHeight: 'calc(100% - 24px)'
+    };
+}
+
+export interface DimensionAdjustButtonProps {
+    readonly adjustment: DimensionAdjustmentApi;
+    readonly fieldLabel: string;
+    readonly idPrefix: string;
+    readonly onToggle: () => void;
+    readonly buttonRef?: React.Ref<HTMLButtonElement>;
+}
+
+export function DimensionAdjustButton(props: DimensionAdjustButtonProps): React.ReactElement {
+    const reasonId = `${props.idPrefix}-adjust-reason`;
+    const disabled = !props.adjustment.available && !props.adjustment.active;
+    return (
+        <button
+            ref={props.buttonRef}
+            type="button"
+            className="theia-button secondary cad-feature-editor-adjust"
+            aria-label={`Adjust ${props.fieldLabel.toLowerCase()} in viewport`}
+            aria-pressed={props.adjustment.active}
+            aria-describedby={props.adjustment.unavailableReason !== undefined ? reasonId : undefined}
+            disabled={disabled}
+            onClick={props.onToggle}
+        >
+            <span aria-hidden="true" className="codicon codicon-target" />{' '}
+            {props.adjustment.active ? 'Adjusting in viewport' : 'Adjust in viewport'}
+        </button>
+    );
+}
+
+export interface DimensionAdjustmentStatusProps {
+    readonly adjustment: DimensionAdjustmentApi;
+    readonly idPrefix: string;
+    readonly dragged: boolean;
+    readonly onLeave: () => void;
+    readonly onResetPosition: () => void;
+}
+
+export function DimensionAdjustmentStatus(props: DimensionAdjustmentStatusProps): React.ReactElement | null {
+    const reason = props.adjustment.unavailableReason;
+    const showActions = props.adjustment.active || props.dragged;
+    if (reason === undefined && !showActions) {
+        return null;
+    }
+    return (
+        <>
+            {reason !== undefined && (
+                <div id={`${props.idPrefix}-adjust-reason`} className="cad-pad-hint cad-feature-editor-adjust-reason" role="status">
+                    {reason}
+                </div>
+            )}
+            {showActions && (
+                <div className="cad-pad-line cad-feature-editor-adjust-actions">
+                    {props.adjustment.active && (
+                        <span className="cad-pad-hint" role="status">
+                            Adjusting in viewport. Drag the handle; Escape leaves adjustment.
+                        </span>
+                    )}
+                    {props.adjustment.active && (
+                        <button type="button" className="theia-button secondary cad-feature-editor-exit-adjust" onClick={props.onLeave}>
+                            <span aria-hidden="true" className="codicon codicon-close" /> Exit adjustment
+                        </button>
+                    )}
+                    {props.dragged && (
+                        <button
+                            type="button"
+                            className="theia-button secondary cad-feature-editor-reset-position"
+                            onClick={props.onResetPosition}
+                        >
+                            Reset Position
+                        </button>
+                    )}
+                </div>
+            )}
+        </>
+    );
+}
+
 function useFeatureEditorDrag() {
     return useDraggablePanel({ canDrag: header, canResetFrom: header });
 }
@@ -184,32 +724,61 @@ function useEditorErrorFocus(): {
 }
 
 /**
- * Escape cancels an active viewport pick first; only a later press closes the
- * draft. The dialog keeps `closeOnEscape={false}` so a pick-cancel state
- * update can never hand the same Escape press to NukeDialog's close path.
- * An open select list consumes Escape itself before the draft is cancelled.
+ * Escape cancels an active pick or leaves viewport adjustment before closing
+ * the draft. While a drag is active the coordinator's drag surface owns the
+ * first Escape (it calls the descriptor's `setDragging` hook and stops the
+ * event); this listener simply defers. The dialog keeps `closeOnEscape={false}`
+ * so a state update can never hand the same Escape press to NukeDialog's close
+ * path. An open select list consumes Escape itself first.
  */
-function useEditorEscape(isPicking: boolean | undefined, onCancelPick: (() => void) | undefined, onCancel: () => void): void {
+export function useEditorEscape(
+    isPicking: boolean | undefined,
+    onCancelPick: (() => void) | undefined,
+    onCancel: () => void,
+    adjustment?: {
+        readonly active: boolean;
+        readonly dragging: boolean;
+        readonly onLeave: () => void;
+    }
+): void {
+    const adjustmentActive = adjustment?.active === true;
+    const adjustmentDragging = adjustment?.dragging === true;
+    const onLeaveAdjustment = adjustment?.onLeave;
     React.useEffect(() => {
         const onKeyDown = (event: KeyboardEvent): void => {
             if (event.key !== 'Escape' && event.key !== 'Esc') {
                 return;
             }
+            if (event.defaultPrevented) {
+                return;
+            }
             if (document.querySelector('.nuke-select-list') !== null) {
+                return;
+            }
+            const action = resolveEditorEscapeAction({
+                isPicking,
+                adjustmentActive,
+                adjustmentDragging
+            });
+            if (action === 'defer-to-drag') {
+                // The viewport drag surface handles Escape while a pointer drag is
+                // active (stopping immediate propagation and restoring the drag).
                 return;
             }
             event.preventDefault();
             event.stopPropagation();
             event.stopImmediatePropagation();
-            if (isPicking === true) {
+            if (action === 'cancel-pick') {
                 onCancelPick?.();
+            } else if (action === 'leave-adjustment') {
+                onLeaveAdjustment?.();
             } else {
                 onCancel();
             }
         };
         window.addEventListener('keydown', onKeyDown, true);
         return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [isPicking, onCancelPick, onCancel]);
+    }, [isPicking, onCancelPick, onCancel, adjustmentActive, adjustmentDragging, onLeaveAdjustment]);
 }
 
 function usePreviewEnabled(props: FeatureEditorDialogProps): {
@@ -568,6 +1137,7 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
     const { draft, onDraftChange } = props;
     const drag = useFeatureEditorDrag();
     const { fields, focusError } = useEditorErrorFocus();
+    const { adjustButtonRef, dimensionInputRef, focusAdjustTarget } = useDimensionAdjustmentFocus();
     const id = React.useId();
     const preview = usePreviewEnabled(props);
     const [notice, setNotice] = React.useState<string | undefined>(undefined);
@@ -605,6 +1175,54 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
               : undefined;
     const blocker = props.disabledReason ?? fallbackBlocker;
     const canSubmit = blocker === undefined && props.isPicking !== true;
+    const unitLabel = props.unitLabel ?? 'model units';
+    const resolution = React.useMemo<DimensionAnchorResolution>(() => {
+        const scaling: DimensionHandleScaling = draft.symmetric ? 'symmetric' : draft.twoSided ? 'two-sided' : 'total';
+        if (props.document === undefined) {
+            return {
+                ok: false,
+                fieldKind: 'pocketDepth',
+                scaling,
+                unavailableReason: 'Open a CAD document before adjusting Pocket depth in the viewport.'
+            };
+        }
+        return resolvePocketAnchor({
+            document: props.document,
+            sketchId: props.sketchId,
+            draft,
+            instance: props.transformedInstance === true ? { transformed: true } : undefined,
+            resolvedPlane: props.resolvedSketchPlane
+        });
+    }, [props.document, props.sketchId, draft, props.transformedInstance, props.resolvedSketchPlane]);
+    const applyDimensionUpdate = createDimensionHandleUpdateHandler<PocketDraft>({
+        onDraftChange,
+        withHandleText: pocketDraftWithHandleText,
+        onInvalidatePreview: props.onInvalidatePreview
+    });
+    const adjustment = useDimensionAdjustment({
+        resolution,
+        editorToken: `pocket-editor:${id}`,
+        documentEpoch: props.documentEpoch ?? 0,
+        revision: props.revision ?? 0,
+        geometryGeneration: props.meshGeneration,
+        text: draft.length,
+        unitLabel,
+        decimals: props.lengthDecimals,
+        view: props.dimensionHandleView,
+        picking: props.isPicking === true,
+        connected: props.onDimensionHandleChange !== undefined,
+        onUpdateDraft: applyDimensionUpdate,
+        onDimensionHandleChange: props.onDimensionHandleChange,
+        onDimensionHandleDraggingChange: props.onDimensionHandleDraggingChange
+    });
+    const leaveAdjustment = React.useCallback((): void => {
+        adjustment.leave();
+        focusAdjustTarget();
+    }, [adjustment.leave, focusAdjustTarget]);
+    const requestCancel = (): void => {
+        adjustment.leave();
+        props.onCancel();
+    };
     const changeBody = (nextBodyId: string): void => {
         if (props.editFeatureId === undefined && nextBodyId !== props.bodyId) {
             if (draft.upToFace !== undefined) {
@@ -616,7 +1234,11 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
         }
         props.onBodyIdChange?.(nextBodyId);
     };
-    useEditorEscape(props.isPicking, props.onCancelPick, props.onCancel);
+    useEditorEscape(props.isPicking, props.onCancelPick, requestCancel, {
+        active: adjustment.active,
+        dragging: adjustment.dragging,
+        onLeave: leaveAdjustment
+    });
     const submit = (): void => {
         if (!result.ok) {
             focusError();
@@ -628,15 +1250,14 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
         // The host accepts (and closes) or returns false to keep the draft open.
         void props.onConfirm(result.params);
     };
-    const unitLabel = props.unitLabel ?? 'model units';
     return (
         <NukeDialog
             title={props.editFeatureId !== undefined ? 'Edit Pocket' : 'Pocket'}
-            onClose={props.onCancel}
-            modal={props.isPicking !== true}
+            onClose={requestCancel}
+            modal={props.isPicking !== true && !adjustment.active}
             closeOnEscape={false}
-            className={editorDialogClassName('pocket', drag.position !== undefined)}
-            style={drag.style}
+            className={editorDialogClassName('pocket', drag.position !== undefined, adjustment.active)}
+            style={dimensionAdjustmentDialogStyle(adjustment.active, drag.style)}
             rootProps={{ ref: drag.panelRef, ...drag.handleProps }}
             footer={
                 <EditorFooter
@@ -645,7 +1266,7 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
                     showStatus={preview.showPreview}
                     status={previewStatus}
                     onSubmit={submit}
-                    onCancel={props.onCancel}
+                    onCancel={requestCancel}
                 />
             }
         >
@@ -669,6 +1290,7 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
                 <SketchRow sketchId={props.sketchId} sketchLabel={props.sketchLabel} />
                 <NukeFormRow label="Length" className="cad-feature-dialog-row">
                     <input
+                        ref={dimensionInputRef}
                         type="text"
                         inputMode="decimal"
                         data-nuke-dialog-initial-focus={blind ? true : undefined}
@@ -681,8 +1303,22 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
                         onChange={(e) => change({ length: e.target.value })}
                     />
                     <span id={id + '-units'}>{unitLabel}</span>
+                    <DimensionAdjustButton
+                        adjustment={adjustment}
+                        fieldLabel="Length"
+                        idPrefix={id}
+                        onToggle={adjustment.active ? leaveAdjustment : adjustment.enter}
+                        buttonRef={adjustButtonRef}
+                    />
                 </NukeFormRow>
                 {errorFor('length')}
+                <DimensionAdjustmentStatus
+                    adjustment={adjustment}
+                    idPrefix={id}
+                    dragged={drag.position !== undefined}
+                    onLeave={leaveAdjustment}
+                    onResetPosition={drag.resetPosition}
+                />
                 <NukeFormRow label="Direction" className="cad-feature-dialog-row">
                     <NukeSelect
                         ariaLabel="Direction"
@@ -713,11 +1349,16 @@ export function PocketDialog(props: PocketDialogProps): React.ReactElement {
                     errorId={messageId}
                     onUpToBodyChange={(upToBody) => change({ upToBody })}
                     onFaceChange={(upToFace) => change({ upToFace })}
-                    onToggleFacePick={() =>
-                        props.isPicking === true
-                            ? props.onCancelPick?.()
-                            : props.onStartFacePick?.((upToFace) => onDraftChange((previous) => ({ ...previous, upToFace })))
-                    }
+                    onToggleFacePick={() => {
+                        if (props.isPicking === true) {
+                            props.onCancelPick?.();
+                            return;
+                        }
+                        if (adjustment.active) {
+                            adjustment.leave();
+                        }
+                        props.onStartFacePick?.((upToFace) => onDraftChange((previous) => ({ ...previous, upToFace })));
+                    }}
                     error={errorFor('face')}
                 />
                 <button
@@ -951,6 +1592,7 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
     const { draft, onDraftChange } = props;
     const drag = useFeatureEditorDrag();
     const { fields, focusError } = useEditorErrorFocus();
+    const { adjustButtonRef, dimensionInputRef, focusAdjustTarget } = useDimensionAdjustmentFocus();
     const id = React.useId();
     const preview = usePreviewEnabled(props);
     const [attempted, setAttempted] = React.useState(false);
@@ -973,6 +1615,65 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
         props.editFeatureId === undefined && !hasExistingBody(props.bodyId) ? 'Fillet needs an existing target body.' : undefined;
     const blocker = props.disabledReason ?? fallbackBlocker;
     const canSubmit = blocker === undefined && props.isPicking !== true;
+    const unitLabel = props.unitLabel ?? 'model units';
+    const filletSource = React.useMemo<FilletPrePreviewSource>(() => {
+        if (props.filletPreFeatureSource !== undefined) {
+            return props.filletPreFeatureSource;
+        }
+        if (props.editFeatureId !== undefined) {
+            // Current displayed tessellation may already include this fillet;
+            // only a verified fixed pre-feature source is accepted for edits.
+            return { kind: 'unavailable' };
+        }
+        if (props.tessData !== undefined) {
+            return { kind: 'pre-feature', edges: props.tessData.edges };
+        }
+        return {
+            kind: 'unavailable',
+            reason: 'Current model edge geometry is unavailable; wait for the build to finish or type the radius.'
+        };
+    }, [props.filletPreFeatureSource, props.editFeatureId, props.tessData]);
+    const resolution = React.useMemo<DimensionAnchorResolution>(
+        () =>
+            resolveFilletAnchor({
+                draft,
+                bodyId: props.bodyId,
+                occurrenceId: props.occurrenceId,
+                instance: props.transformedInstance === true ? { transformed: true } : undefined,
+                source: filletSource,
+                isEdit: props.editFeatureId !== undefined
+            }),
+        [draft, props.bodyId, props.occurrenceId, props.transformedInstance, filletSource, props.editFeatureId]
+    );
+    const applyDimensionUpdate = createDimensionHandleUpdateHandler<FilletDraft>({
+        onDraftChange,
+        withHandleText: filletDraftWithHandleText,
+        onInvalidatePreview: props.onInvalidatePreview
+    });
+    const adjustment = useDimensionAdjustment({
+        resolution,
+        editorToken: `fillet-editor:${id}`,
+        documentEpoch: props.documentEpoch ?? 0,
+        revision: props.revision ?? 0,
+        geometryGeneration: props.meshGeneration,
+        text: draft.radius,
+        unitLabel,
+        decimals: props.lengthDecimals,
+        view: props.dimensionHandleView,
+        picking: props.isPicking === true,
+        connected: props.onDimensionHandleChange !== undefined,
+        onUpdateDraft: applyDimensionUpdate,
+        onDimensionHandleChange: props.onDimensionHandleChange,
+        onDimensionHandleDraggingChange: props.onDimensionHandleDraggingChange
+    });
+    const leaveAdjustment = React.useCallback((): void => {
+        adjustment.leave();
+        focusAdjustTarget();
+    }, [adjustment.leave, focusAdjustTarget]);
+    const requestCancel = (): void => {
+        adjustment.leave();
+        props.onCancel();
+    };
     const changeBody = (nextBodyId: string): void => {
         if (props.editFeatureId === undefined && nextBodyId !== props.bodyId && draft.edges.length > 0) {
             const count = draft.edges.length;
@@ -984,7 +1685,11 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
         }
         props.onBodyIdChange?.(nextBodyId);
     };
-    useEditorEscape(props.isPicking, props.onCancelPick, props.onCancel);
+    useEditorEscape(props.isPicking, props.onCancelPick, requestCancel, {
+        active: adjustment.active,
+        dragging: adjustment.dragging,
+        onLeave: leaveAdjustment
+    });
     const submit = (): void => {
         setAttempted(true);
         if (!result.ok) {
@@ -996,15 +1701,14 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
         }
         void props.onConfirm(result.params);
     };
-    const unitLabel = props.unitLabel ?? 'model units';
     return (
         <NukeDialog
             title={props.editFeatureId !== undefined ? 'Edit Fillet' : 'Fillet'}
-            onClose={props.onCancel}
-            modal={props.isPicking !== true}
+            onClose={requestCancel}
+            modal={props.isPicking !== true && !adjustment.active}
             closeOnEscape={false}
-            className={editorDialogClassName('fillet', drag.position !== undefined)}
-            style={drag.style}
+            className={editorDialogClassName('fillet', drag.position !== undefined, adjustment.active)}
+            style={dimensionAdjustmentDialogStyle(adjustment.active, drag.style)}
             rootProps={{ ref: drag.panelRef, ...drag.handleProps }}
             footer={
                 <EditorFooter
@@ -1013,7 +1717,7 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
                     showStatus={preview.showPreview}
                     status={previewStatus}
                     onSubmit={submit}
-                    onCancel={props.onCancel}
+                    onCancel={requestCancel}
                 />
             }
         >
@@ -1036,6 +1740,7 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
                 <BodyRow {...props} allowNewBody={false} onBodyIdChange={changeBody} />
                 <NukeFormRow label="Radius" className="cad-feature-dialog-row">
                     <input
+                        ref={dimensionInputRef}
                         type="text"
                         inputMode="decimal"
                         data-nuke-dialog-initial-focus={true}
@@ -1046,12 +1751,26 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
                         onChange={(e) => onDraftChange({ ...draft, radius: e.target.value })}
                     />
                     <span id={id + '-units'}>{unitLabel}</span>
+                    <DimensionAdjustButton
+                        adjustment={adjustment}
+                        fieldLabel="Radius"
+                        idPrefix={id}
+                        onToggle={adjustment.active ? leaveAdjustment : adjustment.enter}
+                        buttonRef={adjustButtonRef}
+                    />
                 </NukeFormRow>
                 {invalid === 'radius' && !result.ok && (
                     <div id={messageId} role="alert" className="cad-feature-dialog-error">
                         {result.message}
                     </div>
                 )}
+                <DimensionAdjustmentStatus
+                    adjustment={adjustment}
+                    idPrefix={id}
+                    dragged={drag.position !== undefined}
+                    onLeave={leaveAdjustment}
+                    onResetPosition={drag.resetPosition}
+                />
                 <FilletDiagram />
                 <EdgeControls
                     edges={draft.edges}
@@ -1061,14 +1780,19 @@ export function FilletDialog(props: FilletDialogProps): React.ReactElement {
                     edgesInvalid={edgesInvalid}
                     canStartPick={props.onStartEdgePick !== undefined && blocker === undefined}
                     errorId={messageId}
-                    onTogglePick={() =>
-                        props.isPicking === true
-                            ? props.onCancelPick?.()
-                            : props.onStartEdgePick?.(
-                                  (ref) => onDraftChange((previous) => ({ ...previous, edges: [...previous.edges, ref] })),
-                                  draft.tangentChain
-                              )
-                    }
+                    onTogglePick={() => {
+                        if (props.isPicking === true) {
+                            props.onCancelPick?.();
+                            return;
+                        }
+                        if (adjustment.active) {
+                            adjustment.leave();
+                        }
+                        props.onStartEdgePick?.(
+                            (ref) => onDraftChange((previous) => ({ ...previous, edges: [...previous.edges, ref] })),
+                            draft.tangentChain
+                        );
+                    }}
                     onRemoveEdge={(index) => onDraftChange((previous) => ({ ...previous, edges: removeEdgeAt(previous.edges, index) }))}
                 />
                 {edgesInvalid && !result.ok && (
