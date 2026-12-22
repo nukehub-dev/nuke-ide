@@ -2090,10 +2090,9 @@ def _process_shape(
     }
 
     shape_bbox: dict[str, list[float]] | None = None
-    if has_solids:
+    if has_solids and max_display_triangles is not None and not export_dagmc and not export_mesh:
         shape_bbox = _bounding_box(shape)
-        if not export_dagmc and not export_mesh:
-            tolerance = _scale_aware_display_tolerance(tolerance, shape_bbox, max_display_triangles)
+        tolerance = _scale_aware_display_tolerance(tolerance, shape_bbox, max_display_triangles)
 
     # ------------------------------------------------------------------
     # 1. Look up the tessellation cache first. A content-hash hit means the
@@ -2192,6 +2191,8 @@ def _process_shape(
             return result
 
     bbox: dict[str, list[float]] | None = shape_bbox
+    if has_solids and bbox is None:
+        bbox = _bounding_box(shape)
     for _curve_id, curve_result in curve_results.items():
         curve_bbox = _curve_bounding_box(curve_result["points"])
         bbox = curve_bbox if bbox is None else _merge_bounding_boxes(bbox, curve_bbox)
