@@ -117,6 +117,61 @@ export function describeProjectionDetail(projection: ResultOutputProjection): st
     }
 }
 
+function noticeResultNoun(projection: ResultOutputProjection, isError = false): string {
+    switch (projection.kind) {
+        case 'chart': {
+            const title = projection.chart.title?.trim();
+            if (title) {
+                return `"${boundText(title.replace(/"/g, "'"), 72)}" chart`;
+            }
+            return projection.chart.heatmap && projection.chart.traces.length === 0 ? 'heatmap' : 'chart';
+        }
+        case 'table':
+            return 'table';
+        case 'image':
+            return 'image';
+        case 'text':
+        case 'markdown':
+            return isError ? 'error output' : 'text output';
+        case 'json':
+            return 'JSON output';
+        case 'placeholder':
+            return 'output';
+    }
+}
+
+/** Friendly, MIME-free description for pin and result notifications. */
+export function describeResultForNotice(
+    projection: ResultOutputProjection,
+    cellLabel: string | undefined,
+    options: { readonly error?: boolean } = {}
+): string {
+    const noun = noticeResultNoun(projection, options.error === true);
+    const cell = typeof cellLabel === 'string' ? boundText(cellLabel, 48) : '';
+    return cell ? `${noun} from ${cell}` : noun;
+}
+
+/** Friendly notification description derived from one live output record. */
+export function describeOutputForNotice(output: NotebookOutputRecord): string {
+    const mime = output.primaryMime.toLowerCase();
+    const isError = output.outputType === 'error' || mime.endsWith('.error');
+    return describeResultForNotice(output.projection, output.cellLabel, { error: isError });
+}
+
+function cellLabelFromPin(pin: PinnedResult): string | undefined {
+    const first = pin.label.split('·', 1)[0]?.trim();
+    return first && first.length <= 80 ? first : undefined;
+}
+
+/** Friendly notification description for a pin, using its projection when available. */
+export function describePinForNotice(pin: PinnedResult, projection?: ResultOutputProjection): string {
+    const cell = cellLabelFromPin(pin);
+    if (projection) {
+        return describeResultForNotice(projection, cell);
+    }
+    return cell ? `pinned result from ${cell}` : 'pinned result';
+}
+
 export function describeOutputRecord(output: NotebookOutputRecord): string {
     const mime = output.primaryMime.length > 48 ? `${output.primaryMime.slice(0, 45)}...` : output.primaryMime;
     return `${output.cellLabel} · ${output.runLabel ?? 'Saved output'} · ${describeOutputKind(output.projection)} · ${mime}`;
@@ -628,16 +683,43 @@ export function computeLogTicks(min: number, max: number): number[] {
     if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max <= 0) {
         return [];
     }
+    if (min === max) {
+        return [min];
+    }
     const startExponent = Math.floor(Math.log10(min));
     const endExponent = Math.ceil(Math.log10(max));
-    const ticks: number[] = [];
-    for (let exponent = startExponent; exponent <= endExponent && ticks.length < 24; exponent += 1) {
+    const decades: number[] = [];
+    for (let exponent = startExponent; exponent <= endExponent && decades.length < 24; exponent += 1) {
         const value = Math.pow(10, exponent);
         if (value >= min * 0.999999 && value <= max * 1.000001) {
-            ticks.push(value);
+            decades.push(value);
         }
     }
-    return ticks;
+    if (decades.length > 0) {
+        return decades;
+    }
+    // Zoomed ranges between powers of ten contain no 10^k tick. Use bounded
+    // log minor ticks (2..9 x 10^k) so both axes keep readable labels.
+    const minor: number[] = [];
+    for (let exponent = startExponent - 1; exponent <= endExponent && minor.length < 8; exponent += 1) {
+        const base = Math.pow(10, exponent);
+        for (let digit = 2; digit <= 9 && minor.length < 8; digit += 1) {
+            const value = Number((digit * base).toPrecision(12));
+            if (value >= min * 0.999999 && value <= max * 1.000001) {
+                minor.push(value);
+            }
+        }
+    }
+    if (minor.length >= 2) {
+        return minor;
+    }
+    // Very narrow ranges (for example 1.1..1.3) fall between minor ticks too;
+    // fall back to evenly stepped positive data-space ticks.
+    const linear = computeLinearTicks(min, max, 5).filter((value) => value > 0 && value >= min * 0.999999 && value <= max * 1.000001);
+    if (linear.length > 0) {
+        return linear;
+    }
+    return [min, max];
 }
 
 export function formatChartTick(value: number): string {

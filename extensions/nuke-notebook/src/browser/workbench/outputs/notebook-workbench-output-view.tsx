@@ -198,7 +198,7 @@ const InlineChart: React.FC<InlineChartProps> = ({ record, title, pinned, onPin,
                     </div>
                 ) : (
                     <div className="nuke-notebook-workbench-output-chart-body" data-projection-mode="chart">
-                        <NotebookChartSvg chart={chart} hideTitle compact height={256} />
+                        <NotebookChartSvg chart={chart} hideTitle compact height={256} onNotice={onNotice} />
                     </div>
                 )}
             </WorkbenchOutputBoundary>

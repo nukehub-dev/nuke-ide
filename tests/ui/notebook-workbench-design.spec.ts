@@ -296,6 +296,12 @@ test.describe('notebook workbench integrated redesign', () => {
             await page.waitForTimeout(500);
             const chart = container.locator('.nuke-notebook-workbench-inline-chart').first();
             await expect(chart).toBeVisible({ timeout: 20_000 });
+            // Selected output backgrounds/inset accents stay clipped to the card's rounded bottom corners.
+            const outputsOverflow = await chart.evaluate((root) => {
+                const outputs = root.closest('.nuke-notebook-workbench-cell-outputs');
+                return outputs ? getComputedStyle(outputs).overflow : null;
+            });
+            expect(outputsOverflow).toBe('hidden');
             await captureEvidenceScreenshot(page, testInfo, 'workbench-design-wide-chart');
 
             // Inspector summary comes from the canonical saved chart data.
@@ -319,6 +325,77 @@ test.describe('notebook workbench integrated redesign', () => {
             await expect(container.locator('.nuke-notebook-workbench-inline-chart svg')).toHaveCount(0);
             await plotButton.click();
             await expect(container.locator('.nuke-notebook-workbench-inline-chart svg').first()).toBeVisible();
+
+            // Interactive chart: hover values, zoom, drag-pan, reset and PNG export.
+            const chartSvg = chart.locator('.nuke-notebook-chart-svg');
+            await chartSvg.scrollIntoViewIfNeeded();
+            const svgBox = await chartSvg.boundingBox();
+            expect(svgBox).not.toBeNull();
+            await page.mouse.move(svgBox!.x + svgBox!.width * 0.5, svgBox!.y + svgBox!.height * 0.5);
+            const chartTooltip = chart.locator('.nuke-notebook-chart-tooltip');
+            await expect(chartTooltip).toBeVisible({ timeout: 5_000 });
+            await expect(chartTooltip).toContainText(/Thickness \(cm\):/);
+            await expect(chartTooltip).toContainText(/Concrete/);
+            await expect(chartTooltip).toContainText(/Steel/);
+            const chartViewport = chart.locator('.nuke-notebook-chart-viewport');
+            const chartLine = chart.locator('.nuke-notebook-chart-plot polyline').first();
+            const initialPoints = await chartLine.getAttribute('points');
+            await chart.getByRole('button', { name: 'Zoom in' }).click();
+            await expect(chartViewport).toHaveAttribute('data-chart-zoomed', 'true');
+            await expect.poll(async () => await chartLine.getAttribute('points')).not.toBe(initialPoints);
+            const zoomedPoints = await chartLine.getAttribute('points');
+            const zoomBox = await chartSvg.boundingBox();
+            expect(zoomBox).not.toBeNull();
+            await page.mouse.move(zoomBox!.x + zoomBox!.width * 0.5, zoomBox!.y + zoomBox!.height * 0.55);
+            await page.mouse.down();
+            await page.mouse.move(zoomBox!.x + zoomBox!.width * 0.5 + 70, zoomBox!.y + zoomBox!.height * 0.55 + 12, { steps: 6 });
+            await page.mouse.up();
+            await expect.poll(async () => await chartLine.getAttribute('points')).not.toBe(zoomedPoints);
+            await chart.getByRole('button', { name: 'Reset zoom' }).click();
+            await expect(chartViewport).toHaveAttribute('data-chart-zoomed', 'false');
+            await expect.poll(async () => await chartLine.getAttribute('points')).toBe(initialPoints);
+            await page.evaluate(() => {
+                const original = URL.createObjectURL.bind(URL);
+                const target = window as typeof window & { __nukeExportedChartSvgs?: string[] };
+                target.__nukeExportedChartSvgs = [];
+                URL.createObjectURL = (blob: Blob): string => {
+                    if (blob && blob.type.startsWith('image/svg+xml')) {
+                        void blob.text().then((text) => target.__nukeExportedChartSvgs?.push(text));
+                    }
+                    return original(blob);
+                };
+            });
+            const downloadPromise = page.waitForEvent('download');
+            await chart.getByRole('button', { name: 'Export PNG' }).click();
+            const download = await downloadPromise;
+            expect(download.suggestedFilename()).toBe('transmission.png');
+            const downloadPath = await download.path();
+            expect(downloadPath).toBeTruthy();
+            const pngBytes = fs.readFileSync(downloadPath!);
+            expect(pngBytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+            expect(pngBytes.length).toBeGreaterThan(1_000);
+            // Exported standalone figures keep the inline card's visible title
+            // and include the series legend that lives outside the SVG.
+            await expect
+                .poll(() =>
+                    page.evaluate(
+                        () => (window as typeof window & { __nukeExportedChartSvgs?: string[] }).__nukeExportedChartSvgs?.length ?? 0
+                    )
+                )
+                .toBeGreaterThan(0);
+            const exportedSvg = await page.evaluate(
+                () => (window as typeof window & { __nukeExportedChartSvgs?: string[] }).__nukeExportedChartSvgs?.[0] ?? ''
+            );
+            expect(exportedSvg).toContain('nuke-notebook-chart-export-title');
+            expect(exportedSvg).toContain('Transmission');
+            expect(exportedSvg).toContain('nuke-notebook-chart-export-legend');
+            expect(exportedSvg).toContain('Concrete');
+            expect(exportedSvg).toContain('Steel');
+            const pngWidth = pngBytes.readUInt32BE(16);
+            const pngHeight = pngBytes.readUInt32BE(20);
+            const renderedBox = await chartSvg.boundingBox();
+            expect(renderedBox).not.toBeNull();
+            expect(pngHeight / pngWidth).toBeGreaterThan(renderedBox!.height / renderedBox!.width + 0.03);
             await pinButton.click();
             await expect(inspector.getByRole('tab', { name: /pins/i })).toContainText('1', { timeout: 10_000 });
             await inspector.getByRole('tab', { name: /pins/i }).click();
@@ -354,6 +431,37 @@ test.describe('notebook workbench integrated redesign', () => {
             expect(actionGeometry!.toolbarLeft).toBeGreaterThanOrEqual(actionGeometry!.railLeft - 1);
             expect(actionGeometry!.toolbarRight).toBeLessThanOrEqual(actionGeometry!.railRight + 1);
             expect(actionGeometry!.toolbarTop).toBeLessThan(actionGeometry!.cardBottom);
+
+            // Optional code wrapping toggles through the Cell menu without changing the model.
+            const plotCell = container.locator('.theia-notebook-cell').nth(4);
+            const cardHeight = async (): Promise<number> =>
+                plotCell.locator('.nuke-notebook-workbench-code-card').evaluate((element) => element.getBoundingClientRect().height);
+            const unwrappedHeight = await cardHeight();
+            await plotCell
+                .locator('.nuke-notebook-workbench-cell-toolbar:visible')
+                .getByRole('button', { name: 'Cell', exact: true })
+                .click();
+            const cellMenu = page.locator('.nuke-notebook-workbench-cell-menu-popup:visible');
+            await expect(cellMenu).toBeVisible();
+            const wrapOn = cellMenu.getByRole('menuitemcheckbox', { name: 'Wrap Code', exact: true });
+            await expect(wrapOn).toHaveAttribute('aria-checked', 'false');
+            await wrapOn.click();
+            await expect(plotCard).toHaveAttribute('data-code-wrapping', 'on', { timeout: 10_000 });
+            await expect.poll(() => page.evaluate(() => localStorage.getItem('nuke.notebook.workbench.codeWrapping.v1'))).toBe('true');
+            await expect.poll(cardHeight, { timeout: 10_000 }).toBeGreaterThan(unwrappedHeight + 12);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-code-wrapping');
+            await plotCell
+                .locator('.nuke-notebook-workbench-cell-toolbar:visible')
+                .getByRole('button', { name: 'Cell', exact: true })
+                .click();
+            const wrapOff = page
+                .locator('.nuke-notebook-workbench-cell-menu-popup:visible')
+                .getByRole('menuitemcheckbox', { name: 'Wrap Code', exact: true });
+            await expect(wrapOff).toHaveAttribute('aria-checked', 'true');
+            await wrapOff.click();
+            await expect(plotCard).toHaveAttribute('data-code-wrapping', 'off', { timeout: 10_000 });
+            await expect.poll(() => page.evaluate(() => localStorage.getItem('nuke.notebook.workbench.codeWrapping.v1'))).toBe('false');
+            await expect.poll(cardHeight, { timeout: 10_000 }).toBeLessThanOrEqual(unwrappedHeight + 2);
             await inspector.getByRole('tab', { name: /session/i }).click();
             await expect(inspector).toContainText(/selected result/i, { timeout: 15_000 });
 
@@ -770,6 +878,14 @@ test.describe('notebook workbench integrated redesign', () => {
             await filterInput.press('Escape');
             await expect(filterInput).toHaveValue('');
             await expect(inputs).toBeVisible();
+            const openVisualizer = inputs.getByRole('button', { name: 'Open in Visualizer: run/statepoint.h5' });
+            await expect(openVisualizer).toBeVisible();
+            // Missing workspace artifacts fail closed without launching Visualizer or changing bytes.
+            await openVisualizer.click();
+            await expect(inputs.locator('.nuke-notebook-workbench-outline-input-feedback')).toContainText(
+                /does not exist in the workspace/i,
+                { timeout: 10_000 }
+            );
             await captureEvidenceScreenshot(page, testInfo, 'workbench-design-declared-inputs');
             await page.waitForTimeout(400);
             expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);

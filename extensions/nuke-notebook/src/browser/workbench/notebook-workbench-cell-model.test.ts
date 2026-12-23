@@ -520,6 +520,30 @@ describe('workbench cell menu', () => {
         });
         expect(withoutOutputs.items?.some((item) => item.id === WORKBENCH_CELL_OPERATION_IDS.showInResults)).toBe(false);
     });
+
+    it('exposes a checkable Wrap Code view operation only when wrapping state is supplied', () => {
+        const base = {
+            readOnly: false,
+            cellExists: true,
+            cellIndex: 1,
+            cellCount: 3,
+            cellKind: CellKind.Code
+        };
+        expect(buildWorkbenchCellMenu(base).items?.some((item) => item.id === WORKBENCH_CELL_OPERATION_IDS.wrapCode)).toBe(false);
+        const off = buildWorkbenchCellMenu({ ...base, codeWrapping: false }).items?.find(
+            (item) => item.id === WORKBENCH_CELL_OPERATION_IDS.wrapCode
+        );
+        expect(off).toMatchObject({
+            label: WORKBENCH_CELL_LABELS.wrapCode,
+            kind: 'workbench-operation',
+            enabled: true,
+            toggled: false
+        });
+        const on = buildWorkbenchCellMenu({ ...base, codeWrapping: true }).items?.find(
+            (item) => item.id === WORKBENCH_CELL_OPERATION_IDS.wrapCode
+        );
+        expect(on).toMatchObject({ label: WORKBENCH_CELL_LABELS.wrapCode, toggled: true, enabled: true });
+    });
 });
 
 describe('workbench cell toolbar layout', () => {

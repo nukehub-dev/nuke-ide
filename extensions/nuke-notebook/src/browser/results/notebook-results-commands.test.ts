@@ -323,7 +323,7 @@ describe('NotebookResultsCommandContribution toggle and pin commands', () => {
         harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => items[0]);
         expect(await unpin.execute!()).toBe(true);
         expect(harness.resultsService.listPins()).toHaveLength(0);
-        expect(harness.messageService.info).toHaveBeenLastCalledWith(expect.stringContaining('Unpinned result'));
+        expect(harness.messageService.info).toHaveBeenLastCalledWith(expect.stringContaining('Unpinned'));
     });
 });
 

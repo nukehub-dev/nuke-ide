@@ -69,8 +69,10 @@ import {
     NOTEBOOK_RESULTS_WIDGET_ID,
     NOTEBOOK_RESULTS_WIDGET_LABEL,
     buildPinCsv,
+    describeOutputForNotice,
     describeOutputKind,
     describeOutputRecord,
+    describePinForNotice,
     formatAxes,
     formatPinnedAt,
     formatPinSource,
@@ -1010,7 +1012,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                             {overlayChart && (
                                                 <div className="nuke-notebook-comparison-chart">
                                                     <h3>Overlay (line styles distinguish baseline and latest)</h3>
-                                                    <NotebookChartSvg chart={overlayChart} />
+                                                    <NotebookChartSvg chart={overlayChart} onNotice={props.onNotice} />
                                                 </div>
                                             )}
                                             {differenceChart && (
@@ -1020,7 +1022,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                                             ? 'Signed difference (latest - baseline)'
                                                             : 'Relative difference (latest - baseline) / |baseline|'}
                                                     </h3>
-                                                    <NotebookChartSvg chart={differenceChart} />
+                                                    <NotebookChartSvg chart={differenceChart} onNotice={props.onNotice} />
                                                     {differenceMode === 'relative' && (
                                                         <p className="nuke-notebook-status-note">
                                                             Relative denominator: absolute baseline value. Zero and non-finite baselines are
@@ -1340,14 +1342,23 @@ export class NotebookResultsWidget extends ReactWidget {
         if (!result.ok) {
             this.notice(result.message, 'warning');
         } else {
-            this.notice(`Pinned "${result.pin.label}" in memory. The notebook was not modified.`, 'info');
+            this.notice(`Pinned ${describeOutputForNotice(output)} in memory. The notebook was not modified.`, 'info');
         }
     }
 
     protected unpinOutput(pinId: string): void {
+        const pin = this.resultsService.getPin(pinId);
+        let description = 'pinned result';
+        if (pin) {
+            try {
+                description = describePinForNotice(pin, this.resultsService.projectPin(pin));
+            } catch {
+                description = describePinForNotice(pin);
+            }
+        }
         if (this.resultsService.unpinOutput(pinId)) {
             this.pinProjectionCache.delete(pinId);
-            this.notice('Unpinned result. The notebook was not modified.', 'info');
+            this.notice(`Unpinned ${description}. The notebook was not modified.`, 'info');
         }
     }
 

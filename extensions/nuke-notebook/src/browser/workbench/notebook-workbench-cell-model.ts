@@ -86,6 +86,7 @@ export const WORKBENCH_CELL_LABELS = {
     collapseOutput: 'Collapse Output',
     showOutput: 'Show Output',
     showInResults: 'Show in Results',
+    wrapCode: 'Wrap Code',
     more: 'More',
     moreTooltip: 'More cell actions'
 } as const;
@@ -98,7 +99,8 @@ export const WORKBENCH_CELL_OPERATION_IDS = {
     convertToMarkdown: 'convert-to-markdown',
     changeLanguage: 'change-language',
     toggleOutputs: 'toggle-outputs',
-    showInResults: 'show-in-results'
+    showInResults: 'show-in-results',
+    wrapCode: 'wrap-code'
 } as const;
 
 export type WorkbenchCellOperationId = (typeof WORKBENCH_CELL_OPERATION_IDS)[keyof typeof WORKBENCH_CELL_OPERATION_IDS];
@@ -257,6 +259,8 @@ export interface WorkbenchCellMenuInput {
     readonly canChangeLanguage?: boolean;
     readonly hasOutputs?: boolean;
     readonly outputVisible?: boolean;
+    /** Present when the Workbench view can toggle code wrapping. */
+    readonly codeWrapping?: boolean;
 }
 
 function operationDescriptor(
@@ -331,6 +335,20 @@ export function buildWorkbenchCellMenu(input: WorkbenchCellMenuInput): CellMenuA
         items.push(
             operationDescriptor(WORKBENCH_CELL_OPERATION_IDS.showInResults, WORKBENCH_CELL_LABELS.showInResults, 'graph-line', undefined)
         );
+    }
+    if (input.codeWrapping !== undefined) {
+        const wrapping = input.codeWrapping === true;
+        items.push({
+            key: `cell:${WORKBENCH_CELL_OPERATION_IDS.wrapCode}`,
+            id: WORKBENCH_CELL_OPERATION_IDS.wrapCode,
+            label: WORKBENCH_CELL_LABELS.wrapCode,
+            accessibleName: WORKBENCH_CELL_LABELS.wrapCode,
+            tooltip: wrapping ? 'Disable code line wrapping' : 'Wrap long code lines',
+            icon: 'codicon codicon-word-wrap',
+            kind: 'workbench-operation',
+            enabled: true,
+            toggled: wrapping
+        });
     }
     return {
         key: 'workbench-menu:cell',

@@ -233,7 +233,7 @@
     --nuke-workbench-card-border: var(--theia-editorWidget-border, var(--theia-panel-border));
     --nuke-workbench-separator: var(--theia-editorWidget-border, var(--theia-panel-border));
     --nuke-workbench-accent: var(--theia-focusBorder);
-    --nuke-workbench-active-wash: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
+    --nuke-workbench-active-wash: color-mix(in srgb, var(--theia-focusBorder) 8%, transparent);
     --nuke-workbench-success: var(--theia-charts-green, #388a34);
     --nuke-workbench-error: var(--theia-errorForeground, #e51400);
 }
@@ -241,4 +241,5 @@
 body.theia-dark .theia-notebook-main-container:has(.nuke-notebook-workbench-header) {
     --nuke-workbench-card: color-mix(in srgb, var(--theia-editor-background) 92%, var(--theia-sideBar-background, #222) 8%);
     --nuke-workbench-pane-background: color-mix(in srgb, var(--theia-sideBar-background, #1e1e1e) 92%, var(--theia-editor-background) 8%);
+    --nuke-workbench-active-wash: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
 }

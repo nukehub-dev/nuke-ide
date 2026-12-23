@@ -63,6 +63,7 @@ import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/n
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import { CellKind } from '@theia/notebook/lib/common';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { NotebookWorkbenchContext } from './notebook-workbench-context';
 import {
     WORKBENCH_CELL_COMMANDS,
     WORKBENCH_CELL_COMPACT_INLINE_LIMIT,
@@ -310,7 +311,7 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
                         itemRefs.current[index] = element;
                     }}
                     type="button"
-                    role="menuitem"
+                    role={item.toggled !== undefined ? 'menuitemcheckbox' : 'menuitem'}
                     tabIndex={-1}
                     className="nuke-notebook-workbench-cell-menu-item"
                     aria-label={item.accessibleName}
@@ -318,7 +319,7 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
                     aria-describedby={!item.enabled && item.disabledReason ? `${id}-desc-${index}` : undefined}
                     aria-disabled={!item.enabled ? 'true' : undefined}
                     aria-haspopup={item.kind === 'stock-submenu' ? 'menu' : undefined}
-                    aria-pressed={item.toggled ? 'true' : undefined}
+                    aria-checked={item.toggled !== undefined ? (item.toggled ? 'true' : 'false') : undefined}
                     onFocus={() =>
                         setState((previous) =>
                             previous.open && previous.activeIndex !== index ? { ...previous, activeIndex: index } : previous
@@ -335,6 +336,12 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
                             </span>
                         )}
                     </span>
+                    {item.toggled !== undefined && (
+                        <span
+                            className={`codicon ${item.toggled ? 'codicon-check' : 'codicon-blank'} nuke-notebook-workbench-cell-menu-item-check`}
+                            aria-hidden="true"
+                        />
+                    )}
                 </button>
             ))}
         </div>
@@ -716,6 +723,10 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
     @optional()
     protected readonly workbenchNotebookEditorWidgetService?: NotebookEditorWidgetService;
 
+    @inject(NotebookWorkbenchContext)
+    @optional()
+    protected readonly workbenchContext?: NotebookWorkbenchContext;
+
     private readonly workbenchContextChangeEmitter = new Emitter<void>();
     private readonly workbenchContextChange = this.workbenchContextChangeEmitter.event;
     private workbenchContextSubscription = new DisposableCollection();
@@ -848,7 +859,8 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
             canShowInResults: this.hasCommand(WORKBENCH_CELL_COMMANDS.showOutputInResults),
             canChangeLanguage: this.hasCommand(NotebookCellCommands.CHANGE_CELL_LANGUAGE?.id ?? WORKBENCH_CELL_COMMANDS.changeLanguage),
             hasOutputs: Boolean(cell && Array.isArray(cell.outputs) && cell.outputs.length > 0),
-            outputVisible: (cell as { outputVisible?: boolean } | undefined)?.outputVisible !== false
+            outputVisible: (cell as { outputVisible?: boolean } | undefined)?.outputVisible !== false,
+            ...(this.workbenchContext ? { codeWrapping: this.workbenchContext.codeWrapping === true } : {})
         });
         return buildCellToolbarLayout({ stockEntries, insertMenu, cellMenu, inlineLimit: WORKBENCH_CELL_COMPACT_INLINE_LIMIT });
     }
@@ -1001,6 +1013,9 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
                 }
                 break;
             }
+            case 'wrap-code':
+                this.workbenchContext?.toggleCodeWrapping();
+                break;
             case 'toggle-outputs': {
                 const commandId = NotebookCellCommands.TOGGLE_CELL_OUTPUT.id;
                 const editorService = this.workbenchNotebookEditorWidgetService;

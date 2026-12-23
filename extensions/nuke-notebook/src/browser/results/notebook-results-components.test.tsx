@@ -28,6 +28,9 @@
 import * as React from '@theia/core/shared/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+vi.mock('nuke-essentials/lib/theme/browser/components', () => ({
+    Tooltip: (props: { children?: unknown }) => props.children
+}));
 import type { ParsedChart, ParsedTable } from './notebook-chart-table';
 import { NotebookChartPanel, NotebookChartSvg } from './notebook-chart-svg';
 import { NotebookTableView } from './notebook-table-view';
@@ -82,7 +85,57 @@ describe('NotebookChartSvg', () => {
         expect(html).toContain('non-numeric y values were masked');
         expect(html).toContain('2 series');
         expect(html).toContain('Chart legend');
+        expect(html).toContain('aria-label="Chart controls"');
+        expect(html).toContain('aria-label="Zoom in"');
+        expect(html).toContain('aria-label="Zoom out"');
+        expect(html).toContain('aria-label="Reset zoom"');
+        expect(html).toContain('aria-label="Export PNG"');
+        expect(html).toContain('data-chart-zoomed="false"');
         expect(html).not.toContain('<script');
+    });
+
+    it('keeps every numeric grouped bar inside the plot area', () => {
+        const grouped: ParsedChart = {
+            kind: 'chart',
+            traces: [
+                { name: 'Baseline', type: 'bar', mode: 'bar', x: [100, 200, 300], y: [10, 20, 30], numericX: true },
+                { name: 'Latest', type: 'bar', mode: 'bar', x: [100, 200, 300], y: [5, 15, 25], numericX: true }
+            ],
+            title: 'Grouped bars',
+            shortened: false,
+            warnings: []
+        };
+        const html = renderToStaticMarkup(React.createElement(NotebookChartSvg, { chart: grouped }));
+        const tags = html.match(/<rect[^>]*nuke-notebook-chart-bar[^>]*>/g) ?? [];
+        const bars = tags.map((tag) => ({
+            x: Number(/\bx="([^"]+)"/.exec(tag)?.[1]),
+            width: Number(/\bwidth="([^"]+)"/.exec(tag)?.[1])
+        }));
+        expect(bars).toHaveLength(6);
+        const plotLeft = 62;
+        const plotRight = 560 - 18;
+        for (const bar of bars) {
+            expect(Number.isFinite(bar.x)).toBe(true);
+            expect(bar.width).toBeGreaterThan(0.5);
+            expect(bar.x).toBeGreaterThanOrEqual(plotLeft - 1e-6);
+            expect(bar.x + bar.width).toBeLessThanOrEqual(plotRight + 1e-6);
+        }
+    });
+
+    it('keeps tick labels on logarithmic axes for a data range between powers of ten', () => {
+        const logChart: ParsedChart = {
+            kind: 'chart',
+            traces: [{ name: 'Decay', type: 'scatter', mode: 'lines', x: [2, 4, 8], y: [2, 4, 8], numericX: true }],
+            logX: true,
+            logY: true,
+            shortened: false,
+            warnings: []
+        };
+        const html = renderToStaticMarkup(React.createElement(NotebookChartSvg, { chart: logChart }));
+        const tickCount = (html.match(/class="nuke-notebook-chart-tick"/g) ?? []).length;
+        expect(tickCount).toBeGreaterThanOrEqual(4);
+        expect(html).toContain('>2</text>');
+        expect(html).toContain('>8</text>');
     });
 
     it('renders a bounded heatmap with scale text and a toggleable data table route when available', () => {

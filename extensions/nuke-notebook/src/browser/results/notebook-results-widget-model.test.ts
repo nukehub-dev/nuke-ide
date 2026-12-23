@@ -36,7 +36,9 @@ import {
     computeLinearTicks,
     computeLogTicks,
     createTableCellSelection,
+    describeOutputForNotice,
     describeOutputKind,
+    describePinForNotice,
     describeProjectionDetail,
     formatAxes,
     formatCellValue,
@@ -235,6 +237,13 @@ describe('chart view model and export helpers', () => {
         expect(computeLinearTicks(5, 5)).toEqual([5]);
         expect(computeLogTicks(1, 100)).toEqual([1, 10, 100]);
         expect(computeLogTicks(0, 100)).toEqual([]);
+        expect(computeLogTicks(2, 8)).toEqual([2, 3, 4, 5, 6, 7, 8]);
+        expect(computeLogTicks(0.02, 0.08)).toEqual([0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08]);
+        const narrowLinear = computeLogTicks(1.1, 1.3);
+        expect(narrowLinear.length).toBeGreaterThan(0);
+        expect(narrowLinear.every((tick) => tick >= 1.1 && tick <= 1.3)).toBe(true);
+        const single = computeLogTicks(5, 5);
+        expect(single).toEqual([5]);
         expect(formatChartTick(100000)).toContain('e+');
         expect(formatChartTick(1.23456789)).toBe('1.23457');
     });
@@ -335,6 +344,53 @@ describe('chart view model and export helpers', () => {
         ).toBe('a b');
         expect(resultRefKey({ kind: 'pin', pinId: 'p1' })).toBe('pin:p1');
         expect(resultRefKey({ kind: 'output', documentKey: 'doc', cellHandle: 2, outputId: 'out' })).toBe('output:doc:2:out');
+    });
+
+    it('builds friendly MIME-free notification descriptions', () => {
+        const chartProjection = {
+            kind: 'chart' as const,
+            mime: 'application/vnd.plotly.v1+json',
+            chart: { ...chart(), title: 'Transmission (%)' },
+            displayTruncated: false,
+            outputLimited: false
+        };
+        expect(
+            describeOutputForNotice({
+                projection: chartProjection,
+                cellLabel: 'Cell 5 (plot)',
+                primaryMime: chartProjection.mime,
+                outputType: 'display_data'
+            } as never)
+        ).toBe('"Transmission (%)" chart from Cell 5 (plot)');
+        expect(
+            describeOutputForNotice({
+                projection: {
+                    kind: 'text',
+                    mime: 'text/plain',
+                    text: 'oops',
+                    byteLength: 4,
+                    previewByteLength: 4,
+                    displayTruncated: false,
+                    outputLimited: false
+                },
+                cellLabel: 'Cell 2',
+                primaryMime: 'text/plain',
+                outputType: 'error'
+            } as never)
+        ).toBe('error output from Cell 2');
+        const pin = {
+            pinId: 'pin-1',
+            label: 'Cell 5 (plot) · Run 2 · application/vnd.plotly.v1+json',
+            pinnedAt: 1,
+            source: { documentKey: 'doc', cellHandle: 5, outputId: 'out' },
+            outputId: 'out',
+            mime: 'application/vnd.plotly.v1+json',
+            data: {},
+            detached: false
+        } as PinnedResult;
+        expect(describePinForNotice(pin, chartProjection)).toBe('"Transmission (%)" chart from Cell 5 (plot)');
+        expect(describePinForNotice(pin)).toBe('pinned result from Cell 5 (plot)');
+        expect(describePinForNotice(pin, chartProjection)).not.toMatch(/application\/vnd|plotly/i);
     });
 
     it('guards clipboard writes when navigator.clipboard is missing or rejects', async () => {

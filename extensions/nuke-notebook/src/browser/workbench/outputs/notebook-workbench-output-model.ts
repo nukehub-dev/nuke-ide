@@ -40,6 +40,7 @@ import { chartToTable, serializeTableCsv } from '../../results/notebook-chart-ta
 import type { ParsedTable, TableColumn } from '../../results/notebook-chart-table';
 import type { PinResult, PinnedResult } from '../../results/notebook-results-pins';
 import type { NotebookOutputRecord, PinOutputOverrides, ResultOutputProjection } from '../../results/notebook-results-service';
+import { describeOutputForNotice } from '../../results/notebook-results-widget-model';
 import { WORKBENCH_CELL_COMMANDS } from '../notebook-workbench-cell-model';
 
 export type WorkbenchOutputKind = 'chart' | 'table' | 'text' | 'markdown' | 'json' | 'image' | 'placeholder';
@@ -202,10 +203,11 @@ export type OutputPinToggleOutcome =
  * reported explicitly and never evicted silently; notebooks stay unmodified.
  */
 export function toggleOutputPin(host: OutputPinHost, record: NotebookOutputRecord, existingPin?: PinnedResult): OutputPinToggleOutcome {
+    const description = describeOutputForNotice(record);
     if (existingPin) {
         const removed = host.unpinOutput(existingPin.pinId);
         if (removed) {
-            host.notify('Unpinned result. The notebook was not modified.', 'info');
+            host.notify(`Unpinned ${description}. The notebook was not modified.`, 'info');
             return { action: 'unpinned', pinId: existingPin.pinId };
         }
         const message = 'The selected pin could not be removed.';
@@ -224,7 +226,7 @@ export function toggleOutputPin(host: OutputPinHost, record: NotebookOutputRecor
         host.notify(result.message, 'warning');
         return { action: 'failed', reason: result.reason, message: result.message };
     }
-    host.notify(`Pinned "${result.pin.label}" in memory. The notebook was not modified.`, 'info');
+    host.notify(`Pinned ${description} in memory. The notebook was not modified.`, 'info');
     return { action: 'pinned', pin: result.pin };
 }
 

@@ -41,6 +41,7 @@ import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
+import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { NotebookEditorWidget } from '@theia/notebook/lib/browser/notebook-editor-widget';
 import { NotebookEditorWidgetService } from '@theia/notebook/lib/browser/service/notebook-editor-widget-service';
 import { NotebookExecutionStateService } from '@theia/notebook/lib/browser/service/notebook-execution-state-service';
@@ -51,6 +52,7 @@ import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/n
 import { NotebookViewModel } from '@theia/notebook/lib/browser/view-model/notebook-view-model';
 import { NotebookSessionService } from '../notebook-session-service';
 import { NotebookResultsService } from '../results/notebook-results-service';
+import { NotebookArtifactService } from '../results/notebook-artifact-service';
 import type { NotebookOutputRecord, PinOutputOverrides, ResultItemRef } from '../results/notebook-results-service';
 import type { PinResult } from '../results/notebook-results-pins';
 import { NOTEBOOK_RESULTS_WIDGET_ID } from '../results/notebook-results-widget-model';
@@ -58,11 +60,36 @@ import { NOTEBOOK_COMMANDS } from '../../common/notebook-commands';
 import { WorkbenchLayoutController } from './layout/notebook-workbench-layout-controller';
 import type { WorkbenchInspectorTab, WorkbenchPaneId } from './layout/notebook-workbench-layout-model';
 import { NotebookWorkbenchRegistry } from './notebook-workbench-registry';
+import {
+    canOpenNotebookArtifactInVisualizer,
+    openNotebookArtifactInVisualizer,
+    type VerifiedArtifactServiceLike
+} from './notebook-workbench-artifact-handoff';
 
 export interface SelectedWorkbenchOutput {
     readonly documentKey: string;
     readonly cellHandle: number;
     readonly outputId: string;
+}
+
+const CODE_WRAPPING_STORAGE_KEY = 'nuke.notebook.workbench.codeWrapping.v1';
+
+function readPersistedCodeWrapping(): boolean {
+    try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem(CODE_WRAPPING_STORAGE_KEY) === 'true';
+    } catch {
+        return false;
+    }
+}
+
+function persistCodeWrapping(enabled: boolean): void {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(CODE_WRAPPING_STORAGE_KEY, enabled ? 'true' : 'false');
+        }
+    } catch {
+        // Private mode or storage unavailable: keep the in-memory view state.
+    }
 }
 
 interface DisposableLike {
@@ -98,6 +125,14 @@ export class NotebookWorkbenchContext {
     @inject(WorkspaceTrustService)
     @optional()
     readonly trustService?: WorkspaceTrustService;
+
+    @inject(WorkspaceService)
+    @optional()
+    readonly workspaceService?: WorkspaceService;
+
+    @inject(NotebookArtifactService)
+    @optional()
+    readonly artifactService?: NotebookArtifactService;
 
     @inject(NotebookExecutionStateService)
     @optional()
@@ -144,9 +179,12 @@ export class NotebookWorkbenchContext {
 
     private readonly outputsChangedEmitter = new Emitter<void>();
     private readonly selectionChangedEmitter = new Emitter<void>();
+    private readonly viewStateChangedEmitter = new Emitter<void>();
+    private codeWrappingEnabled = readPersistedCodeWrapping();
 
     readonly onDidChangeOutputs: Event<void> = this.outputsChangedEmitter.event;
     readonly onDidChangeSelection: Event<void> = this.selectionChangedEmitter.event;
+    readonly onDidChangeViewState: Event<void> = this.viewStateChangedEmitter.event;
 
     get model(): NotebookModel | undefined {
         return this.modelRef;
@@ -158,6 +196,51 @@ export class NotebookWorkbenchContext {
 
     get selectedOutput(): SelectedWorkbenchOutput | undefined {
         return this.selected;
+    }
+
+    /** View-only code wrapping preference; never stored in the notebook. */
+    get codeWrapping(): boolean {
+        return this.codeWrappingEnabled;
+    }
+
+    setCodeWrapping(enabled: boolean): void {
+        const next = enabled === true;
+        if (next === this.codeWrappingEnabled) {
+            return;
+        }
+        this.codeWrappingEnabled = next;
+        persistCodeWrapping(next);
+        this.viewStateChangedEmitter.fire();
+    }
+
+    toggleCodeWrapping(): boolean {
+        this.setCodeWrapping(!this.codeWrappingEnabled);
+        return this.codeWrappingEnabled;
+    }
+
+    /** Whether a verified workspace artifact can be routed to Nuke Visualizer. */
+    canOpenNotebookArtifact(): boolean {
+        return canOpenNotebookArtifactInVisualizer(
+            this.artifactService as unknown as VerifiedArtifactServiceLike | undefined,
+            this.commandRegistry
+        );
+    }
+
+    /** Explicitly verify and open one provenance-declared relative artifact in Visualizer. */
+    async openNotebookArtifact(path: string): Promise<{ readonly ok: boolean; readonly message: string }> {
+        let notebookUri: string | undefined;
+        try {
+            notebookUri = this.modelRef?.uri?.toString?.();
+        } catch {
+            notebookUri = undefined;
+        }
+        return openNotebookArtifactInVisualizer({
+            path,
+            ...(notebookUri ? { notebookUri } : {}),
+            ...(this.artifactService ? { artifactService: this.artifactService as unknown as VerifiedArtifactServiceLike } : {}),
+            ...(this.workspaceService ? { workspaceService: this.workspaceService } : {}),
+            commandRegistry: this.commandRegistry
+        });
     }
 
     /** Attach the live model and editor node for this editor instance. */
@@ -564,5 +647,6 @@ export class NotebookWorkbenchContext {
         this.layout.dispose();
         this.outputsChangedEmitter.dispose();
         this.selectionChangedEmitter.dispose();
+        this.viewStateChangedEmitter.dispose();
     }
 }

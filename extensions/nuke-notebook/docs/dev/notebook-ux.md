@@ -296,6 +296,13 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   webview height-reservation/sidebar is not used; the shared absolute output webview is hidden only
   under Workbench containers by scoped CSS. Outputs come from the context's passive projection list in
   model order, so long-notebook card/output alignment is structural rather than an offset calculation.
+  Code defaults to Monaco horizontal scrolling (`wordWrap: 'off'`); `NotebookWorkbenchContext` owns the
+  view-only `codeWrapping` flag persisted under `nuke.notebook.workbench.codeWrapping.v1` and broadcasts
+  `onDidChangeViewState`. The cell **Cell** menu's checkable **Wrap Code** operation toggles it; code
+  cells apply `wordWrap: 'on'` with `wrappingIndent: 'indent'` through `cell.editorOptions` and restore
+  the previous options on unmount. Syntax colors come from the NukeIDE theme `tokenColors` (a shared
+  light/dark palette in `nuke-essentials/src/theme/browser/themes/token-colors.ts`), while Workbench
+  selection wash uses a restrained 8% (light) / 6% (dark) accent tint plus the accent card border.
 - `workbench/outputs/` renders inline projection views: genuine chart titles plus Plot/Table/Pin
   controls, bounded local SVG charts (existing chart viewport/sampling/keyboard sample inspection),
   chart-to-table switching through `chartToTable` with honest preview/row counts, host table view,
@@ -331,7 +338,14 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   `results/notebook-outline-model.ts` and `ux/notebook-outline-navigation.ts` without a second Markdown
   parser; navigation never executes. A lower **Notebook inputs** block reads only bounded, reviewed
   `nuke-notebook.provenance` metadata (handling the serializer wrapper shape), shows the declared file
-  safely/copyable, and never turns saved metadata or printed source into command execution.
+  safely/copyable, and never turns saved metadata or printed source into command execution. When the
+  verified Visualizer command is registered, `notebook-workbench-artifact-handoff.ts` resolves only the
+  workspace root containing the open notebook (preferring the longest nested root), calls
+  `NotebookArtifactService.registerArtifactAction` for `nuke.viz.openVerifiedArtifact` with the fresh
+  file fingerprint and exact URI arguments, then opens through the single-use token; unsafe paths,
+  unsaved/out-of-workspace notebooks, missing/changed/symlinked/unsupported files and absent commands
+  fail closed with bounded feedback and no notebook mutation, without falling back to identically named
+  files in another root.
 - `workbench/inspector/` implements the embedded inspector with underlined **Session** and **Pins**
   tabs. Session shows genuine target/Python/state, Select Kernel/lifecycle actions, run/failure context
   and the selected/current result's factual summary; the pure summary helper computes endpoint values
@@ -340,9 +354,10 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   sample facts when ambiguous. Pins lists the shared in-memory pin store with time/target/detached
   scope, inspect/unpin, baseline/latest selection and Compare, and opens the larger Results dock on
   comparison. It reports capacity errors without eviction and explains that pins are in-memory.
-  **Variables** and declared parameter controls are omitted because no bounded non-destructive
-  inspection RPC or reviewed parameter declaration schema exists in this cycle; no placeholder tab or
-  decorative control is shown.
+  Inspector typography uses 12.5–14 px body/title text with clear hierarchy and spacing. **Variables**
+  and declared parameter controls are omitted because no bounded non-destructive inspection RPC or
+  reviewed parameter declaration schema exists in this cycle; no placeholder tab or decorative control
+  is shown.
 
 Workbench mode is independent of plugin profiles and execution ownership. The stock built-in pack,
 `vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are never disabled for it.

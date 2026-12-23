@@ -43,6 +43,7 @@ import type { NotebookWorkbenchContext } from '../notebook-workbench-context';
 import type { NavigationCellLike } from '../../ux/notebook-outline-navigation';
 import type { PinResult } from '../../results/notebook-results-pins';
 import type { PinnedResult } from '../../results/notebook-results-pins';
+import { describeOutputForNotice } from '../../results/notebook-results-widget-model';
 import type { NotebookOutputRecord, ResultItemRef, ResultOutputProjection } from '../../results/notebook-results-service';
 import {
     buildCompareChoices,
@@ -543,7 +544,9 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         }
         if (result.ok) {
             const count = safeListPins(context).length;
-            reportFeedback(`Pinned in memory (${count} ${count === 1 ? 'pin' : 'pins'}). Pins never modify the notebook.`);
+            reportFeedback(
+                `Pinned ${describeOutputForNotice(record)} in memory (${count} ${count === 1 ? 'pin' : 'pins'}). Pins never modify the notebook.`
+            );
             return;
         }
         reportFeedback(result.message);

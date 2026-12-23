@@ -61,6 +61,9 @@ vi.mock('@theia/notebook/lib/browser/view/notebook-cell-toolbar-factory', () => 
 vi.mock('nuke-essentials/lib/theme/browser/components', () => ({
     Tooltip: (props: { children?: unknown }) => props.children
 }));
+vi.mock('./notebook-workbench-context', () => ({
+    NotebookWorkbenchContext: class NotebookWorkbenchContext {}
+}));
 
 import { CellKind } from '@theia/notebook/lib/common';
 import { WorkbenchNotebookCellToolbarFactory } from './notebook-workbench-cell-toolbar-factory';

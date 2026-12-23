@@ -36,7 +36,7 @@
     border-top: 1px solid var(--nuke-workbench-separator, var(--theia-panel-border));
     border-radius: 0 0 8px 8px;
     background: var(--theia-editor-background, var(--nuke-workbench-page));
-    overflow: visible;
+    overflow: hidden;
 }
 
 .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output {
@@ -225,9 +225,9 @@
     flex: 1 1 120px;
     min-width: 0;
     color: var(--theia-editor-foreground, var(--theia-foreground));
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 650;
-    line-height: 1.3;
+    line-height: 1.35;
     letter-spacing: -0.1px;
     overflow-wrap: anywhere;
 }
@@ -347,7 +347,12 @@
     opacity: 0.9;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-tick,
+.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-tick {
+    fill: var(--theia-descriptionForeground);
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+}
+
 .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-summary,
 .theia-notebook-main-container:has(.nuke-notebook-workbench-header)
     .nuke-notebook-workbench-output-chart-body
@@ -355,13 +360,19 @@
 .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-sample {
     fill: var(--theia-descriptionForeground);
     color: var(--theia-descriptionForeground);
-    font-size: 11px;
+    font-size: 11.5px;
 }
 
 .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-label {
     fill: var(--theia-editor-foreground, var(--theia-foreground));
     color: var(--theia-editor-foreground, var(--theia-foreground));
-    font-size: 11px;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-title {
+    font-size: 13.5px;
+    font-weight: 650;
 }
 
 /* Inline series identity mirrors the local chart palette with a warm green and
@@ -430,14 +441,20 @@
     gap: 5px 16px;
     margin-top: 2px;
     color: var(--theia-descriptionForeground);
-    font-size: 12px;
+    font-size: 12.5px;
 }
 
 .theia-notebook-main-container:has(.nuke-notebook-workbench-header)
     .nuke-notebook-workbench-output-chart-body
     .nuke-notebook-chart-legend-item {
     color: var(--theia-descriptionForeground);
-    font-size: 12px;
+    font-size: 12.5px;
+}
+
+.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+    .nuke-notebook-workbench-output-chart-body
+    .nuke-notebook-chart-toolbar-note {
+    font-size: 11px;
 }
 
 .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-summary,

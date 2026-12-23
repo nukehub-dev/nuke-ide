@@ -41,8 +41,15 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   one grouped undoable edit per cell operation, scopes CSS to Workbench containers only, and renders unified code/output
   cards host-side from passive results projections (the shared output webview is hidden only in Workbench; Classic is
   untouched). Cell action groups dock in the card rail without covering code and collapse to the persistent actions menu
-  at narrow card widths; duplicate clears outputs/execution state, lossy conversions fail closed, and inline
-  Plot/Table/Pin honors trust/limits with inert Show in Results fallback.
+  at narrow card widths; code wrapping is an optional locally remembered view toggle (Cell menu **Wrap Code**) that
+  restores editor options without mutating notebooks; duplicate clears outputs/execution state, lossy conversions fail
+  closed, and inline Plot/Table/Pin honors trust/limits with inert Show in Results fallback.
+- Workbench charts stay local SVG with hover value readouts, linear/log-clamped zoom/pan/reset controls, bounded ticks
+  for zoomed log ranges, unclipped numeric grouped bars and explicit PNG image export carrying the visible title and
+  series legend (no server/plotting runtime); shared chart behavior and pure helpers live under `results/`. Notebook
+  provenance inputs may offer verified **Open in Visualizer** only inside the workspace root containing that notebook
+  and only through `NotebookArtifactService` single-use authorizations with fresh workspace fingerprints; unsaved/
+  outside-workspace notebooks, missing/changed/unsupported destinations and other-root lookalikes fail closed.
 - Workbench outline/inspector panes are editor-local: the outline reuses existing heading/section models and never executes
   on navigation, keeps scroll-spy in-view rows distinct from selected-section Run Section targets (markers + footer note),
   shows only reviewed provenance-declared inputs, and the inspector shows genuine session/result facts,
@@ -51,8 +58,9 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Workbench runtime status derives only established state (suggested kernel never connected), sanitizes saved error
   summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, hides healthy
   startup/idle strips already represented in the selector, and ignores delayed events after model/session/target
-  replacement. Saved error MIME outputs count as failed for navigation. Helper/transport failure recovery restart starts
-  a fresh session on the same target without replaying cells.
+  replacement. Saved error MIME outputs count as failed for navigation; pin notifications use friendly title/cell
+  descriptions without MIME identifiers. Helper/transport failure recovery restart starts a fresh session on the same
+  target without replaying cells.
 
 ## Work Guidance
 

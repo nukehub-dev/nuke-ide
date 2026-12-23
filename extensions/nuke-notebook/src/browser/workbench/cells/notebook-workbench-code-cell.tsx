@@ -291,16 +291,35 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
     const liveStartRef = React.useRef<number | undefined>(undefined);
     const statusBarItems = useStatusBarItems(props.notebookCellStatusBarService, notebookModel, cell);
 
-    // Workbench code stays horizontally scrollable inside the compact page:
-    // Monaco's inline default wraps lines, which would turn long scientific
-    // cells into tall stacks. View-only editor options are restored on unmount.
+    // Code defaults to horizontal scrolling inside the compact page; the
+    // optional Workbench wrapping view toggle flips wordWrap without touching
+    // the notebook. View-only editor options are restored on unmount.
+    React.useEffect(() => {
+        if (!context.onDidChangeViewState) {
+            return undefined;
+        }
+        const disposable = context.onDidChangeViewState(() => forceUpdate());
+        return () => {
+            try {
+                (disposable as { dispose?: () => void } | undefined)?.dispose?.();
+            } catch {
+                // Context may already be disposing.
+            }
+        };
+    }, [context]);
+    let codeWrapping = false;
+    try {
+        codeWrapping = context.codeWrapping === true;
+    } catch {
+        codeWrapping = false;
+    }
     React.useEffect(() => {
         const previous = cell.editorOptions;
         try {
             cell.editorOptions = {
                 ...previous,
-                wordWrap: 'off',
-                wrappingIndent: 'none',
+                wordWrap: codeWrapping ? 'on' : 'off',
+                wrappingIndent: codeWrapping ? 'indent' : 'none',
                 scrollbar: {
                     ...(previous.scrollbar ?? {}),
                     horizontal: 'auto',
@@ -317,7 +336,7 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
                 // Cell may be disposed while unmounting.
             }
         };
-    }, [cell]);
+    }, [cell, codeWrapping]);
 
     const internal = readInternalMetadata(cell);
     const runningState = executionState === NotebookCellExecutionState.Executing;
@@ -464,6 +483,7 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
             data-cell-handle={String(cell.handle)}
             data-execution-state={status.state}
             data-has-outputs={records.length > 0 || hasRawOutputs ? 'true' : 'false'}
+            data-code-wrapping={codeWrapping ? 'on' : 'off'}
         >
             <div className="nuke-notebook-workbench-code-source">
                 <div className="nuke-notebook-workbench-code-gutter">

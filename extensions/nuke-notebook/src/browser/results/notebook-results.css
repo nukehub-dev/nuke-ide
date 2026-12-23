@@ -385,6 +385,7 @@
 }
 
 .nuke-notebook-chart-viewport {
+    position: relative;
     min-width: 0;
     max-width: 100%;
     border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
@@ -416,26 +417,208 @@
     opacity: 0.7;
 }
 
-.nuke-notebook-chart-tick,
-.nuke-notebook-chart-label,
+.nuke-notebook-chart-tick {
+    fill: var(--theia-descriptionForeground);
+    color: var(--theia-descriptionForeground);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
 .nuke-notebook-chart-summary,
 .nuke-notebook-chart-heat-legend,
 .nuke-notebook-chart-sample {
     fill: var(--theia-descriptionForeground);
     color: var(--theia-descriptionForeground);
-    font-size: 10px;
+    font-size: 11.5px;
 }
 
 .nuke-notebook-chart-title {
     fill: var(--theia-foreground);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 13.5px;
+    font-weight: 650;
 }
 
 .nuke-notebook-chart-label {
     fill: var(--theia-foreground);
     color: var(--theia-foreground);
-    font-size: 10px;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+/* Interactive chart toolbar, hover readout and pan/zoom affordances */
+
+.nuke-notebook-chart-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    min-width: 0;
+    min-height: 24px;
+}
+
+.nuke-notebook-chart-toolbar-note {
+    flex: 1 1 120px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.nuke-notebook-chart-toolbar-actions {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    min-width: 0;
+}
+
+.nuke-notebook-chart-control {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 24px;
+    height: 24px;
+    margin: 0;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.nuke-notebook-chart-control:hover:not(:disabled) {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-chart-control:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-chart-control:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.nuke-notebook-chart-control .codicon {
+    font-size: 14px;
+    line-height: 1;
+}
+
+.nuke-notebook-chart-viewport[data-chart-zoomed='true'] {
+    cursor: grab;
+    touch-action: none;
+}
+
+.nuke-notebook-chart-viewport[data-chart-dragging='true'] {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.nuke-notebook-chart-hover-line {
+    stroke: var(--theia-descriptionForeground);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    opacity: 0.65;
+    pointer-events: none;
+}
+
+.nuke-notebook-chart-hover-point {
+    stroke: var(--theia-editor-background, var(--theia-background));
+    stroke-width: 1.5;
+    pointer-events: none;
+}
+
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-0,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-1,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-2,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-3,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-4,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-5 {
+    fill: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
+}
+
+.nuke-notebook-chart-tooltip {
+    position: absolute;
+    z-index: 5;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 112px;
+    max-width: min(210px, calc(100% - 16px));
+    max-height: 220px;
+    overflow: auto;
+    padding: 7px 9px;
+    border: 1px solid var(--theia-menu-border, var(--theia-panel-border, #454545));
+    border-radius: 5px;
+    background: var(--theia-menu-background, var(--theia-editorWidget-background, #252526));
+    color: var(--theia-menu-foreground, var(--theia-foreground));
+    box-shadow: var(--theia-shadow, 0 3px 10px rgba(0, 0, 0, 0.25));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 11.5px;
+    line-height: 1.35;
+    pointer-events: none;
+}
+
+.nuke-notebook-chart-tooltip-x {
+    font-weight: 650;
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-chart-tooltip-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+}
+
+.nuke-notebook-chart-tooltip-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+
+.nuke-notebook-chart-tooltip-swatch {
+    flex: 0 0 auto;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
+}
+
+.nuke-notebook-chart-tooltip-series {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-chart-tooltip-value {
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family, var(--monaco-monospace-font, monospace));
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .nuke-notebook-chart-bar {
@@ -460,33 +643,39 @@ circle.nuke-notebook-chart-series {
 }
 
 .nuke-notebook-chart-series-0 {
-    stroke: var(--theia-charts-blue, #3794ff);
-    fill: var(--theia-charts-blue, #3794ff);
+    --nuke-wb-series: var(--theia-charts-blue, #3794ff);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-1 {
-    stroke: var(--theia-charts-orange, #d18616);
-    fill: var(--theia-charts-orange, #d18616);
+    --nuke-wb-series: var(--theia-charts-orange, #d18616);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-2 {
-    stroke: var(--theia-charts-green, #388a34);
-    fill: var(--theia-charts-green, #388a34);
+    --nuke-wb-series: var(--theia-charts-green, #388a34);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-3 {
-    stroke: var(--theia-charts-purple, #b180d7);
-    fill: var(--theia-charts-purple, #b180d7);
+    --nuke-wb-series: var(--theia-charts-purple, #b180d7);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-4 {
-    stroke: var(--theia-charts-red, #e51400);
-    fill: var(--theia-charts-red, #e51400);
+    --nuke-wb-series: var(--theia-charts-red, #e51400);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-5 {
-    stroke: var(--theia-charts-yellow, #e5ba00);
-    fill: var(--theia-charts-yellow, #e5ba00);
+    --nuke-wb-series: var(--theia-charts-yellow, #e5ba00);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-legend {

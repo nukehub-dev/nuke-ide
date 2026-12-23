@@ -370,12 +370,12 @@ describe('workbench output model', () => {
         const pinned = toggleOutputPin({ pinOutput, unpinOutput, notify }, record);
         expect(pinned).toEqual({ action: 'pinned', pin: success.ok ? success.pin : undefined });
         expect(pinOutput).toHaveBeenCalledWith(record);
-        expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('Pinned "Cell 1'), 'info');
+        expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('Pinned text output from Cell 1'), 'info');
 
         const unpinned = toggleOutputPin({ pinOutput, unpinOutput, notify }, record, success.ok ? success.pin : undefined);
         expect(unpinned).toEqual({ action: 'unpinned', pinId: 'pin-1' });
         expect(unpinOutput).toHaveBeenCalledWith('pin-1');
-        expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('Unpinned result'), 'info');
+        expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('Unpinned text output from Cell 1'), 'info');
 
         const capacity: PinResult = {
             ok: false,

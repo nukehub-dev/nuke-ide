@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Core's environment pickers show advisory notebook readiness next to each Python environment without blocking selection or starting kernels.
 - nuke-notebook: Opt-in Workbench notebook interface (`nuke.notebook.interface`) opens a resizable editor-local three-column workspace with a centered compact document, embedded filterable outline and safe notebook inputs, Session/Pins inspector with result summaries and comparison, unified code/output cards with circular run controls and inline Plot/Table/Pin scientific results, a right-aligned kernel and Inspect toolbar, responsive narrow sheets, keyboard navigation, explicit in-view versus selected-section Run Section targets and Classic fallback.
 - nuke-notebook: Workbench cell actions and runtime status keep stock/contributed menu fidelity, duplicate/convert safety, contextual aligned actions, actionable failed-cell/recovery/stale banners without repeated healthy startup strips, and a host-rendered output path that keeps long-notebook outputs aligned with their source.
+- nuke-notebook: Workbench adds optional remembered Wrap Code line wrapping in the Cell menu, lighter selected-cell tint, larger readable chart and inspector typography, and friendly title/cell pin notifications without MIME identifiers.
+- nuke-notebook: Inline and dock charts support hover value readouts, local zoom/pan/reset controls, Ctrl/Cmd+scroll zoom,
+  log-axis ticks through zoomed ranges, unclipped numeric grouped bars, and PNG image export that includes the visible
+  title and series legend.
+- nuke-notebook: Verified Notebook inputs open in Nuke Visualizer only from the workspace root containing the open
+  notebook through single-use fingerprint authorization, so another root's identically named file is never substituted.
 - nuke-notebook: Standard `.ipynb` files run in explicit local Python environments through a native kernel controller with
   interrupt, restart, shutdown, safe saves, passive output policy, outline navigation, frozen pins and explicit comparisons.
 - nuke-notebook: Analyze in Notebook recipes preview and insert editable Markdown and Python cells for OpenMC statepoints,
@@ -53,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-python: An experimental opt-in BasedPyright language server adds target-bound diagnostics, hover, definition and references with explicit start/stop/status commands, workspace config guards and preview-only rename.
 - nuke-essentials: The standard Debug and Testing views, commands and keybindings are enabled for Nuke Python's debugpy
   sessions and pytest Test Explorer controller.
+- nuke-essentials: NukeIDE light and dark themes add explicit syntax token colors for Python keywords, strings, numbers,
+  calls, builtins, types, parameters, decorators, comments and language constants.
 - nuke-python: Python files and selections run against the selected Core interpreter with structured arguments, a framed
   persistent REPL, Ruff diagnostics and explicit pytest discovery and execution without the notebook extension.
 

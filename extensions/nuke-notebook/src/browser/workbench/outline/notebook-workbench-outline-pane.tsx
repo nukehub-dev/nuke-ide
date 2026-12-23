@@ -587,20 +587,47 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         }
     };
 
-    const copyInputPath = async (path: string): Promise<void> => {
-        const ok = await copyTextToClipboard(path);
+    const reportInputFeedback = (message: string): void => {
         if (copyFeedbackTimer.current !== undefined) {
             clearTimeout(copyFeedbackTimer.current);
         }
-        setCopyFeedback(ok ? `Copied ${path}` : 'Could not copy the relative path.');
-        if (!ok) {
-            notify('Could not copy the relative path.', 'warning');
-        }
+        setCopyFeedback(message);
         copyFeedbackTimer.current = setTimeout(() => {
             copyFeedbackTimer.current = undefined;
             setCopyFeedback(undefined);
         }, 2500);
     };
+
+    const copyInputPath = async (path: string): Promise<void> => {
+        const ok = await copyTextToClipboard(path);
+        reportInputFeedback(ok ? `Copied ${path}` : 'Could not copy the relative path.');
+        if (!ok) {
+            notify('Could not copy the relative path.', 'warning');
+        }
+    };
+
+    const openInputInVisualizer = async (item: NotebookInputItem): Promise<void> => {
+        if (!item.path) {
+            return;
+        }
+        let result: { readonly ok: boolean; readonly message: string };
+        try {
+            result = await context.openNotebookArtifact(item.path);
+        } catch {
+            result = { ok: false, message: 'The workspace artifact could not be opened in Nuke Visualizer.' };
+        }
+        reportInputFeedback(result.message);
+        if (!result.ok) {
+            notify(result.message, 'warning');
+        }
+    };
+
+    let canOpenInputsInVisualizer = false;
+    try {
+        canOpenInputsInVisualizer = context.canOpenNotebookArtifact?.() === true;
+    } catch {
+        canOpenInputsInVisualizer = false;
+    }
 
     const handleListKeyDown = (event: React.KeyboardEvent<HTMLUListElement>): void => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') {
@@ -898,21 +925,38 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
                                     </div>
                                 )}
                                 {item.path && (
-                                    <div className="nuke-notebook-workbench-outline-input-path-row">
-                                        <code className="nuke-notebook-workbench-outline-input-path">{item.path}</code>
-                                        <Tooltip content="Copy relative path" position="top">
-                                            <button
-                                                type="button"
-                                                className="nuke-notebook-workbench-outline-input-copy"
-                                                aria-label={`Copy relative path ${item.path}`}
-                                                onClick={() => {
-                                                    void copyInputPath(item.path as string);
-                                                }}
-                                            >
-                                                <span className="codicon codicon-copy" aria-hidden="true" />
-                                            </button>
-                                        </Tooltip>
-                                    </div>
+                                    <>
+                                        <div className="nuke-notebook-workbench-outline-input-path-row">
+                                            <code className="nuke-notebook-workbench-outline-input-path">{item.path}</code>
+                                            <Tooltip content="Copy relative path" position="top">
+                                                <button
+                                                    type="button"
+                                                    className="nuke-notebook-workbench-outline-input-copy"
+                                                    aria-label={`Copy relative path ${item.path}`}
+                                                    onClick={() => {
+                                                        void copyInputPath(item.path as string);
+                                                    }}
+                                                >
+                                                    <span className="codicon codicon-copy" aria-hidden="true" />
+                                                </button>
+                                            </Tooltip>
+                                        </div>
+                                        {canOpenInputsInVisualizer && (
+                                            <Tooltip content="Verify this workspace file and open it in Nuke Visualizer" position="top">
+                                                <button
+                                                    type="button"
+                                                    className="nuke-notebook-workbench-outline-input-open"
+                                                    aria-label={`Open in Visualizer: ${item.path}`}
+                                                    onClick={() => {
+                                                        void openInputInVisualizer(item);
+                                                    }}
+                                                >
+                                                    <span className="codicon codicon-link-external" aria-hidden="true" />
+                                                    Open in Visualizer
+                                                </button>
+                                            </Tooltip>
+                                        )}
+                                    </>
                                 )}
                             </li>
                         ))}

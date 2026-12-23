@@ -98,6 +98,7 @@ interface CellSetupOptions {
     readonly executionStateService?: unknown;
     readonly readOnly?: boolean;
     readonly statusItems?: unknown[];
+    readonly codeWrapping?: boolean;
 }
 
 function makeSetup(options: CellSetupOptions = {}) {
@@ -126,6 +127,8 @@ function makeSetup(options: CellSetupOptions = {}) {
     };
     const records = options.records ?? [];
     const context = {
+        codeWrapping: options.codeWrapping === true,
+        onDidChangeViewState: () => ({ dispose: () => undefined }),
         getOutputsForCell: (handle: number) => (handle === 3 ? records : []),
         onDidChangeOutputs: () => ({ dispose: () => undefined }),
         onDidChangeSelection: () => ({ dispose: () => undefined }),
@@ -298,6 +301,8 @@ describe('WorkbenchCodeCell rendering', () => {
         expect(html).toContain('data-has-editor-service="true"');
         expect(html).toContain('aria-label="Cell actions"');
         expect(html).not.toContain('nuke-notebook-workbench-cell-outputs');
+        expect(html).toContain('data-code-wrapping="off"');
+        expect(renderCard({ codeWrapping: true })).toContain('data-code-wrapping="on"');
     });
 
     it('shows saved success/failed metadata and durations only from real run timestamps', () => {

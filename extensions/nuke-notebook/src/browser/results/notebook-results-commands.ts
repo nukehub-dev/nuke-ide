@@ -54,8 +54,10 @@ import { writeClipboardText } from './notebook-results-widget-model';
 import {
     NOTEBOOK_RESULTS_WIDGET_ID,
     describeOutputKind,
+    describeOutputForNotice,
     describeOutputRecord,
-    describeOutputRecordDetail
+    describeOutputRecordDetail,
+    describePinForNotice
 } from './notebook-results-widget-model';
 
 export namespace NotebookResultsCommands {
@@ -357,7 +359,9 @@ export class NotebookResultsCommandContribution implements CommandContribution {
             return false;
         }
         await this.messageService.info(
-            boundMessage(`Pinned "${result.pin.label}". Pins live in memory and never dirty the notebook; export or unpin when finished.`)
+            boundMessage(
+                `Pinned ${describeOutputForNotice(picked.value)}. Pins live in memory and never dirty the notebook; export or unpin when finished.`
+            )
         );
         return true;
     }
@@ -381,12 +385,21 @@ export class NotebookResultsCommandContribution implements CommandContribution {
         if (!picked) {
             return false;
         }
+        const selectedPin = pins.find((pin) => pin.pinId === picked.value);
+        let description = selectedPin ? describePinForNotice(selectedPin) : 'pinned result';
+        if (selectedPin) {
+            try {
+                description = describePinForNotice(selectedPin, this.resultsService.projectPin(selectedPin));
+            } catch {
+                description = describePinForNotice(selectedPin);
+            }
+        }
         const removed = this.resultsService.unpinOutput(picked.value);
         if (!removed) {
             await this.messageService.warn('The selected pin is no longer available.');
             return false;
         }
-        await this.messageService.info('Unpinned result. The notebook was not modified.');
+        await this.messageService.info(`Unpinned ${description}. The notebook was not modified.`);
         return true;
     }
 

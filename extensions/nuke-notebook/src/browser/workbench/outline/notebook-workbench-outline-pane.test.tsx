@@ -47,6 +47,7 @@ function makeContext(options: {
     readonly readOnly?: boolean;
     readonly commands?: readonly string[];
     readonly sessionState?: Record<string, unknown>;
+    readonly canOpenArtifacts?: boolean;
 }): NotebookWorkbenchContext {
     const model = {
         uri: { toString: () => 'file:///workspace/study.ipynb' },
@@ -79,7 +80,9 @@ function makeContext(options: {
         getDocumentKey: () => 'doc-key-1',
         onDidChangeOutputs: () => ({ dispose: () => undefined }),
         notify: vi.fn(),
-        revealCell: () => true
+        revealCell: () => true,
+        canOpenNotebookArtifact: () => options.canOpenArtifacts === true,
+        openNotebookArtifact: vi.fn(async () => ({ ok: true, message: 'Opened the verified workspace artifact.' }))
     } as unknown as NotebookWorkbenchContext;
 }
 
@@ -144,6 +147,18 @@ describe('NotebookWorkbenchOutlinePane markup', () => {
         expect(withInputs).toContain('run/statepoint.h5');
         expect(withInputs).toContain('Copy relative path run/statepoint.h5');
         expect(withInputs).toContain('OpenMC');
+        expect(withInputs).not.toContain('Open in Visualizer');
+
+        const withVisualizer = renderToStaticMarkup(
+            React.createElement(NotebookWorkbenchOutlinePane, {
+                context: makeContext({ cells, metadata: provenanceMetadata, selectedHandle: 13, canOpenArtifacts: true }),
+                onClose: vi.fn(),
+                layoutMode: 'inline'
+            })
+        );
+        expect(withVisualizer).toContain('Open in Visualizer');
+        expect(withVisualizer).toContain('aria-label="Open in Visualizer: run/statepoint.h5"');
+        expect(withVisualizer).not.toMatch(/\btitle=/);
     });
 
     it('hides the inputs block for plain notebooks with no provenance metadata', () => {
