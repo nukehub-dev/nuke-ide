@@ -233,21 +233,95 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
         layout.outlineMode === 'sheet' ? 'outline' : layout.inspectorMode === 'sheet' ? 'inspector' : undefined;
 
     React.useEffect(() => {
-        if (!activeSheetPane || typeof document === 'undefined') {
+        if (!activeSheetPane || typeof window === 'undefined' || typeof document === 'undefined') {
             return undefined;
         }
+        const container = headerRef.current?.closest('.theia-notebook-main-container') as HTMLElement | null;
+        if (!container) {
+            return undefined;
+        }
+        const paneId = activeSheetPane === 'outline' ? paneIds.outline : paneIds.inspector;
         const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key !== 'Escape' || event.defaultPrevented) {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) {
+                return;
+            }
+            const target = event.target instanceof Element ? event.target : null;
+            // Scope capture to this shell's editor when split editors are open;
+            // keys in another notebook editor must not close this sheet/focus.
+            if (!target || !container.contains(target)) {
+                return;
+            }
+            // Focus inside the sheet is handled by the sheet's React handler
+            // (including filter-input Escape-to-clear); menus/dialogs/inputs and
+            // Monaco own their Escape first.
+            if (document.getElementById(paneId)?.contains(target)) {
+                return;
+            }
+            if (
+                target.closest(
+                    '.nuke-notebook-workbench-menu-popup, .nuke-notebook-workbench-cell-menu-popup, .nuke-notebook-workbench-inspector-kernel-menu, .quick-input-widget, [role="dialog"], input, textarea, select, .monaco-editor'
+                )
+            ) {
                 return;
             }
             event.preventDefault();
+            // Window capture preempts Theia's document-capture keybinding
+            // handler so Escape dismisses a sheet even when focus remains on
+            // the toolbar trigger/Menu item that opened it.
+            event.stopPropagation();
             closePane(activeSheetPane);
         };
-        document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('keydown', onKeyDown, true);
         return () => {
-            document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('keydown', onKeyDown, true);
         };
-    }, [activeSheetPane, closePane]);
+    }, [activeSheetPane, closePane, paneIds]);
+
+    React.useEffect(() => {
+        if (typeof window === 'undefined') {
+            return undefined;
+        }
+        const container = headerRef.current?.closest('.theia-notebook-main-container') as HTMLElement | null;
+        if (!container) {
+            return undefined;
+        }
+        // Theia registers Enter for notebook.cell.edit when focus is inside a
+        // cell but not an editor/input. Real buttons/links/summary controls in
+        // Workbench cells (output actions, chart controls, cell toolbar) satisfy
+        // that context, so Theia's document-capture keybinding consumes Enter
+        // before the button activates and moves focus to the cell editor. Let
+        // interactive controls receive native Enter activation instead, but only
+        // for unmodified Enter inside this Workbench editor: Shift/Ctrl/Cmd/Alt
+        // shortcuts (execute-and-advance etc.) must reach Theia unchanged.
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (
+                event.key !== 'Enter' ||
+                event.shiftKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.altKey ||
+                event.defaultPrevented ||
+                event.isComposing
+            ) {
+                return;
+            }
+            const target = event.target instanceof Element ? event.target : null;
+            if (!target || !container.contains(target) || !target.closest('.theia-notebook-cell') || target.closest('.monaco-editor')) {
+                return;
+            }
+            const control = target.closest(
+                'button, a[href], [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="tab"], [role="checkbox"], [role="switch"], summary'
+            );
+            if (!control || (control as HTMLButtonElement).disabled) {
+                return;
+            }
+            event.stopPropagation();
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown, true);
+        };
+    }, []);
 
     const outlineInline = layout.outlineMode === 'inline';
     const inspectorInline = layout.inspectorMode === 'inline';
@@ -271,7 +345,7 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
                     className={`nuke-notebook-workbench-pane nuke-notebook-workbench-outline-pane nuke-notebook-workbench-pane-${layout.outlineMode}${layout.sheetFullWidth ? ' nuke-notebook-workbench-pane-full' : ''}`}
                     aria-label="Notebook outline"
                     onKeyDown={(event) => {
-                        if (event.key === 'Escape' && !event.defaultPrevented) {
+                        if (event.key === 'Escape' && !event.defaultPrevented && layout.outlineMode === 'sheet') {
                             event.preventDefault();
                             closePane('outline');
                         }
@@ -302,7 +376,7 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
                     className={`nuke-notebook-workbench-pane nuke-notebook-workbench-inspector-pane nuke-notebook-workbench-pane-${layout.inspectorMode}${layout.sheetFullWidth ? ' nuke-notebook-workbench-pane-full' : ''}`}
                     aria-label="Notebook inspector"
                     onKeyDown={(event) => {
-                        if (event.key === 'Escape' && !event.defaultPrevented) {
+                        if (event.key === 'Escape' && !event.defaultPrevented && layout.inspectorMode === 'sheet') {
                             event.preventDefault();
                             closePane('inspector');
                         }

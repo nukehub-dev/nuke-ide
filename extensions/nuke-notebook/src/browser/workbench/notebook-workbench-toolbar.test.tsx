@@ -266,7 +266,7 @@ describe('WorkbenchNotebookMainToolbar', () => {
         expect(outlineButton).toContain('nuke-notebook-workbench-control-active');
         const inspectButton = html.match(/<button[^>]*data-nuke-workbench-key="nuke:inspect"[^>]*>/)?.[0] ?? '';
         expect(inspectButton).toContain('aria-expanded="false"');
-        expect(inspectButton).toContain('aria-controls="inspector-pane"');
+        expect(inspectButton).not.toContain('aria-controls=');
         expect(inspectButton).not.toContain('nuke-notebook-workbench-control-active');
         expect(toggles).toEqual([]);
     });

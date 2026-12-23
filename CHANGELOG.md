@@ -117,6 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Background package detection no longer overrides a newly configured Python environment.
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
 - nuke-core: Plugin staging rejects plugins outside the pinned inventory, Docker startup rejects a mismatched or empty/whitespace `NUKE_PLUGIN_PROFILE` against baked plugins, Electron verifies packaged plugin contents and pruned minimal packages, and CI plugin caches use exact pinned keys.
+- nuke-core: Packaged Electron apps unpack every extension Python backend so notebook, CAD, FESTIM, OpenFOAM and Python helper tools launch from installed builds.
 - nuke-notebook: New Jupyter Notebook opens an untitled notebook without overwriting existing files, exposes one creation action and normalizes `.ipynb` suffixes on Save As.
 - nuke-notebook: Save As keeps newer edits/outputs and open sources, binds overwrite consent to the observed file version, and preserves competing or concurrently replaced files.
 - nuke-notebook: Save As detects equal-size/timestamp replacements, requires Electron overwrite confirmation for occupied names, preserves open-handle and symlink conflicts as visible recovery copies, and keeps folder replacements in place.
@@ -124,7 +125,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-notebook: Native kernels register only after verified profile readiness, and plugin staging refuses overlapping, symlinked or unmarked destinations instead of deleting them.
 - nuke-notebook: Explicit Restart after a helper crash or lost connection starts a fresh session on the same confirmed environment without replaying cells, and saved error outputs count as failed for failure navigation.
 - nuke-notebook: Duplicating a cell clears its saved execution count and outputs, and conversions that would drop Markdown attachments or code outputs are disabled with an explanation instead of losing data on save.
+- nuke-notebook: Workbench keyboard navigation fixes Enter activation on in-cell output/chart controls, preserves modified Enter shortcuts and split-editor scope for Escape capture, and fixes sheet/menu focus return, parameter Apply focus retention, and accessible contrast/ARIA state across themes and forced colors.
+- nuke-notebook: Workbench scopes styles through its container class instead of per-cell `:has()` ancestor selectors, sharply reducing selection and scroll lag in large notebooks.
 - nuke-python: The BasedPyright language server independently authorizes workspace trust and server paths on the backend, lets newer starts supersede older pending starts, scopes session-specific stops/cleanup to the matching session, and ensures Stop during replacement or pending startup cancels the replacement before it can launch.
+- nuke-python: Python file intelligence ignores notebook-cell and other non-`file:` models so notebook intelligence never uses the Core-selected file target instead of the notebook kernel target.
 - nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.
 - nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.
 

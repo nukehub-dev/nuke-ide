@@ -8,9 +8,9 @@
     --nuke-wb-accent: var(--theia-button-background, var(--theia-focusBorder));
     --nuke-wb-active-wash: color-mix(in srgb, var(--theia-button-background, #f37524) 13%, transparent);
     --nuke-wb-active-wash-hover: color-mix(in srgb, var(--theia-button-background, #f37524) 19%, transparent);
-    --nuke-wb-active-text: color-mix(in srgb, var(--theia-button-background, #f37524) 72%, var(--theia-foreground, #24282d));
+    --nuke-wb-active-text: color-mix(in srgb, var(--theia-button-background, #f37524) 45%, var(--theia-foreground, #24282d));
     --nuke-wb-hover: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
-    --nuke-wb-muted: var(--theia-descriptionForeground, #606972);
+    --nuke-wb-muted: color-mix(in srgb, var(--theia-descriptionForeground, #606972) 55%, var(--theia-foreground, #24282d));
 }
 
 .nuke-notebook-workbench.nuke-notebook-workbench-toolbar {
@@ -182,14 +182,14 @@
 .nuke-notebook-workbench .nuke-notebook-workbench-action-primary {
     min-width: 112px;
     padding: 0 14px;
-    background: var(--theia-button-background);
+    background: color-mix(in srgb, var(--theia-button-background, #f37524) 55%, #000);
     color: var(--theia-button-foreground, #fff);
     border-color: transparent;
     font-weight: 600;
 }
 
 .nuke-notebook-workbench .nuke-notebook-workbench-action-primary:hover:not([aria-disabled='true']) {
-    background: var(--theia-button-hoverBackground);
+    background: color-mix(in srgb, var(--theia-button-hoverBackground, var(--theia-button-background, #f37524)) 55%, #000);
 }
 
 .nuke-notebook-workbench .nuke-notebook-workbench-action-primary.nuke-notebook-workbench-control-icon-only {
@@ -643,13 +643,13 @@
 }
 
 .nuke-notebook-workbench .nuke-notebook-workbench-runtime-action-primary {
-    background: var(--theia-button-background);
+    background: color-mix(in srgb, var(--theia-button-background, #f37524) 55%, #000);
     color: var(--theia-button-foreground, #fff);
     border-color: transparent;
 }
 
 .nuke-notebook-workbench .nuke-notebook-workbench-runtime-action-primary:hover {
-    background: var(--theia-button-hoverBackground);
+    background: color-mix(in srgb, var(--theia-button-hoverBackground, var(--theia-button-background, #f37524)) 55%, #000);
 }
 
 .nuke-notebook-workbench .nuke-notebook-workbench-runtime-action-label {
@@ -685,10 +685,22 @@
 body.theia-dark .nuke-notebook-workbench {
     --nuke-wb-active-wash: color-mix(in srgb, var(--theia-button-background, #f37524) 17%, transparent);
     --nuke-wb-active-wash-hover: color-mix(in srgb, var(--theia-button-background, #f37524) 24%, transparent);
-    --nuke-wb-active-text: color-mix(in srgb, var(--theia-button-background, #f37524) 82%, var(--theia-foreground, #fff));
 }
 
 body.theia-dark .nuke-notebook-workbench .nuke-notebook-workbench-menu-popup,
 body.theia-dark .nuke-notebook-workbench.nuke-notebook-workbench-menu-layer .nuke-notebook-workbench-menu-popup {
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+/* Forced-colors/high-contrast: keep the active pane toggle perceivable when
+ * author backgrounds and borders are replaced by system colors. */
+@media (forced-colors: active) {
+    .nuke-notebook-workbench .nuke-notebook-workbench-control-active .nuke-notebook-workbench-control-label {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+    .nuke-notebook-workbench .nuke-notebook-workbench-control-active {
+        border-color: Highlight;
+    }
 }

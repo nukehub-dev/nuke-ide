@@ -74,18 +74,20 @@ Nuke Notebook and Nuke Python follow the interpreter selected in Nuke Core. The
 full Docker/CI environment installs the supported runtime lines; a selected
 target can preview and install missing notebook support explicitly.
 
-| Package                             | Supported line  | Purpose                                                    |
-| ----------------------------------- | --------------- | ---------------------------------------------------------- |
-| `ipykernel`                         | `>=6.29,<8`     | Local Python kernel launched by the notebook helper        |
-| `jupyter-client` (`jupyter_client`) | `>=8,<9`        | Kernel supervision, messaging and cleanup in Nuke Notebook |
-| `ipython<9`                         | `>=8,<9`        | Interactive runtime; kept below 9 for CAD/FESTIM parity    |
-| `pytest`                            | `>=7,<9`        | Explicit Python test discovery and execution               |
-| `ruff`                              | current release | Python formatting and lint diagnostics                     |
+| Package                             | Supported line  | Purpose                                                     |
+| ----------------------------------- | --------------- | ----------------------------------------------------------- |
+| `ipykernel`                         | `>=6.29,<8`     | Local Python kernel launched by the notebook helper         |
+| `jupyter-client` (`jupyter_client`) | `>=8,<9`        | Kernel supervision, messaging and cleanup in Nuke Notebook  |
+| `ipython<9`                         | `>=8,<9`        | Interactive runtime; kept below 9 for CAD/FESTIM parity     |
+| `pytest`                            | `>=7,<9`        | Explicit Python test discovery and execution                |
+| `ruff`                              | current release | Python formatting and lint diagnostics                      |
+| `debugpy`                           | `>=1.8,<2`      | Optional launch debugging for standalone Python files       |
+| `jedi`                              | `>=0.18,<1`     | Optional target-specific Python completion/hover/definition |
 
 ```bash
-conda install -c conda-forge ipykernel jupyter_client "ipython<9" pytest ruff
+conda install -c conda-forge ipykernel jupyter_client "ipython<9" pytest ruff "debugpy>=1.8,<2" "jedi>=0.18,<1"
 # or, inside a plain venv selected for a notebook:
-python -m pip install "ipykernel>=6.29,<8" "jupyter-client>=8,<9" "ipython<9"
+python -m pip install "ipykernel>=6.29,<8" "jupyter-client>=8,<9" "ipython<9" "debugpy>=1.8,<2" "jedi>=0.18,<1"
 ```
 
 Nuke Notebook never starts a kernel or installs dependencies on open. Nuke
@@ -205,7 +207,7 @@ cd nuke-ide
 # Install dependencies and build all workspaces
 yarn
 
-# Download Theia plugins (Python support, Jupyter, icons, etc.)
+# Download the pinned Theia plugin bundle for the selected profile (providers and icons)
 yarn download:plugins
 ```
 

@@ -196,6 +196,38 @@ describe('NukePythonLanguageProvider', () => {
         provider.dispose();
     });
 
+    it('does not answer notebook-cell models with the Core-selected file target', async () => {
+        const { provider, frontend } = createHarness();
+        await provider.initialize();
+        const notebookCellModel = {
+            ...model,
+            uri: { toString: () => 'vscode-notebook-cell:/workspace/study.ipynb#cell-1' }
+        };
+        const completion = mocks.providers.completion as {
+            provideCompletionItems: (
+                model: unknown,
+                position: unknown,
+                context: unknown,
+                token: unknown
+            ) => Promise<{ suggestions: unknown[] }>;
+        };
+        const hover = mocks.providers.hover as {
+            provideHover: (model: unknown, position: unknown, token: unknown) => Promise<unknown>;
+        };
+        const definition = mocks.providers.definition as {
+            provideDefinition: (model: unknown, position: unknown, token: unknown) => Promise<unknown>;
+        };
+        expect(await completion.provideCompletionItems(notebookCellModel, position, {}, token)).toEqual({ suggestions: [] });
+        expect(await hover.provideHover(notebookCellModel, position, token)).toBeNull();
+        expect(await definition.provideDefinition(notebookCellModel, position, token)).toBeNull();
+        expect(await provider.provideJediHover(notebookCellModel as never, position as never, token)).toBeNull();
+        expect(await provider.provideJediDefinition(notebookCellModel as never, position as never, token)).toBeNull();
+        expect(frontend.complete).not.toHaveBeenCalled();
+        expect(frontend.hover).not.toHaveBeenCalled();
+        expect(frontend.definition).not.toHaveBeenCalled();
+        provider.dispose();
+    });
+
     it('yields hover and definition to an active language server while keeping Jedi fallback and completion available', async () => {
         const { provider, frontend } = createHarness();
         const state = new NukePythonLanguageServerState();

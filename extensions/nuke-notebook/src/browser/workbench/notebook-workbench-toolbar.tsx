@@ -478,7 +478,10 @@ const WorkbenchMenuControl: React.FC<WorkbenchMenuControlProps> = ({ control, ta
             return;
         }
         if (event.key === 'Tab') {
-            closeMenu(false);
+            // Restore focus to the trigger before the browser's default Tab
+            // advances, so focus moves to the control after the trigger rather
+            // than escaping the popup portal to the application menu.
+            closeMenu(true);
             return;
         }
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -610,7 +613,7 @@ const WorkbenchActionControl: React.FC<{
                     className={className}
                     aria-label={action.accessibleName ?? action.label}
                     aria-expanded={isPaneToggle ? (expanded ? 'true' : 'false') : undefined}
-                    aria-controls={isPaneToggle ? controlsId : undefined}
+                    aria-controls={isPaneToggle && expanded ? controlsId : undefined}
                     aria-disabled={disabled ? 'true' : undefined}
                     aria-pressed={!isPaneToggle && action.checked ? 'true' : undefined}
                     tabIndex={tabIndex}

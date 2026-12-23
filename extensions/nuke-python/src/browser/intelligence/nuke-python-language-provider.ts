@@ -229,18 +229,21 @@ export class NukePythonLanguageProvider implements Disposable {
         model: monaco.editor.ITextModel,
         position: monaco.Position
     ): Promise<PythonIntelligenceRequest | undefined> {
+        const uriString = model.uri.toString();
+        // Notebook cells use vscode-notebook-cell: and are owned by the
+        // notebook kernel target, not the Core-selected file target.
+        if (!uriString.toLowerCase().startsWith('file:')) {
+            return undefined;
+        }
         const target = await this.resolveSelectedTarget();
         if (!target || this.disposed) {
             return undefined;
         }
-        const uriString = model.uri.toString();
         let filePath: string | undefined;
-        if (uriString.toLowerCase().startsWith('file:')) {
-            try {
-                filePath = FileUri.fsPath(new URI(uriString));
-            } catch {
-                filePath = undefined;
-            }
+        try {
+            filePath = FileUri.fsPath(new URI(uriString));
+        } catch {
+            filePath = undefined;
         }
         const cwd = await this.resolveCwd(filePath);
         return {

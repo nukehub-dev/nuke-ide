@@ -239,6 +239,14 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(html).toContain('Jump to Cell');
         expect(html).toContain('aria-label="Close inspector"');
         expect(html).not.toContain('title=');
+        // Only the active tab references its mounted panel; closed kernel
+        // action menus do not leave dangling aria-controls id references.
+        expect(html).toMatch(/role="tab"[^>]*aria-controls="[^"]*panel-session"/);
+        expect(html).not.toMatch(/role="tab"[^>]*aria-controls="[^"]*panel-pins"/);
+        expect(html).not.toMatch(/role="tab"[^>]*aria-controls="[^"]*panel-variables"/);
+        const kernelTrigger = html.match(/<button[^>]*aria-label="Kernel actions"[^>]*>/)?.[0] ?? '';
+        expect(kernelTrigger).toContain('aria-expanded="false"');
+        expect(kernelTrigger).not.toContain('aria-controls=');
     });
 
     it('shows an honest no-kernel saved-output state and a multi-output chooser', () => {

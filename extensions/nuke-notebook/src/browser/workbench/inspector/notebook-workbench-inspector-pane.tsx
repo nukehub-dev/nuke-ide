@@ -270,7 +270,7 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
             setMenuOpen(false);
         };
         document.addEventListener('mousedown', onPointerDown, true);
-        const firstItem = menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not([aria-disabled="true"])');
+        const firstItem = menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]');
         firstItem?.focus();
         return () => {
             document.removeEventListener('mousedown', onPointerDown, true);
@@ -836,8 +836,22 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                                     aria-label="Kernel actions"
                                     aria-haspopup="menu"
                                     aria-expanded={menuOpen}
-                                    aria-controls={lifecycleMenuId}
+                                    aria-controls={menuOpen ? lifecycleMenuId : undefined}
                                     onClick={() => setMenuOpen((open) => !open)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === 'Escape' && menuOpen) {
+                                            event.preventDefault();
+                                            event.stopPropagation();
+                                            setMenuOpen(false);
+                                            menuTriggerRef.current?.focus();
+                                            return;
+                                        }
+                                        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !menuOpen) {
+                                            event.preventDefault();
+                                            event.stopPropagation();
+                                            setMenuOpen(true);
+                                        }
+                                    }}
                                 >
                                     <span className="codicon codicon-ellipsis" aria-hidden="true" />
                                 </button>
@@ -1375,7 +1389,7 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                         id={sessionTabId}
                         className={`nuke-notebook-workbench-inspector-tab${tab === 'session' ? ' nuke-notebook-workbench-inspector-tab-active' : ''}`}
                         aria-selected={tab === 'session'}
-                        aria-controls={sessionPanelId}
+                        aria-controls={tab === 'session' ? sessionPanelId : undefined}
                         tabIndex={tab === 'session' ? 0 : -1}
                         onClick={() => context.setActiveInspectorTab('session')}
                     >
@@ -1387,7 +1401,7 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                         id={pinsTabId}
                         className={`nuke-notebook-workbench-inspector-tab${tab === 'pins' ? ' nuke-notebook-workbench-inspector-tab-active' : ''}`}
                         aria-selected={tab === 'pins'}
-                        aria-controls={pinsPanelId}
+                        aria-controls={tab === 'pins' ? pinsPanelId : undefined}
                         tabIndex={tab === 'pins' ? 0 : -1}
                         onClick={() => context.setActiveInspectorTab('pins')}
                     >
@@ -1399,7 +1413,7 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                         id={variablesTabId}
                         className={`nuke-notebook-workbench-inspector-tab${tab === 'variables' ? ' nuke-notebook-workbench-inspector-tab-active' : ''}`}
                         aria-selected={tab === 'variables'}
-                        aria-controls={variablesPanelId}
+                        aria-controls={tab === 'variables' ? variablesPanelId : undefined}
                         tabIndex={tab === 'variables' ? 0 : -1}
                         onClick={() => context.setActiveInspectorTab('variables')}
                     >

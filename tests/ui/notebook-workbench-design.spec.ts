@@ -628,6 +628,35 @@ test.describe('notebook workbench integrated redesign', () => {
             await expect(inspector).toBeVisible();
             await captureEvidenceScreenshot(page, testInfo, 'workbench-design-dark-panes');
 
+            // Plain Enter activates an in-cell toolbar button; modified Enter
+            // shortcuts such as Shift+Enter still reach the notebook and advance
+            // the selected cell instead of opening the button's menu.
+            const markdownCell = container.locator('.theia-notebook-cell').nth(1);
+            await markdownCell.click();
+            const markdownToolbar = container.locator('.nuke-notebook-workbench-cell-toolbar:visible').first();
+            await expect(markdownToolbar).toBeVisible({ timeout: 15_000 });
+            const cellMenuTrigger = markdownToolbar.getByRole('button', { name: 'Cell', exact: true });
+            await cellMenuTrigger.focus();
+            await page.keyboard.press('Enter');
+            const cellMenu = page.locator('.nuke-notebook-workbench-cell-menu-popup:visible');
+            await expect(cellMenu).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(cellMenu).toBeHidden({ timeout: 10_000 });
+            await cellMenuTrigger.focus();
+            await page.keyboard.press('Shift+Enter');
+            await expect(cellMenu).toBeHidden({ timeout: 5_000 });
+            await expect
+                .poll(
+                    async () =>
+                        await container.evaluate((root) =>
+                            Array.from(root.querySelectorAll('.theia-notebook-cell')).findIndex((cell) =>
+                                cell.classList.contains('focused')
+                            )
+                        ),
+                    { timeout: 10_000 }
+                )
+                .toBe(2);
+
             // Narrow widths use full-width notebook plus dismissible sheets with focus return.
             await page.setViewportSize({ width: 720, height: 950 });
             await page.waitForTimeout(700);
@@ -717,6 +746,22 @@ test.describe('notebook workbench integrated redesign', () => {
                 expect(pane.panes).toBe(0);
             }
             const splitContainers = page.locator('.theia-notebook-main-container');
+            await clickToolbarAction(page, splitContainers.nth(0), 'outline');
+            const leftOutlineSheet = splitContainers.nth(0).locator('.nuke-notebook-workbench-outline-pane');
+            await expect(leftOutlineSheet).toBeVisible({ timeout: 10_000 });
+            await expect(leftOutlineSheet).toHaveClass(/nuke-notebook-workbench-pane-sheet/);
+            await splitContainers.nth(1).locator('.nuke-notebook-workbench-toolbar button').first().focus();
+            await page.keyboard.press('Escape');
+            await expect(leftOutlineSheet).toBeVisible();
+            const splitFocusContainer = await page.evaluate(() => {
+                const active = document.activeElement as HTMLElement | null;
+                const containers = Array.from(document.querySelectorAll('.theia-notebook-main-container'));
+                return containers.findIndex((candidate) => !!active && candidate.contains(active));
+            });
+            expect(splitFocusContainer).toBe(1);
+            await leftOutlineSheet.getByRole('button', { name: /close outline/i }).click();
+            await expect(leftOutlineSheet).toHaveCount(0);
+
             await splitContainers.nth(1).locator('.theia-notebook-cell').nth(4).click();
             await page.waitForTimeout(300);
             const selectionIndices = await page.evaluate(() =>

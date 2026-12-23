@@ -45,6 +45,7 @@ optional/build-time-selectable extensions.
 git clone https://github.com/nukehub-dev/nuke-ide.git
 cd nuke-ide
 yarn                      # install dependencies and build all extensions
+yarn download:plugins     # download the pinned Theia plugin bundle
 yarn build:browser        # bundle the browser frontend
 yarn start:browser        # serve on http://localhost:3000
 ```

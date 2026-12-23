@@ -106,6 +106,7 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
     const [feedback, setFeedback] = React.useState<{ readonly text: string; readonly warning: boolean } | undefined>(undefined);
     const lastBaselinesRef = React.useRef<Record<string, string>>({});
     const lastModelRef = React.useRef<NotebookModel | undefined>(undefined);
+    const applyButtonRefs = React.useRef(new Map<string, HTMLButtonElement>());
 
     const signature = resolved.parameters
         .map(
@@ -194,11 +195,31 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
             return;
         }
         const key = parameterKey(parameter);
+        const restoreApplyFocus = (): void => {
+            const button = applyButtonRefs.current.get(key);
+            if (!button || !button.isConnected || typeof document === 'undefined') {
+                return;
+            }
+            const active = document.activeElement;
+            if (active === button) {
+                return;
+            }
+            if (active instanceof Element && active.closest('.nuke-notebook-workbench-inspector-pane')) {
+                return;
+            }
+            button.focus();
+        };
         setDrafts((previous) => ({ ...previous, [key]: prepared.edit.literal }));
         setFeedback({
             text: `Applied ${parameter.name} = ${prepared.edit.literal} ${parameter.unit}. Existing results may be stale; run the section explicitly to refresh.`,
             warning: false
         });
+        // Applying a model edit can focus the cell editor; keep the keyboard
+        // user on the inspected parameter rather than dropping them in code.
+        restoreApplyFocus();
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(restoreApplyFocus);
+        }
     };
 
     const renderParameter = (parameter: ResolvedDeclaredParameter, index: number): React.ReactNode => {
@@ -362,6 +383,13 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
                     </Tooltip>
                     <Tooltip content={applyReason ?? `Apply ${parameter.name} to the cell source`} position="top">
                         <button
+                            ref={(element) => {
+                                if (element) {
+                                    applyButtonRefs.current.set(key, element);
+                                } else {
+                                    applyButtonRefs.current.delete(key);
+                                }
+                            }}
                             type="button"
                             className={`nuke-notebook-workbench-inspector-button nuke-notebook-workbench-parameter-apply${canApply ? '' : ' nuke-notebook-workbench-inspector-disabled'}`}
                             aria-label={`Apply ${parameter.label}`}

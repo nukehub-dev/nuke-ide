@@ -41,7 +41,7 @@ import {
     mapStockCellMenuEntry
 } from '../notebook-workbench-cell-model';
 
-const SCOPE = '.theia-notebook-main-container:has(.nuke-notebook-workbench-header)';
+const SCOPE = '.theia-notebook-main-container.nuke-notebook-workbench-layout';
 
 function splitTopLevelCommas(selector: string): string[] {
     const parts: string[] = [];
@@ -253,11 +253,11 @@ describe('Workbench cell stylesheet scope', () => {
     it('hides the shared output webview only in Workbench scope and keeps markdown/cards aligned', () => {
         const cellsCss = files[0].css;
         expect(cellsCss).toMatch(
-            /\.theia-notebook-main-container:has\(\.nuke-notebook-workbench-header\)\s+\.theia-notebook-cell-output-webview\s*\{\s*display:\s*none;\s*\}/
+            /\.theia-notebook-main-container\.nuke-notebook-workbench-layout\s+\.theia-notebook-cell-output-webview\s*\{\s*display:\s*none;\s*\}/
         );
         expect(cellsCss).not.toMatch(/(^|\})\s*\.theia-notebook-cell-output-webview\s*\{/);
         expect(cellsCss).toMatch(
-            /\.theia-notebook-main-container:has\(\.nuke-notebook-workbench-header\)\s+\.theia-notebook-cell-sidebar\s*\{\s*display:\s*none;\s*\}/
+            /\.theia-notebook-main-container\.nuke-notebook-workbench-layout\s+\.theia-notebook-cell-sidebar\s*\{\s*display:\s*none;\s*\}/
         );
         expect(cellsCss).toContain('max-width: 950px');
         expect(cellsCss).toContain('@container nuke-workbench-cell (max-width: 520px)');

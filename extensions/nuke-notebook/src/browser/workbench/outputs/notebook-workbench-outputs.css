@@ -29,7 +29,7 @@
  * so Classic and the Results dock keep their existing styles.
  */
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-cell-outputs {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-outputs {
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -39,7 +39,7 @@
     overflow: hidden;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output {
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;
@@ -54,32 +54,28 @@
         box-shadow 120ms ease;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output + .nuke-notebook-workbench-output {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output + .nuke-notebook-workbench-output {
     border-top: 1px solid color-mix(in srgb, var(--nuke-workbench-separator, var(--theia-panel-border)) 65%, transparent);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output.nuke-notebook-workbench-output-selected {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output.nuke-notebook-workbench-output-selected {
     /* A top edge accent stays clean above the rounded bottom corners; a
      * rectangular inset left line gets clipped before the card border curve. */
     box-shadow: inset 0 2px 0 var(--nuke-workbench-accent, var(--theia-focusBorder));
     background: color-mix(in srgb, var(--nuke-workbench-active-wash, transparent) 55%, transparent);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output.nuke-notebook-workbench-output-kind-chart,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output.nuke-notebook-workbench-output-kind-table {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output.nuke-notebook-workbench-output-kind-chart,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output.nuke-notebook-workbench-output-kind-table {
     padding: 10px 14px 14px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output.nuke-notebook-workbench-output-tone-error {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output.nuke-notebook-workbench-output-tone-error {
     background: color-mix(in srgb, var(--nuke-workbench-error, var(--theia-errorForeground, #e51400)) 5%, transparent);
     box-shadow: inset 3px 0 0 color-mix(in srgb, var(--nuke-workbench-error, var(--theia-errorForeground, #e51400)) 55%, transparent);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-output.nuke-notebook-workbench-output-tone-stderr
     .nuke-notebook-workbench-output-text {
     color: color-mix(
@@ -89,18 +85,18 @@
     );
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-output.nuke-notebook-workbench-output-tone-error
     .nuke-notebook-workbench-output-text {
     color: var(--nuke-workbench-error, var(--theia-errorForeground, #e51400));
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-body {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-body {
     min-width: 0;
     max-width: 100%;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-text {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-text {
     box-sizing: border-box;
     display: block;
     width: 100%;
@@ -120,20 +116,20 @@
     user-select: text;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-text-markdown,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-text-json {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-text-markdown,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-text-json {
     color: var(--theia-editor-foreground, var(--theia-foreground));
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-note {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-note {
     margin: 5px 0 0;
-    color: var(--theia-descriptionForeground);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-size: 11px;
     line-height: 1.4;
     overflow-wrap: anywhere;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-image {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-image {
     margin: 0;
     display: flex;
     flex-direction: column;
@@ -141,7 +137,7 @@
     max-width: 100%;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-image img {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-image img {
     display: block;
     max-width: 100%;
     height: auto;
@@ -151,26 +147,26 @@
     background: var(--theia-editor-background);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-placeholder {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-placeholder {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 6px 10px;
     min-width: 0;
-    color: var(--theia-descriptionForeground);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-size: 12px;
     line-height: 1.5;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-placeholder-message {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-placeholder-message {
     margin: 0;
     min-width: 0;
     flex: 1 1 180px;
     overflow-wrap: anywhere;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-link-button {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-link-button {
     box-sizing: border-box;
     appearance: none;
     display: inline-flex;
@@ -192,20 +188,20 @@
     cursor: pointer;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-link-button:hover {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-link-button:hover {
     background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-link-button:focus-visible,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-action:focus-visible {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-link-button:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action:focus-visible {
     outline: 1px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
     outline-offset: 1px;
 }
 
 /* Inline chart and table cards */
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-chart,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-chart,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -213,7 +209,7 @@
     max-width: 100%;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-header {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -223,7 +219,7 @@
     min-height: 26px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-title {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-title {
     flex: 1 1 120px;
     min-width: 0;
     color: var(--theia-editor-foreground, var(--theia-foreground));
@@ -234,7 +230,7 @@
     overflow-wrap: anywhere;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-actions {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-actions {
     display: inline-flex;
     flex: 0 1 auto;
     flex-wrap: wrap;
@@ -245,12 +241,12 @@
     margin-left: auto;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-actions > span {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-actions > span {
     display: inline-flex;
     min-width: 0;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-action {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action {
     box-sizing: border-box;
     appearance: none;
     display: inline-flex;
@@ -264,7 +260,7 @@
     border: 1px solid transparent;
     border-radius: 5px;
     background: transparent;
-    color: var(--theia-descriptionForeground);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-family: var(--theia-ui-font-family, sans-serif);
     font-size: 11.5px;
     font-weight: 500;
@@ -276,18 +272,18 @@
         color 120ms ease;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-action:hover {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action:hover {
     background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
     color: var(--theia-foreground);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-action.active,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-action[aria-pressed='true'] {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action.active,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action[aria-pressed='true'] {
     background: var(--nuke-workbench-active-wash, color-mix(in srgb, var(--theia-focusBorder) 12%, transparent));
     color: var(--nuke-workbench-accent, var(--theia-focusBorder));
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-action-icon {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -298,38 +294,36 @@
     line-height: 1;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-action-label {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action-label {
     line-height: 1;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body {
     min-width: 0;
     width: 100%;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart {
     margin: 0;
     gap: 4px;
     min-width: 0;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-viewport {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-viewport {
     border: 0;
     border-radius: 4px;
     background: transparent;
     overflow: hidden;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-output-chart-body
     .nuke-notebook-chart-viewport:focus-visible {
     outline: 1px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
     outline-offset: 2px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-svg {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-svg {
     display: block;
     width: 100%;
     height: auto;
@@ -337,130 +331,108 @@
     max-height: 310px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-grid {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-grid {
     stroke: color-mix(in srgb, var(--nuke-workbench-separator, var(--theia-panel-border)) 72%, transparent);
     stroke-width: 1;
     opacity: 0.85;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-axis {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-axis {
     stroke: color-mix(in srgb, var(--theia-foreground) 35%, transparent);
     stroke-width: 1;
     opacity: 0.9;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-tick {
-    fill: var(--theia-descriptionForeground);
-    color: var(--theia-descriptionForeground);
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-tick {
+    fill: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-size: 12px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-summary,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-heat-legend,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-sample {
-    fill: var(--theia-descriptionForeground);
-    color: var(--theia-descriptionForeground);
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-summary,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-heat-legend,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-sample {
+    fill: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-size: 11.5px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-label {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-label {
     fill: var(--theia-editor-foreground, var(--theia-foreground));
     color: var(--theia-editor-foreground, var(--theia-foreground));
     font-size: 12.5px;
     font-weight: 500;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-title {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-title {
     font-size: 13.5px;
     font-weight: 650;
 }
 
 /* Inline series identity mirrors the local chart palette with a warm green and
  * orange lead pair while keeping existing --theia-charts-* variables. */
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-series-0 {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-series-0 {
     --nuke-wb-series: var(--theia-charts-green, #087460);
     stroke: var(--nuke-wb-series);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-series-1 {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-series-1 {
     --nuke-wb-series: var(--theia-charts-orange, #dd681d);
     stroke: var(--nuke-wb-series);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-series-2 {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-series-2 {
     --nuke-wb-series: var(--theia-charts-blue, #3794ff);
     stroke: var(--nuke-wb-series);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-series-3 {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-series-3 {
     --nuke-wb-series: var(--theia-charts-purple, #b180d7);
     stroke: var(--nuke-wb-series);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-series-4 {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-series-4 {
     --nuke-wb-series: var(--theia-charts-red, #e51400);
     stroke: var(--nuke-wb-series);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-series-5 {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-series-5 {
     --nuke-wb-series: var(--theia-charts-yellow, #e5ba00);
     stroke: var(--nuke-wb-series);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-output-chart-body
     polyline.nuke-notebook-chart-series {
     fill: none;
     stroke-width: 2.2;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    rect.nuke-notebook-chart-series,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    circle.nuke-notebook-chart-series {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body rect.nuke-notebook-chart-series,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body circle.nuke-notebook-chart-series {
     fill: var(--nuke-wb-series);
     stroke: none;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-legend {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-legend {
     justify-content: center;
     gap: 5px 16px;
     margin-top: 2px;
-    color: var(--theia-descriptionForeground);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-size: 12.5px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-legend-item {
-    color: var(--theia-descriptionForeground);
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-legend-item {
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-size: 12.5px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-toolbar-note {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-toolbar-note {
     font-size: 11px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-summary,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-sample {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-summary,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-sample {
     /* Keep sampling notices and keyboard sample inspection available to
      * assistive technology without cluttering the inline plot. Sampled or
      * shortened charts still show their visible legend flags/warnings. */
@@ -475,68 +447,61 @@
     border: 0;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-heat-legend {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-heat-legend {
     margin: 0;
     font-size: 11px;
     line-height: 1.35;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-output-chart-body
-    .nuke-notebook-chart-warnings {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-warnings {
     margin: 0;
     padding-left: 16px;
     font-size: 11px;
     line-height: 1.35;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-flag {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-flag {
     font-size: 10px;
 }
 
 /* Compact inline table */
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table-scope {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table-scope {
     margin: 0;
-    color: var(--theia-descriptionForeground);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     font-size: 11px;
     line-height: 1.4;
     overflow-wrap: anywhere;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-view {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-view {
     gap: 5px;
     min-width: 0;
     max-width: 100%;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-toolbar {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-toolbar {
     align-items: flex-end;
     gap: 4px 8px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-search {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-search {
     min-width: 110px;
     flex: 1 1 150px;
     font-size: 11px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-inline-table
-    .nuke-notebook-table-search
-    input {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-search input {
     height: 26px;
     padding: 3px 7px;
     font-size: 12px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-actions {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-actions {
     gap: 4px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-link-button {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-link-button {
     box-sizing: border-box;
     height: 26px;
     padding: 0 8px;
@@ -550,37 +515,35 @@
     white-space: nowrap;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-inline-table
     .nuke-notebook-link-button:hover:not(:disabled) {
     background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-inline-table
-    .nuke-notebook-link-button:disabled {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-link-button:disabled {
     opacity: 0.5;
     cursor: default;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-inline-table
     .nuke-notebook-link-button:focus-visible {
     outline: 1px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
     outline-offset: 1px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-scope,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-hint,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-summary {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-scope,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-hint,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-summary {
     margin: 0;
     font-size: 11px;
     line-height: 1.35;
-    color: var(--theia-descriptionForeground);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
     overflow-wrap: anywhere;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-scroll {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-scroll {
     max-height: 320px;
     overflow: auto;
     border: 1px solid var(--nuke-workbench-separator, var(--theia-panel-border));
@@ -588,51 +551,42 @@
     background: var(--theia-editor-background);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table {
     width: 100%;
     font-size: 11.5px;
     font-variant-numeric: tabular-nums;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table th,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table td {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table th,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table td {
     padding: 3px 8px;
     border-bottom: 1px solid color-mix(in srgb, var(--nuke-workbench-separator, var(--theia-panel-border)) 70%, transparent);
     border-right: 1px solid color-mix(in srgb, var(--nuke-workbench-separator, var(--theia-panel-border)) 55%, transparent);
     max-width: 260px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table thead th {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table thead th {
     top: 0;
     background: var(--nuke-wb-card-source, var(--theia-editorWidget-background));
     color: var(--theia-editor-foreground, var(--theia-foreground));
     font-weight: 600;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-inline-table
-    .nuke-notebook-table
-    tbody
-    tr:hover
-    td {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table tbody tr:hover td {
     background: color-mix(in srgb, var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground)) 55%, transparent);
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-inline-table
     .nuke-notebook-table
     .nuke-notebook-table-empty {
     padding: 10px;
-    color: var(--theia-descriptionForeground);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-inline-table
-    .nuke-notebook-table-sort:focus-visible,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-    .nuke-notebook-workbench-inline-table
-    .nuke-notebook-table:focus-visible,
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-sort:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-inline-table
     .nuke-notebook-table-search
     input:focus-visible {
@@ -640,43 +594,48 @@
     outline-offset: -1px;
 }
 
-.theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-fallback {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-fallback {
     padding: 2px 0;
 }
 
 @container nuke-workbench-cell (max-width: 520px) {
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header)
+    .theia-notebook-main-container.nuke-notebook-workbench-layout
         .nuke-notebook-workbench-output:not(.nuke-notebook-workbench-output-kind-chart):not(.nuke-notebook-workbench-output-kind-table) {
         padding-left: 14px;
         padding-right: 14px;
     }
 
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-kind-chart,
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-kind-table {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-kind-chart,
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-kind-table {
         padding: 9px 10px 12px;
     }
 
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-header {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-header {
         align-items: flex-start;
     }
 
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-title {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-title {
         flex-basis: 100%;
     }
 
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-output-actions {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-actions {
         margin-left: 0;
         justify-content: flex-start;
     }
 
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header)
-        .nuke-notebook-workbench-output-chart-body
-        .nuke-notebook-chart-legend {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-legend {
         gap: 4px 10px;
         font-size: 11px;
     }
 
-    .theia-notebook-main-container:has(.nuke-notebook-workbench-header) .nuke-notebook-workbench-inline-table .nuke-notebook-table-actions {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-inline-table .nuke-notebook-table-actions {
         flex-wrap: wrap;
     }
+}
+
+/* Keep shared chart controls and toolbar hints readable inside Workbench
+ * inline outputs (the shared results stylesheet uses descriptionForeground). */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-toolbar-note,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-chart-body .nuke-notebook-chart-control {
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
 }

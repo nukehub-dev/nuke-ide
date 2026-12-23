@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 import {
     configureElectronPluginEnvironment,
     resolvePackagedPluginRuntime
@@ -133,6 +134,29 @@ describe('electron-plugin-runtime', () => {
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }
+    });
+
+    it('unpacks every packaged extension Python backend from node_modules', () => {
+        const configPath = path.resolve(
+            path.dirname(fileURLToPath(import.meta.url)),
+            '..',
+            'applications',
+            'electron',
+            'electron-builder.yml'
+        );
+        const config = fs.readFileSync(configPath, 'utf-8');
+        for (const packageName of [
+            'nuke-cad',
+            'festim-studio',
+            'nuke-notebook',
+            'nuke-python',
+            'nuke-visualizer',
+            'openfoam-studio',
+            'openmc-studio'
+        ]) {
+            expect(config).toContain(`- 'node_modules/${packageName}/python/**/*'`);
+        }
+        expect(config).toContain("- 'node_modules/nuke-ai/skills/**/*'");
     });
 
     it('configures packaged, staged dev and shared dev environments without double plugin sources', () => {

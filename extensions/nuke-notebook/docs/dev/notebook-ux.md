@@ -321,10 +321,17 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   trigger and both local menus reuse `notebook-workbench-cell-model.ts` pure menu/layout/edit helpers
   and tests.
 - `notebook-workbench-cells.css` and the Workbench output CSS are scoped under
-  `.theia-notebook-main-container:has(.nuke-notebook-workbench-header)` so Classic is unaffected. They
-  own centered page alignment, compact Markdown rhythm/typography, unified card styling, light/dark
-  token mapping, circular run/status controls, contextual action alignment, inline result styling and
-  responsive/narrow overflow without fixed editor heights or overriding Monaco colors.
+  `.theia-notebook-main-container.nuke-notebook-workbench-layout` (set synchronously by the shell) so
+  Classic is unaffected without expensive `:has()` ancestor selectors on every cell rule. They own
+  centered page alignment, compact Markdown rhythm/typography, unified card styling, light/dark token
+  mapping, circular run/status controls, contextual action alignment, inline result styling and
+  responsive/narrow overflow without fixed editor heights or overriding Monaco colors. The shell's
+  key guards are scoped to their owning `.theia-notebook-main-container` (split editors stay
+  independent): unmodified Enter activates in-cell buttons instead of Theia's edit keybinding while
+  Shift/Ctrl/Cmd/Alt+Enter shortcuts pass through, and Escape dismisses an open sheet from its toolbar
+  trigger while inline panes, menus, filters and editors keep their own Escape behavior. Muted text, primary actions, active toggles and forced-colors state use
+  accessible theme-derived tokens; inspector tabs/kernel menus only publish `aria-controls` while
+  their target exists, and applying a parameter keeps keyboard focus on Apply.
 
 ### Embedded outline and inspector panes
 
