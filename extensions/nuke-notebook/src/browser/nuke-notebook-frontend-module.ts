@@ -83,6 +83,7 @@ import { NotebookAnalysisService } from './analysis/notebook-analysis-service';
 import { NotebookAnalysisCommandContribution } from './analysis/notebook-analysis-commands';
 import { NotebookPromptActionContribution } from './ai/notebook-prompt-actions';
 import { NotebookEnvironmentDeletionParticipant } from './ux/notebook-environment-deletion-participant';
+import { NotebookWorkbenchRegistry } from './workbench/notebook-workbench-registry';
 
 export default new ContainerModule(
     (bind: interfaces.Bind, unbind: interfaces.Unbind, isBound: interfaces.IsBound, rebind: interfaces.Rebind) => {
@@ -99,6 +100,7 @@ export default new ContainerModule(
             .inSingletonScope();
         bind(NotebookSessionService).toSelf().inSingletonScope();
         bind(NotebookKernelController).toSelf().inSingletonScope();
+        bind(NotebookWorkbenchRegistry).toSelf().inSingletonScope();
 
         // Use the guarded save path only for standard notebook models.
         rebind(NotebookModelFactory).toFactory((ctx) => (props: NotebookModelProps) => {

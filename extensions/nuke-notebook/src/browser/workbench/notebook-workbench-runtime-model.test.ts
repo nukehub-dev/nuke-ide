@@ -234,19 +234,20 @@ describe('provider and target states', () => {
 describe('activity presentation', () => {
     const liveSelected = { selectedKernel: { label: 'study-py', extensionId: 'nuke-notebook' } };
 
-    it('reports starting without speculative interrupt when no session exists', () => {
+    it('hides the startup strip while keeping progress, announcements and no speculative interrupt', () => {
         const presentation = build({
             ...liveSelected,
             sessionState: sessionState({ status: 'starting', session: undefined })
         });
         expect(presentation.state).toBe('starting');
-        expect(presentation.visible).toBe(true);
+        expect(presentation.visible).toBe(false);
         expect(presentation.title).toBe('Starting study-py');
         expect(presentation.activity).toMatchObject({ status: 'starting', determinate: false });
         expect(presentation.actions.map((action) => action.label)).toEqual([]);
+        expect(presentation.announcement).toEqual({ key: 'kernel-starting', text: 'Starting study-py.' });
     });
 
-    it('reports queued counts deterministically', () => {
+    it('hides the queued strip while reporting queued counts deterministically', () => {
         const presentation = build({
             ...liveSelected,
             sessionState: sessionState({
@@ -256,6 +257,7 @@ describe('activity presentation', () => {
             })
         });
         expect(presentation.state).toBe('queued');
+        expect(presentation.visible).toBe(false);
         expect(presentation.title).toBe('Queued');
         expect(presentation.detail).toBe('2 cells queued to run.');
         expect(presentation.activity).toMatchObject({
@@ -264,10 +266,10 @@ describe('activity presentation', () => {
             activeCount: 0,
             determinate: true
         });
-        expect(presentation.actions.map((action) => action.label)).toEqual(['Shutdown Notebook Session']);
+        expect(presentation.actions).toEqual([]);
     });
 
-    it('reports running with active cell number and indeterminate progress when queue is unknown', () => {
+    it('reports running with active cell number and compact status without noisy indeterminate detail', () => {
         const presentation = build({
             ...liveSelected,
             sessionState: sessionState({
@@ -277,8 +279,9 @@ describe('activity presentation', () => {
             })
         });
         expect(presentation.state).toBe('running');
+        expect(presentation.visible).toBe(true);
         expect(presentation.title).toBe('Running Cell 2');
-        expect(presentation.detail).toBe('Progress is indeterminate.');
+        expect(presentation.detail).toBeUndefined();
         expect(presentation.activity).toMatchObject({
             status: 'running',
             activeHandle: 2,
@@ -288,6 +291,19 @@ describe('activity presentation', () => {
         });
         expect(presentation.actions.map((action) => action.label)).toEqual(['Jump to Running', 'Interrupt']);
         expect(presentation.announcement).toEqual({ key: 'started:2', text: 'Started Cell 2.' });
+
+        const bare = build({
+            ...liveSelected,
+            sessionState: sessionState({
+                status: 'busy',
+                session: { sessionId: 's1', generation: 1 }
+            })
+        });
+        expect(bare.state).toBe('running');
+        expect(bare.visible).toBe(false);
+        expect(bare.actions).toEqual([]);
+        expect(bare.title).toBe('Running');
+        expect(bare.detail).toBeUndefined();
     });
 
     it('uses deterministic queue progress only when the snapshot is known', () => {
@@ -352,6 +368,17 @@ describe('activity presentation', () => {
         expect(presentation.actions).toEqual([]);
     });
 
+    it('dedupes the hidden startup announcement while the selector carries progress', () => {
+        const starting = build({
+            ...liveSelected,
+            sessionState: sessionState({ status: 'starting', session: undefined })
+        });
+        const tracker = new RuntimeAnnouncementTracker();
+        expect(starting.visible).toBe(false);
+        expect(tracker.next(starting)).toBe('Starting study-py.');
+        expect(tracker.next(starting)).toBeUndefined();
+    });
+
     it('reports interrupting without re-enabling interrupt', () => {
         const presentation = build({
             ...liveSelected,
@@ -367,20 +394,24 @@ describe('activity presentation', () => {
         expect(presentation.activity?.status).toBe('interrupting');
     });
 
-    it('maps restarting and shutting down honestly', () => {
+    it('maps restarting and shutting down honestly while leaving progress to the selector', () => {
         const restarting = build({
             ...liveSelected,
             sessionState: sessionState({ status: 'restarting', session: { sessionId: 's1', generation: 1 } })
         });
         expect(restarting.state).toBe('restarting');
+        expect(restarting.visible).toBe(false);
         expect(restarting.title).toBe('Restarting notebook kernel');
+        expect(restarting.actions).toEqual([]);
 
         const shuttingDown = build({
             ...liveSelected,
             sessionState: sessionState({ status: 'shuttingDown', session: { sessionId: 's1', generation: 1 } })
         });
         expect(shuttingDown.state).toBe('shutting-down');
+        expect(shuttingDown.visible).toBe(false);
         expect(shuttingDown.title).toBe('Shutting down notebook session');
+        expect(shuttingDown.actions).toEqual([]);
     });
 
     it('shows interrupt only with a live session and an interrupt-capable kernel', () => {

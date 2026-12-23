@@ -1,0 +1,568 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice
+//    in the documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+/**
+ * Per-editor Workbench context shared by the embedded shell, toolbar, cells
+ * and panes. Bound inside the notebook editor child container so each open
+ * notebook owns independent layout, selection and output state.
+ *
+ * It is read-only with respect to notebook documents: output records are
+ * passive projections from {@link NotebookResultsService}, pins stay in memory
+ * and all model mutations route through existing Theia commands.
+ *
+ * @module nuke-notebook/browser/workbench
+ */
+
+import { CommandRegistry, Disposable, DisposableCollection, Emitter, Event } from '@theia/core/lib/common';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
+import { MessageService } from '@theia/core/lib/common/message-service';
+import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
+import { NotebookEditorWidget } from '@theia/notebook/lib/browser/notebook-editor-widget';
+import { NotebookEditorWidgetService } from '@theia/notebook/lib/browser/service/notebook-editor-widget-service';
+import { NotebookExecutionStateService } from '@theia/notebook/lib/browser/service/notebook-execution-state-service';
+import { NotebookKernelService } from '@theia/notebook/lib/browser/service/notebook-kernel-service';
+import { NotebookCellsChangeType } from '@theia/notebook/lib/common';
+import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
+import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/notebook-cell-model';
+import { NotebookViewModel } from '@theia/notebook/lib/browser/view-model/notebook-view-model';
+import { NotebookSessionService } from '../notebook-session-service';
+import { NotebookResultsService } from '../results/notebook-results-service';
+import type { NotebookOutputRecord, PinOutputOverrides, ResultItemRef } from '../results/notebook-results-service';
+import type { PinResult } from '../results/notebook-results-pins';
+import { NOTEBOOK_RESULTS_WIDGET_ID } from '../results/notebook-results-widget-model';
+import { NOTEBOOK_COMMANDS } from '../../common/notebook-commands';
+import { WorkbenchLayoutController } from './layout/notebook-workbench-layout-controller';
+import type { WorkbenchInspectorTab, WorkbenchPaneId } from './layout/notebook-workbench-layout-model';
+import { NotebookWorkbenchRegistry } from './notebook-workbench-registry';
+
+export interface SelectedWorkbenchOutput {
+    readonly documentKey: string;
+    readonly cellHandle: number;
+    readonly outputId: string;
+}
+
+interface DisposableLike {
+    dispose?(): void;
+}
+
+function pushDisposable(collection: DisposableCollection, value: unknown): void {
+    if (!value) {
+        return;
+    }
+    if (typeof (value as DisposableLike).dispose === 'function') {
+        collection.push(value as Disposable);
+    } else if (typeof value === 'function') {
+        collection.push({ dispose: value as () => void });
+    }
+}
+
+@injectable()
+export class NotebookWorkbenchContext {
+    @inject(NotebookViewModel)
+    readonly viewModel: NotebookViewModel;
+
+    @inject(NotebookResultsService)
+    readonly resultsService: NotebookResultsService;
+
+    @inject(CommandRegistry)
+    readonly commandRegistry: CommandRegistry;
+
+    @inject(NotebookSessionService)
+    @optional()
+    readonly sessionService?: NotebookSessionService;
+
+    @inject(WorkspaceTrustService)
+    @optional()
+    readonly trustService?: WorkspaceTrustService;
+
+    @inject(NotebookExecutionStateService)
+    @optional()
+    readonly executionStateService?: NotebookExecutionStateService;
+
+    @inject(NotebookKernelService)
+    @optional()
+    readonly kernelService?: NotebookKernelService;
+
+    @inject(NotebookEditorWidgetService)
+    @optional()
+    readonly editorWidgetService?: NotebookEditorWidgetService;
+
+    @inject(ApplicationShell)
+    @optional()
+    readonly shell?: ApplicationShell;
+
+    @inject(WidgetManager)
+    @optional()
+    readonly widgetManager?: WidgetManager;
+
+    @inject(MessageService)
+    @optional()
+    readonly messageService?: MessageService;
+
+    @inject(NotebookWorkbenchRegistry)
+    @optional()
+    readonly registry?: NotebookWorkbenchRegistry;
+
+    readonly layout = new WorkbenchLayoutController();
+
+    private modelRef?: NotebookModel;
+    private editorNodeRef?: HTMLElement;
+    private unregisterRegistry?: () => void;
+    private modelDisposables = new DisposableCollection();
+    private viewModelDisposables = new DisposableCollection();
+    private cellDisposables = new DisposableCollection();
+    private cellSignature = '';
+    private outputsCache?: readonly NotebookOutputRecord[];
+    private outputsByCellCache?: Map<number, NotebookOutputRecord[]>;
+    private outputsDirty = true;
+    private selected?: SelectedWorkbenchOutput;
+    private disposed = false;
+
+    private readonly outputsChangedEmitter = new Emitter<void>();
+    private readonly selectionChangedEmitter = new Emitter<void>();
+
+    readonly onDidChangeOutputs: Event<void> = this.outputsChangedEmitter.event;
+    readonly onDidChangeSelection: Event<void> = this.selectionChangedEmitter.event;
+
+    get model(): NotebookModel | undefined {
+        return this.modelRef;
+    }
+
+    get editorNode(): HTMLElement | undefined {
+        return this.editorNodeRef;
+    }
+
+    get selectedOutput(): SelectedWorkbenchOutput | undefined {
+        return this.selected;
+    }
+
+    /** Attach the live model and editor node for this editor instance. */
+    attach(model: NotebookModel, editorNode: HTMLElement): void {
+        if (this.disposed) {
+            return;
+        }
+        if (this.modelRef === model && this.editorNodeRef === editorNode) {
+            return;
+        }
+        this.detachModel();
+        this.modelRef = model;
+        this.editorNodeRef = editorNode;
+        this.selected = undefined;
+        this.outputsCache = undefined;
+        this.outputsByCellCache = undefined;
+        this.outputsDirty = true;
+        this.cellSignature = '';
+        this.layout.notifyNotebookChanged();
+
+        this.unregisterRegistry = this.registry?.register(model, { controller: this.layout });
+
+        pushDisposable(
+            this.modelDisposables,
+            model.onDidChangeContent((events) => this.handleModelContent(events))
+        );
+        pushDisposable(
+            this.modelDisposables,
+            model.onDidDispose(() => this.handleModelDisposed(model))
+        );
+        pushDisposable(
+            this.modelDisposables,
+            model.onDidChangeReadOnly(() => this.invalidateOutputs())
+        );
+        pushDisposable(
+            this.viewModelDisposables,
+            this.viewModel.onDidChangeSelectedCell(() => {
+                this.selectionChangedEmitter.fire();
+            })
+        );
+        if (this.trustService?.onDidChangeWorkspaceTrust) {
+            pushDisposable(
+                this.modelDisposables,
+                this.trustService.onDidChangeWorkspaceTrust(() => {
+                    this.invalidateOutputs();
+                })
+            );
+        }
+        this.refreshCellListeners(model);
+        this.invalidateOutputs();
+    }
+
+    private detachModel(): void {
+        this.modelDisposables.dispose();
+        this.modelDisposables = new DisposableCollection();
+        this.viewModelDisposables.dispose();
+        this.viewModelDisposables = new DisposableCollection();
+        this.cellDisposables.dispose();
+        this.cellDisposables = new DisposableCollection();
+        this.unregisterRegistry?.();
+        this.unregisterRegistry = undefined;
+        this.modelRef = undefined;
+        this.cellSignature = '';
+        this.outputsCache = undefined;
+        this.outputsByCellCache = undefined;
+        this.outputsDirty = true;
+        this.selected = undefined;
+    }
+
+    private handleModelDisposed(model: NotebookModel): void {
+        if (this.modelRef === model) {
+            this.detachModel();
+            this.editorNodeRef = undefined;
+            this.outputsChangedEmitter.fire();
+            this.selectionChangedEmitter.fire();
+        }
+    }
+
+    private handleModelContent(events: readonly { readonly kind?: number }[]): void {
+        const model = this.modelRef;
+        if (!model) {
+            return;
+        }
+        const structureChanged = events.some(
+            (event) =>
+                typeof event.kind === 'number' &&
+                (event.kind === NotebookCellsChangeType.ModelChange ||
+                    event.kind === NotebookCellsChangeType.Move ||
+                    event.kind === NotebookCellsChangeType.Output ||
+                    event.kind === NotebookCellsChangeType.OutputItem ||
+                    event.kind === NotebookCellsChangeType.ChangeCellLanguage ||
+                    event.kind === NotebookCellsChangeType.ChangeCellMetadata ||
+                    event.kind === NotebookCellsChangeType.ChangeCellInternalMetadata)
+        );
+        if (structureChanged) {
+            this.refreshCellListeners(model);
+            this.invalidateOutputs();
+        }
+    }
+
+    private refreshCellListeners(model: NotebookModel): void {
+        const cells = Array.isArray(model.cells) ? (model.cells as readonly NotebookCellModel[]) : [];
+        const signature = cells.map((cell) => cell.handle).join(',');
+        if (signature === this.cellSignature) {
+            return;
+        }
+        this.cellDisposables.dispose();
+        this.cellDisposables = new DisposableCollection();
+        this.cellSignature = signature;
+        for (const cell of cells) {
+            const candidate = cell as unknown as {
+                onDidChangeOutputs?: (listener: () => void) => unknown;
+                onDidChangeOutputItems?: (listener: () => void) => unknown;
+                onDidChangeInternalMetadata?: (listener: () => void) => unknown;
+                onDidChangeOutputVisibility?: (listener: () => void) => unknown;
+            };
+            try {
+                if (typeof candidate.onDidChangeOutputs === 'function') {
+                    pushDisposable(
+                        this.cellDisposables,
+                        candidate.onDidChangeOutputs(() => this.invalidateOutputs())
+                    );
+                }
+                if (typeof candidate.onDidChangeOutputItems === 'function') {
+                    pushDisposable(
+                        this.cellDisposables,
+                        candidate.onDidChangeOutputItems(() => this.invalidateOutputs())
+                    );
+                }
+                if (typeof candidate.onDidChangeInternalMetadata === 'function') {
+                    pushDisposable(
+                        this.cellDisposables,
+                        candidate.onDidChangeInternalMetadata(() => this.invalidateOutputs())
+                    );
+                }
+                if (typeof candidate.onDidChangeOutputVisibility === 'function') {
+                    pushDisposable(
+                        this.cellDisposables,
+                        candidate.onDidChangeOutputVisibility(() => this.outputsChangedEmitter.fire())
+                    );
+                }
+            } catch {
+                // Cell may be disposing while listeners attach.
+            }
+        }
+    }
+
+    private invalidateOutputs(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.outputsDirty = true;
+        this.outputsCache = undefined;
+        this.outputsByCellCache = undefined;
+        this.validateSelectedOutput();
+        this.outputsChangedEmitter.fire();
+    }
+
+    private validateSelectedOutput(): void {
+        if (!this.selected) {
+            return;
+        }
+        const outputs = this.getOutputs();
+        const exists = outputs.some(
+            (record) =>
+                record.cellHandle === this.selected?.cellHandle &&
+                record.outputId === this.selected?.outputId &&
+                record.documentKey === this.selected?.documentKey
+        );
+        if (!exists) {
+            this.selected = undefined;
+            this.selectionChangedEmitter.fire();
+        }
+    }
+
+    /** Current workspace trust, conservatively false when unresolved. */
+    isWorkspaceTrusted(): boolean {
+        return this.trustService?.currentWorkspaceTrust === true;
+    }
+
+    /** Read the passive output records for this model, cached until an output changes. */
+    getOutputs(): readonly NotebookOutputRecord[] {
+        const model = this.modelRef;
+        if (!model) {
+            return [];
+        }
+        if (!this.outputsDirty && this.outputsCache) {
+            return this.outputsCache;
+        }
+        let records: NotebookOutputRecord[] = [];
+        try {
+            records = this.resultsService.listOutputs(model as never, { workspaceTrusted: this.isWorkspaceTrusted() });
+        } catch {
+            records = [];
+        }
+        this.outputsCache = records;
+        const byCell = new Map<number, NotebookOutputRecord[]>();
+        for (const record of records) {
+            let list = byCell.get(record.cellHandle);
+            if (!list) {
+                list = [];
+                byCell.set(record.cellHandle, list);
+            }
+            list.push(record);
+        }
+        this.outputsByCellCache = byCell;
+        this.outputsDirty = false;
+        return records;
+    }
+
+    getOutputsForCell(cellHandle: number): readonly NotebookOutputRecord[] {
+        this.getOutputs();
+        return this.outputsByCellCache?.get(cellHandle) ?? [];
+    }
+
+    getDocumentKey(): string | undefined {
+        if (!this.modelRef) {
+            return undefined;
+        }
+        try {
+            return this.resultsService.getDocumentKey(this.modelRef as never);
+        } catch {
+            return undefined;
+        }
+    }
+
+    getEditorWidget(): NotebookEditorWidget | undefined {
+        const model = this.modelRef;
+        if (!model) {
+            return undefined;
+        }
+        try {
+            const editors = this.editorWidgetService?.getNotebookEditors?.() ?? [];
+            const match = editors.find((editor) => editor.model === model && !editor.isDisposed);
+            if (match) {
+                return match;
+            }
+        } catch {
+            // ignore lookup failures
+        }
+        return undefined;
+    }
+
+    getTargetDisplayName(): string | undefined {
+        const model = this.modelRef;
+        if (!model || !this.sessionService) {
+            return undefined;
+        }
+        try {
+            return this.sessionService.getSessionState(model.uri)?.target?.displayName;
+        } catch {
+            return undefined;
+        }
+    }
+
+    selectOutput(cellHandle: number, outputId: string): void {
+        const documentKey = this.getDocumentKey();
+        if (!documentKey) {
+            return;
+        }
+        if (
+            this.selected &&
+            this.selected.cellHandle === cellHandle &&
+            this.selected.outputId === outputId &&
+            this.selected.documentKey === documentKey
+        ) {
+            return;
+        }
+        this.selected = { documentKey, cellHandle, outputId };
+        this.selectionChangedEmitter.fire();
+    }
+
+    selectCell(handle: number): void {
+        const model = this.modelRef;
+        if (!model) {
+            return;
+        }
+        const cell = model.cells.find((candidate) => candidate.handle === handle);
+        if (!cell) {
+            return;
+        }
+        try {
+            this.viewModel.setSelectedCell(cell, true);
+        } catch {
+            // ignore view model failure
+        }
+    }
+
+    /** Reveal the cell in the notebook editor and activate the editor widget. */
+    revealCell(handle: number): boolean {
+        const model = this.modelRef;
+        const cell = model?.cells.find((candidate) => candidate.handle === handle);
+        if (!model || !cell) {
+            return false;
+        }
+        try {
+            this.viewModel.setSelectedCell(cell, true);
+        } catch {
+            return false;
+        }
+        const editor = this.getEditorWidget();
+        if (editor && this.shell) {
+            try {
+                void this.shell.activateWidget(editor.id);
+            } catch {
+                // activation is best effort
+            }
+        }
+        return true;
+    }
+
+    /** Select an output and reveal the inspector's selected-result view. */
+    inspectOutput(cellHandle: number, outputId: string): void {
+        this.selectOutput(cellHandle, outputId);
+        this.layout.openInspectorTab('session');
+    }
+
+    pinOutput(record: NotebookOutputRecord, overrides: PinOutputOverrides = {}): PinResult {
+        const targetDisplayName = overrides.targetDisplayName ?? this.getTargetDisplayName();
+        return this.resultsService.pinOutput(record, {
+            ...overrides,
+            ...(targetDisplayName ? { targetDisplayName } : {})
+        });
+    }
+
+    unpinOutput(pinId: string): boolean {
+        return this.resultsService.unpinOutput(pinId);
+    }
+
+    setActiveInspectorTab(tab: WorkbenchInspectorTab): void {
+        this.layout.setActiveInspectorTab(tab);
+    }
+
+    togglePane(pane: WorkbenchPaneId): void {
+        this.layout.togglePane(pane);
+    }
+
+    notify(message: string, kind: 'info' | 'warning' = 'info'): void {
+        if (!this.messageService) {
+            return;
+        }
+        try {
+            if (kind === 'warning') {
+                void this.messageService.warn(message);
+            } else {
+                void this.messageService.info(message);
+            }
+        } catch {
+            // message service unavailable
+        }
+    }
+
+    /** Open (or focus) the full Results dock for the current notebook. */
+    async openResultsDock(): Promise<void> {
+        try {
+            if (this.modelRef) {
+                const outputs = this.resultsService.setActiveNotebook(this.modelRef as never, {
+                    workspaceTrusted: this.isWorkspaceTrusted()
+                });
+                this.outputsCache = outputs;
+                this.outputsByCellCache = undefined;
+                this.outputsDirty = false;
+            }
+        } catch {
+            // fall through to widget creation
+        }
+        if (!this.widgetManager || !this.shell) {
+            await this.commandRegistry.executeCommand(NOTEBOOK_COMMANDS.TOGGLE_RESULTS).catch(() => undefined);
+            return;
+        }
+        try {
+            const existing = this.widgetManager.tryGetWidget(NOTEBOOK_RESULTS_WIDGET_ID) as { isAttached?: boolean } | undefined;
+            const widget =
+                existing ??
+                ((await this.widgetManager.getOrCreateWidget(NOTEBOOK_RESULTS_WIDGET_ID)) as unknown as { isAttached?: boolean });
+            if (widget.isAttached !== true) {
+                await this.shell.addWidget(widget as never, { area: 'right' });
+            }
+            if ('id' in widget && typeof (widget as { id?: unknown }).id === 'string') {
+                await this.shell.activateWidget((widget as { id: string }).id);
+            }
+        } catch {
+            await this.commandRegistry.executeCommand(NOTEBOOK_COMMANDS.TOGGLE_RESULTS).catch(() => undefined);
+        }
+    }
+
+    /** Compare two refs and open the larger Results surface on the comparison. */
+    async openComparison(baseline: ResultItemRef, latest: ResultItemRef): Promise<boolean> {
+        const result = this.resultsService.compareRefs(baseline, latest);
+        if (!result.ok) {
+            this.notify(result.message, 'warning');
+            return false;
+        }
+        await this.openResultsDock();
+        return true;
+    }
+
+    dispose(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.disposed = true;
+        this.detachModel();
+        this.layout.dispose();
+        this.outputsChangedEmitter.dispose();
+        this.selectionChangedEmitter.dispose();
+    }
+}

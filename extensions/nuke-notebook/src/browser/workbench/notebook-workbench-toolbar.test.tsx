@@ -77,6 +77,12 @@ vi.mock('../kernel/kernel-controller', () => ({
 vi.mock('../notebook-session-service', () => ({
     NotebookSessionService: class NotebookSessionService {}
 }));
+vi.mock('./notebook-workbench-context', () => ({
+    NotebookWorkbenchContext: class NotebookWorkbenchContext {}
+}));
+vi.mock('./notebook-workbench-shell', () => ({
+    WorkbenchNotebookShell: () => null
+}));
 
 import { WORKBENCH_TOOLBAR_CONFIG, WorkbenchNotebookMainToolbar, WorkbenchNotebookMainToolbarRenderer } from './notebook-workbench-toolbar';
 import type { WorkbenchNotebookMainToolbarProps } from './notebook-workbench-toolbar';
@@ -91,7 +97,12 @@ interface FakeMenuNode {
     readonly run?: () => Promise<void>;
 }
 
-function renderToolbar(options?: { readonly addCodeEnabled?: boolean }): string {
+function renderToolbar(options?: {
+    readonly addCodeEnabled?: boolean;
+    readonly outlineVisible?: boolean;
+    readonly inspectorVisible?: boolean;
+    readonly layout?: { readonly togglePane: (pane: string) => void };
+}): string {
     const addCodeEnabled = options?.addCodeEnabled !== false;
     const labels: Record<string, string> = {
         [WORKBENCH_TOOLBAR_CONFIG.stock.addCodeCell]: 'Code',
@@ -186,7 +197,11 @@ function renderToolbar(options?: { readonly addCodeEnabled?: boolean }): string 
             getSelectedOrSuggestedKernel: () => ({ label: 'Suggested Kernel' })
         },
         commandRegistry,
-        contextKeyService: { match: () => true }
+        contextKeyService: { match: () => true },
+        ...(options?.layout ? { layout: options.layout } : {}),
+        ...(options?.outlineVisible !== undefined ? { outlineVisible: options.outlineVisible } : {}),
+        ...(options?.inspectorVisible !== undefined ? { inspectorVisible: options.inspectorVisible } : {}),
+        ...(options?.layout ? { outlinePaneId: 'outline-pane', inspectorPaneId: 'inspector-pane' } : {})
     } as unknown as WorkbenchNotebookMainToolbarProps;
     return renderToStaticMarkup(React.createElement(WorkbenchNotebookMainToolbar, props));
 }
@@ -208,16 +223,52 @@ describe('WorkbenchNotebookMainToolbar', () => {
         expect(html).toContain('aria-label="Notebook actions"');
         expect(html).not.toContain('id="notebook-main-toolbar"');
         expect(html).not.toContain(' title=');
-        for (const label of ['Outline', 'Code', 'Markdown', 'Run All', 'Run Section', 'More', 'Select Kernel', 'Results']) {
-            expect(html).toContain(`aria-label="${label}"`);
+        for (const label of [
+            'Outline',
+            'Text — Add Markdown cell',
+            'Code — Add Code cell',
+            'Run All',
+            'Run Section',
+            'More',
+            'Select Kernel',
+            'Inspect'
+        ]) {
+            expect(html, label).toContain(`aria-label="${label}"`);
         }
+        expect(html).not.toContain('data-nuke-workbench-key="nuke:results"');
+        expect(html).toContain('data-nuke-workbench-key="nuke:outline"');
+        expect(html).toContain('data-nuke-workbench-key="nuke:inspect"');
+        expect(html).toContain('>Text<');
+        expect(html).toContain('>Code<');
         expect(html).toContain('aria-haspopup="menu"');
         expect(html).toContain('codicon-list-tree');
-        expect(html).toContain('codicon-server-environment');
+        expect(html).toContain('codicon-layout-sidebar-right');
         expect(html).toContain('nuke-notebook-workbench-kernel-status-dot');
+        expect(html).toContain('codicon-chevron-down');
+        expect(html).toContain('codicon-play');
         expect(html).toContain('nuke-notebook-workbench-action-primary');
+        expect(html).toContain('nuke-notebook-workbench-toolbar-spacer');
+        expect(html).toContain('aria-expanded="false"');
         expect(html).not.toContain('Suggested Kernel');
         expect(html).not.toContain('title=');
+    });
+
+    it('wires pane toggles to the layout controller with active state, aria-expanded and aria-controls', () => {
+        const toggles: string[] = [];
+        const html = renderToolbar({
+            layout: { togglePane: (pane: string) => toggles.push(pane) },
+            outlineVisible: true,
+            inspectorVisible: false
+        });
+        const outlineButton = html.match(/<button[^>]*data-nuke-workbench-key="nuke:outline"[^>]*>/)?.[0] ?? '';
+        expect(outlineButton).toContain('aria-expanded="true"');
+        expect(outlineButton).toContain('aria-controls="outline-pane"');
+        expect(outlineButton).toContain('nuke-notebook-workbench-control-active');
+        const inspectButton = html.match(/<button[^>]*data-nuke-workbench-key="nuke:inspect"[^>]*>/)?.[0] ?? '';
+        expect(inspectButton).toContain('aria-expanded="false"');
+        expect(inspectButton).toContain('aria-controls="inspector-pane"');
+        expect(inspectButton).not.toContain('nuke-notebook-workbench-control-active');
+        expect(toggles).toEqual([]);
     });
 
     it('keeps a single roving tab stop across real buttons', () => {
@@ -231,9 +282,9 @@ describe('WorkbenchNotebookMainToolbar', () => {
 
     it('marks disabled controls with aria-disabled while keeping the reason available via the shared tooltip', () => {
         const html = renderToolbar({ addCodeEnabled: false });
-        expect(html).toContain('aria-label="Code"');
+        expect(html).toContain('aria-label="Code — Add Code cell"');
         expect(html).toContain('aria-disabled="true"');
-        const codeButton = html.match(/<button[^>]*aria-label="Code"[^>]*>/)?.[0] ?? '';
+        const codeButton = html.match(/<button[^>]*aria-label="Code — Add Code cell"[^>]*>/)?.[0] ?? '';
         expect(codeButton).toContain('aria-disabled="true"');
         expect(codeButton).not.toContain(' disabled=""');
         expect(codeButton).not.toContain('title=');

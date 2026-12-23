@@ -1,0 +1,797 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+    NotebookHarnessPrerequisiteError,
+    launchNotebookProfile,
+    preflightNotebookProfile,
+    type NotebookProfileLauncher
+} from './notebook-profile-launcher';
+import {
+    WORKBENCH_SHIELDING_NOTEBOOK,
+    assertCleanWorkbenchErrors,
+    annotateBaselineNoise,
+    captureEvidenceScreenshot,
+    finalizeWorkbenchResources,
+    recordWorkbenchEvidence,
+    visibleNotebookContainer,
+    workbenchToolbarIn,
+    writeWorkbenchLongNotebook,
+    writeWorkbenchMaterialsCsv,
+    writeWorkbenchProvenanceNotebook,
+    writeWorkbenchShieldingStudyNotebook,
+    writeWorkbenchSixCellNotebook,
+    writeWorkbenchWorkspaceSettings
+} from './notebook-workbench-helpers';
+import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from './helpers';
+
+/**
+ * Opt-in visual and interaction evidence for the integrated Workbench
+ * workspace: embedded panes, compact cells, inline scientific results and
+ * long-notebook output alignment. Use NUKE_NOTEBOOK_E2E=1.
+ */
+test.skip(
+    !process.env.NUKE_NOTEBOOK_E2E,
+    'set NUKE_NOTEBOOK_E2E=1 to run the integrated Workbench UI browser spec (needs a built browser bundle and downloaded plugins)'
+);
+
+async function preparePage(page: Page, app: { url: string }, notebook: string): Promise<Locator> {
+    await page.setViewportSize({ width: 1370, height: 1050 });
+    await page.goto(app.url);
+    await waitForWorkbench(page, 120_000);
+    await expect(page.locator('#theia-statusBar')).toBeVisible({ timeout: 60_000 });
+    await openFileByQuickFindOrQuickOpen(page, notebook);
+    const container = visibleNotebookContainer(page);
+    await expect(container).toBeVisible({ timeout: 60_000 });
+    await expect(container.locator('.nuke-notebook-workbench-toolbar')).toHaveCount(1, { timeout: 30_000 });
+    return container;
+}
+
+async function openFileByQuickFindOrQuickOpen(page: Page, notebook: string): Promise<void> {
+    await openFileByQuickOpen(page, notebook);
+}
+
+async function clickToolbarAction(page: Page, container: Locator, pane: 'outline' | 'inspect'): Promise<'direct' | 'menu'> {
+    const toolbar = workbenchToolbarIn(container).first();
+    const key = pane === 'outline' ? 'nuke:outline' : 'nuke:inspect';
+    const direct = toolbar.locator(`[data-nuke-workbench-key="${key}"]`);
+    if (await direct.isVisible().catch(() => false)) {
+        await direct.click();
+        return 'direct';
+    }
+    const more = toolbar
+        .getByRole('button', { name: /^more$/i })
+        .or(toolbar.getByRole('button', { name: /^actions$/i }))
+        .first();
+    await expect(more).toBeVisible({ timeout: 10_000 });
+    await more.click();
+    const menuItem = page
+        .locator('.nuke-notebook-workbench-menu-item:visible, [role="menuitem"]:visible')
+        .filter({ hasText: pane === 'outline' ? /outline/i : /inspect/i })
+        .first();
+    await expect(menuItem).toBeVisible({ timeout: 10_000 });
+    await menuItem.click();
+    await page.waitForTimeout(250);
+    return 'menu';
+}
+
+async function toolbarFocusDescriptor(page: Page): Promise<string> {
+    return page.evaluate(() => {
+        const active = document.activeElement as HTMLElement | null;
+        return active?.dataset?.nukeWorkbenchKey || active?.getAttribute('aria-label') || '';
+    });
+}
+
+async function workspaceDocumentBox(
+    container: Locator,
+    selector: string
+): Promise<{ x: number; y: number; width: number; height: number; bottom: number } | null> {
+    return container.evaluate((root, target) => {
+        const element = (root.matches(target) ? root : root.querySelector(target)) as HTMLElement | null;
+        if (!element) {
+            return null;
+        }
+        const rect = element.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, bottom: rect.bottom };
+    }, selector);
+}
+
+test.describe('notebook workbench integrated redesign', () => {
+    test('shows the three-column workspace, embedded outline, inline plot/table/pin and inspector summary for the saved scientific example', async ({
+        page
+    }, testInfo) => {
+        test.setTimeout(300_000);
+        let launcher: NotebookProfileLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+        try {
+            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const app = await launchNotebookProfile({
+                profile: preflight.profile,
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeWorkbenchShieldingStudyNotebook(workspace);
+                    writeWorkbenchMaterialsCsv(workspace);
+                }
+            });
+            launcher = app;
+            const notebookPath = path.join(app.workspace, WORKBENCH_SHIELDING_NOTEBOOK);
+            const originalBytes = fs.readFileSync(notebookPath);
+            const container = await preparePage(page, app, WORKBENCH_SHIELDING_NOTEBOOK);
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6, { timeout: 60_000 });
+            await page.waitForTimeout(900);
+
+            const outline = container.locator('.nuke-notebook-workbench-outline-pane');
+            const inspector = container.locator('.nuke-notebook-workbench-inspector-pane');
+            const viewport = container.locator('.theia-notebook-viewport');
+            await expect(outline).toBeVisible({ timeout: 20_000 });
+            await expect(inspector).toBeVisible({ timeout: 20_000 });
+            await expect(viewport).toBeVisible();
+
+            const geometry = await container.evaluate((root) => {
+                const rectOf = (selector: string): DOMRect | null => {
+                    const node = root.querySelector(selector) as HTMLElement | null;
+                    return node ? node.getBoundingClientRect() : null;
+                };
+                const all = (selector: string): HTMLElement[] =>
+                    Array.from(root.querySelectorAll(selector) as NodeListOf<HTMLElement>).filter(
+                        (node) => node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0
+                    );
+                const containerRect = root.getBoundingClientRect();
+                const toolbarRect = rectOf('.nuke-notebook-workbench-toolbar');
+                const title = rectOf('.theia-notebook-markdown-content h1');
+                const body = rectOf('.theia-notebook-markdown-content p');
+                const headings = all('.theia-notebook-markdown-content h2').map((node) => node.getBoundingClientRect());
+                const cards = all('.nuke-notebook-workbench-code-card');
+                const inside = cards.map((card) => {
+                    const cardRect = card.getBoundingClientRect();
+                    const editor = card.querySelector('.theia-notebook-cell-editor-container')?.getBoundingClientRect();
+                    const output = card.querySelector('.nuke-notebook-workbench-cell-outputs')?.getBoundingClientRect();
+                    const runButton = card.querySelector('button[aria-label*="Run" i]')?.getBoundingClientRect();
+                    return {
+                        card: { left: cardRect.left, right: cardRect.right, top: cardRect.top, bottom: cardRect.bottom },
+                        editor: editor ? { left: editor.left, top: editor.top, bottom: editor.bottom } : null,
+                        output: output
+                            ? {
+                                  left: output.left,
+                                  right: output.right,
+                                  top: output.top,
+                                  bottom: output.bottom
+                              }
+                            : null,
+                        hasRunButton: !!runButton
+                    };
+                });
+                const styleOf = (selector: string): CSSStyleDeclaration | null => {
+                    const node = root.querySelector(selector) as HTMLElement | null;
+                    return node ? getComputedStyle(node) : null;
+                };
+                const titleStyle = styleOf('.theia-notebook-markdown-content h1');
+                const bodyStyle = styleOf('.theia-notebook-markdown-content p');
+                const headingStyle = styleOf('.theia-notebook-markdown-content h2');
+                const outlineRect = rectOf('.nuke-notebook-workbench-outline-pane');
+                const inspectorRect = rectOf('.nuke-notebook-workbench-inspector-pane');
+                const viewportRect = rectOf('.theia-notebook-viewport');
+                const kernel = rectOf('[data-nuke-workbench-key="select-kernel"], .nuke-notebook-workbench-kernel');
+                const inspectButton = rectOf('[data-nuke-workbench-key="nuke:inspect"]');
+                const webview = root.querySelector('.theia-notebook-cell-output-webview') as HTMLElement | null;
+                return {
+                    container: { left: containerRect.left, right: containerRect.right, width: containerRect.width },
+                    outline: outlineRect
+                        ? { left: outlineRect.left, right: outlineRect.right, width: outlineRect.width, top: outlineRect.top }
+                        : null,
+                    viewport: viewportRect
+                        ? { left: viewportRect.left, right: viewportRect.right, width: viewportRect.width, top: viewportRect.top }
+                        : null,
+                    inspector: inspectorRect
+                        ? { left: inspectorRect.left, right: inspectorRect.right, width: inspectorRect.width, top: inspectorRect.top }
+                        : null,
+                    toolbarHeight: toolbarRect?.height ?? null,
+                    titleFont: titleStyle?.fontSize ?? null,
+                    bodyFont: bodyStyle?.fontSize ?? null,
+                    headingFont: headingStyle?.fontSize ?? null,
+                    topGap: toolbarRect && title ? Math.round((title.top - toolbarRect.bottom) * 10) / 10 : null,
+                    introToSection: body && headings[0] ? Math.round((headings[0].top - body.bottom) * 10) / 10 : null,
+                    headingToSource: headings.slice(0, 2).map((heading, index) => {
+                        const editor = inside[index]?.editor;
+                        return editor ? Math.round((editor.top - heading.bottom) * 10) / 10 : null;
+                    }),
+                    leftAlignment: headings.slice(0, inside.length).map((heading, index) => {
+                        const card = inside[index]?.card;
+                        return card ? Math.round((card.left - heading.left) * 10) / 10 : null;
+                    }),
+                    inside,
+                    kernelRight: kernel?.right ?? null,
+                    inspectRight: inspectButton?.right ?? null,
+                    sharedWebviewHidden: !!webview && getComputedStyle(webview).display === 'none',
+                    outlineRows: Array.from(
+                        root.querySelectorAll(
+                            '.nuke-notebook-workbench-outline-pane button, .nuke-notebook-workbench-outline-pane [role="button"]'
+                        )
+                    )
+                        .map((node) => ((node as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim())
+                        .filter((text) => text.length > 0),
+                    horizontalOverflow:
+                        document.documentElement.scrollWidth > window.innerWidth + 1 || root.scrollWidth > root.clientWidth + 1
+                };
+            });
+
+            expect(geometry.outline, 'outline pane should be visible inside the editor').not.toBeNull();
+            expect(geometry.inspector, 'inspector pane should be visible inside the editor').not.toBeNull();
+            expect(geometry.viewport).not.toBeNull();
+            expect(geometry.outline!.width).toBeGreaterThanOrEqual(184);
+            expect(geometry.outline!.width).toBeLessThanOrEqual(280);
+            expect(geometry.inspector!.width).toBeGreaterThanOrEqual(248);
+            expect(geometry.inspector!.width).toBeLessThanOrEqual(340);
+            expect(geometry.outline!.right).toBeLessThanOrEqual(geometry.viewport!.left + 1);
+            expect(geometry.viewport!.right).toBeLessThanOrEqual(geometry.inspector!.left + 1);
+            expect(geometry.toolbarHeight).toBeGreaterThanOrEqual(44);
+            expect(geometry.toolbarHeight).toBeLessThanOrEqual(52);
+            expect(parseFloat(geometry.titleFont ?? '0')).toBeGreaterThanOrEqual(26);
+            expect(parseFloat(geometry.titleFont ?? '0')).toBeLessThanOrEqual(31);
+            expect(parseFloat(geometry.bodyFont ?? '0')).toBeGreaterThanOrEqual(14);
+            expect(parseFloat(geometry.bodyFont ?? '0')).toBeLessThanOrEqual(15.5);
+            expect(parseFloat(geometry.headingFont ?? '0')).toBeGreaterThanOrEqual(18);
+            expect(parseFloat(geometry.headingFont ?? '0')).toBeLessThanOrEqual(20.5);
+            expect(geometry.topGap).not.toBeNull();
+            expect(geometry.topGap!).toBeGreaterThanOrEqual(22);
+            expect(geometry.topGap!).toBeLessThanOrEqual(38);
+            expect(geometry.introToSection).not.toBeNull();
+            expect(geometry.introToSection!).toBeGreaterThanOrEqual(18);
+            expect(geometry.introToSection!).toBeLessThanOrEqual(34);
+            for (const gap of geometry.headingToSource) {
+                expect(gap).not.toBeNull();
+                expect(gap!).toBeGreaterThanOrEqual(8);
+                expect(gap!).toBeLessThanOrEqual(22);
+            }
+            for (const delta of geometry.leftAlignment) {
+                expect(Math.abs(delta ?? 99)).toBeLessThanOrEqual(2);
+            }
+            expect(geometry.inside).toHaveLength(2);
+            for (const card of geometry.inside) {
+                expect(card.hasRunButton, 'each code card should expose a circular Run control in its gutter').toBe(true);
+                expect(card.editor).not.toBeNull();
+                expect(card.output).not.toBeNull();
+                expect(card.editor!.left).toBeGreaterThanOrEqual(card.card.left);
+                expect(card.output!.left).toBeGreaterThanOrEqual(card.card.left);
+                expect(card.output!.right ?? card.card.right).toBeLessThanOrEqual(card.card.right + 1);
+                expect(card.output!.top).toBeGreaterThanOrEqual(card.editor!.bottom - 1);
+                expect(card.output!.bottom).toBeLessThanOrEqual(card.card.bottom + 1);
+            }
+            expect(geometry.kernelRight, 'kernel control should sit near the right edge').not.toBeNull();
+            expect(geometry.inspectRight, 'Inspect control should sit at the far right').not.toBeNull();
+            expect(Math.abs(geometry.container.right - geometry.inspectRight!)).toBeLessThanOrEqual(24);
+            expect(geometry.sharedWebviewHidden, 'Workbench must render outputs host-side without duplicate webview paint').toBe(true);
+            expect(geometry.horizontalOverflow, 'wide Workbench should not overflow horizontally').toBe(false);
+            expect(geometry.outlineRows.join(' | ')).toMatch(/Load the model/);
+            expect(geometry.outlineRows.join(' | ')).toMatch(/Compare shields/);
+            expect(geometry.outlineRows.join(' | ')).toMatch(/Observations/);
+            expect(geometry.outlineRows.join(' | ')).not.toMatch(/Gamma shielding study/);
+            await expect(outline).not.toContainText('Notebook inputs');
+            await expect(inspector).toContainText(/latest result/i, { timeout: 15_000 });
+            await expect(inspector).not.toContainText(/cell parameters/i);
+            await expect(inspector.getByRole('tab', { name: /variables/i })).toHaveCount(0);
+
+            // Embedded outline filtering and navigation.
+            const outlineFilterButton = outline.getByRole('button', { name: /filter/i }).first();
+            if (await outlineFilterButton.isVisible().catch(() => false)) {
+                await outlineFilterButton.click();
+            }
+            const filterInput = outline.getByLabel(/filter notebook outline/i).first();
+            if (await filterInput.isVisible().catch(() => false)) {
+                await filterInput.fill('Compare');
+                await expect(outline).toContainText(/1 match/i);
+                await expect(outline.getByRole('button', { name: /Compare shields/i }).first()).toBeVisible();
+                await filterInput.press('Escape');
+                await expect(filterInput).toHaveValue('');
+            }
+            await outline
+                .getByRole('button', { name: /Compare shields/i })
+                .first()
+                .click();
+            await page.waitForTimeout(500);
+            const chart = container.locator('.nuke-notebook-workbench-inline-chart').first();
+            await expect(chart).toBeVisible({ timeout: 20_000 });
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-wide-chart');
+
+            // Inspector summary comes from the canonical saved chart data.
+            await expect(inspector).toContainText(/At 20 cm/i, { timeout: 15_000 });
+            await expect(inspector).toContainText(/Concrete/i);
+            await expect(inspector).toContainText(/Steel/i);
+            await expect(inspector).toContainText(/4\.979\s*%/);
+            await expect(inspector).toContainText(/0\.010\s*%/);
+
+            // Inline Plot / Table / Pin interactions remain view-only.
+            const plotButton = chart.getByRole('button', { name: /plot/i }).first();
+            const tableButton = chart.getByRole('button', { name: /table/i }).first();
+            const pinButton = chart.getByRole('button', { name: /pin/i }).first();
+            await expect(plotButton).toHaveAttribute('aria-pressed', 'true');
+            await tableButton.click();
+            const table = container.locator('.nuke-notebook-workbench-inline-table').first();
+            await expect(table).toBeVisible();
+            await expect(table).toContainText(/Concrete/i);
+            await expect(table).toContainText(/Steel/i);
+            await expect(table).toContainText(/200 of 202|first 200 of 202|preview rows/i);
+            await expect(container.locator('.nuke-notebook-workbench-inline-chart svg')).toHaveCount(0);
+            await plotButton.click();
+            await expect(container.locator('.nuke-notebook-workbench-inline-chart svg').first()).toBeVisible();
+            await pinButton.click();
+            await expect(inspector.getByRole('tab', { name: /pins/i })).toContainText('1', { timeout: 10_000 });
+            await inspector.getByRole('tab', { name: /pins/i }).click();
+            await expect(inspector).toContainText(/in-memory/i);
+            await expect(inspector.getByRole('button', { name: /unpin/i }).first()).toBeVisible();
+
+            // Select the code cell: the contextual action group stays in the
+            // reserved right rail and never covers the code or scroll surface.
+            const plotCard = container.locator('.nuke-notebook-workbench-code-card').last();
+            await plotCard.locator('.theia-notebook-cell-editor-container').click();
+            const actionGeometry = await container.evaluate((root) => {
+                const card = Array.from(root.querySelectorAll('.nuke-notebook-workbench-code-card')).pop() as HTMLElement | undefined;
+                const editor = card?.querySelector('.theia-notebook-cell-editor-container')?.getBoundingClientRect();
+                const rail = card?.querySelector('.nuke-notebook-workbench-code-rail')?.getBoundingClientRect();
+                const toolbar = card
+                    ?.closest('.theia-notebook-cell')
+                    ?.querySelector('.theia-notebook-cell-toolbar')
+                    ?.getBoundingClientRect();
+                return editor && rail && toolbar
+                    ? {
+                          toolbarLeft: toolbar.left,
+                          editorRight: editor.right,
+                          railLeft: rail.left,
+                          railRight: rail.right,
+                          toolbarRight: toolbar.right,
+                          toolbarTop: toolbar.top,
+                          cardBottom: card!.getBoundingClientRect().bottom
+                      }
+                    : null;
+            });
+            expect(actionGeometry, 'selected code cell should show its contextual action group').not.toBeNull();
+            expect(actionGeometry!.toolbarLeft).toBeGreaterThanOrEqual(actionGeometry!.editorRight - 1);
+            expect(actionGeometry!.toolbarLeft).toBeGreaterThanOrEqual(actionGeometry!.railLeft - 1);
+            expect(actionGeometry!.toolbarRight).toBeLessThanOrEqual(actionGeometry!.railRight + 1);
+            expect(actionGeometry!.toolbarTop).toBeLessThan(actionGeometry!.cardBottom);
+            await inspector.getByRole('tab', { name: /session/i }).click();
+            await expect(inspector).toContainText(/selected result/i, { timeout: 15_000 });
+
+            // Passive scrolling highlights the in-view section, while Run Section
+            // stays bound to the selected cell's section with an explicit marker
+            // and footer note so expensive runs cannot target a hidden surprise.
+            await page.setViewportSize({ width: 1370, height: 760 });
+            await page.waitForTimeout(400);
+            const loadCard = container.locator('.nuke-notebook-workbench-code-card').first();
+            await loadCard.locator('.theia-notebook-cell-editor-container').click();
+            await outline.locator('.nuke-notebook-workbench-pane-title').click();
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            await page.waitForTimeout(150);
+            await container.locator('.theia-notebook-scroll-container').evaluate((element) => {
+                (element as HTMLElement).scrollTop = 100000;
+            });
+            await expect
+                .poll(
+                    async () =>
+                        (
+                            await outline
+                                .locator('.nuke-notebook-workbench-outline-row-wrap.nuke-notebook-workbench-outline-current')
+                                .innerText()
+                        )
+                            .replace(/\s+/g, ' ')
+                            .trim(),
+                    { timeout: 10_000 }
+                )
+                .toMatch(/Compare shields/i);
+            const outlineTargetState = await outline.evaluate((root) => {
+                const current = root.querySelector('.nuke-notebook-workbench-outline-row-wrap.nuke-notebook-workbench-outline-current');
+                const target = root.querySelector('.nuke-notebook-workbench-outline-row-wrap.nuke-notebook-workbench-outline-run-target');
+                const note = root.querySelector('.nuke-notebook-workbench-outline-run-view-note');
+                const button = root.querySelector('.nuke-notebook-workbench-outline-run-button');
+                return {
+                    currentText: current?.textContent?.replace(/\s+/g, ' ').trim(),
+                    targetText: target?.textContent?.replace(/\s+/g, ' ').trim(),
+                    targetHasMarker: !!target?.querySelector('[aria-label="Run Section target"]'),
+                    viewingMarker: !!current?.querySelector('[aria-label="Section in view"]'),
+                    scope: root.querySelector('.nuke-notebook-workbench-outline-run-scope')?.textContent,
+                    note: note?.textContent?.replace(/\s+/g, ' ').trim(),
+                    runDescription: button?.getAttribute('aria-description')
+                };
+            });
+            expect(outlineTargetState.currentText).toContain('Compare shields');
+            expect(outlineTargetState.targetText).toContain('Load the model');
+            expect(outlineTargetState.targetHasMarker).toBe(true);
+            expect(outlineTargetState.viewingMarker).toBe(true);
+            expect(outlineTargetState.scope).toContain('Selected section · Load the model');
+            expect(outlineTargetState.note).toContain('In view: Compare shields');
+            expect(outlineTargetState.note).toContain('selected cell');
+            expect(outlineTargetState.runDescription).toContain('Load the model');
+            expect(outlineTargetState.runDescription).toContain('not the section in view');
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-outline-run-target');
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+
+            // The full Results dock stays the single source of truth for pins/output details.
+            const compareBefore = fs.readFileSync(notebookPath);
+            expect(compareBefore).toEqual(originalBytes);
+            await page.waitForTimeout(500);
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            await recordWorkbenchEvidence(testInfo, 'workbench-design-scientific', {
+                geometry,
+                summary: {
+                    at: 'At 20 cm',
+                    concrete: '4.979%',
+                    steel: '0.010%'
+                },
+                bytesUnchanged: true
+            });
+            const clean = assertCleanWorkbenchErrors(pageErrors, [app]);
+            annotateBaselineNoise(testInfo, clean);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            const failed = !completed && !skipped;
+            await finalizeWorkbenchResources(testInfo, pageErrors, [launcher], [], failed);
+        }
+    });
+
+    test('panes resize with keyboard, collapse independently, and use dismissible sheets at narrow widths', async ({ page }, testInfo) => {
+        test.setTimeout(300_000);
+        let launcher: NotebookProfileLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+        try {
+            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const app = await launchNotebookProfile({
+                profile: preflight.profile,
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-dark' });
+                    writeWorkbenchSixCellNotebook(workspace);
+                }
+            });
+            launcher = app;
+            const container = await preparePage(page, app, 'transmission.ipynb');
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6, { timeout: 60_000 });
+            await page.waitForTimeout(700);
+
+            const outline = container.locator('.nuke-notebook-workbench-outline-pane');
+            const inspector = container.locator('.nuke-notebook-workbench-inspector-pane');
+            await expect(outline).toBeVisible();
+            await expect(inspector).toBeVisible();
+            const initialOutline = await outline.boundingBox();
+            const outlineSeparator = container.locator('[role="separator"][data-nuke-workbench-separator="outline"]');
+            await expect(outlineSeparator).toBeVisible();
+            await outlineSeparator.focus();
+            await page.keyboard.press('ArrowRight');
+            await page.keyboard.press('ArrowRight');
+            const grownOutline = await outline.boundingBox();
+            expect(grownOutline!.width, 'keyboard separator should widen the outline').toBeGreaterThan(initialOutline!.width + 10);
+            await outlineSeparator.dblclick();
+            const resetOutline = await outline.boundingBox();
+            expect(Math.abs(resetOutline!.width - 208)).toBeLessThanOrEqual(3);
+
+            const toolbar = workbenchToolbarIn(container).first();
+            const outlineToggle = toolbar.locator('[data-nuke-workbench-key="nuke:outline"]');
+            const inspectToggle = toolbar.locator('[data-nuke-workbench-key="nuke:inspect"]');
+            await expect(outlineToggle).toHaveAttribute('aria-expanded', 'true');
+            await outlineToggle.click();
+            await expect(outline).toHaveCount(0);
+            await expect(outlineToggle).toHaveAttribute('aria-expanded', 'false');
+            const viewportAfterClose = await workspaceDocumentBox(container, '.theia-notebook-viewport');
+            expect(viewportAfterClose!.width).toBeGreaterThan(initialOutline!.width + 400);
+            await outlineToggle.click();
+            await expect(outline).toBeVisible();
+            await inspectToggle.click();
+            await expect(inspector).toHaveCount(0);
+            await inspectToggle.click();
+            await expect(inspector).toBeVisible();
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-dark-panes');
+
+            // Narrow widths use full-width notebook plus dismissible sheets with focus return.
+            await page.setViewportSize({ width: 720, height: 950 });
+            await page.waitForTimeout(700);
+            expect(await container.getAttribute('data-nuke-workbench-mode')).toBe('narrow');
+            await expect(container.locator('.nuke-notebook-workbench-outline-pane')).toHaveCount(0);
+            await expect(container.locator('.nuke-notebook-workbench-inspector-pane')).toHaveCount(0);
+            const narrowViewport = await workspaceDocumentBox(container, '.theia-notebook-viewport');
+            const narrowContainer = await workspaceDocumentBox(container, '.theia-notebook-main-container');
+            expect(Math.abs(narrowViewport!.width - narrowContainer!.width)).toBeLessThanOrEqual(2);
+            const outlineHost = await clickToolbarAction(page, container, 'outline');
+            const sheet = container.locator('.nuke-notebook-workbench-outline-pane');
+            await expect(sheet).toBeVisible();
+            await expect(sheet).toHaveClass(/nuke-notebook-workbench-pane-sheet/);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-narrow-sheet');
+            await page.keyboard.press('Escape');
+            await expect(sheet).toHaveCount(0);
+            await expect
+                .poll(() => toolbarFocusDescriptor(page), { timeout: 5_000 })
+                .toMatch(outlineHost === 'direct' ? /nuke:outline/i : /more|actions/i);
+            const inspectHost = await clickToolbarAction(page, container, 'inspect');
+            const inspectorSheet = container.locator('.nuke-notebook-workbench-inspector-pane');
+            await expect(inspectorSheet).toBeVisible();
+            await inspectorSheet.getByRole('button', { name: /close inspector/i }).click();
+            await expect(inspectorSheet).toHaveCount(0);
+            await expect
+                .poll(() => toolbarFocusDescriptor(page), { timeout: 5_000 })
+                .toMatch(inspectHost === 'direct' ? /nuke:inspect/i : /more|actions/i);
+
+            await page.setViewportSize({ width: 360, height: 800 });
+            await page.waitForTimeout(600);
+            expect(await container.getAttribute('data-nuke-workbench-mode')).toBe('compact');
+            // Compact code cards keep code width by collapsing the contextual
+            // group into the persistent Cell actions trigger in the rail.
+            const narrowCodeCard = container.locator('.nuke-notebook-workbench-code-card').first();
+            await narrowCodeCard.locator('.theia-notebook-cell-editor-container').click();
+            await expect(container.locator('.nuke-notebook-workbench-cell-toolbar:visible')).toHaveCount(0);
+            const persistentTrigger = narrowCodeCard.locator('.nuke-notebook-workbench-cell-actions-trigger');
+            await expect(persistentTrigger).toBeVisible();
+            await persistentTrigger.click();
+            const narrowMenu = page.locator('.nuke-notebook-workbench-cell-menu-popup:visible');
+            await expect(narrowMenu).toBeVisible();
+            await expect(narrowMenu.getByRole('menuitem', { name: 'Duplicate Cell', exact: true })).toBeVisible();
+            await expect(narrowMenu.getByRole('menuitem', { name: 'Insert Code Below' })).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(narrowMenu).toBeHidden({ timeout: 10_000 });
+            await expect
+                .poll(() => page.evaluate(() => document.activeElement?.className ?? ''))
+                .toContain('nuke-notebook-workbench-cell-actions-trigger');
+            await clickToolbarAction(page, container, 'outline');
+            const fullPanel = container.locator('.nuke-notebook-workbench-outline-pane');
+            await expect(fullPanel).toBeVisible();
+            await expect(fullPanel).toHaveClass(/nuke-notebook-workbench-pane-full/);
+            const panelBox = await fullPanel.boundingBox();
+            const containerBox = await container.boundingBox();
+            expect(Math.abs(panelBox!.width - containerBox!.width)).toBeLessThanOrEqual(2);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-compact-panel');
+
+            // Restoring width brings both panes back; an IDE split gives each
+            // narrow editor its own independent workspace and selection.
+            await page.setViewportSize({ width: 1370, height: 950 });
+            await page.waitForTimeout(700);
+            expect(await container.getAttribute('data-nuke-workbench-mode')).toBe('wide');
+            await expect(outline).toBeVisible();
+            await expect(inspector).toBeVisible();
+            await runCommand(page, 'Split Editor Right');
+            await expect(page.locator('.theia-notebook-main-container')).toHaveCount(2, { timeout: 15_000 });
+            await page.waitForTimeout(800);
+            const splitState = await page.evaluate(() =>
+                Array.from(document.querySelectorAll('.theia-notebook-main-container')).map((element) => {
+                    const root = element as HTMLElement;
+                    const rect = root.getBoundingClientRect();
+                    return {
+                        width: Math.round(rect.width),
+                        mode: root.getAttribute('data-nuke-workbench-mode'),
+                        toolbars: root.querySelectorAll('.nuke-notebook-workbench-toolbar').length,
+                        cells: root.querySelectorAll('.theia-notebook-cell').length,
+                        panes: root.querySelectorAll('.nuke-notebook-workbench-pane').length
+                    };
+                })
+            );
+            expect(splitState).toHaveLength(2);
+            for (const pane of splitState) {
+                expect(pane.width).toBeLessThan(800);
+                expect(pane.mode).toBe('narrow');
+                expect(pane.toolbars).toBe(1);
+                expect(pane.cells).toBe(6);
+                expect(pane.panes).toBe(0);
+            }
+            const splitContainers = page.locator('.theia-notebook-main-container');
+            await splitContainers.nth(1).locator('.theia-notebook-cell').nth(4).click();
+            await page.waitForTimeout(300);
+            const selectionIndices = await page.evaluate(() =>
+                Array.from(document.querySelectorAll('.theia-notebook-main-container')).map((element) =>
+                    Array.from(element.querySelectorAll('.theia-notebook-cell')).findIndex((cell) => cell.classList.contains('focused'))
+                )
+            );
+            expect(selectionIndices).toEqual([2, 4]);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-split');
+
+            const clean = assertCleanWorkbenchErrors(pageErrors, [app]);
+            annotateBaselineNoise(testInfo, clean);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            const failed = !completed && !skipped;
+            await finalizeWorkbenchResources(testInfo, pageErrors, [launcher], [], failed);
+        }
+    });
+
+    test('keeps long-notebook source and output cards aligned at the start, middle, end, and after resizing', async ({
+        page
+    }, testInfo) => {
+        test.setTimeout(300_000);
+        let launcher: NotebookProfileLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+        try {
+            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const app = await launchNotebookProfile({
+                profile: preflight.profile,
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeWorkbenchLongNotebook(workspace, 'long-study.ipynb', 12);
+                }
+            });
+            launcher = app;
+            const container = await preparePage(page, app, 'long-study.ipynb');
+            const codeCells = container.locator('.nuke-notebook-workbench-code-card');
+            expect(await codeCells.count()).toBeGreaterThanOrEqual(12);
+            await expect(container.locator('.theia-notebook-cell').first()).toBeVisible({ timeout: 60_000 });
+            await page.waitForTimeout(700);
+
+            const alignment = async (): Promise<Array<{ index: number; sourceToOutput: number; withinCard: boolean; cardWidth: number }>> =>
+                container.evaluate((root) => {
+                    const cards = Array.from(root.querySelectorAll('.nuke-notebook-workbench-code-card') as NodeListOf<HTMLElement>);
+                    return cards.map((card, index) => {
+                        const cardRect = card.getBoundingClientRect();
+                        const editor = card.querySelector('.theia-notebook-cell-editor-container') as HTMLElement | null;
+                        const output = card.querySelector('.nuke-notebook-workbench-cell-outputs') as HTMLElement | null;
+                        if (!editor || !output) {
+                            return { index, sourceToOutput: Number.NaN, withinCard: false, cardWidth: cardRect.width };
+                        }
+                        const editorRect = editor.getBoundingClientRect();
+                        const outputRect = output.getBoundingClientRect();
+                        return {
+                            index,
+                            sourceToOutput: Math.round((outputRect.top - editorRect.bottom) * 10) / 10,
+                            withinCard:
+                                outputRect.left >= cardRect.left - 1 &&
+                                outputRect.right <= cardRect.right + 1 &&
+                                outputRect.top >= editorRect.bottom - 1 &&
+                                outputRect.bottom <= cardRect.bottom + 1,
+                            cardWidth: Math.round(cardRect.width * 10) / 10
+                        };
+                    });
+                });
+            const initial = await alignment();
+            for (const entry of initial) {
+                expect(entry.withinCard, `output should stay inside its card (index ${entry.index})`).toBe(true);
+                expect(entry.sourceToOutput, `source/output gap should be stable (index ${entry.index})`).toBeGreaterThanOrEqual(0);
+                expect(entry.sourceToOutput).toBeLessThanOrEqual(2);
+            }
+            const gaps = initial.map((entry) => entry.sourceToOutput);
+            expect(Math.max(...gaps) - Math.min(...gaps), 'no cumulative source/output drift across the notebook').toBeLessThanOrEqual(1.5);
+
+            await container.locator('.theia-notebook-scroll-container').evaluate((element) => {
+                element.scrollTop = 100000;
+            });
+            await page.waitForTimeout(500);
+            await expect(container).toContainText('image-marker-12');
+            const bottom = await alignment();
+            for (const entry of bottom.slice(-3)) {
+                expect(entry.withinCard, `tail output should stay inside its card (index ${entry.index})`).toBe(true);
+            }
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-long-notebook-end');
+
+            // After resizing both panes, horizontal card alignment stays identical and outputs remain inside cards.
+            await container.locator('.theia-notebook-scroll-container').evaluate((element) => {
+                element.scrollTop = 0;
+            });
+            const outlineSeparator = container.locator('[role="separator"][data-nuke-workbench-separator="outline"]');
+            await outlineSeparator.focus();
+            await page.keyboard.press('ArrowRight');
+            await page.keyboard.press('ArrowRight');
+            const inspectorSeparator = container.locator('[role="separator"][data-nuke-workbench-separator="inspector"]');
+            if (await inspectorSeparator.isVisible().catch(() => false)) {
+                await inspectorSeparator.focus();
+                await page.keyboard.press('ArrowLeft');
+            }
+            await page.waitForTimeout(400);
+            const resized = await alignment();
+            const widths = new Set(resized.map((entry) => entry.cardWidth));
+            expect(widths.size, 'all code cards should keep one shared width after resize').toBe(1);
+            for (const entry of resized.slice(0, 6)) {
+                expect(entry.withinCard, `resized output should stay inside its card (index ${entry.index})`).toBe(true);
+            }
+            await recordWorkbenchEvidence(testInfo, 'workbench-design-long-alignment', {
+                initial: initial.slice(0, 8),
+                bottom: bottom.slice(-4),
+                resized: resized.slice(0, 6)
+            });
+            const clean = assertCleanWorkbenchErrors(pageErrors, [app]);
+            annotateBaselineNoise(testInfo, clean);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            const failed = !completed && !skipped;
+            await finalizeWorkbenchResources(testInfo, pageErrors, [launcher], [], failed);
+        }
+    });
+
+    test('shows reviewed notebook inputs only when provenance is declared and keeps plain notebooks clean', async ({ page }, testInfo) => {
+        test.setTimeout(300_000);
+        let launcher: NotebookProfileLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+        try {
+            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const app = await launchNotebookProfile({
+                profile: preflight.profile,
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeWorkbenchProvenanceNotebook(workspace);
+                }
+            });
+            launcher = app;
+            const notebookPath = path.join(app.workspace, 'input-review.ipynb');
+            const originalBytes = fs.readFileSync(notebookPath);
+            const container = await preparePage(page, app, 'input-review.ipynb');
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(3, { timeout: 60_000 });
+            const outline = container.locator('.nuke-notebook-workbench-outline-pane');
+            const inspector = container.locator('.nuke-notebook-workbench-inspector-pane');
+            await expect(outline).toBeVisible({ timeout: 20_000 });
+            await expect(inspector).toBeVisible({ timeout: 20_000 });
+            const inputs = outline.locator('.nuke-notebook-workbench-outline-inputs');
+            await expect(inputs).toBeVisible();
+            await expect(inputs.getByRole('heading', { name: 'Notebook inputs' })).toBeVisible();
+            await expect(inputs).toContainText('statepoint.h5');
+            await expect(inputs).toContainText('run/statepoint.h5');
+            await expect(inputs).toContainText('OpenMC');
+            await expect(inputs).toContainText('openmc-statepoint');
+            await expect(inputs.getByRole('button', { name: 'Copy relative path run/statepoint.h5' })).toBeVisible();
+            await expect(inputs.locator('button[title]')).toHaveCount(0);
+            // Navigation/filter remains view-only for the declared-input notebook.
+            const outlineFilterButton = outline.getByRole('button', { name: /filter/i }).first();
+            if (await outlineFilterButton.isVisible().catch(() => false)) {
+                await outlineFilterButton.click();
+            }
+            const filterInput = outline.getByLabel(/filter notebook outline/i).first();
+            await filterInput.fill('OpenMC');
+            await expect(outline).toContainText(/1 match/i);
+            await filterInput.press('Escape');
+            await expect(filterInput).toHaveValue('');
+            await expect(inputs).toBeVisible();
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-declared-inputs');
+            await page.waitForTimeout(400);
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            await recordWorkbenchEvidence(testInfo, 'workbench-design-declared-inputs', {
+                filename: 'statepoint.h5',
+                relativePath: 'run/statepoint.h5',
+                origin: 'OpenMC',
+                bytesUnchanged: true
+            });
+            const clean = assertCleanWorkbenchErrors(pageErrors, [app]);
+            annotateBaselineNoise(testInfo, clean);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            const failed = !completed && !skipped;
+            await finalizeWorkbenchResources(testInfo, pageErrors, [launcher], [], failed);
+        }
+    });
+});

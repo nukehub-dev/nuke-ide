@@ -33,6 +33,15 @@ vi.mock('./workbench/notebook-workbench-toolbar', () => ({
 vi.mock('./workbench/notebook-workbench-cell-toolbar-factory', () => ({
     WorkbenchNotebookCellToolbarFactory: class WorkbenchNotebookCellToolbarFactory {}
 }));
+vi.mock('./workbench/notebook-workbench-context', () => ({
+    NotebookWorkbenchContext: Symbol('NotebookWorkbenchContext')
+}));
+vi.mock('./workbench/cells/notebook-workbench-code-cell-renderer', () => ({
+    WorkbenchNotebookCodeCellRenderer: class WorkbenchNotebookCodeCellRenderer {}
+}));
+vi.mock('@theia/notebook/lib/browser/view/notebook-code-cell-view', () => ({
+    NotebookCodeCellRenderer: Symbol('NotebookCodeCellRenderer')
+}));
 vi.mock('@theia/notebook/lib/browser/notebook-editor-widget', () => ({
     createNotebookEditorWidgetContainer: vi.fn(),
     NotebookEditorWidget: class NotebookEditorWidget {}
@@ -53,8 +62,10 @@ import {
 import { configureNotebookEditorContainer } from './editor/notebook-editor-container';
 import { NotebookMainToolbarRenderer } from '@theia/notebook/lib/browser/view/notebook-main-toolbar';
 import { NotebookCellToolbarFactory } from '@theia/notebook/lib/browser/view/notebook-cell-toolbar-factory';
+import { NotebookCodeCellRenderer } from '@theia/notebook/lib/browser/view/notebook-code-cell-view';
 import { WorkbenchNotebookMainToolbarRenderer } from './workbench/notebook-workbench-toolbar';
 import { WorkbenchNotebookCellToolbarFactory } from './workbench/notebook-workbench-cell-toolbar-factory';
+import { WorkbenchNotebookCodeCellRenderer } from './workbench/cells/notebook-workbench-code-cell-renderer';
 
 describe('notebook interface preference', () => {
     it('declares classic as the reversible default with both modes', () => {
@@ -91,12 +102,13 @@ function fakeContainer() {
 }
 
 describe('notebook editor container interface selection', () => {
-    it('rebinds only the main toolbar renderer for standard notebooks in workbench mode', () => {
+    it('rebinds the Workbench renderers for standard notebooks in workbench mode', () => {
         const container = fakeContainer();
         configureNotebookEditorContainer(container as never, { notebookType: NOTEBOOK_VIEW_TYPE }, 'workbench');
-        expect(container.bound.size).toBe(2);
+        expect(container.bound.size).toBe(3);
         expect(container.bound.get(NotebookMainToolbarRenderer)?.target).toBe(WorkbenchNotebookMainToolbarRenderer);
         expect(container.bound.get(NotebookCellToolbarFactory)?.target).toBe(WorkbenchNotebookCellToolbarFactory);
+        expect(container.bound.get(NotebookCodeCellRenderer)?.target).toBe(WorkbenchNotebookCodeCellRenderer);
     });
 
     it('keeps the stock container untouched in classic mode and for other notebook types', () => {

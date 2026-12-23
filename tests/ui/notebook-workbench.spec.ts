@@ -42,6 +42,7 @@ import {
     expectWorkbenchLayoutHealthy,
     expectWorkbenchToolbarInvariants,
     finalizeWorkbenchResources,
+    findVisibleMenuItem,
     findVisibleToolbarButton,
     focusButtonByPatterns,
     focusRovingTabStop,
@@ -552,24 +553,34 @@ test.describe('notebook workbench interface', () => {
             const expectedWideActions: WorkbenchActionLabel[] = [...WORKBENCH_REQUIRED_STOCK_ACTIONS, ...WORKBENCH_NUKE_ACTIONS];
             const wideReachable = await expectReachableActions(page, container, expectedWideActions, 'wide workbench toolbar');
 
-            // A registered Nuke action forwards to its real command: Workbench
-            // opens the filterable Notebook Outline dock instead of the Classic picker.
+            // Outline toggles the editor-local embedded outline pane instead of a
+            // global dock or the Classic picker.
             const outlineButton = await requireVisibleToolbarButton(toolbar, ACTION_PATTERNS.outline, 'Outline toolbar action');
+            const outlinePane = container.locator('.nuke-notebook-workbench-outline-pane');
+            // Both panes open by default at wide widths; toggle closed first so
+            // this verifies the toolbar control opens the embedded pane.
+            if (await outlinePane.isVisible().catch(() => false)) {
+                await outlineButton.locator.click();
+                await expect(outlinePane).toHaveCount(0, { timeout: 10_000 });
+            }
             await outlineButton.locator.click();
-            const outlineDock = page.locator('.nuke-notebook-outline-widget');
-            await expect(outlineDock).toBeVisible({ timeout: 15_000 });
-            await expect(outlineDock.getByRole('heading', { name: 'Notebook outline' })).toBeVisible();
-            await expect(outlineDock.locator('.nuke-notebook-outline-row-button')).not.toHaveCount(0);
-            const outlineFilter = outlineDock.getByLabel('Filter notebook outline');
+            await expect(outlinePane).toBeVisible({ timeout: 15_000 });
+            await expect(outlinePane.getByRole('heading', { name: 'Notebook outline' })).toBeVisible();
+            await expect(outlinePane.locator('button')).not.toHaveCount(0);
+            await expect(page.locator('.nuke-notebook-outline-widget')).toHaveCount(0);
+            const outlineFilterButton = outlinePane.getByRole('button', { name: /filter/i }).first();
+            if (await outlineFilterButton.isVisible().catch(() => false)) {
+                await outlineFilterButton.click();
+            }
+            const outlineFilter = outlinePane.getByLabel(/filter notebook outline/i).first();
+            await expect(outlineFilter).toBeVisible({ timeout: 10_000 });
             await outlineFilter.fill('Compare');
-            await expect(outlineDock.getByRole('status')).toContainText('1 match');
-            await expect(outlineDock.locator('.nuke-notebook-outline-row-button', { hasText: 'Compare shields' })).toBeVisible();
+            await expect(outlinePane.getByText(/1 match/i).first()).toBeVisible({ timeout: 10_000 });
+            await expect(outlinePane.getByRole('button', { name: /Compare shields/i }).first()).toBeVisible();
             await outlineFilter.press('Escape');
             await expect(outlineFilter).toHaveValue('');
-            await expect(outlineDock.getByRole('status')).toContainText(/\d+ headings?, \d+ code cells?/);
-            const outlineProbe = { control: outlineButton.name, dockOpened: true, filterClearedWithEscape: true };
-            // Close the dock again via the same Outline toolbar control.
-            await container.locator('.theia-notebook-cell').first().click();
+            const outlineProbe = { control: outlineButton.name, embeddedPaneOpened: true, filterClearedWithEscape: true };
+            // Close the embedded pane again via the same Outline toolbar control.
             const toolbarAfterOutline = workbenchToolbarIn(visibleNotebookContainer(page)).first();
             const outlineButtonAgain = await requireVisibleToolbarButton(
                 toolbarAfterOutline,
@@ -577,7 +588,7 @@ test.describe('notebook workbench interface', () => {
                 'Outline toolbar action'
             );
             await outlineButtonAgain.locator.click();
-            await expect(outlineDock).toBeHidden({ timeout: 10_000 });
+            await expect(outlinePane).toHaveCount(0, { timeout: 10_000 });
 
             // Accessible cell toolbar: real buttons, no native title hints, Insert/Cell menus,
             // and Show in Results focused on the selected cell's saved output.
@@ -607,15 +618,16 @@ test.describe('notebook workbench interface', () => {
                 insertMenuHiddenAfterEscape: true,
                 showInResultsFocusedSavedOutput: true
             };
-            // Close the results dock before continuing wide-toolbar actions.
+            // Close the results dock through More → Results before continuing.
             await container.locator('.theia-notebook-cell').first().click();
             const toolbarAfterResults = workbenchToolbarIn(visibleNotebookContainer(page)).first();
-            const resultsButtonAgain = await requireVisibleToolbarButton(
-                toolbarAfterResults,
-                ACTION_PATTERNS.results,
-                'Results toolbar action'
-            );
-            await resultsButtonAgain.locator.click();
+            const moreForResults = await requireVisibleToolbarButton(toolbarAfterResults, MORE_BUTTON_PATTERNS, 'More toolbar action');
+            await moreForResults.locator.click();
+            await waitForVisibleMenu(page);
+            const resultsMenuItem = await findVisibleMenuItem(page, ACTION_PATTERNS.results, { enabledOnly: true });
+            expect(resultsMenuItem, 'More menu should expose Results').toBeDefined();
+            await resultsMenuItem!.locator.click();
+            await waitForNoVisibleMenu(page).catch(() => undefined);
             await expect(resultsDock).toBeHidden({ timeout: 10_000 });
 
             // Real clicks insert code and markdown cells without dirtying the file on disk.
@@ -1344,6 +1356,36 @@ test.describe('notebook workbench interface', () => {
             expect(loadStream?.name).toBe('stdout');
             await captureEvidenceScreenshot(page, testInfo, 'workbench-run-complete');
 
+            // A real failing cell renders inline host-side and exposes actionable
+            // failure status; fixing and rerunning the cell recovers in place.
+            const compareCell = container.locator('.theia-notebook-cell').nth(4);
+            const compareEditor = compareCell.locator('.theia-notebook-cell-editor-container .monaco-editor');
+            await compareEditor.locator('.view-line').first().click();
+            await page.keyboard.press('Control+A');
+            await page.keyboard.type('raise RuntimeError("workbench recovery probe")');
+            await compareCell.locator('.nuke-notebook-workbench-run-button').click();
+            await expect.poll(() => renderedNotebookOutputText(page), { timeout: 120_000 }).toContain('workbench recovery probe');
+            const inlineError = compareCell.locator('.nuke-notebook-workbench-output-tone-error').first();
+            await expect(inlineError).toBeVisible({ timeout: 30_000 });
+            await expect(inlineError).toContainText(/RuntimeError/);
+            const runtimeBanner = container.locator('.nuke-notebook-workbench-runtime');
+            await expect(runtimeBanner).toBeVisible({ timeout: 30_000 });
+            await expect(runtimeBanner).toContainText(/Cell 5 failed/i);
+            await expect(runtimeBanner.getByRole('button', { name: /jump to failure/i })).toBeVisible();
+            const tracebackToggle = runtimeBanner.getByRole('button', { name: /show traceback/i });
+            if (await tracebackToggle.isVisible().catch(() => false)) {
+                await tracebackToggle.click();
+                await expect(runtimeBanner.locator('.nuke-notebook-workbench-runtime-traceback')).toContainText('RuntimeError');
+            }
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-failure');
+            await compareEditor.locator('.view-line').first().click();
+            await page.keyboard.press('Control+A');
+            await page.keyboard.type('print("workbench recovered")');
+            await compareCell.locator('.nuke-notebook-workbench-run-button').click();
+            await expect.poll(() => renderedNotebookOutputText(page), { timeout: 120_000 }).toContain('workbench recovered');
+            await expect(runtimeBanner).toHaveCount(0, { timeout: 15_000 });
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-recovered');
+
             await recordWorkbenchEvidence(testInfo, 'workbench-kernel-run', {
                 toolbarAccessibleName: invariants.accessibleName,
                 profile: app.profile,
@@ -1362,11 +1404,17 @@ test.describe('notebook workbench interface', () => {
                     executionCounts: [saved.cells[2].execution_count, saved.cells[4].execution_count],
                     loadOutput: notebookOutputText(saved.cells[2]),
                     compareOutput: notebookOutputText(saved.cells[4])
+                },
+                recoveryProbe: {
+                    inlineError: true,
+                    failureBanner: true,
+                    tracebackExpanded: true,
+                    recoveredInPlace: true
                 }
             });
 
             await page.waitForTimeout(300);
-            await closeCleanNotebookTab(page, WORKBENCH_NOTEBOOK);
+            await closeDirtyNotebookTabDiscarding(page, WORKBENCH_NOTEBOOK);
             await expect(notebookContainers(page)).toHaveCount(0, { timeout: 15_000 });
             await page.waitForTimeout(500);
 

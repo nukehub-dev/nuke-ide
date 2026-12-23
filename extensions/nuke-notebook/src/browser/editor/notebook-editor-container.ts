@@ -53,8 +53,12 @@ import { NotebookMainToolbarRenderer } from '@theia/notebook/lib/browser/view/no
 import { NotebookCellToolbarFactory } from '@theia/notebook/lib/browser/view/notebook-cell-toolbar-factory';
 import { NOTEBOOK_VIEW_TYPE } from '../../common/nuke-notebook-protocol';
 import type { NotebookInterfaceMode } from '../notebook-workbench-preferences';
+import { NotebookCodeCellRenderer } from '@theia/notebook/lib/browser/view/notebook-code-cell-view';
 import { WorkbenchNotebookMainToolbarRenderer } from '../workbench/notebook-workbench-toolbar';
 import { WorkbenchNotebookCellToolbarFactory } from '../workbench/notebook-workbench-cell-toolbar-factory';
+import { WorkbenchNotebookCodeCellRenderer } from '../workbench/cells/notebook-workbench-code-cell-renderer';
+import { NotebookWorkbenchContext } from '../workbench/notebook-workbench-context';
+import { recordNotebookInterfaceMode } from './notebook-interface-mode';
 
 /**
  * Apply the interface choice to one per-editor child container. The stock
@@ -69,6 +73,7 @@ export function configureNotebookEditorContainer(
     if (props.notebookType === NOTEBOOK_VIEW_TYPE && mode === 'workbench') {
         child.rebind(NotebookMainToolbarRenderer).to(WorkbenchNotebookMainToolbarRenderer).inSingletonScope();
         child.rebind(NotebookCellToolbarFactory).to(WorkbenchNotebookCellToolbarFactory).inSingletonScope();
+        child.rebind(NotebookCodeCellRenderer).to(WorkbenchNotebookCodeCellRenderer).inSingletonScope();
     }
 }
 
@@ -83,5 +88,10 @@ export function createNukeNotebookEditorWidget(
 ): NotebookEditorWidget {
     const child = createNotebookEditorWidgetContainer(parent, props);
     configureNotebookEditorContainer(child, props, mode);
-    return child.get(NotebookEditorWidget);
+    if (props.notebookType === NOTEBOOK_VIEW_TYPE && mode === 'workbench') {
+        child.bind(NotebookWorkbenchContext).toSelf().inSingletonScope();
+    }
+    const widget = child.get(NotebookEditorWidget);
+    recordNotebookInterfaceMode(widget, props.notebookType === NOTEBOOK_VIEW_TYPE ? mode : 'classic');
+    return widget;
 }

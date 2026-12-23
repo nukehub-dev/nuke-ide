@@ -67,6 +67,7 @@ const CONFIG: WorkbenchToolbarConfig = {
     },
     nuke: {
         outline: 'nuke.notebook.toggleOutline',
+        inspect: 'nuke.notebook.toggleInspector',
         runSection: 'nuke.notebook.runSection',
         results: 'nuke.notebook.toggleResults',
         restart: 'nuke.notebook.restart',
@@ -77,8 +78,14 @@ const CONFIG: WorkbenchToolbarConfig = {
         toolbar: 'Notebook actions',
         outline: 'Outline',
         outlineTooltip: 'Toggle Notebook Outline',
+        inspect: 'Inspect',
+        inspectTooltip: 'Toggle notebook inspector',
         code: 'Code',
-        markdown: 'Markdown',
+        codeTooltip: 'Add Code cell',
+        codeAccessible: 'Code — Add Code cell',
+        markdown: 'Text',
+        markdownTooltip: 'Add Markdown cell',
+        markdownAccessible: 'Text — Add Markdown cell',
         add: 'Add',
         runAll: 'Run All',
         runSection: 'Run Section',
@@ -96,6 +103,8 @@ const CONFIG: WorkbenchToolbarConfig = {
     },
     icons: {
         outline: 'codicon codicon-list-tree',
+        inspect: 'codicon codicon-layout-sidebar-right',
+        runAll: 'codicon codicon-play',
         runSection: 'codicon codicon-run',
         results: 'codicon codicon-output',
         restart: 'codicon codicon-debug-restart',
@@ -104,7 +113,8 @@ const CONFIG: WorkbenchToolbarConfig = {
         selectKernel: 'codicon codicon-server-environment',
         add: 'codicon codicon-add',
         more: 'codicon codicon-ellipsis',
-        actions: 'codicon codicon-ellipsis'
+        actions: 'codicon codicon-ellipsis',
+        chevronDown: 'codicon codicon-chevron-down'
     }
 };
 
@@ -115,6 +125,7 @@ const ALL_COMMANDS: readonly string[] = [
     CONFIG.stock.executeNotebook,
     CONFIG.stock.clearAllOutputs,
     CONFIG.nuke.outline,
+    CONFIG.nuke.inspect,
     CONFIG.nuke.runSection,
     CONFIG.nuke.results,
     CONFIG.nuke.restart,
@@ -236,64 +247,68 @@ describe('responsive width policy', () => {
         expect(layout).toMatchObject({
             singleActionsMenu: false,
             showOutline: true,
+            showInspect: true,
             showInsertionButtons: true,
             showAddMenu: false,
             showRun: true,
             runDisplay: 'label',
             showRunSection: true,
             runSectionDisplay: 'label',
-            showResults: true,
             showKernel: true,
             kernelDisplay: 'named',
             showMore: true,
             moreDisplay: 'label',
-            overflow: { outline: false, results: false, runSection: false, insertion: false }
+            overflow: { outline: false, inspect: false, results: false, runSection: false, insertion: false }
         });
     });
 
-    it('collapses insertion into Add and compacts the kernel at medium widths', () => {
+    it('collapses insertion into Add and hides secondary labels at medium widths', () => {
         const layout = resolveToolbarLayout(820);
         expect(layout.tier).toBe('medium');
         expect(layout.showInsertionButtons).toBe(false);
         expect(layout.showAddMenu).toBe(true);
         expect(layout.showOutline).toBe(true);
-        expect(layout.showResults).toBe(true);
+        expect(layout.showInspect).toBe(true);
         expect(layout.kernelDisplay).toBe('compact');
-        expect(layout.overflow).toEqual({ outline: false, results: false, runSection: false, insertion: false });
+        expect(layout.runSectionDisplay).toBe('icon');
+        expect(layout.moreDisplay).toBe('icon');
+        expect(layout.overflow).toEqual({ outline: false, inspect: false, results: false, runSection: false, insertion: false });
     });
 
-    it('defers outline and results to More at compact widths while keeping Add', () => {
+    it('moves secondary items into More at compact widths while keeping Run, kernel and More direct', () => {
         const layout = resolveToolbarLayout(600);
         expect(layout.tier).toBe('compact');
-        expect(layout.showAddMenu).toBe(true);
+        expect(layout.showAddMenu).toBe(false);
         expect(layout.showOutline).toBe(false);
-        expect(layout.showResults).toBe(false);
-        expect(layout.showRunSection).toBe(true);
-        expect(layout.runSectionDisplay).toBe('icon');
+        expect(layout.showInspect).toBe(false);
+        expect(layout.showRunSection).toBe(false);
+        expect(layout.showRun).toBe(true);
+        expect(layout.runDisplay).toBe('label');
         expect(layout.kernelDisplay).toBe('abbreviated');
-        expect(layout.overflow).toEqual({ outline: true, results: true, runSection: false, insertion: false });
+        expect(layout.moreDisplay).toBe('label');
+        expect(layout.overflow).toEqual({ outline: true, inspect: true, results: true, runSection: true, insertion: true });
     });
 
-    it('moves insertion to overflow at narrow widths', () => {
-        const layout = resolveToolbarLayout(400);
+    it('keeps Run, kernel, More and full overflow at narrow widths (~422px)', () => {
+        const layout = resolveToolbarLayout(422);
         expect(layout.tier).toBe('narrow');
         expect(layout.showAddMenu).toBe(false);
         expect(layout.showRun).toBe(true);
         expect(layout.runDisplay).toBe('label');
-        expect(layout.showRunSection).toBe(true);
-        expect(layout.runSectionDisplay).toBe('icon');
+        expect(layout.showRunSection).toBe(false);
         expect(layout.moreDisplay).toBe('label');
-        expect(layout.overflow).toEqual({ outline: true, results: true, runSection: false, insertion: true });
+        expect(layout.kernelDisplay).toBe('abbreviated');
+        expect(layout.overflow).toEqual({ outline: true, inspect: true, results: true, runSection: true, insertion: true });
     });
 
-    it('keeps only icon Run, Kernel and More plus overflow at iconic widths', () => {
+    it('keeps only icon Run, Kernel and More plus overflow at iconic widths (~262px)', () => {
         const layout = resolveToolbarLayout(262);
         expect(layout.tier).toBe('iconic');
         expect(layout.runDisplay).toBe('icon');
         expect(layout.kernelDisplay).toBe('icon');
         expect(layout.moreDisplay).toBe('icon');
         expect(layout.showRunSection).toBe(false);
-        expect(layout.overflow).toEqual({ outline: true, results: true, runSection: true, insertion: true });
+        expect(layout.overflow).toEqual({ outline: true, inspect: true, results: true, runSection: true, insertion: true });
     });
 
     it('falls back to one labelled Actions menu below the iconic width', () => {
@@ -303,7 +318,7 @@ describe('responsive width policy', () => {
         expect(layout.showRun).toBe(false);
         expect(layout.showKernel).toBe(false);
         expect(layout.showMore).toBe(false);
-        expect(layout.overflow).toEqual({ outline: true, results: true, runSection: true, insertion: true });
+        expect(layout.overflow).toEqual({ outline: true, inspect: true, results: true, runSection: true, insertion: true });
     });
 });
 
@@ -346,7 +361,9 @@ describe('roving focus helpers', () => {
             })
         );
         expect(findMenuControlKeyForAction(vm.controls, 'nuke:outline')).toBe('menu:more');
-        expect(findMenuControlKeyForAction(vm.controls, 'nuke:run-section')).toBeUndefined();
+        expect(findMenuControlKeyForAction(vm.controls, 'nuke:inspect')).toBe('menu:more');
+        expect(findMenuControlKeyForAction(vm.controls, 'nuke:run-section')).toBe('menu:more');
+        expect(findMenuControlKeyForAction(vm.controls, 'nuke:results')).toBe('menu:more');
         expect(findToolbarActionByKey(vm, 'nuke:outline')?.label).toBe('Outline');
         expect(findToolbarActionByKey(vm, 'nuke:run-section')?.label).toBe('Run Section');
     });
@@ -427,6 +444,7 @@ describe('kernel and session presentation', () => {
             label: 'Python 3.12',
             status: 'ready',
             statusText: 'Ready',
+            showStatusText: false,
             running: false,
             accessibleName: 'Python 3.12, Ready'
         });
@@ -435,6 +453,26 @@ describe('kernel and session presentation', () => {
         expect(presentation.tooltip).toContain('/opt/envs/py');
         expect(presentation.tooltip).toContain('Ready');
         expect(presentation.fullIdentity).toContain('/opt/envs/py');
+    });
+
+    it('combines the short target name with the Python version and keeps full identity in the tooltip', () => {
+        const presentation = buildKernelPresentation({
+            selectedKernel: { label: 'nuke', description: 'Local kernel', detail: '/envs/nuke/bin/python' },
+            sessionState: {
+                status: 'ready',
+                target: { displayName: 'nuke', displayPath: '/envs/nuke/bin/python', pythonVersion: '3.13.1' }
+            },
+            selectKernelLabel: 'Select Kernel'
+        });
+        expect(presentation.label).toBe('nuke · Python 3.13');
+        expect(presentation.status).toBe('ready');
+        expect(presentation.statusText).toBe('Ready');
+        expect(presentation.showStatusText).toBe(false);
+        expect(presentation.accessibleName).toBe('nuke · Python 3.13, Ready');
+        expect(presentation.tooltip).toContain('Python 3.13');
+        expect(presentation.tooltip).toContain('/envs/nuke/bin/python');
+        expect(presentation.tooltip).toContain('Ready');
+        expect(presentation.fullIdentity).toContain('/envs/nuke/bin/python');
     });
 
     it('reports Ready for a stopped session that still has a bound target', () => {
@@ -490,7 +528,7 @@ describe('kernel and session presentation', () => {
                 selectedKernel: { label: 'Py' },
                 sessionState: { status: 'failed', error: { message: 'boom' } }
             })
-        ).toMatchObject({ status: 'failed', statusText: 'Failed', running: false });
+        ).toMatchObject({ status: 'failed', statusText: 'Failed', showStatusText: true, running: false });
         expect(buildKernelPresentation({ selectedKernel: { label: 'Py' }, sessionState: { status: 'disconnected' } })).toMatchObject({
             status: 'disconnected',
             statusText: 'Disconnected',
@@ -533,16 +571,18 @@ describe('stock menu retention and workbench view model', () => {
         const vm = buildWorkbenchToolbarViewModel(buildInput({ width: 1200, menuChildren }));
         expect(controlLabels(buildInput({ width: 1200, menuChildren }))).toEqual([
             'Outline',
+            'Text',
             'Code',
-            'Markdown',
             'Run All',
             'Run Section',
             'More',
             'KERNEL',
-            'Results'
+            'Inspect'
         ]);
+        expect(controlLabels(buildInput({ width: 1200, menuChildren }))).not.toContain('Results');
         const runAll = findToolbarActionByKey(vm, 'stock:cell-execution-group/notebook.execute');
         expect(runAll?.label).toBe('Run All');
+        expect(runAll?.icon).toBe(CONFIG.icons.runAll);
         expect(runAll?.category).toBe('run-all');
         expect(runAll?.enabled).toBe(true);
         expect(runAll?.invocation.kind).toBe('menu');
@@ -552,17 +592,27 @@ describe('stock menu retention and workbench view model', () => {
             expect(typeof runAll.invocation.node.run).toBe('function');
         }
         expect(allMenuLabels(vm.moreGroups)).toEqual([
+            'Results',
             'Clear All Outputs',
             'Restart Notebook Kernel',
             'Shutdown Notebook Session',
             'Interrupt'
         ]);
         const outline = findToolbarActionByKey(vm, 'nuke:outline');
-        expect(outline?.invocation).toEqual({
-            kind: 'command',
-            commandId: CONFIG.nuke.outline,
-            args: []
-        });
+        expect(outline?.invocation).toEqual({ kind: 'pane', pane: 'outline' });
+        expect(outline?.label).toBe('Outline');
+        const inspect = findToolbarActionByKey(vm, 'nuke:inspect');
+        expect(inspect?.invocation).toEqual({ kind: 'pane', pane: 'inspector' });
+        expect(inspect?.label).toBe('Inspect');
+        const markdown = findToolbarActionByKey(vm, 'stock:cell-add-group/notebook.add-new-markdown-cell');
+        expect(markdown?.label).toBe('Text');
+        expect(markdown?.accessibleName).toBe('Text — Add Markdown cell');
+        expect(markdown?.commandId).toBe(CONFIG.stock.addMarkdownCell);
+        expect(markdown?.tooltip).toBe('Add Markdown cell');
+        const code = findToolbarActionByKey(vm, 'stock:cell-add-group/notebook.add-new-code-cell');
+        expect(code?.label).toBe('Code');
+        expect(code?.accessibleName).toBe('Code — Add Code cell');
+        expect(code?.tooltip).toBe('Add Code cell');
         const runSection = findToolbarActionByKey(vm, 'nuke:run-section');
         expect(runSection?.invocation).toEqual({
             kind: 'command',
@@ -584,6 +634,21 @@ describe('stock menu retention and workbench view model', () => {
         });
     });
 
+    it('marks pane toggles active from layout visibility and never invokes global commands', () => {
+        const vm = buildWorkbenchToolbarViewModel(buildInput({ width: 1200, outlineVisible: true, inspectorVisible: false }));
+        expect(findToolbarActionByKey(vm, 'nuke:outline')?.checked).toBe(true);
+        expect(findToolbarActionByKey(vm, 'nuke:inspect')?.checked).toBe(false);
+        expect(findToolbarActionByKey(vm, 'nuke:outline')?.invocation).toEqual({ kind: 'pane', pane: 'outline' });
+        expect(findToolbarActionByKey(vm, 'nuke:inspect')?.invocation).toEqual({ kind: 'pane', pane: 'inspector' });
+
+        const narrow = buildWorkbenchToolbarViewModel(buildInput({ width: 600, outlineVisible: true, inspectorVisible: true }));
+        expect(narrow.controls.some((control) => control.type === 'action' && control.action.key === 'nuke:outline')).toBe(false);
+        expect(allMenuLabels(narrow.moreGroups)).toContain('Outline');
+        expect(allMenuLabels(narrow.moreGroups)).toContain('Inspect');
+        expect(findToolbarActionByKey(narrow, 'nuke:outline')?.checked).toBe(true);
+        expect(findToolbarActionByKey(narrow, 'nuke:inspect')?.checked).toBe(true);
+    });
+
     it('retains unknown visible stock actions in More with group boundaries and separators', () => {
         const extraAdd = commandNode('ext.add-raw', 'Add Raw Cell');
         const extraExecution = commandNode('ext.restart-stock', 'Stock Restart');
@@ -595,6 +660,7 @@ describe('stock menu retention and workbench view model', () => {
         expect(controlLabels(buildInput({ width: 1200, menuChildren }))).not.toContain('Add Raw Cell');
         expect(allMenuLabels(vm.moreGroups)).not.toContain('Hidden Action');
         expect(allMenuLabels(vm.moreGroups)).toEqual([
+            'Results',
             'Add Raw Cell',
             'Clear All Outputs',
             'Stock Restart',
@@ -605,6 +671,7 @@ describe('stock menu retention and workbench view model', () => {
             'Interrupt'
         ]);
         expect(vm.moreGroups.map((group) => group.id)).toEqual([
+            'more:views',
             'stock:cell-add-group',
             'stock:cell-execution-group',
             'stock:top-level',
@@ -646,9 +713,10 @@ describe('stock menu retention and workbench view model', () => {
         );
     });
 
-    it('only exposes registered Nuke commands and honours native execution gating', () => {
+    it('exposes registered Nuke command actions and keeps embedded pane toggles available', () => {
         const missingCommands = [
             CONFIG.nuke.outline,
+            CONFIG.nuke.inspect,
             CONFIG.nuke.runSection,
             CONFIG.nuke.results,
             CONFIG.nuke.restart,
@@ -657,34 +725,43 @@ describe('stock menu retention and workbench view model', () => {
         ];
         const registry = makeRegistry(ALL_COMMANDS.filter((id) => !missingCommands.includes(id)));
         const vm = buildWorkbenchToolbarViewModel(buildInput({ width: 1200, commandRegistry: registry }));
-        expect(findToolbarActionByKey(vm, 'nuke:outline')).toBeUndefined();
+        expect(findToolbarActionByKey(vm, 'nuke:outline')?.invocation).toEqual({ kind: 'pane', pane: 'outline' });
+        expect(findToolbarActionByKey(vm, 'nuke:inspect')?.invocation).toEqual({ kind: 'pane', pane: 'inspector' });
         expect(findToolbarActionByKey(vm, 'nuke:run-section')).toBeUndefined();
         expect(findToolbarActionByKey(vm, 'nuke:results')).toBeUndefined();
         expect(allMenuLabels(vm.moreGroups)).toEqual(['Clear All Outputs']);
         expect(controlLabels(buildInput({ width: 1200, commandRegistry: registry }))).toEqual([
+            'Outline',
+            'Text',
             'Code',
-            'Markdown',
             'Run All',
             'More',
-            'KERNEL'
+            'KERNEL',
+            'Inspect'
         ]);
 
         const nativeOff = buildWorkbenchToolbarViewModel(buildInput({ width: 1200, nativeExecutionEnabled: false }));
         expect(findToolbarActionByKey(nativeOff, 'nuke:run-section')).toBeUndefined();
         expect(findToolbarActionByKey(nativeOff, 'nuke:outline')?.label).toBe('Outline');
+        expect(findToolbarActionByKey(nativeOff, 'nuke:inspect')?.label).toBe('Inspect');
         expect(findToolbarActionByKey(nativeOff, 'nuke:results')?.label).toBe('Results');
     });
 
     it('exposes disabled reasons for Nuke commands and removes Select Kernel when unregistered', () => {
         const registry = makeRegistry(
             ALL_COMMANDS.filter((id) => id !== CONFIG.stock.selectKernel),
-            (id) => id !== CONFIG.nuke.outline
+            (id) => id !== CONFIG.nuke.results && id !== CONFIG.nuke.runSection
         );
         const vm = buildWorkbenchToolbarViewModel(buildInput({ width: 1200, commandRegistry: registry }));
         expect(findToolbarActionByKey(vm, 'select-kernel')).toBeUndefined();
-        const outline = findToolbarActionByKey(vm, 'nuke:outline');
-        expect(outline?.enabled).toBe(false);
-        expect(outline?.disabledReason).toBeTruthy();
+        const results = findToolbarActionByKey(vm, 'nuke:results');
+        expect(results?.enabled).toBe(false);
+        expect(results?.disabledReason).toBeTruthy();
+        const runSection = findToolbarActionByKey(vm, 'nuke:run-section');
+        expect(runSection?.enabled).toBe(false);
+        expect(runSection?.disabledReason).toBeTruthy();
+        expect(findToolbarActionByKey(vm, 'nuke:outline')?.enabled).toBe(true);
+        expect(findToolbarActionByKey(vm, 'nuke:inspect')?.enabled).toBe(true);
         expect(controlLabels(buildInput({ width: 1200, commandRegistry: registry }))).not.toContain('KERNEL');
     });
 
@@ -727,73 +804,62 @@ describe('stock menu retention and workbench view model', () => {
         expect(allMenuLabels(vm.moreGroups)).not.toContain('Interrupt');
     });
 
-    it('moves insertion and secondary toggles into Add and More as width shrinks', () => {
-        const compactInput = buildInput({ width: 600, menuChildren: baseMenu([commandNode('ext.extra', 'Extra Action')]) });
-        const compact = buildWorkbenchToolbarViewModel(compactInput);
-        expect(controlLabels(compactInput)).toEqual(['Add', 'Run All', 'Run Section', 'KERNEL', 'More']);
-        expect(compact.addMenuGroups.flatMap((group) => group.actions.map((action) => action.label))).toEqual(['Code', 'Markdown']);
-        expect(allMenuLabels(compact.moreGroups)).toEqual([
+    it('moves secondary actions into More as width shrinks while keeping direct Run, kernel and More', () => {
+        const expectedMoreLabels = [
             'Outline',
+            'Inspect',
             'Results',
-            'Extra Action',
-            'Clear All Outputs',
-            'Restart Notebook Kernel',
-            'Shutdown Notebook Session',
-            'Interrupt'
-        ]);
-
-        const narrowInput = buildInput({ width: 400, menuChildren: baseMenu([commandNode('ext.extra', 'Extra Action')]) });
-        const narrow = buildWorkbenchToolbarViewModel(narrowInput);
-        expect(controlLabels(narrowInput)).toEqual(['Run All', 'Run Section', 'KERNEL', 'More']);
-        expect(narrow.controls.some((control) => control.type === 'menu' && control.menuKind === 'add')).toBe(false);
-        expect(allMenuLabels(narrow.moreGroups)).toEqual([
-            'Outline',
-            'Results',
+            'Run Section',
+            'Text',
             'Code',
-            'Markdown',
             'Extra Action',
             'Clear All Outputs',
             'Restart Notebook Kernel',
             'Shutdown Notebook Session',
             'Interrupt'
-        ]);
-        expect(narrow.moreGroups.map((group) => group.id)).toEqual([
+        ];
+        const expectedMoreGroupIds = [
             'more:views',
+            'more:execution',
             'stock:cell-add-group',
             'stock:cell-execution-group',
             'nuke:lifecycle'
-        ]);
-        expect(narrow.moreGroups.find((group) => group.id === 'stock:cell-add-group')?.actions.map((action) => action.label)).toEqual([
-            'Code',
-            'Markdown',
-            'Extra Action'
-        ]);
-        expect(buildMenuEntries(narrow.moreGroups).filter((entry) => entry.kind === 'separator')).toHaveLength(
-            narrow.moreGroups.length - 1
-        );
+        ];
+        for (const width of [600, 480, 422, 320, 262]) {
+            const input = buildInput({ width, menuChildren: baseMenu([commandNode('ext.extra', 'Extra Action')]) });
+            const vm = buildWorkbenchToolbarViewModel(input);
+            expect(controlLabels(input), `width ${width}`).toEqual(['Run All', 'More', 'KERNEL']);
+            expect(vm.controls.some((control) => control.type === 'menu' && control.menuKind === 'add')).toBe(false);
+            expect(allMenuLabels(vm.moreGroups), `width ${width}`).toEqual(expectedMoreLabels);
+            expect(
+                vm.moreGroups.map((group) => group.id),
+                `width ${width}`
+            ).toEqual(expectedMoreGroupIds);
+            expect(
+                vm.moreGroups.find((group) => group.id === 'stock:cell-add-group')?.actions.map((action) => action.label),
+                `width ${width}`
+            ).toEqual(['Text', 'Code', 'Extra Action']);
+            expect(buildMenuEntries(vm.moreGroups).filter((entry) => entry.kind === 'separator')).toHaveLength(vm.moreGroups.length - 1);
+        }
 
         const iconicInput = buildInput({ width: 262, menuChildren: baseMenu([commandNode('ext.extra', 'Extra Action')]) });
         const iconic = buildWorkbenchToolbarViewModel(iconicInput);
-        expect(controlLabels(iconicInput)).toEqual(['Run All', 'KERNEL', 'More']);
         const iconicRun = iconic.controls.find((control) => control.type === 'action' && control.variant === 'primary');
         expect(iconicRun?.type === 'action' && iconicRun.display).toBe('icon');
         const iconicKernel = iconic.controls.find((control) => control.type === 'kernel');
         expect(iconicKernel?.type === 'kernel' && iconicKernel.display).toBe('icon');
         const iconicMore = iconic.controls.find((control) => control.type === 'menu');
         expect(iconicMore?.type === 'menu' && iconicMore.display).toBe('icon');
-        expect(allMenuLabels(iconic.moreGroups)).toEqual([
-            'Outline',
-            'Results',
-            'Run Section',
-            'Code',
-            'Markdown',
-            'Extra Action',
-            'Clear All Outputs',
-            'Restart Notebook Kernel',
-            'Shutdown Notebook Session',
-            'Interrupt'
-        ]);
-        expect(toolbarControlKeys(iconic)).toEqual(['stock:cell-execution-group/notebook.execute', 'select-kernel', 'menu:more']);
+        expect(toolbarControlKeys(iconic)).toEqual(['stock:cell-execution-group/notebook.execute', 'menu:more', 'select-kernel']);
+
+        const narrowInput = buildInput({ width: 422, menuChildren: baseMenu([commandNode('ext.extra', 'Extra Action')]) });
+        const narrow = buildWorkbenchToolbarViewModel(narrowInput);
+        const narrowRun = narrow.controls.find((control) => control.type === 'action' && control.variant === 'primary');
+        expect(narrowRun?.type === 'action' && narrowRun.display).toBe('label');
+        const narrowKernel = narrow.controls.find((control) => control.type === 'kernel');
+        expect(narrowKernel?.type === 'kernel' && narrowKernel.display).toBe('abbreviated');
+        const narrowMore = narrow.controls.find((control) => control.type === 'menu');
+        expect(narrowMore?.type === 'menu' && narrowMore.display).toBe('label');
     });
 
     it('exposes a single labelled Actions menu containing every live action at extreme narrow width', () => {
@@ -806,12 +872,13 @@ describe('stock menu retention and workbench view model', () => {
             expect(actionsControl.label).toBe('Actions');
             expect(actionsControl.menuKind).toBe('actions');
             expect(allMenuLabels(actionsControl.groups)).toEqual([
+                'Text',
                 'Code',
-                'Markdown',
                 'Run All',
                 'Run Section',
                 'Select Kernel',
                 'Outline',
+                'Inspect',
                 'Results',
                 'Extra Action',
                 'Clear All Outputs',
@@ -819,6 +886,7 @@ describe('stock menu retention and workbench view model', () => {
                 'Shutdown Notebook Session',
                 'Interrupt'
             ]);
+            expect(findMenuControlKeyForAction(vm.controls, 'nuke:inspect')).toBe('menu:actions');
             const entries = buildMenuEntries(actionsControl.groups);
             expect(entries.filter((entry) => entry.kind === 'separator')).toHaveLength(actionsControl.groups.length - 1);
             expect(entries[0]?.kind).toBe('item');

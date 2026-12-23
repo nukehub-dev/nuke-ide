@@ -28,23 +28,31 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Native execution UI activates for `native` and `native-with-python` profiles; `legacy`/`bridge` keep the existing Jupyter
   plugin route and `minimal` prunes optional native tools. Kernel registration waits for positive backend readiness
   (`ready` and native execution enabled) and fails closed otherwise. See `docs/dev/native-controller.md` and `docs/dev/runtime.md`.
-- `nuke.notebook.interface` (`classic` default, `workbench` opt-in) is read when a notebook editor is created; never recreate
-  or migrate an open model on preference change. Workbench rebinds only `NotebookMainToolbarRenderer` in the standard
-  notebook child container, preserves stock/contributed actions, uses scoped theme-token CSS, real accessible buttons,
-  shared `Tooltip` and a stock-toolbar fallback on render failure. See `docs/dev/notebook-ux.md#workbench-interface`.
+- `nuke.notebook.interface` (`classic` default, `workbench` opt-in) is read when a notebook editor is created and captured
+  per editor; never recreate or migrate an open model on preference change. Workbench binds an editor-local layout/context
+  in the standard child container, keeps the stock widget/model/serializer/Monaco/viewport mounted in an editor-local
+  header/outline/viewport/inspector grid, preserves stock/contributed actions, uses scoped theme-token CSS, real accessible
+  buttons, shared `Tooltip`, local-only layout preferences and a stock-toolbar fallback on render failure. See
+  `docs/dev/notebook-ux.md#workbench-interface`.
 - Plugin profile staging tools must refuse overlapping source/destination trees, symlinked or unmarked non-empty outputs,
   symlinked plugin directories and plugins outside the pinned extension-pack inventory instead of deleting or copying them.
   Keep `legacy` as the default until host gates pass.
-- Workbench cell toolbar/sidebar replacement keeps stock menu visibility/args/contributions, uses real accessible buttons
-  and shared Tooltip, applies cell operations as one grouped undoable edit, and scopes CSS to Workbench containers only.
-  Duplicate clears outputs, internal execution metadata and saved `execution_count` while assigning a unique ID. Convert
-  refuses Markdown attachments or code outputs with an explicit reason instead of dropping data on save; Code→Markdown
-  clears execution state. The Workbench outline dock reuses section rules and never executes on navigation; Show Output in
-  Results revalidates current output identity before focusing.
+- Workbench cell/code renderer replacement keeps stock menu visibility/args/contributions and real accessible buttons, uses
+  one grouped undoable edit per cell operation, scopes CSS to Workbench containers only, and renders unified code/output
+  cards host-side from passive results projections (the shared output webview is hidden only in Workbench; Classic is
+  untouched). Cell action groups dock in the card rail without covering code and collapse to the persistent actions menu
+  at narrow card widths; duplicate clears outputs/execution state, lossy conversions fail closed, and inline
+  Plot/Table/Pin honors trust/limits with inert Show in Results fallback.
+- Workbench outline/inspector panes are editor-local: the outline reuses existing heading/section models and never executes
+  on navigation, keeps scroll-spy in-view rows distinct from selected-section Run Section targets (markers + footer note),
+  shows only reviewed provenance-declared inputs, and the inspector shows genuine session/result facts,
+  shares the in-memory pin store/comparison with Results, and omits Variables/parameter controls unless real safe sources
+  exist. Show Output in Results and comparison routes revalidate current output identity before focusing.
 - Workbench runtime status derives only established state (suggested kernel never connected), sanitizes saved error
-  summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, and ignores delayed
-  events after model/session/target replacement. Saved error MIME outputs count as failed for navigation. Helper/transport
-  failure recovery restart starts a fresh session on the same target without replaying cells.
+  summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, hides healthy
+  startup/idle strips already represented in the selector, and ignores delayed events after model/session/target
+  replacement. Saved error MIME outputs count as failed for navigation. Helper/transport failure recovery restart starts
+  a fresh session on the same target without replaying cells.
 
 ## Work Guidance
 

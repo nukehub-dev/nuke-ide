@@ -56,6 +56,10 @@ export interface NotebookChartSvgProps {
     readonly height?: number;
     readonly ariaLabel?: string;
     readonly initialWidth?: number;
+    /** Omit the in-SVG title when the host card already shows it in a header. */
+    readonly hideTitle?: boolean;
+    /** Tighter margins for embedded cards; default dock geometry stays unchanged. */
+    readonly compact?: boolean;
 }
 
 function seriesClass(index: number): string {
@@ -122,7 +126,7 @@ function traceSegments(
 
 /** Pure local SVG renderer for parsed scatter, line, bar and bounded heatmap charts. */
 export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactElement {
-    const { chart, height = 260, initialWidth = 560 } = props;
+    const { chart, height = 260, initialWidth = 560, hideTitle = false, compact = false } = props;
     const view = React.useMemo(() => buildChartViewData(chart), [chart]);
     const samples = React.useMemo(() => collectChartSamples(view), [view]);
     const [width, setWidth] = React.useState(initialWidth);
@@ -159,7 +163,9 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
     }, []);
 
     const chartWidth = Math.max(220, width);
-    const margins = { left: 58, right: 18, top: 30, bottom: 46 };
+    const margins = compact
+        ? { left: 58, right: 18, top: chart.yTitle ? 26 : 16, bottom: chart.xTitle ? 44 : 30 }
+        : { left: 58, right: 18, top: 30, bottom: 46 };
     const plotWidth = Math.max(60, chartWidth - margins.left - margins.right);
     const plotHeight = Math.max(60, height - margins.top - margins.bottom);
     const left = margins.left;
@@ -455,7 +461,7 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
                                     </g>
                                 );
                             })}
-                            {chart.title && (
+                            {!hideTitle && chart.title && (
                                 <text x={left} y={18} className="nuke-notebook-chart-title">
                                     {chart.title}
                                 </text>

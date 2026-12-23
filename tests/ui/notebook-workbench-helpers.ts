@@ -29,6 +29,8 @@ import { openFileByQuickOpen, runCommand } from './helpers';
 
 export const WORKBENCH_NOTEBOOK = 'transmission.ipynb';
 export const WORKBENCH_SECOND_NOTEBOOK = 'comparison.ipynb';
+export const WORKBENCH_SHIELDING_NOTEBOOK = 'shielding-study.ipynb';
+export const WORKBENCH_MATERIALS_CSV = 'materials.csv';
 export const WORKBENCH_INTERFACE_PREFERENCE = 'nuke.notebook.interface';
 export const WORKBENCH_COLOR_THEME_PREFERENCE = 'workbench.colorTheme';
 export const WORKBENCH_EVIDENCE_DIR_ENV = 'NUKE_WORKBENCH_EVIDENCE_DIR';
@@ -49,7 +51,7 @@ export const WORKBENCH_CELL_IDS = {
 } as const;
 
 export const WORKBENCH_REQUIRED_STOCK_ACTIONS = ['Code', 'Markdown', 'Run All', 'Clear All Outputs', 'Select Kernel'] as const;
-export const WORKBENCH_NUKE_ACTIONS = ['Outline', 'Results', 'Run Section'] as const;
+export const WORKBENCH_NUKE_ACTIONS = ['Outline', 'Results', 'Run Section', 'Inspect'] as const;
 export type WorkbenchActionLabel = (typeof WORKBENCH_REQUIRED_STOCK_ACTIONS)[number] | (typeof WORKBENCH_NUKE_ACTIONS)[number];
 
 export const MORE_BUTTON_PATTERNS: readonly RegExp[] = [/^more\b/i, /\bmore\b/i];
@@ -64,6 +66,7 @@ export const ACTION_PATTERNS = {
     outline: [/^outline$/i, /\boutline\b/i],
     results: [/^results$/i, /\bresults\b/i],
     runSection: [/^run section$/i, /\brun\s+(?:notebook\s+)?section\b/i],
+    inspect: [/^inspect$/i, /\binspect\b/i],
     add: [/^add(?:\s+cell)?$/i, /^add\b/i]
 } as const;
 
@@ -124,6 +127,196 @@ export function writeWorkbenchSixCellNotebook(workspace: string, relativePath = 
         ],
         { metadata: { nukeTest: { preserve: 'workbench-notebook-metadata' } } }
     );
+}
+
+/** Write the small illustrative CSV paired with the scientific Workbench fixture. */
+export function writeWorkbenchMaterialsCsv(workspace: string): string {
+    const filePath = path.join(workspace, WORKBENCH_MATERIALS_CSV);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, 'material,illustrative_rate\nConcrete,0.15\nSteel,0.46\n', 'utf-8');
+    return filePath;
+}
+
+/**
+ * Write a six-cell scientific notebook with a real saved Plotly MIME bundle
+ * (101 samples per series) and plain-text fallback. It is generated here from
+ * the illustrative coefficients instead of depending on local study files.
+ */
+export function writeWorkbenchShieldingStudyNotebook(workspace: string, relativePath = WORKBENCH_SHIELDING_NOTEBOOK): string {
+    const depth = Array.from({ length: 101 }, (_, index) => (index * 20) / 100);
+    const series = (name: string, rate: number) => ({
+        mode: 'lines',
+        name,
+        type: 'scatter',
+        x: depth,
+        y: depth.map((x) => 100 * Math.exp(-rate * x))
+    });
+    const bundle = {
+        data: [series('Concrete', 0.15), series('Steel', 0.46)],
+        layout: {
+            title: 'Transmission',
+            xaxis: { title: 'Thickness (cm)' },
+            yaxis: { title: 'Transmission (%)' }
+        }
+    };
+    return writeNotebook(
+        workspace,
+        relativePath,
+        [
+            {
+                cellType: 'markdown',
+                id: 'study',
+                source: [
+                    '# Gamma shielding study\n',
+                    '\n',
+                    'Compare the fraction of photons transmitted through two materials at the same thickness.'
+                ]
+            },
+            { cellType: 'markdown', id: 'load', source: '## Load the model' },
+            {
+                cellType: 'code',
+                id: 'inputs',
+                source:
+                    'import csv, math\n' +
+                    'from IPython.display import display\n' +
+                    'with open("materials.csv", encoding="utf-8") as f:\n' +
+                    '    mu = {r["material"]: float(r["illustrative_rate"]) for r in csv.DictReader(f)}\n' +
+                    'print(mu)',
+                outputs: [
+                    {
+                        output_type: 'stream',
+                        name: 'stdout',
+                        text: ["{'Concrete': 0.15, 'Steel': 0.46}\n"]
+                    }
+                ],
+                execution_count: 1
+            },
+            { cellType: 'markdown', id: 'comparison', source: '## Compare shields' },
+            {
+                cellType: 'code',
+                id: 'plot',
+                source:
+                    'limit = 20\n' +
+                    'depth = [i * limit / 100 for i in range(101)]\n' +
+                    'lines = [{"name": k, "type": "scatter", "mode": "lines", "x": depth,\n' +
+                    '          "y": [100 * math.exp(-v * x) for x in depth]} for k, v in mu.items()]\n' +
+                    'axes = {"title": "Transmission", "xaxis": {"title": "Thickness (cm)"},\n' +
+                    '        "yaxis": {"title": "Transmission (%)"}}\n' +
+                    'summary = ", ".join(f"{s[\'name\']} {s[\'y\'][-1]:.3f}%" for s in lines)\n' +
+                    'display({"application/vnd.plotly.v1+json": {"data": lines, "layout": axes},\n' +
+                    '         "text/plain": f"At {limit} cm: {summary}"}, raw=True)',
+                outputs: [
+                    {
+                        output_type: 'display_data',
+                        data: {
+                            'application/vnd.plotly.v1+json': bundle,
+                            'text/plain': ['At 20 cm: Concrete 4.979%, Steel 0.010%']
+                        },
+                        metadata: {}
+                    }
+                ],
+                execution_count: 2
+            },
+            {
+                cellType: 'markdown',
+                id: 'notes',
+                source: ['## Observations\n', '\n', 'Illustrative coefficients for interface testing only.']
+            }
+        ],
+        { metadata: { nukeTest: { preserve: 'shielding-study-metadata' } } }
+    );
+}
+
+/** Write a plain notebook carrying reviewed, namespaced recipe provenance metadata. */
+export function writeWorkbenchProvenanceNotebook(workspace: string, relativePath = 'input-review.ipynb'): string {
+    return writeNotebook(
+        workspace,
+        relativePath,
+        [
+            { cellType: 'markdown', id: 'input-title', source: '# Input review' },
+            { cellType: 'markdown', id: 'input-section', source: '## OpenMC statepoint' },
+            {
+                cellType: 'code',
+                id: 'input-code',
+                source: 'print("review ready")',
+                outputs: [{ output_type: 'stream', name: 'stdout', text: ['review ready\n'] }],
+                execution_count: 1
+            }
+        ],
+        {
+            metadata: {
+                'nuke-notebook': {
+                    version: 1,
+                    provenance: {
+                        schemaVersion: 1,
+                        recipeId: 'openmc-statepoint',
+                        recipeVersion: '1',
+                        title: 'Statepoint review',
+                        origin: 'OpenMC',
+                        artifactKind: 'openmc-statepoint',
+                        artifactPath: 'run/statepoint.h5'
+                    }
+                }
+            }
+        }
+    );
+}
+
+const TRANSPARENT_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+X5f5WQAAAABJRU5ErkJggg==';
+
+/**
+ * Write a repeated heading/code/saved-output/document sequence for output
+ * alignment checks across long notebooks. Unique stream markers let the test
+ * pair each painted host output with its source card.
+ */
+export function writeWorkbenchLongNotebook(workspace: string, relativePath: string, sectionCount = 12): string {
+    const cells: Array<Record<string, unknown>> = [];
+    for (let index = 1; index <= sectionCount; index++) {
+        cells.push({
+            cellType: 'markdown',
+            id: `long-heading-${index}`,
+            source: `## Section ${index}`
+        });
+        cells.push({
+            cellType: 'code',
+            id: `long-code-${index}`,
+            source: `value = ${index}\nprint("marker-${index}-" + str(value * 2))`,
+            outputs: [
+                {
+                    output_type: 'stream',
+                    name: 'stdout',
+                    text: [`marker-${index}-${index * 2}\n`]
+                }
+            ],
+            execution_count: index
+        });
+        if (index % 3 === 0) {
+            cells.push({
+                cellType: 'markdown',
+                id: `long-prose-${index}`,
+                source: `Observation ${index} with **formatted** text and a [link](https://example.invalid/).`
+            });
+            cells.push({
+                cellType: 'code',
+                id: `long-image-${index}`,
+                source: `print("image-marker-${index}")\n# tiny saved image`,
+                outputs: [
+                    {
+                        output_type: 'display_data',
+                        data: {
+                            'image/png': TRANSPARENT_PNG_BASE64,
+                            'text/plain': [`image output ${index}`]
+                        },
+                        metadata: {}
+                    }
+                ],
+                execution_count: index
+            });
+        }
+    }
+    return writeNotebook(workspace, relativePath, cells as never, {
+        metadata: { nukeTest: { preserve: 'long-workbench-notebook' } }
+    });
 }
 
 export interface WorkbenchWorkspaceSettingsOptions {
@@ -612,6 +805,8 @@ export function actionLabelMatches(label: WorkbenchActionLabel, name: string): b
             return /\bresults\b/i.test(name);
         case 'Run Section':
             return /\brun\s+(?:notebook\s+)?section\b/i.test(name);
+        case 'Inspect':
+            return /\binspect\b/i.test(name);
     }
 }
 
@@ -633,6 +828,8 @@ export function patternsForActionLabel(label: WorkbenchActionLabel): readonly Re
             return ACTION_PATTERNS.results;
         case 'Run Section':
             return ACTION_PATTERNS.runSection;
+        case 'Inspect':
+            return ACTION_PATTERNS.inspect;
     }
 }
 
@@ -1156,6 +1353,16 @@ export async function waitForThemeBrightnessDelta(
 
 export async function renderedNotebookOutputText(page: Page): Promise<string> {
     const parts: string[] = [];
+    // Workbench renders outputs host-side inside the cell cards; Classic keeps
+    // the shared output webview in an iframe.
+    try {
+        const hostTexts = await page.locator('.nuke-notebook-workbench-cell-outputs:visible').allInnerTexts();
+        if (hostTexts.length > 0) {
+            parts.push(hostTexts.join('\n'));
+        }
+    } catch {
+        // No host-rendered Workbench outputs.
+    }
     for (const frame of page.frames()) {
         if (frame === page.mainFrame()) {
             continue;

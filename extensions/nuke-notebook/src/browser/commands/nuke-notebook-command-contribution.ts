@@ -96,6 +96,8 @@ import {
 } from '../ux/notebook-outline-navigation';
 import type { NavigationCellLike, NavigationSessionStateLike } from '../ux/notebook-outline-navigation';
 import { NOTEBOOK_COMMAND_LABELS, NOTEBOOK_UX_COMMAND_KEYS } from '../ux/notebook-command-labels';
+import { readNotebookInterfaceMode } from '../editor/notebook-interface-mode';
+import { NotebookWorkbenchRegistry } from '../workbench/notebook-workbench-registry';
 
 /** Commands registered by this contribution, with their user-visible labels. */
 export const NOTEBOOK_UX_COMMANDS: readonly Command[] = NOTEBOOK_UX_COMMAND_KEYS.map((key) => ({
@@ -234,6 +236,10 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     @inject(WidgetManager)
     @optional()
     protected readonly widgetManager?: WidgetManager;
+
+    @inject(NotebookWorkbenchRegistry)
+    @optional()
+    protected readonly workbenchRegistry?: NotebookWorkbenchRegistry;
 
     /** Last notebook-environment choice per notebook URI, used to order the picker. */
     protected readonly previousTargetsByUri = new Map<string, string>();
@@ -1073,7 +1079,11 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         return true;
     }
 
-    protected notebookInterfaceMode(): 'classic' | 'workbench' {
+    protected notebookInterfaceMode(widget?: unknown): 'classic' | 'workbench' {
+        const captured = readNotebookInterfaceMode(widget);
+        if (captured) {
+            return captured;
+        }
         if (!this.preferences) {
             return 'classic';
         }
@@ -1118,8 +1128,12 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         if (!context) {
             return;
         }
-        if (this.notebookInterfaceMode() === 'workbench' && this.widgetManager) {
-            await this.toggleOutlineDock(context);
+        if (this.notebookInterfaceMode(context.widget) === 'workbench') {
+            // Route Workbench outline toggling to the active editor's embedded
+            // pane. Never materialize the global outline dock alongside it.
+            if (!this.workbenchRegistry?.toggleOutline(context.model)) {
+                await this.messageService.info('The notebook outline is not available in this editor.');
+            }
             return;
         }
         const documentKey = outlineDocumentKey(context);

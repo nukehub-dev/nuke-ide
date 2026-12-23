@@ -1281,40 +1281,45 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
             }
             switch (kind) {
                 case 'starting':
+                    // Healthy startup progress is represented by the kernel selector;
+                    // the banner stays out of the way while the live region announces it once.
                     return {
                         ...base,
                         state: 'starting',
-                        visible: true,
+                        visible: false,
                         tone: 'progress',
                         title: targetName ? `Starting ${targetName}` : 'Starting notebook kernel',
                         detail: 'Starting the Python kernel for this notebook.',
-                        actions: compactActions([
-                            liveSession ? interruptCommandAction(input) : undefined,
-                            liveSession ? shutdownAction(input) : undefined
-                        ]),
-                        icon: 'codicon-loading'
+                        actions: [],
+                        icon: 'codicon-loading',
+                        announcement: {
+                            key: 'kernel-starting',
+                            text: targetName ? `Starting ${targetName}.` : 'Starting notebook kernel.'
+                        }
                     };
                 case 'restarting':
                     return {
                         ...base,
                         state: 'restarting',
-                        visible: true,
+                        visible: false,
                         tone: 'progress',
                         title: 'Restarting notebook kernel',
                         detail: 'Variables in the kernel will be cleared.',
                         actions: [],
-                        icon: 'codicon-debug-restart'
+                        icon: 'codicon-debug-restart',
+                        announcement: { key: 'kernel-restarting', text: 'Restarting notebook kernel.' }
                     };
                 case 'shutting-down':
                     return {
                         ...base,
                         state: 'shutting-down',
-                        visible: true,
+                        visible: false,
                         tone: 'progress',
                         title: 'Shutting down notebook session',
                         detail: 'Stopping the Python kernel and removing runtime files.',
                         actions: [],
-                        icon: 'codicon-debug-disconnect'
+                        icon: 'codicon-debug-disconnect',
+                        announcement: { key: 'kernel-shutting-down', text: 'Shutting down notebook session.' }
                     };
                 case 'interrupting': {
                     const cellText = activity.activeCellNumber ? ` Cell ${activity.activeCellNumber}` : '';
@@ -1335,14 +1340,14 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
                     return {
                         ...base,
                         state: 'queued',
-                        visible: true,
+                        visible: false,
                         tone: 'progress',
                         title: 'Queued',
                         detail:
                             activity.queuedCount > 0
                                 ? `${activity.queuedCount} cell${activity.queuedCount === 1 ? '' : 's'} queued to run.`
                                 : 'Waiting for the kernel to start the next cell.',
-                        actions: compactActions([liveSession ? shutdownAction(input) : undefined]),
+                        actions: [],
                         icon: 'codicon-clock'
                     };
             }
@@ -1486,7 +1491,6 @@ function buildRunningPresentation(
         }
     } else if (cellNumber !== undefined) {
         title = `Running Cell ${cellNumber}`;
-        detail = 'Progress is indeterminate.';
     } else if (progress) {
         title = `Running ${progress}`;
     }
@@ -1508,10 +1512,14 @@ function buildRunningPresentation(
                   text: activity.activeCellNumber ? `Started Cell ${activity.activeCellNumber}.` : 'Started executing a cell.'
               }
             : undefined;
+    // A bare "Running" row with no cell, progress or Jump action duplicates the
+    // selector and adds noise; hide it while keeping the state/activity model.
+    const usefulRunning =
+        actions.length > 0 || cellNumber !== undefined || (progress !== undefined && progress.length > 0) || activity.activeCount > 1;
     return {
         ...base,
         state: 'running',
-        visible: true,
+        visible: usefulRunning,
         tone: 'progress',
         title,
         ...(detail ? { detail } : {}),

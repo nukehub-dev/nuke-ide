@@ -44,6 +44,16 @@ import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/n
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 
 export const WORKBENCH_CELL_INLINE_LIMIT = 4;
+/** Compact contextual toolbar keeps only the workbench menus plus overflow. */
+export const WORKBENCH_CELL_COMPACT_INLINE_LIMIT = 2;
+
+export const WORKBENCH_CELL_COMMANDS = {
+    executeCell: 'notebook.cell.execute-cell',
+    stopCellExecution: 'notebook.cell.stop-cell-execution',
+    changeLanguage: 'notebook.cell.changeLanguage',
+    toggleOutputs: 'notebook.cell.toggleOutputs',
+    showOutputInResults: 'nuke.notebook.showOutputInResults'
+} as const;
 
 export const WORKBENCH_CELL_READ_ONLY_REASON = 'This notebook is read-only.';
 export const WORKBENCH_CELL_MISSING_REASON = 'This cell is no longer in the notebook.';
@@ -72,6 +82,7 @@ export const WORKBENCH_CELL_LABELS = {
     duplicate: 'Duplicate Cell',
     convertToCode: 'Convert to Code',
     convertToMarkdown: 'Convert to Markdown',
+    changeLanguage: 'Change Language',
     collapseOutput: 'Collapse Output',
     showOutput: 'Show Output',
     showInResults: 'Show in Results',
@@ -85,6 +96,7 @@ export const WORKBENCH_CELL_OPERATION_IDS = {
     duplicate: 'duplicate',
     convertToCode: 'convert-to-code',
     convertToMarkdown: 'convert-to-markdown',
+    changeLanguage: 'change-language',
     toggleOutputs: 'toggle-outputs',
     showInResults: 'show-in-results'
 } as const;
@@ -242,6 +254,7 @@ export interface WorkbenchCellMenuInput {
     readonly hasAttachments?: boolean;
     readonly canToggleOutputs?: boolean;
     readonly canShowInResults?: boolean;
+    readonly canChangeLanguage?: boolean;
     readonly hasOutputs?: boolean;
     readonly outputVisible?: boolean;
 }
@@ -298,6 +311,11 @@ export function buildWorkbenchCellMenu(input: WorkbenchCellMenuInput): CellMenuA
             convertToMarkdownReason
         )
     ];
+    if (input.canChangeLanguage) {
+        items.push(
+            operationDescriptor(WORKBENCH_CELL_OPERATION_IDS.changeLanguage, WORKBENCH_CELL_LABELS.changeLanguage, 'globe', commonReason)
+        );
+    }
     if (input.canToggleOutputs && input.hasOutputs && input.cellExists) {
         const hidden = input.outputVisible === false;
         items.push(
@@ -389,6 +407,37 @@ export function buildCellToolbarLayout(input: CellToolbarLayoutInput): CellToolb
         };
     }
     return { inline, overflow, ...(overflowButton ? { overflowButton } : {}) };
+}
+
+/**
+ * Flatten the contextual toolbar layout into a single ordered action list for
+ * the persistent code-card actions trigger. Workbench submenus are expanded in
+ * place; stock items keep their original kind, disabled reasons and source.
+ */
+export function flattenCellToolbarActions(layout: CellToolbarLayout): CellMenuActionDescriptor[] {
+    const items: CellMenuActionDescriptor[] = [];
+    const append = (entry: CellMenuActionDescriptor): void => {
+        if (entry.kind === 'workbench-menu') {
+            for (const child of entry.items ?? []) {
+                append(child);
+            }
+            return;
+        }
+        items.push(entry);
+    };
+    for (const entry of layout.inline) {
+        append(entry);
+    }
+    if (layout.overflowButton) {
+        append(layout.overflowButton);
+    }
+    for (const entry of layout.overflow) {
+        // Overflow items are already included through the overflow button menu.
+        if (!layout.overflowButton) {
+            append(entry);
+        }
+    }
+    return items;
 }
 
 export function resolveCellToolbarActiveKey(keys: readonly string[], activeKey: string | undefined): string | undefined {
@@ -489,6 +538,133 @@ export function handleCellMenuKey(state: CellMenuState, key: string, itemCount: 
 export interface CellOperationResult {
     readonly applied: boolean;
     readonly reason?: string;
+}
+
+export type WorkbenchCellRunPhase = 'idle' | 'queued' | 'executing' | 'interrupting';
+
+export type WorkbenchCellRunState = 'idle' | 'queued' | 'executing' | 'interrupting' | 'success' | 'failed';
+
+export type WorkbenchCellRunTone = 'idle' | 'queued' | 'executing' | 'success' | 'failed';
+
+export interface WorkbenchCellRunStatusInput {
+    /** Numeric value of Theia's `NotebookCellExecutionState`, or undefined when idle. */
+    readonly executionState?: unknown;
+    readonly interruptRequested?: boolean;
+    readonly executionOrder?: unknown;
+    readonly lastRunSuccess?: unknown;
+    readonly runStartTime?: unknown;
+    readonly runEndTime?: unknown;
+    readonly liveElapsedMs?: unknown;
+    readonly readOnly?: boolean;
+    readonly cellExists?: boolean;
+}
+
+export interface WorkbenchCellRunStatus {
+    readonly phase: WorkbenchCellRunPhase;
+    readonly state: WorkbenchCellRunState;
+    readonly running: boolean;
+    readonly runDisabled: boolean;
+    readonly runDisabledReason?: string;
+    readonly countLabel: string;
+    readonly durationLabel?: string;
+    readonly metaLabel?: string;
+    readonly tone: WorkbenchCellRunTone;
+    readonly statusIcon?: 'check' | 'error' | 'clock' | 'sync' | 'watch';
+    readonly runTooltip: string;
+    readonly runActionLabel: string;
+}
+
+// Numeric mirrors of Theia's NotebookCellExecutionState (Unconfirmed=1, Pending=2, Executing=3).
+const CELL_EXECUTION_UNCONFIRMED = 1;
+const CELL_EXECUTION_PENDING = 2;
+const CELL_EXECUTION_EXECUTING = 3;
+
+/** Format the saved execution count, preserving a valid zero and never rendering a stray zero. */
+export function formatExecutionCount(value: unknown): string {
+    return typeof value === 'number' && Number.isFinite(value) ? `[${value}]` : '[ ]';
+}
+
+/** Format a real duration in seconds with one decimal place; undefined for missing/invalid values. */
+export function formatCellDuration(ms: unknown): string | undefined {
+    if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
+        return undefined;
+    }
+    return `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** Derive the run gutter button, count and upper-right metadata from real cell state. */
+export function resolveWorkbenchCellRunStatus(input: WorkbenchCellRunStatusInput): WorkbenchCellRunStatus {
+    const stateValue = typeof input.executionState === 'number' ? input.executionState : undefined;
+    const queued = stateValue === CELL_EXECUTION_UNCONFIRMED || stateValue === CELL_EXECUTION_PENDING;
+    const executing = stateValue === CELL_EXECUTION_EXECUTING;
+    const phase: WorkbenchCellRunPhase = executing ? (input.interruptRequested ? 'interrupting' : 'executing') : queued ? 'queued' : 'idle';
+    const running = phase !== 'idle';
+    const disabledReason = input.readOnly
+        ? WORKBENCH_CELL_READ_ONLY_REASON
+        : input.cellExists === false
+          ? WORKBENCH_CELL_MISSING_REASON
+          : undefined;
+    const countLabel = formatExecutionCount(input.executionOrder);
+    let durationLabel: string | undefined;
+    let metaLabel: string | undefined;
+    let tone: WorkbenchCellRunTone = 'idle';
+    let statusIcon: WorkbenchCellRunStatus['statusIcon'];
+    let state: WorkbenchCellRunState = 'idle';
+
+    if (running) {
+        state = phase;
+        tone = phase === 'queued' ? 'queued' : 'executing';
+        statusIcon = phase === 'queued' ? 'clock' : 'sync';
+        metaLabel = phase === 'queued' ? 'Queued' : phase === 'interrupting' ? 'Interrupting…' : undefined;
+        if (phase !== 'queued') {
+            if (typeof input.liveElapsedMs === 'number' && Number.isFinite(input.liveElapsedMs) && input.liveElapsedMs >= 0) {
+                durationLabel = formatCellDuration(input.liveElapsedMs);
+            } else if (
+                typeof input.runStartTime === 'number' &&
+                Number.isFinite(input.runStartTime) &&
+                typeof input.runEndTime === 'number' &&
+                Number.isFinite(input.runEndTime) &&
+                input.runEndTime >= input.runStartTime
+            ) {
+                durationLabel = formatCellDuration(input.runEndTime - input.runStartTime);
+            }
+        }
+    } else {
+        const hasStart = typeof input.runStartTime === 'number' && Number.isFinite(input.runStartTime);
+        const hasEnd = typeof input.runEndTime === 'number' && Number.isFinite(input.runEndTime);
+        if (hasStart && hasEnd && (input.runEndTime as number) >= (input.runStartTime as number)) {
+            durationLabel = formatCellDuration((input.runEndTime as number) - (input.runStartTime as number));
+        }
+        if (input.lastRunSuccess === false) {
+            state = 'failed';
+            tone = 'failed';
+            statusIcon = 'error';
+        } else if (input.lastRunSuccess === true) {
+            state = 'success';
+            tone = 'success';
+            statusIcon = 'check';
+        } else if (durationLabel !== undefined) {
+            statusIcon = 'watch';
+        }
+    }
+
+    const runDisabledReason = running ? undefined : disabledReason;
+    const runActionLabel = running ? 'Stop cell execution' : 'Run cell';
+    const runTooltip = running ? 'Stop cell execution' : disabledReason ? `Run cell: ${disabledReason}` : 'Run cell';
+    return {
+        phase,
+        state,
+        running,
+        runDisabled: !running && disabledReason !== undefined,
+        ...(runDisabledReason ? { runDisabledReason } : {}),
+        countLabel,
+        ...(durationLabel !== undefined ? { durationLabel } : {}),
+        ...(metaLabel ? { metaLabel } : {}),
+        tone,
+        ...(statusIcon ? { statusIcon } : {}),
+        runTooltip,
+        runActionLabel
+    };
 }
 
 export type CellMoveDirection = 'up' | 'down';

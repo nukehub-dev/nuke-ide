@@ -50,6 +50,7 @@ export interface StockToolbarCommandIds {
 /** Command ids registered by the native notebook extension. */
 export interface NukeToolbarCommandIds {
     readonly outline: string;
+    readonly inspect: string;
     readonly runSection: string;
     readonly results: string;
     readonly restart: string;
@@ -62,8 +63,14 @@ export interface WorkbenchToolbarLabels {
     readonly toolbar: string;
     readonly outline: string;
     readonly outlineTooltip: string;
+    readonly inspect: string;
+    readonly inspectTooltip: string;
     readonly code: string;
+    readonly codeTooltip: string;
+    readonly codeAccessible: string;
     readonly markdown: string;
+    readonly markdownTooltip: string;
+    readonly markdownAccessible: string;
     readonly add: string;
     readonly runAll: string;
     readonly runSection: string;
@@ -83,6 +90,8 @@ export interface WorkbenchToolbarLabels {
 /** Codicon class strings used by toolbar actions. */
 export interface WorkbenchToolbarIcons {
     readonly outline: string;
+    readonly inspect: string;
+    readonly runAll: string;
     readonly runSection: string;
     readonly results: string;
     readonly restart: string;
@@ -92,6 +101,7 @@ export interface WorkbenchToolbarIcons {
     readonly add: string;
     readonly more: string;
     readonly actions: string;
+    readonly chevronDown: string;
 }
 
 /** Live ids, labels and icons supplied by the Theia-facing toolbar host. */
@@ -146,6 +156,7 @@ export type ToolbarActionCategory =
     | 'restart'
     | 'shutdown'
     | 'outline'
+    | 'inspect'
     | 'results'
     | 'select-kernel'
     | 'unknown';
@@ -161,6 +172,10 @@ export type ToolbarInvocation =
           readonly kind: 'command';
           readonly commandId: string;
           readonly args: readonly unknown[];
+      }
+    | {
+          readonly kind: 'pane';
+          readonly pane: 'outline' | 'inspector';
       };
 
 /** Typed, presentation-independent action descriptor. */
@@ -169,6 +184,7 @@ export interface ToolbarActionDescriptor {
     readonly key: string;
     readonly commandId: string;
     readonly label: string;
+    readonly accessibleName?: string;
     readonly tooltip: string;
     readonly description?: string;
     readonly icon?: string;
@@ -384,6 +400,7 @@ export type ToolbarWidthTier = 'wide' | 'medium' | 'compact' | 'narrow' | 'iconi
 
 export interface ToolbarOverflowAssignment {
     readonly outline: boolean;
+    readonly inspect: boolean;
     readonly results: boolean;
     readonly runSection: boolean;
     readonly insertion: boolean;
@@ -393,13 +410,13 @@ export interface ToolbarLayout {
     readonly tier: ToolbarWidthTier;
     readonly singleActionsMenu: boolean;
     readonly showOutline: boolean;
+    readonly showInspect: boolean;
     readonly showInsertionButtons: boolean;
     readonly showAddMenu: boolean;
     readonly showRun: boolean;
     readonly runDisplay: 'label' | 'icon';
     readonly showRunSection: boolean;
     readonly runSectionDisplay: 'label' | 'icon';
-    readonly showResults: boolean;
     readonly showKernel: boolean;
     readonly kernelDisplay: 'named' | 'compact' | 'abbreviated' | 'icon';
     readonly showMore: boolean;
@@ -444,18 +461,18 @@ export function resolveToolbarLayout(width: number | undefined): ToolbarLayout {
                 tier,
                 singleActionsMenu: false,
                 showOutline: true,
+                showInspect: true,
                 showInsertionButtons: true,
                 showAddMenu: false,
                 showRun: true,
                 runDisplay: 'label',
                 showRunSection: true,
                 runSectionDisplay: 'label',
-                showResults: true,
                 showKernel: true,
                 kernelDisplay: 'named',
                 showMore: true,
                 moreDisplay: 'label',
-                overflow: { outline: false, results: false, runSection: false, insertion: false },
+                overflow: { outline: false, inspect: false, results: false, runSection: false, insertion: false },
                 allowWrap: false
             };
         case 'medium':
@@ -463,18 +480,18 @@ export function resolveToolbarLayout(width: number | undefined): ToolbarLayout {
                 tier,
                 singleActionsMenu: false,
                 showOutline: true,
+                showInspect: true,
                 showInsertionButtons: false,
                 showAddMenu: true,
                 showRun: true,
                 runDisplay: 'label',
                 showRunSection: true,
-                runSectionDisplay: 'label',
-                showResults: true,
+                runSectionDisplay: 'icon',
                 showKernel: true,
                 kernelDisplay: 'compact',
                 showMore: true,
-                moreDisplay: 'label',
-                overflow: { outline: false, results: false, runSection: false, insertion: false },
+                moreDisplay: 'icon',
+                overflow: { outline: false, inspect: false, results: false, runSection: false, insertion: false },
                 allowWrap: false
             };
         case 'compact':
@@ -482,18 +499,18 @@ export function resolveToolbarLayout(width: number | undefined): ToolbarLayout {
                 tier,
                 singleActionsMenu: false,
                 showOutline: false,
+                showInspect: false,
                 showInsertionButtons: false,
-                showAddMenu: true,
+                showAddMenu: false,
                 showRun: true,
                 runDisplay: 'label',
-                showRunSection: true,
+                showRunSection: false,
                 runSectionDisplay: 'icon',
-                showResults: false,
                 showKernel: true,
                 kernelDisplay: 'abbreviated',
                 showMore: true,
                 moreDisplay: 'label',
-                overflow: { outline: true, results: true, runSection: false, insertion: false },
+                overflow: { outline: true, inspect: true, results: true, runSection: true, insertion: true },
                 allowWrap: false
             };
         case 'narrow':
@@ -501,18 +518,18 @@ export function resolveToolbarLayout(width: number | undefined): ToolbarLayout {
                 tier,
                 singleActionsMenu: false,
                 showOutline: false,
+                showInspect: false,
                 showInsertionButtons: false,
                 showAddMenu: false,
                 showRun: true,
                 runDisplay: 'label',
-                showRunSection: true,
+                showRunSection: false,
                 runSectionDisplay: 'icon',
-                showResults: false,
                 showKernel: true,
                 kernelDisplay: 'abbreviated',
                 showMore: true,
                 moreDisplay: 'label',
-                overflow: { outline: true, results: true, runSection: false, insertion: true },
+                overflow: { outline: true, inspect: true, results: true, runSection: true, insertion: true },
                 allowWrap: false
             };
         case 'iconic':
@@ -520,18 +537,18 @@ export function resolveToolbarLayout(width: number | undefined): ToolbarLayout {
                 tier,
                 singleActionsMenu: false,
                 showOutline: false,
+                showInspect: false,
                 showInsertionButtons: false,
                 showAddMenu: false,
                 showRun: true,
                 runDisplay: 'icon',
                 showRunSection: false,
                 runSectionDisplay: 'icon',
-                showResults: false,
                 showKernel: true,
                 kernelDisplay: 'icon',
                 showMore: true,
                 moreDisplay: 'icon',
-                overflow: { outline: true, results: true, runSection: true, insertion: true },
+                overflow: { outline: true, inspect: true, results: true, runSection: true, insertion: true },
                 allowWrap: false
             };
         default:
@@ -539,18 +556,18 @@ export function resolveToolbarLayout(width: number | undefined): ToolbarLayout {
                 tier: 'minimal',
                 singleActionsMenu: true,
                 showOutline: false,
+                showInspect: false,
                 showInsertionButtons: false,
                 showAddMenu: false,
                 showRun: false,
                 runDisplay: 'icon',
                 showRunSection: false,
                 runSectionDisplay: 'icon',
-                showResults: false,
                 showKernel: false,
                 kernelDisplay: 'icon',
                 showMore: false,
                 moreDisplay: 'label',
-                overflow: { outline: true, results: true, runSection: true, insertion: true },
+                overflow: { outline: true, inspect: true, results: true, runSection: true, insertion: true },
                 allowWrap: false
             };
     }
@@ -599,6 +616,7 @@ export interface KernelPresentation {
     readonly label: string;
     readonly status: KernelStatus;
     readonly statusText: string;
+    readonly showStatusText: boolean;
     readonly running: boolean;
     readonly tooltip: string;
     readonly accessibleName: string;
@@ -637,6 +655,17 @@ function normalizedSessionStatus(status: string | undefined): string {
     return (status ?? '').trim().toLowerCase();
 }
 
+function formatPythonVersion(raw: unknown): string | undefined {
+    const value = trimmed(raw);
+    if (!value) {
+        return undefined;
+    }
+    const withoutPrefix = value.replace(/^python\s*/i, '');
+    const match = /^(\d+\.\d+)/.exec(withoutPrefix);
+    const version = match ? match[1] : withoutPrefix;
+    return version ? `Python ${version}` : undefined;
+}
+
 function isDisconnectedConnectionState(connectionState: unknown): boolean {
     if (typeof connectionState === 'string') {
         return connectionState.trim().toLowerCase() === 'disconnected';
@@ -653,7 +682,7 @@ export function buildKernelPresentation(input: KernelPresentationInput): KernelP
     const selectKernelLabel = trimmed(input.selectKernelLabel) ?? 'Select Kernel';
     const selectedKernel = input.selectedKernel;
     const selected = !!selectedKernel;
-    const label = selected ? (trimmed(selectedKernel?.label) ?? 'Kernel') : selectKernelLabel;
+    const selectedLabel = selected ? (trimmed(selectedKernel?.label) ?? 'Kernel') : selectKernelLabel;
     const sessionState = input.sessionState;
     const rawStatus = normalizedSessionStatus(sessionState?.status);
     const activeHandles = sessionState?.activeCellHandles?.length ?? 0;
@@ -686,32 +715,45 @@ export function buildKernelPresentation(input: KernelPresentationInput): KernelP
     }
 
     const statusText = KERNEL_STATUS_TEXT[status];
+    const showStatusText = status !== 'none' && status !== 'ready';
     const running =
         status !== 'failed' &&
         status !== 'disconnected' &&
         (status === 'running' || status === 'interrupting' || executionRunning || activeHandles > 0 || rawStatus === 'busy');
 
+    const target = sessionState?.target;
+    const targetName = trimmed(target?.displayName);
+    const targetPath = trimmed(target?.displayPath);
+    const rawPythonVersion = trimmed(target?.pythonVersion);
+    const pythonVersion = formatPythonVersion(rawPythonVersion);
+    const shortTarget = targetName ?? selectedLabel;
+    const versionSuffix = pythonVersion && !/\bpython\s+\d/i.test(shortTarget) ? ` · ${pythonVersion}` : '';
+    const label = selected ? boundText(`${shortTarget}${versionSuffix}`, 56) : selectKernelLabel;
+
     const identityParts: string[] = [];
     if (selected) {
-        identityParts.push(label);
+        identityParts.push(selectedLabel);
         const description = trimmed(selectedKernel?.description);
-        if (description && description !== label) {
+        if (description && description !== selectedLabel) {
             identityParts.push(description);
         }
         const detail = trimmed(selectedKernel?.detail);
-        if (detail && detail !== label && detail !== description) {
+        if (detail && detail !== selectedLabel && detail !== description) {
             identityParts.push(detail);
         }
     } else {
         identityParts.push(selectKernelLabel);
     }
-    const target = sessionState?.target;
     if (target) {
-        const targetName = trimmed(target.displayName);
         if (targetName && !identityParts.includes(targetName)) {
             identityParts.push(targetName);
         }
-        const targetPath = trimmed(target.displayPath);
+        if (rawPythonVersion) {
+            const versionPart = pythonVersion ?? `Python ${rawPythonVersion}`;
+            if (!identityParts.some((part) => part.includes(versionPart))) {
+                identityParts.push(versionPart);
+            }
+        }
         if (targetPath && !identityParts.some((part) => part.includes(targetPath))) {
             identityParts.push(targetPath);
         }
@@ -725,6 +767,7 @@ export function buildKernelPresentation(input: KernelPresentationInput): KernelP
         label,
         status,
         statusText,
+        showStatusText,
         running,
         tooltip,
         accessibleName,
@@ -750,6 +793,8 @@ export interface WorkbenchToolbarBuildInput {
     readonly selectedKernel?: SelectedKernelLike;
     readonly sessionState?: KernelSessionStateLike;
     readonly executionRunning?: boolean;
+    readonly outlineVisible?: boolean;
+    readonly inspectorVisible?: boolean;
     readonly width?: number;
 }
 
@@ -832,6 +877,22 @@ function defaultStockLabel(category: ToolbarActionCategory, config: WorkbenchToo
         default:
             return undefined;
     }
+}
+
+function orderInsertionActions(actions: readonly ToolbarActionDescriptor[]): ToolbarActionDescriptor[] {
+    const priority = (action: ToolbarActionDescriptor): number => {
+        if (action.category === 'add-markdown') {
+            return 0;
+        }
+        if (action.category === 'add-code') {
+            return 1;
+        }
+        return 2;
+    };
+    return actions
+        .map((action, index) => ({ action, index }))
+        .sort((left, right) => priority(left.action) - priority(right.action) || left.index - right.index)
+        .map((entry) => entry.action);
 }
 
 function stockDisabledReason(readOnly: boolean): string {
@@ -938,8 +999,22 @@ function collectStockActions(input: WorkbenchToolbarBuildInput): CollectedStockA
             const groupId = currentGroupId ?? 'stock:top-level';
             const category = classifyStockCommand(commandId, config);
             const command = commandRegistry.getCommand(commandId);
-            const label = trimmed(node.label) ?? trimmed(command?.label) ?? defaultStockLabel(category, config) ?? commandId;
-            const icon = trimmed(node.icon) ?? trimmed(command?.iconClass);
+            const baseLabel = trimmed(node.label) ?? trimmed(command?.label) ?? defaultStockLabel(category, config) ?? commandId;
+            const label = category === 'add-code' ? config.labels.code : category === 'add-markdown' ? config.labels.markdown : baseLabel;
+            const accessibleName =
+                category === 'add-code'
+                    ? config.labels.codeAccessible
+                    : category === 'add-markdown'
+                      ? config.labels.markdownAccessible
+                      : undefined;
+            const tooltip =
+                category === 'add-code' ? config.labels.codeTooltip : category === 'add-markdown' ? config.labels.markdownTooltip : label;
+            const icon =
+                category === 'run-all'
+                    ? config.icons.runAll
+                    : category === 'add-code' || category === 'add-markdown'
+                      ? (trimmed(node.icon) ?? config.icons.add)
+                      : (trimmed(node.icon) ?? trimmed(command?.iconClass));
             const enabled = evaluateNodeEnabled(node, path, editorNode, commandRegistry, commandId);
             const disabledReason = enabled ? undefined : stockDisabledReason(readOnly === true);
             const checked = evaluateNodeToggled(node, path, editorNode);
@@ -951,7 +1026,8 @@ function collectStockActions(input: WorkbenchToolbarBuildInput): CollectedStockA
                 key: `stock:${path.slice(menuPath.length).join('/') || commandId}`,
                 commandId,
                 label,
-                tooltip: label,
+                ...(accessibleName ? { accessibleName } : {}),
+                tooltip,
                 ...(icon ? { icon } : {}),
                 category,
                 groupId,
@@ -970,13 +1046,16 @@ function collectStockActions(input: WorkbenchToolbarBuildInput): CollectedStockA
 
     walk(input.menuChildren, [...menuPath], undefined);
 
-    const insertion = actions.filter((action) => action.category === 'add-code' || action.category === 'add-markdown');
+    const insertion = orderInsertionActions(
+        actions.filter((action) => action.category === 'add-code' || action.category === 'add-markdown')
+    );
     const primaryRunAll = actions.find((action) => action.category === 'run-all');
     const allGroups: ToolbarMenuGroup[] = [];
     for (const groupId of groupOrder) {
         const groupEntries = groupActions.get(groupId) ?? [];
         if (groupEntries.length > 0) {
-            allGroups.push({ id: groupId, actions: groupEntries });
+            const containsInsertion = groupEntries.some((action) => action.category === 'add-code' || action.category === 'add-markdown');
+            allGroups.push({ id: groupId, actions: containsInsertion ? orderInsertionActions(groupEntries) : groupEntries });
         }
     }
     return { all: actions, insertion, primaryRunAll, allGroups };
@@ -986,6 +1065,7 @@ interface CommandActionInput {
     readonly key: string;
     readonly commandId: string;
     readonly label: string;
+    readonly accessibleName?: string;
     readonly tooltip: string;
     readonly description?: string;
     readonly icon?: string;
@@ -1008,6 +1088,7 @@ function makeCommandAction(input: WorkbenchToolbarBuildInput, spec: CommandActio
         key: spec.key,
         commandId: spec.commandId,
         label: spec.label,
+        ...(spec.accessibleName ? { accessibleName: spec.accessibleName } : {}),
         tooltip: spec.tooltip,
         ...(spec.description ? { description: spec.description } : {}),
         ...(spec.icon ? { icon: spec.icon } : {}),
@@ -1018,6 +1099,37 @@ function makeCommandAction(input: WorkbenchToolbarBuildInput, spec: CommandActio
         ...(disabledReason ? { disabledReason } : {}),
         visible: true,
         invocation: { kind: 'command', commandId: spec.commandId, args }
+    };
+}
+
+interface PaneActionInput {
+    readonly key: string;
+    readonly commandId: string;
+    readonly pane: 'outline' | 'inspector';
+    readonly label: string;
+    readonly tooltip: string;
+    readonly icon: string;
+    readonly category: 'outline' | 'inspect';
+    readonly groupId: string;
+    readonly order: number;
+    readonly expanded: boolean;
+}
+
+function makePaneAction(spec: PaneActionInput): ToolbarActionDescriptor {
+    return {
+        key: spec.key,
+        commandId: spec.commandId,
+        label: spec.label,
+        accessibleName: spec.label,
+        tooltip: spec.tooltip,
+        icon: spec.icon,
+        category: spec.category,
+        groupId: spec.groupId,
+        order: spec.order,
+        enabled: true,
+        visible: true,
+        checked: spec.expanded,
+        invocation: { kind: 'pane', pane: spec.pane }
     };
 }
 
@@ -1088,15 +1200,29 @@ export function buildWorkbenchToolbarViewModel(input: WorkbenchToolbarBuildInput
 
     let order = 0;
     const nextOrder = (): number => order++;
-    const outlineAction = makeCommandAction(input, {
+    const outlineAction = makePaneAction({
         key: 'nuke:outline',
         commandId: config.nuke.outline,
+        pane: 'outline',
         label: config.labels.outline,
         tooltip: config.labels.outlineTooltip,
         icon: config.icons.outline,
         category: 'outline',
         groupId: 'nuke:outline',
-        order: nextOrder()
+        order: nextOrder(),
+        expanded: input.outlineVisible === true
+    });
+    const inspectAction = makePaneAction({
+        key: 'nuke:inspect',
+        commandId: config.nuke.inspect,
+        pane: 'inspector',
+        label: config.labels.inspect,
+        tooltip: config.labels.inspectTooltip,
+        icon: config.icons.inspect,
+        category: 'inspect',
+        groupId: 'nuke:inspect',
+        order: nextOrder(),
+        expanded: input.inspectorVisible === true
     });
     const runSectionAction =
         input.nativeExecutionEnabled === false
@@ -1155,6 +1281,7 @@ export function buildWorkbenchToolbarViewModel(input: WorkbenchToolbarBuildInput
         key: 'select-kernel',
         commandId: config.stock.selectKernel,
         label: kernel.label,
+        accessibleName: kernel.accessibleName,
         tooltip: kernel.tooltip,
         ...(kernel.statusText ? { description: `Kernel · ${kernel.statusText}` } : {}),
         icon: config.icons.selectKernel,
@@ -1171,7 +1298,11 @@ export function buildWorkbenchToolbarViewModel(input: WorkbenchToolbarBuildInput
     const lifecycleActions = [restartAction, shutdownAction, interruptInMore].filter(
         (action): action is ToolbarActionDescriptor => !!action
     );
-    const viewsOverflowActions = [layout.overflow.outline ? outlineAction : undefined, layout.overflow.results ? resultsAction : undefined];
+    const viewsOverflowActions = [
+        layout.overflow.outline ? outlineAction : undefined,
+        layout.overflow.inspect ? inspectAction : undefined,
+        resultsAction
+    ];
     const isInsertionCategory = (action: ToolbarActionDescriptor): boolean =>
         action.category === 'add-code' || action.category === 'add-markdown';
     const stockSecondaryGroups = nonEmptyMenuGroups(
@@ -1200,7 +1331,7 @@ export function buildWorkbenchToolbarViewModel(input: WorkbenchToolbarBuildInput
         groupById('actions:insertion', stock.insertion),
         groupById('actions:execution', [primaryRunAction, runSectionAction]),
         groupById('actions:kernel', [selectKernelAction]),
-        groupById('actions:views', [outlineAction, resultsAction]),
+        groupById('actions:views', [outlineAction, inspectAction, resultsAction]),
         ...stockSecondaryGroups,
         groupById('actions:lifecycle', lifecycleActions)
     ]);
@@ -1221,7 +1352,7 @@ export function buildWorkbenchToolbarViewModel(input: WorkbenchToolbarBuildInput
             });
         }
     } else {
-        if (layout.showOutline && outlineAction) {
+        if (layout.showOutline) {
             controls.push({
                 type: 'action',
                 key: outlineAction.key,
@@ -1275,20 +1406,18 @@ export function buildWorkbenchToolbarViewModel(input: WorkbenchToolbarBuildInput
                 action: runSectionAction
             });
         }
-        if (layout.tier === 'wide' || layout.tier === 'medium') {
-            if (layout.showMore && moreGroups.length > 0) {
-                controls.push({
-                    type: 'menu',
-                    key: 'menu:more',
-                    group: 'overflow',
-                    display: layout.moreDisplay,
-                    label: config.labels.more,
-                    icon: config.icons.more,
-                    tooltip: config.labels.more,
-                    menuKind: 'more',
-                    groups: moreGroups
-                });
-            }
+        if (layout.showMore && moreGroups.length > 0) {
+            controls.push({
+                type: 'menu',
+                key: 'menu:more',
+                group: 'overflow',
+                display: layout.moreDisplay,
+                label: config.labels.more,
+                icon: config.icons.more,
+                tooltip: config.labels.more,
+                menuKind: 'more',
+                groups: moreGroups
+            });
         }
         if (layout.showKernel && selectKernelAction) {
             controls.push({
@@ -1300,30 +1429,15 @@ export function buildWorkbenchToolbarViewModel(input: WorkbenchToolbarBuildInput
                 action: selectKernelAction
             });
         }
-        if (layout.showResults && resultsAction) {
+        if (layout.showInspect) {
             controls.push({
                 type: 'action',
-                key: resultsAction.key,
-                group: 'results',
+                key: inspectAction.key,
+                group: 'inspect',
                 display: 'label',
                 variant: 'default',
-                action: resultsAction
+                action: inspectAction
             });
-        }
-        if (layout.tier !== 'wide' && layout.tier !== 'medium') {
-            if (layout.showMore && moreGroups.length > 0) {
-                controls.push({
-                    type: 'menu',
-                    key: 'menu:more',
-                    group: 'overflow',
-                    display: layout.moreDisplay,
-                    label: config.labels.more,
-                    icon: config.icons.more,
-                    tooltip: config.labels.more,
-                    menuKind: 'more',
-                    groups: moreGroups
-                });
-            }
         }
     }
 

@@ -40,6 +40,7 @@
  */
 
 import * as React from '@theia/core/shared/react';
+import * as ReactDOM from '@theia/core/shared/react-dom';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import {
     CommandMenu,
@@ -63,6 +64,8 @@ import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/noteb
 import { CellKind } from '@theia/notebook/lib/common';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import {
+    WORKBENCH_CELL_COMMANDS,
+    WORKBENCH_CELL_COMPACT_INLINE_LIMIT,
     WORKBENCH_CELL_LABELS,
     buildCellToolbarLayout,
     buildWorkbenchCellMenu,
@@ -70,6 +73,7 @@ import {
     cellToolbarTabIndex,
     convertCell,
     duplicateCell,
+    flattenCellToolbarActions,
     handleCellMenuKey,
     insertCellRelative,
     mapStockCellMenuEntry,
@@ -289,7 +293,7 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
         }
     };
 
-    return (
+    const content = (
         <div
             ref={layerRef}
             id={id}
@@ -335,6 +339,15 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
             ))}
         </div>
     );
+    // The toolbar lives inside the cell list's stacking context (z-index 0) and
+    // the editor panes paint at z-index 4; a fixed menu rendered there is
+    // visually covered and cannot receive pointer events. Portal the menu to
+    // the editor-local container so its fixed layer paints above all panes
+    // while keeping the Workbench-scoped menu styles and per-editor scope.
+    const trigger = menu.trigger;
+    const portalTarget =
+        typeof document !== 'undefined' && trigger ? (trigger.closest('.theia-notebook-main-container') as HTMLElement | null) : null;
+    return portalTarget ? ReactDOM.createPortal(content, portalTarget) : content;
 };
 
 interface WorkbenchCellToolbarViewProps {
@@ -455,6 +468,8 @@ const WorkbenchCellToolbarView: React.FC<WorkbenchCellToolbarViewProps> = ({ get
     const topItems = layout.overflowButton ? [...layout.inline, layout.overflowButton] : layout.inline;
     const keys = topItems.map((item) => item.key);
     const resolvedActiveKey = resolveCellToolbarActiveKey(keys, activeKey);
+    const persistentKey =
+        layout.overflowButton?.key ?? layout.inline.find((item) => item.kind === 'workbench-menu' && item.menuKey === 'cell')?.key;
 
     const onToolbarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
         const target = event.target as HTMLElement | null;
@@ -479,19 +494,27 @@ const WorkbenchCellToolbarView: React.FC<WorkbenchCellToolbarViewProps> = ({ get
             onKeyDown={onToolbarKeyDown}
         >
             {topItems.map((item) => {
-                const showLabel = item.kind === 'workbench-menu' || !item.icon;
+                const showLabel = !item.icon;
+                const persistent = item.key === persistentKey;
                 const expanded =
                     item.kind === 'stock-submenu'
                         ? openStockKey === item.key
                         : item.kind === 'workbench-menu' && openMenu?.key === item.key;
                 const controlsId = item.kind === 'workbench-menu' && openMenu?.key === item.key ? menuId : undefined;
+                const buttonClass = [
+                    'theia-notebook-cell-toolbar-item',
+                    'nuke-notebook-workbench-cell-toolbar-button',
+                    persistent ? 'nuke-notebook-workbench-cell-toolbar-persistent' : ''
+                ]
+                    .filter(Boolean)
+                    .join(' ');
                 return (
                     <CellActionButton
                         key={item.key}
                         item={item}
-                        className="theia-notebook-cell-toolbar-item nuke-notebook-workbench-cell-toolbar-button"
+                        className={buttonClass}
                         showLabel={showLabel}
-                        tabIndex={cellToolbarTabIndex(keys, resolvedActiveKey, item.key)}
+                        tabIndex={persistent ? 0 : cellToolbarTabIndex(keys, resolvedActiveKey, item.key)}
                         expanded={expanded}
                         controlsId={controlsId}
                         buttonRef={(element) => {
@@ -509,6 +532,82 @@ const WorkbenchCellToolbarView: React.FC<WorkbenchCellToolbarViewProps> = ({ get
             })}
             {openMenu && <LocalCellMenu id={menuId} menu={openMenu} host={host} onClose={closeLocalMenu} />}
         </div>
+    );
+};
+
+interface WorkbenchCellActionsTriggerProps {
+    readonly getSnapshot: () => CellToolbarLayout;
+    readonly host: CellActionHost;
+}
+
+const WorkbenchCellActionsTrigger: React.FC<WorkbenchCellActionsTriggerProps> = ({ getSnapshot, host }) => {
+    const [openMenu, setOpenMenu] = React.useState<OpenLocalMenu | undefined>(undefined);
+    const buttonRef = React.useRef<HTMLButtonElement | null>(null);
+    const openMenuRef = React.useRef<OpenLocalMenu | undefined>(undefined);
+    openMenuRef.current = openMenu;
+    const menuId = React.useId();
+
+    const closeLocalMenu = React.useCallback((restoreFocus: boolean): void => {
+        const current = openMenuRef.current;
+        openMenuRef.current = undefined;
+        setOpenMenu(undefined);
+        if (restoreFocus && current?.trigger && current.trigger.isConnected) {
+            current.trigger.focus();
+        }
+    }, []);
+
+    const onTriggerClick = (event: React.MouseEvent<HTMLButtonElement>): void => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (openMenuRef.current) {
+            closeLocalMenu(false);
+            return;
+        }
+        const items = flattenCellToolbarActions(getSnapshot());
+        if (items.length === 0) {
+            return;
+        }
+        const position = computeMenuPosition(event.currentTarget, items.length);
+        const next: OpenLocalMenu = {
+            key: 'persistent-cell-actions',
+            menuKey: 'overflow',
+            label: WORKBENCH_CELL_LABELS.toolbar,
+            items,
+            edge: 'first',
+            left: position.left,
+            top: position.top,
+            trigger: event.currentTarget
+        };
+        openMenuRef.current = next;
+        setOpenMenu(next);
+    };
+
+    const button = (
+        <button
+            ref={buttonRef}
+            type="button"
+            className="nuke-notebook-workbench-cell-actions-trigger"
+            aria-label={WORKBENCH_CELL_LABELS.toolbar}
+            aria-haspopup="menu"
+            aria-expanded={openMenu ? 'true' : 'false'}
+            aria-controls={openMenu ? menuId : undefined}
+            onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            }}
+            onClick={onTriggerClick}
+        >
+            <span className="codicon codicon-ellipsis nuke-notebook-workbench-cell-icon" aria-hidden="true" />
+        </button>
+    );
+
+    return (
+        <>
+            <Tooltip content={WORKBENCH_CELL_LABELS.cellTooltip} position="bottom">
+                {button}
+            </Tooltip>
+            {openMenu && <LocalCellMenu id={menuId} menu={openMenu} host={host} onClose={closeLocalMenu} />}
+        </>
     );
 };
 
@@ -637,6 +736,16 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
         return <WorkbenchCellSidebarView getSnapshot={getSnapshot} onContextChanged={this.workbenchContextChange} host={host} />;
     }
 
+    /**
+     * Persistent ellipsis trigger rendered inside idle Workbench code cards.
+     * Opens the same stock/workbench actions as the contextual toolbar.
+     */
+    renderCellActionsTrigger(menuPath: string[], cell: NotebookCellModel, itemOptions: toolbarItemOptions): React.ReactNode {
+        const host = this.createHost(menuPath, cell, itemOptions);
+        const getSnapshot = (): CellToolbarLayout => this.buildToolbarLayout(menuPath, cell, itemOptions);
+        return <WorkbenchCellActionsTrigger getSnapshot={getSnapshot} host={host} />;
+    }
+
     private refreshContextSubscription(): void {
         this.workbenchContextSubscription.dispose();
         this.workbenchContextSubscription = new DisposableCollection();
@@ -736,11 +845,12 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
             cellKind: typeof cell?.cellKind === 'number' ? cell.cellKind : -1,
             hasAttachments,
             canToggleOutputs: this.hasCommand(NotebookCellCommands.TOGGLE_CELL_OUTPUT.id),
-            canShowInResults: this.hasCommand('nuke.notebook.showOutputInResults'),
+            canShowInResults: this.hasCommand(WORKBENCH_CELL_COMMANDS.showOutputInResults),
+            canChangeLanguage: this.hasCommand(NotebookCellCommands.CHANGE_CELL_LANGUAGE?.id ?? WORKBENCH_CELL_COMMANDS.changeLanguage),
             hasOutputs: Boolean(cell && Array.isArray(cell.outputs) && cell.outputs.length > 0),
             outputVisible: (cell as { outputVisible?: boolean } | undefined)?.outputVisible !== false
         });
-        return buildCellToolbarLayout({ stockEntries, insertMenu, cellMenu });
+        return buildCellToolbarLayout({ stockEntries, insertMenu, cellMenu, inlineLimit: WORKBENCH_CELL_COMPACT_INLINE_LIMIT });
     }
 
     private hasCommand(id: string): boolean {
@@ -884,6 +994,13 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
             case 'convert-to-markdown':
                 convertCell(model, cell, 'markdown');
                 break;
+            case 'change-language': {
+                const commandId = WORKBENCH_CELL_COMMANDS.changeLanguage;
+                if (this.hasCommand(commandId) && model.cells.indexOf(cell) >= 0) {
+                    void this.workbenchCommandRegistry.executeCommand(commandId, model, cell);
+                }
+                break;
+            }
             case 'toggle-outputs': {
                 const commandId = NotebookCellCommands.TOGGLE_CELL_OUTPUT.id;
                 const editorService = this.workbenchNotebookEditorWidgetService;

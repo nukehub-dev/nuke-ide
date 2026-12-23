@@ -89,6 +89,10 @@ import type {
     WorkbenchToolbarViewModel
 } from './notebook-workbench-toolbar-model';
 import { WorkbenchNotebookRuntimeStatus } from './notebook-workbench-runtime-status';
+import { NotebookWorkbenchContext } from './notebook-workbench-context';
+import { WorkbenchNotebookShell } from './notebook-workbench-shell';
+import type { DerivedWorkbenchLayout } from './layout/notebook-workbench-layout-model';
+import type { WorkbenchLayoutController } from './layout/notebook-workbench-layout-controller';
 import './notebook-workbench.css';
 
 /** Live command ids, labels and icons for the workbench toolbar. */
@@ -102,6 +106,7 @@ export const WORKBENCH_TOOLBAR_CONFIG: WorkbenchToolbarConfig = {
     },
     nuke: {
         outline: NOTEBOOK_COMMANDS.TOGGLE_OUTLINE,
+        inspect: 'nuke.notebook.toggleInspector',
         runSection: NOTEBOOK_COMMANDS.RUN_SECTION,
         results: NOTEBOOK_COMMANDS.TOGGLE_RESULTS,
         restart: NOTEBOOK_COMMANDS.RESTART,
@@ -112,8 +117,14 @@ export const WORKBENCH_TOOLBAR_CONFIG: WorkbenchToolbarConfig = {
         toolbar: 'Notebook actions',
         outline: 'Outline',
         outlineTooltip: NOTEBOOK_COMMAND_LABELS.TOGGLE_OUTLINE,
+        inspect: 'Inspect',
+        inspectTooltip: 'Toggle notebook inspector',
         code: 'Code',
-        markdown: 'Markdown',
+        codeTooltip: 'Add Code cell',
+        codeAccessible: 'Code — Add Code cell',
+        markdown: 'Text',
+        markdownTooltip: 'Add Markdown cell',
+        markdownAccessible: 'Text — Add Markdown cell',
         add: 'Add',
         runAll: 'Run All',
         runSection: 'Run Section',
@@ -131,6 +142,8 @@ export const WORKBENCH_TOOLBAR_CONFIG: WorkbenchToolbarConfig = {
     },
     icons: {
         outline: 'codicon codicon-list-tree',
+        inspect: 'codicon codicon-layout-sidebar-right',
+        runAll: 'codicon codicon-play',
         runSection: 'codicon codicon-run',
         results: 'codicon codicon-output',
         restart: 'codicon codicon-debug-restart',
@@ -139,7 +152,8 @@ export const WORKBENCH_TOOLBAR_CONFIG: WorkbenchToolbarConfig = {
         selectKernel: 'codicon codicon-server-environment',
         add: 'codicon codicon-add',
         more: 'codicon codicon-ellipsis',
-        actions: 'codicon codicon-ellipsis'
+        actions: 'codicon codicon-ellipsis',
+        chevronDown: 'codicon codicon-chevron-down'
     }
 };
 
@@ -158,6 +172,11 @@ export interface WorkbenchNotebookMainToolbarProps {
     readonly executionStateService?: NotebookExecutionStateService;
     readonly notebookService?: NotebookService;
     readonly messageService?: MessageService;
+    readonly layout?: WorkbenchLayoutController;
+    readonly outlineVisible?: boolean;
+    readonly inspectorVisible?: boolean;
+    readonly outlinePaneId?: string;
+    readonly inspectorPaneId?: string;
 }
 
 interface WorkbenchToolbarErrorBoundaryProps extends NotebookMainToolbarProps {
@@ -250,13 +269,17 @@ const ToolbarMenuItem: React.FC<ToolbarMenuItemProps> = ({ entry, itemRef, onFoc
     const action = entry.action;
     const disabled = !action.enabled;
     const description = disabled ? action.disabledReason : action.description;
+    const isToggle = action.category === 'outline' || action.category === 'inspect';
+    const checked = action.checked === true;
     const button = (
         <button
             ref={itemRef}
             type="button"
-            role="menuitem"
+            role={isToggle ? 'menuitemcheckbox' : 'menuitem'}
+            aria-checked={isToggle ? (checked ? 'true' : 'false') : undefined}
+            aria-label={action.accessibleName ?? action.label}
             tabIndex={-1}
-            className="nuke-notebook-workbench-menu-item"
+            className={`nuke-notebook-workbench-menu-item${checked ? ' nuke-notebook-workbench-menu-item-checked' : ''}`}
             aria-disabled={disabled ? 'true' : undefined}
             onFocus={() => onFocusIndex(entry.actionIndex)}
             onClick={() => {
@@ -271,6 +294,12 @@ const ToolbarMenuItem: React.FC<ToolbarMenuItemProps> = ({ entry, itemRef, onFoc
                 <span className="nuke-notebook-workbench-menu-item-label">{action.label}</span>
                 {description && <span className="nuke-notebook-workbench-menu-item-description">{description}</span>}
             </span>
+            {isToggle && (
+                <span
+                    className={`nuke-notebook-workbench-menu-item-check codicon ${checked ? 'codicon-check' : 'codicon-blank'}`}
+                    aria-hidden="true"
+                />
+            )}
         </button>
     );
     if (!disabled) {
@@ -547,14 +576,18 @@ const WorkbenchMenuControl: React.FC<WorkbenchMenuControlProps> = ({ control, ta
 const WorkbenchActionControl: React.FC<{
     readonly control: Extract<ToolbarControlDescriptor, { readonly type: 'action' }>;
     readonly tabIndex: 0 | -1;
+    readonly expanded?: boolean;
+    readonly controlsId?: string;
     readonly registerControl: (key: string, element: HTMLButtonElement | null) => void;
     readonly onFocusControl: (key: string) => void;
     readonly onActivate: (action: ToolbarActionDescriptor) => void;
-}> = ({ control, tabIndex, registerControl, onFocusControl, onActivate }) => {
+}> = ({ control, tabIndex, expanded, controlsId, registerControl, onFocusControl, onActivate }) => {
     const action = control.action;
     const disabled = !action.enabled;
     const showLabel = control.display === 'label' || !action.icon;
     const tooltip = disabled ? (action.disabledReason ?? action.tooltip) : action.tooltip;
+    const isPaneToggle = action.category === 'outline' || action.category === 'inspect';
+    const active = isPaneToggle && expanded === true;
     const assignRef = React.useCallback(
         (element: HTMLButtonElement | null): void => registerControl(control.key, element),
         [control.key, registerControl]
@@ -563,6 +596,7 @@ const WorkbenchActionControl: React.FC<{
         'nuke-notebook-workbench-control',
         control.variant === 'primary' ? 'nuke-notebook-workbench-action-primary' : '',
         action.category === 'interrupt' ? 'nuke-notebook-workbench-action-interrupt' : '',
+        active ? 'nuke-notebook-workbench-control-active' : '',
         showLabel ? '' : 'nuke-notebook-workbench-control-icon-only'
     ]
         .filter((part) => part.length > 0)
@@ -574,9 +608,11 @@ const WorkbenchActionControl: React.FC<{
                     ref={assignRef}
                     type="button"
                     className={className}
-                    aria-label={action.label}
+                    aria-label={action.accessibleName ?? action.label}
+                    aria-expanded={isPaneToggle ? (expanded ? 'true' : 'false') : undefined}
+                    aria-controls={isPaneToggle ? controlsId : undefined}
                     aria-disabled={disabled ? 'true' : undefined}
-                    aria-pressed={action.checked ? 'true' : undefined}
+                    aria-pressed={!isPaneToggle && action.checked ? 'true' : undefined}
                     tabIndex={tabIndex}
                     data-nuke-workbench-control="true"
                     data-nuke-workbench-key={control.key}
@@ -608,7 +644,7 @@ const WorkbenchKernelControl: React.FC<{
     const disabled = !action.enabled;
     const display = control.display;
     const showLabel = display !== 'icon';
-    const showStatusText = display === 'named' || display === 'compact';
+    const showStatusText = presentation.showStatusText;
     const tooltip = disabled ? (action.disabledReason ?? presentation.tooltip) : presentation.tooltip;
     const assignRef = React.useCallback(
         (element: HTMLButtonElement | null): void => registerControl(control.key, element),
@@ -643,14 +679,31 @@ const WorkbenchKernelControl: React.FC<{
                         onActivate(action);
                     }}
                 >
-                    {action.icon && <span className={toolbarIconClass(action.icon)} aria-hidden="true" />}
-                    {showLabel && <span className="nuke-notebook-workbench-kernel-label">{presentation.label}</span>}
-                    <span
-                        className={`nuke-notebook-workbench-kernel-status-dot nuke-notebook-workbench-status-${presentation.status}`}
-                        aria-hidden="true"
-                    />
-                    {showStatusText && presentation.statusText && (
-                        <span className="nuke-notebook-workbench-kernel-status-text">{presentation.statusText}</span>
+                    {display === 'icon' ? (
+                        <>
+                            {action.icon && <span className={toolbarIconClass(action.icon)} aria-hidden="true" />}
+                            <span
+                                className={`nuke-notebook-workbench-kernel-status-dot nuke-notebook-workbench-status-${presentation.status}`}
+                                aria-hidden="true"
+                            />
+                        </>
+                    ) : (
+                        <>
+                            <span
+                                className={`nuke-notebook-workbench-kernel-status-dot nuke-notebook-workbench-status-${presentation.status}`}
+                                aria-hidden="true"
+                            />
+                            {showLabel && <span className="nuke-notebook-workbench-kernel-label">{presentation.label}</span>}
+                            {showStatusText && presentation.statusText && (
+                                <span className="nuke-notebook-workbench-kernel-status-text">{presentation.statusText}</span>
+                            )}
+                            <span
+                                className={
+                                    toolbarIconClass(WORKBENCH_TOOLBAR_CONFIG.icons.chevronDown) + ' nuke-notebook-workbench-kernel-chevron'
+                                }
+                                aria-hidden="true"
+                            />
+                        </>
                     )}
                 </button>
             </Tooltip>
@@ -929,6 +982,8 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
             ...(selectedKernelLike ? { selectedKernel: selectedKernelLike } : {}),
             ...(sessionState ? { sessionState: sessionState as unknown as KernelSessionStateLike } : {}),
             executionRunning,
+            outlineVisible: props.outlineVisible === true,
+            inspectorVisible: props.inspectorVisible === true,
             ...(measuredWidth !== undefined ? { width: measuredWidth } : {})
         };
         return buildWorkbenchToolbarViewModel(input);
@@ -966,7 +1021,11 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
             return;
         }
         try {
-            if (action.invocation.kind === 'menu') {
+            if (action.invocation.kind === 'pane') {
+                // Embedded panes are toggled on the editor-local layout controller;
+                // never execute the global outline/results dock command from here.
+                props.layout?.togglePane(action.invocation.pane);
+            } else if (action.invocation.kind === 'menu') {
                 const run = action.invocation.node.run;
                 if (typeof run !== 'function') {
                     throw new Error('The command is no longer available.');
@@ -1042,11 +1101,25 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
     const renderControl = (control: ToolbarControlDescriptor): React.ReactNode => {
         const tabIndex = resolveRovingTabIndex(activeKey, visibleKeys, control.key);
         if (control.type === 'action') {
+            const paneExpanded =
+                control.action.category === 'outline'
+                    ? props.outlineVisible === true
+                    : control.action.category === 'inspect'
+                      ? props.inspectorVisible === true
+                      : undefined;
+            const paneControlsId =
+                control.action.category === 'outline'
+                    ? props.outlinePaneId
+                    : control.action.category === 'inspect'
+                      ? props.inspectorPaneId
+                      : undefined;
             return (
                 <WorkbenchActionControl
                     key={buildRowKey(control)}
                     control={control}
                     tabIndex={tabIndex}
+                    expanded={paneExpanded}
+                    controlsId={paneControlsId}
                     registerControl={registerControl}
                     onFocusControl={handleControlFocus}
                     onActivate={(action) => {
@@ -1083,28 +1156,46 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
         );
     };
 
-    const groupedNodes: React.ReactNode[] = [];
+    const groupedNodes: Array<{ id: string; items: React.ReactNode[]; index: number }> = [];
     let currentGroup: { id: string; items: React.ReactNode[]; index: number } | undefined;
     for (const control of viewModel.controls) {
         if (!currentGroup || currentGroup.id !== control.group) {
             if (currentGroup) {
-                groupedNodes.push(
-                    <div key={`group:${currentGroup.id}:${currentGroup.index}`} className="nuke-notebook-workbench-group">
-                        {currentGroup.items}
-                    </div>
-                );
+                groupedNodes.push(currentGroup);
             }
             currentGroup = { id: control.group, items: [], index: groupedNodes.length };
         }
         currentGroup.items.push(renderControl(control));
     }
     if (currentGroup) {
-        groupedNodes.push(
-            <div key={`group:${currentGroup.id}:${currentGroup.index}`} className="nuke-notebook-workbench-group">
-                {currentGroup.items}
-            </div>
-        );
+        groupedNodes.push(currentGroup);
     }
+    const rightGroupIds = new Set(['session', 'inspect']);
+    const leftGroups = groupedNodes.filter((group) => !rightGroupIds.has(group.id));
+    const rightGroups = groupedNodes.filter((group) => rightGroupIds.has(group.id));
+    const leftNodes = leftGroups.map((group, index) => {
+        const separator = index > 0 && (group.id === 'insertion' || group.id === 'execution');
+        return (
+            <React.Fragment key={`group:${group.id}:${group.index}`}>
+                {separator && (
+                    <span
+                        className="nuke-notebook-workbench-toolbar-separator"
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-hidden="true"
+                    />
+                )}
+                <div className="nuke-notebook-workbench-group" data-nuke-workbench-group={group.id}>
+                    {group.items}
+                </div>
+            </React.Fragment>
+        );
+    });
+    const rightNodes = rightGroups.map((group) => (
+        <div key={`group:${group.id}:${group.index}`} className="nuke-notebook-workbench-group" data-nuke-workbench-group={group.id}>
+            {group.items}
+        </div>
+    ));
 
     const toolbarClassName = [
         'nuke-notebook-workbench',
@@ -1124,7 +1215,11 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
             aria-orientation="horizontal"
             onKeyDown={onToolbarKeyDown}
         >
-            {groupedNodes}
+            <div className="nuke-notebook-workbench-toolbar-left">{leftNodes}</div>
+            {rightGroups.length > 0 && leftGroups.length > 0 && (
+                <div className="nuke-notebook-workbench-toolbar-spacer" aria-hidden="true" />
+            )}
+            {rightGroups.length > 0 && <div className="nuke-notebook-workbench-toolbar-right">{rightNodes}</div>}
         </div>
     );
 };
@@ -1177,6 +1272,10 @@ export class WorkbenchNotebookMainToolbarRenderer extends NotebookMainToolbarRen
     @optional()
     protected readonly messageService?: MessageService;
 
+    @inject(NotebookWorkbenchContext)
+    @optional()
+    protected readonly workbenchContext?: NotebookWorkbenchContext;
+
     render(notebookModel: NotebookModel, editorNode: HTMLElement): React.ReactNode {
         const stockProps: NotebookMainToolbarProps = {
             notebookModel,
@@ -1188,34 +1287,61 @@ export class WorkbenchNotebookMainToolbarRenderer extends NotebookMainToolbarRen
             notebookContextManager: this.notebookContextManager,
             contextMenuRenderer: this.contextMenuRenderer
         };
+        const toolbarElements = {
+            notebookModel,
+            editorNode,
+            menuRegistry: this.menuRegistry,
+            notebookKernelService: this.notebookKernelService,
+            commandRegistry: this.commandRegistry,
+            contextKeyService: this.contextKeyService,
+            sessionService: this.notebookSessionService,
+            kernelController: this.notebookKernelController,
+            executionStateService: this.executionStateService,
+            notebookService: this.notebookService,
+            messageService: this.messageService
+        };
+        const runtimeStatus = (
+            <WorkbenchNotebookRuntimeStatus
+                notebookModel={notebookModel}
+                commandRegistry={this.commandRegistry}
+                notebookKernelService={this.notebookKernelService}
+                contextKeyService={this.contextKeyService}
+                sessionService={this.notebookSessionService}
+                kernelController={this.notebookKernelController}
+                executionStateService={this.executionStateService}
+                notebookService={this.notebookService}
+                messageService={this.messageService}
+            />
+        );
+        const context = this.workbenchContext;
+        if (context) {
+            return (
+                <WorkbenchToolbarErrorBoundary {...stockProps} messageService={this.messageService}>
+                    <WorkbenchNotebookShell
+                        notebookModel={notebookModel}
+                        editorNode={editorNode}
+                        context={context}
+                        runtimeStatus={runtimeStatus}
+                        renderToolbar={(layout: DerivedWorkbenchLayout, paneIds) => (
+                            <WorkbenchNotebookMainToolbar
+                                {...toolbarElements}
+                                layout={context.layout}
+                                outlineVisible={layout.outlineVisible}
+                                inspectorVisible={layout.inspectorVisible}
+                                outlinePaneId={paneIds.outline}
+                                inspectorPaneId={paneIds.inspector}
+                            />
+                        )}
+                    />
+                </WorkbenchToolbarErrorBoundary>
+            );
+        }
         return (
             <>
                 <WorkbenchToolbarErrorBoundary {...stockProps} messageService={this.messageService}>
-                    <WorkbenchNotebookMainToolbar
-                        notebookModel={notebookModel}
-                        editorNode={editorNode}
-                        menuRegistry={this.menuRegistry}
-                        notebookKernelService={this.notebookKernelService}
-                        commandRegistry={this.commandRegistry}
-                        contextKeyService={this.contextKeyService}
-                        sessionService={this.notebookSessionService}
-                        kernelController={this.notebookKernelController}
-                        executionStateService={this.executionStateService}
-                        notebookService={this.notebookService}
-                        messageService={this.messageService}
-                    />
+                    <WorkbenchNotebookMainToolbar {...toolbarElements} />
                 </WorkbenchToolbarErrorBoundary>
-                <WorkbenchNotebookRuntimeStatus
-                    notebookModel={notebookModel}
-                    commandRegistry={this.commandRegistry}
-                    notebookKernelService={this.notebookKernelService}
-                    contextKeyService={this.contextKeyService}
-                    sessionService={this.notebookSessionService}
-                    kernelController={this.notebookKernelController}
-                    executionStateService={this.executionStateService}
-                    notebookService={this.notebookService}
-                    messageService={this.messageService}
-                />
+                {runtimeStatus}
             </>
         );
     }

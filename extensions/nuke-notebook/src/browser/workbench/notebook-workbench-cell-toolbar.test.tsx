@@ -37,7 +37,8 @@ vi.mock('@theia/notebook/lib/browser/contributions/notebook-cell-actions-contrib
         INSERT_NEW_CELL_BELOW_COMMAND: { id: 'notebook.cell.insertCodeCellBelowAndFocusContainer' },
         INSERT_MARKDOWN_CELL_ABOVE_COMMAND: { id: 'notebook.cell.insertMarkdownCellAbove' },
         INSERT_MARKDOWN_CELL_BELOW_COMMAND: { id: 'notebook.cell.insertMarkdownCellBelow' },
-        TOGGLE_CELL_OUTPUT: { id: 'notebook.cell.toggleOutputs' }
+        TOGGLE_CELL_OUTPUT: { id: 'notebook.cell.toggleOutputs' },
+        CHANGE_CELL_LANGUAGE: { id: 'notebook.cell.changeLanguage' }
     }
 }));
 vi.mock('@theia/notebook/lib/browser/service/notebook-context-manager', () => ({
@@ -79,7 +80,8 @@ const INSERT_COMMAND_IDS = [
     'notebook.cell.insertCodeCellAboveAndFocusContainer',
     'notebook.cell.insertCodeCellBelowAndFocusContainer',
     'notebook.cell.insertMarkdownCellAbove',
-    'notebook.cell.insertMarkdownCellBelow'
+    'notebook.cell.insertMarkdownCellBelow',
+    'notebook.cell.changeLanguage'
 ];
 
 function commandNode(
@@ -229,7 +231,7 @@ function renderSidebar(
 }
 
 describe('WorkbenchNotebookCellToolbarFactory rendering', () => {
-    it('renders real accessible buttons, stock labels and workbench menus without native title attributes', () => {
+    it('renders compact icon-only accessible buttons and workbench menus without native title attributes', () => {
         const harness = makeHarness();
         const markup = renderToolbar(harness);
         expect(markup).toContain('class="theia-notebook-cell-toolbar nuke-notebook-workbench-cell-toolbar"');
@@ -237,20 +239,23 @@ describe('WorkbenchNotebookCellToolbarFactory rendering', () => {
         expect(markup).toContain('aria-label="Cell actions"');
         expect(markup).toContain('type="button"');
         expect(markup).not.toMatch(/\btitle=/);
-        expect(markup).toContain('aria-label="Edit Cell"');
-        expect(markup).toContain('aria-label="Execute Above Cells"');
         expect(markup).toContain('aria-label="Insert"');
         expect(markup).toContain('aria-label="Cell"');
         expect(markup).toContain('aria-label="More"');
+        expect(markup).toContain('nuke-notebook-workbench-cell-toolbar-persistent');
         expect(markup).toContain('aria-haspopup="menu"');
         expect(markup).toContain('aria-expanded="false"');
         expect(markup).toContain('theia-notebook-cell-toolbar-item');
-        expect(markup).toContain('nuke-notebook-workbench-cell-button-labeled');
+        expect(markup).toContain('nuke-notebook-workbench-cell-button-icon-only');
+        expect(markup).not.toContain('nuke-notebook-workbench-cell-button-labeled');
         expect(markup).toContain('nuke-notebook-workbench-cell-icon');
         expect(markup).toContain('aria-hidden="true"');
         expect(markup).toContain('tabindex="0"');
         expect(markup).toContain('tabindex="-1"');
         expect(markup).not.toContain('aria-label="Hidden Action"');
+        // Stock commands spill into the compact More menu instead of widening the toolbar.
+        expect(markup).not.toContain('aria-label="Edit Cell"');
+        expect(markup).not.toContain('aria-label="Execute Above Cells"');
     });
 
     it('hides insertion actions when the model is read-only or commands are absent', () => {
@@ -266,6 +271,7 @@ describe('WorkbenchNotebookCellToolbarFactory rendering', () => {
 
     it('marks disabled stock actions as aria-disabled and preserves stock submenus', () => {
         const harness = makeHarness({
+            readOnly: true,
             toolbarNodes: [
                 commandNode('notebook.cell.edit', 'Edit Cell', 'codicon codicon-edit', { enabled: false }),
                 submenuNode('more', 'More', 'codicon codicon-ellipsis', [commandNode('third.party', 'Third Party')])
@@ -276,6 +282,22 @@ describe('WorkbenchNotebookCellToolbarFactory rendering', () => {
         expect(markup).toContain('aria-disabled="true"');
         expect(markup).toContain('aria-label="More"');
         expect(markup).toContain('aria-haspopup="menu"');
+        expect(markup).not.toMatch(/\btitle=/);
+    });
+
+    it('renders a persistent ellipsis actions trigger inside idle code cards', () => {
+        const harness = makeHarness();
+        const node = harness.factory.renderCellActionsTrigger(
+            ['notebook-cell-actions-menu'],
+            harness.cell as never,
+            harness.itemOptions as never
+        );
+        const markup = renderToStaticMarkup(node as React.ReactElement);
+        expect(markup).toContain('class="nuke-notebook-workbench-cell-actions-trigger"');
+        expect(markup).toContain('aria-label="Cell actions"');
+        expect(markup).toContain('aria-haspopup="menu"');
+        expect(markup).toContain('aria-expanded="false"');
+        expect(markup).toContain('codicon-ellipsis');
         expect(markup).not.toMatch(/\btitle=/);
     });
 

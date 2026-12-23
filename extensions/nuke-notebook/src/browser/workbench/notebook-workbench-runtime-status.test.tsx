@@ -172,6 +172,21 @@ describe('RuntimeStatusBanner markup and accessibility', () => {
         expect(html).not.toContain(' title=');
     });
 
+    it('hides the startup strip while keeping one polite live announcement', () => {
+        const html = renderBanner(
+            {
+                selectedKernel: { label: 'study-py' },
+                sessionState: fakeSessionState({ status: 'starting', activeCellHandles: [], queuedCellHandles: [] })
+            },
+            { announcement: { id: 1, text: 'Starting study-py.' } }
+        );
+        expect(html).toContain('role="status"');
+        expect(html).toContain('Starting study-py.');
+        expect(html).not.toContain('aria-label="Notebook runtime status"');
+        expect(html).not.toContain('Starting the Python kernel for this notebook.');
+        expect(html).not.toContain('<button');
+    });
+
     it('renders running status with current cell, real buttons and no native title hints', () => {
         const html = renderBanner(
             {
@@ -183,7 +198,7 @@ describe('RuntimeStatusBanner markup and accessibility', () => {
         expect(html).toContain('role="region"');
         expect(html).toContain('aria-label="Notebook runtime status"');
         expect(html).toContain('Running Cell 2');
-        expect(html).toContain('Progress is indeterminate.');
+        expect(html).not.toContain('Progress is indeterminate.');
         expect(html).toContain('role="status"');
         expect(html).toContain('Started Cell 2.');
         expect(html).toContain('<button');
