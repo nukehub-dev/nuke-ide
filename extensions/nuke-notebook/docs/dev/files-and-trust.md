@@ -36,14 +36,19 @@ the source URI delegates to the normal save path. Non-notebook widgets use the s
 `FilesystemSaveableService` behavior unchanged.
 
 Existing destinations always require explicit consent for the normalized URI. On the browser dialog
-`confirmOverwrite` prompts for the normalized path; when normalization changes an existing target in
-an Electron shell, the service shows its own in-app confirmation for the normalized URI instead of
-inheriting the native picker's blanket acceptance. The service resolves and records the destination
-version (`mtime`/`etag`/size fingerprint) before prompting, so consent is bound to the exact normalized
-URI and observed version. It revalidates immediately after consent and again after serialization; any
-change or unavailable metadata cancels the write, warns that the destination changed, and returns to a
-fresh Save dialog/consent without touching disk. Explicit overwrites then call
-`NukeNotebookBackendService.replaceFileConditional` with the same expected version rather than relying
+`confirmOverwrite` prompts for the normalized path. In an Electron shell the service always shows its
+own in-app confirmation for the normalized URI, including when the path already has the canonical
+`.ipynb` suffix, because the native picker's consent is not tied to the destination version token
+observed here. The service resolves destination metadata and asks
+`NukeNotebookBackendService.readFileVersion` for a strong opaque version token before prompting.
+`src/node/notebook-file-writer.ts` derives that token from the normalized destination path, device and
+inode identity, high-resolution mtime, byte length and a SHA-256 content digest, so a replacement
+cannot match by preserving size and millisecond timestamps; non-regular and missing destinations fail
+closed. Consent is bound to the normalized URI and token. The service revalidates the token
+immediately after consent and again after serialization; any token change, missing metadata or
+non-regular destination cancels the write, warns that the destination changed, and returns to a fresh
+Save dialog/consent without touching disk. Explicit overwrites then call
+`NukeNotebookBackendService.replaceFileConditional` with the same expected token rather than relying
 on the browser `FileService.writeFile` optimistic stat-then-write gap.
 
 `src/node/notebook-file-writer.ts` is the local storage boundary for both Save As outcomes and accepts
@@ -53,16 +58,41 @@ atomic no-replace hard link (`fs.link`) and the owned temporary entry is removed
 destination returns `exists` with its bytes unchanged; unsupported schemes, unavailable hard-link
 publishing, invalid paths, permission errors and oversized content fail safely. Failed writes or
 closes clean only owned temporary entries and never unlink the public destination, so a competing file
-created by another writer survives. Conditional overwrite stages the new bytes the same way, moves the
-current destination atomically to a private displaced entry, verifies its version at the storage
-boundary (including same-size replacements whose mtime/etag changed), and either restores the
-displaced file no-replace and returns `modified` or publishes the staged file with a no-replace hard
-link. Restoration and publish failures preserve competing bytes; a concurrent creation at the final
-publish returns `modified` without overwriting it. This is a storage-boundary version check and
-no-replace publish, not a claim of atomic compare-and-swap on providers that cannot supply one.
-`modified` warns with the destination name and re-prompts for another name or fresh consent. If the
-backend methods are unavailable, Save As reports an error and leaves the source untouched instead of
-falling back to a non-exclusive or unguarded write.
+created by another writer survives. Conditional overwrite stages the new bytes the same way, rejects
+non-regular destinations before moving them, moves the current destination atomically to a private
+displaced entry, recomputes its token at the storage boundary (excluding the service's own rename
+effects), and either restores the displaced file no-replace and returns `modified` or publishes the
+staged file with a no-replace hard link. Equal-size/timestamp replacements with a different inode and
+same-inode edits with preserved size/timestamp fail the token check. A directory or other non-regular
+object appearing before the move, or racing into the path before the rename, is handled by type:
+linkable non-regular entries such as symlinks are restored with a no-replace hard link so a newly
+created public file is not replaced, while a directory is restored to its original pathname only when
+the public path is absent instead of becoming a hidden conflict entry. A competing file at that path is
+preserved and the displaced object is retained as a recoverable copy. Restoration and publish failures
+preserve competing bytes; a concurrent creation at the final publish returns `modified` without
+overwriting it. After publishing, the backend rechecks the displaced object's token before removing its
+link: bytes written through an already-open handle after validation are retained as a recovery copy
+instead of being discarded. This catches completed late handle writes observed at that recheck, but a
+portable filesystem check cannot eliminate writes through an already-open handle after the final
+recheck, so it is not a claim of atomic compare-and-swap.
+
+When the public path is occupied and publication or restoration cannot put the displaced original back,
+or when the post-publish recheck detects late open-handle bytes, the conflicting object is retained
+alongside the destination as a discoverable sibling named
+`<notebook>.recovered-<timestamp>-<short-id>.ipynb`; on a post-publish detection Save As reports success
+with the target snapshot saved and returns `recoveryPath`, while conflict failures return `modified`
+with `recoveryPath`. Recovery basenames are budgeted for common filesystem byte limits and the warning
+prefix: the stem is truncated on UTF-8 code-point boundaries so the complete sibling name is at most
+176 UTF-16 string units and 250 UTF-8 bytes including the timestamp/id suffix and extension; each
+complete code point is counted in both units, so emoji are never split and remain within the bounded warning. The frontend shows
+a bounded warning (at most 240 UTF-16 string units) that includes the complete recovery basename, abbreviating
+an overlong directory prefix with `.../`. `modified` also warns with the destination name and re-prompts
+for another name or fresh consent. If a process exits in the short interval after the destination is
+moved to a private `.nuke-notebook-<id>.displaced.tmp` entry and before publication, the public pathname
+is absent and the original bytes remain only in that same-directory temporary file; there is no automatic
+startup recovery, so manual recovery uses that file. If the backend methods are unavailable, Save As
+reports an error and leaves the source untouched instead of falling back to a non-exclusive or
+unguarded write.
 
 Save As captures the source widget, model, URI and `SafeNotebookModel.contentRevision` synchronously
 with serialization; `serialize()` clones notebook data synchronously so later cell insertion,
@@ -77,9 +107,10 @@ fire-and-forget so their dismissal lifetime never blocks re-prompting.
 
 `src/browser/editor/notebook-saveable-service.test.ts` and
 `src/node/notebook-file-writer.test.ts` cover these contracts with delayed serialization, delayed
-write and open replies, source close/retry, pre-prompt/post-consent/post-serialization destination
-version races, conditional backend write results, unavailable exclusivity/overwrite backends, staged
-write/close failures with competing destinations, same-size replacements, hard-link publication and
+write and open replies, source close/retry, pre-prompt/post-consent/post-serialization token races,
+conditional backend write/recovery results, unavailable exclusivity/overwrite/version backends, staged
+write/close failures with competing destinations, equal-size/timestamp replacement and same-inode
+edits, directory rejection and inspection/rename races, hard-link publication and discoverable
 conflict restoration on real files. The tracked browser regression spec is
 `tests/ui/notebook-save-as-safety.spec.ts` (see `tests/ui/NOTEBOOK_PROFILE_E2E.md`). Electron native
 dialog behavior and cross-platform case normalization still need packaged-host verification.

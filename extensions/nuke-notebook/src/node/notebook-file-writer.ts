@@ -36,11 +36,14 @@
  * so competing files are preserved byte-for-byte and reported as structured
  * conflicts instead.
  *
- * Conditional replacement checks the expected storage version, stages the new
- * contents, moves the current destination aside, and only publishes with a
- * no-replace link when the displaced file still matches the expected version.
- * It is race-safe and never claims atomic compare-and-swap semantics: a
- * concurrent destination is always preserved and reported as modified.
+ * Conditional replacement accepts an opaque backend-issued version token bound
+ * to the normalized destination path, file identity, high-resolution mtime and
+ * content digest. It stages new contents, rejects non-regular destinations,
+ * moves the current destination aside, verifies the displaced file's token and
+ * publishes only with a no-replace link. A failed publication or restore keeps
+ * the displaced original as a discoverable recovery sibling when the public
+ * path is occupied. This is a storage-boundary check and no-replace publish,
+ * not a claim of atomic compare-and-swap semantics.
  *
  * Only local `file:` URIs ending in `.ipynb` are accepted; unsupported schemes
  * fail safely rather than falling back to an overwriting write.
@@ -48,13 +51,14 @@
  * @module nuke-notebook/node
  */
 
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
+import type { BigIntStats } from 'fs';
 import type { FileHandle } from 'fs/promises';
 import * as path from 'path';
+import { pipeline } from 'stream/promises';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { URI } from '@theia/core/lib/common/uri';
-import { etag } from '@theia/filesystem/lib/common/files';
 import type {
     NotebookFileCreateErrorCode,
     NotebookFileCreateRequest,
@@ -62,7 +66,9 @@ import type {
     NotebookFileOverwriteErrorCode,
     NotebookFileOverwriteRequest,
     NotebookFileOverwriteResult,
-    NotebookFileVersion
+    NotebookFileVersion,
+    NotebookFileVersionRequest,
+    NotebookFileVersionResult
 } from '../common/nuke-notebook-protocol';
 
 export const MAX_NOTEBOOK_FILE_BYTES = 128 * 1024 * 1024;
@@ -84,8 +90,8 @@ function errorMessage(error: unknown, fallback: string): string {
     return fallback;
 }
 
-function appendPreservedMessage(base: string, conflictName: string): string {
-    const text = `${base} The previous file was preserved as ${conflictName}.`;
+function appendPreservedMessage(base: string, recoveryName: string): string {
+    const text = `${base} The previous file was preserved as ${recoveryName}.`;
     return text.length > 240 ? `${text.slice(0, 237)}...` : text;
 }
 
@@ -114,8 +120,46 @@ function classifiedMessage(code: ClassifiedErrorCode, error: unknown, failedFall
     return errorMessage(error, failedFallback);
 }
 
-function privateTempPath(directory: string, kind: 'stage' | 'probe' | 'displaced' | 'conflict'): string {
+function privateTempPath(directory: string, kind: 'stage' | 'probe' | 'displaced'): string {
     return path.join(directory, `.nuke-notebook-${randomUUID()}.${kind}.tmp`);
+}
+
+// Keep recovery basenames within filesystem byte limits (with a margin below
+// NAME_MAX=255) and short enough for the bounded frontend warning to include
+// the complete filename alongside its fixed prefix. The warning is bounded in
+// JavaScript UTF-16 string units, so budget those while iterating complete code
+// points (emoji count as two UTF-16 units) and keep the UTF-8 byte check.
+const RECOVERY_NAME_MAX_UTF16_UNITS = 176;
+const RECOVERY_NAME_MAX_BYTES = 250;
+
+function truncateRecoveryStem(name: string, maxUnits: number, maxBytes: number): string {
+    let result = '';
+    let units = 0;
+    let bytes = 0;
+    for (const character of name) {
+        const characterUnits = character.length;
+        const characterBytes = Buffer.byteLength(character, 'utf8');
+        if (units + characterUnits > maxUnits || bytes + characterBytes > maxBytes) {
+            break;
+        }
+        result += character;
+        units += characterUnits;
+        bytes += characterBytes;
+    }
+    return result || 'notebook';
+}
+
+function recoveryPathFor(targetPath: string): string {
+    const parsed = path.parse(targetPath);
+    const stamp = new Date()
+        .toISOString()
+        .replace(/[^0-9]/g, '')
+        .slice(0, 14);
+    const suffix = `.recovered-${stamp}-${randomUUID().slice(0, 8)}${parsed.ext || '.ipynb'}`;
+    const maxStemUnits = Math.max(1, RECOVERY_NAME_MAX_UTF16_UNITS - suffix.length);
+    const maxStemBytes = Math.max(4, RECOVERY_NAME_MAX_BYTES - Buffer.byteLength(suffix, 'utf8'));
+    const stem = truncateRecoveryStem(parsed.name || 'notebook', maxStemUnits, maxStemBytes);
+    return path.join(parsed.dir, `${stem}${suffix}`);
 }
 
 function defaultFileMode(): number {
@@ -162,39 +206,274 @@ async function stageNotebookContent(directory: string, content: string): Promise
     }
 }
 
+type SnapshotOutcome =
+    { ok: true; version: NotebookFileVersion } | { ok: false; code: 'missing' | 'notRegular' | 'permission' | 'failed'; message: string };
+
+function versionToken(boundPath: string, stat: BigIntStats, digest: string): string {
+    return createHash('sha256')
+        .update(
+            JSON.stringify([
+                path.resolve(boundPath),
+                stat.dev.toString(),
+                stat.ino.toString(),
+                stat.size.toString(),
+                stat.mtimeNs.toString(),
+                digest
+            ])
+        )
+        .digest('hex');
+}
+
+/**
+ * Compute a strong storage version token for a regular file. The token binds
+ * the normalized destination path to the file identity, high-resolution mtime,
+ * byte length and content digest, so a replacement cannot match merely by
+ * preserving millisecond mtime and size.
+ */
+async function computeNotebookVersion(boundPath: string, readPath: string): Promise<SnapshotOutcome> {
+    let lstat;
+    try {
+        lstat = await fs.lstat(readPath);
+    } catch (error) {
+        if (errorCode(error) === 'ENOENT') {
+            return { ok: false, code: 'missing', message: 'The notebook file does not exist.' };
+        }
+        const code = classifyErrorCode(error);
+        return {
+            ok: false,
+            code: code === 'permission' ? 'permission' : 'failed',
+            message: classifiedMessage(code, error, 'The notebook file version could not be read.')
+        };
+    }
+    if (!lstat.isFile()) {
+        return { ok: false, code: 'notRegular', message: 'The notebook destination is not a regular file.' };
+    }
+
+    let handle: FileHandle | undefined;
+    try {
+        handle = await fs.open(readPath, 'r');
+        const before = await handle.stat({ bigint: true });
+        if (!before.isFile()) {
+            return { ok: false, code: 'notRegular', message: 'The notebook destination is not a regular file.' };
+        }
+        const hash = createHash('sha256');
+        await pipeline(handle.createReadStream({ autoClose: false }), hash);
+        const digest = hash.digest('hex');
+        const after = await handle.stat({ bigint: true });
+        if (
+            !after.isFile() ||
+            after.dev !== before.dev ||
+            after.ino !== before.ino ||
+            after.size !== before.size ||
+            after.mtimeNs !== before.mtimeNs
+        ) {
+            return { ok: false, code: 'failed', message: 'The notebook file changed while its version was being checked.' };
+        }
+        return { ok: true, version: { token: versionToken(boundPath, before, digest) } };
+    } catch (error) {
+        if (errorCode(error) === 'ENOENT') {
+            return { ok: false, code: 'missing', message: 'The notebook file does not exist.' };
+        }
+        const code = classifyErrorCode(error);
+        return {
+            ok: false,
+            code: code === 'permission' ? 'permission' : 'failed',
+            message: classifiedMessage(code, error, 'The notebook file version could not be read.')
+        };
+    } finally {
+        if (handle) {
+            try {
+                await handle.close();
+            } catch {
+                // Ignore close errors after reading the snapshot.
+            }
+        }
+    }
+}
+
+type PreserveOutcome =
+    { status: 'preserved'; recoveryPath: string; conflictName: string } | { status: 'failed'; sourcePath: string; conflictName: string };
+
+async function preserveAsRecoveryCopy(targetPath: string, sourcePath: string): Promise<PreserveOutcome> {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        const candidate = recoveryPathFor(targetPath);
+        try {
+            await fs.link(sourcePath, candidate);
+            await safeUnlink(sourcePath);
+            return { status: 'preserved', recoveryPath: candidate, conflictName: path.basename(candidate) };
+        } catch (error) {
+            if (errorCode(error) === 'EEXIST') {
+                continue;
+            }
+        }
+    }
+    return { status: 'failed', sourcePath, conflictName: path.basename(sourcePath) };
+}
+
 type RestoreOutcome =
     | { status: 'restored' }
-    | { status: 'preserved'; reason: 'conflict' | 'error'; conflictName: string; code?: ClassifiedErrorCode; message?: string };
+    | {
+          status: 'preserved';
+          reason: 'conflict' | 'error';
+          conflictName: string;
+          recoveryPath?: string;
+          code?: ClassifiedErrorCode;
+          message?: string;
+      };
 
-async function restoreDisplaced(targetPath: string, displacedPath: string): Promise<RestoreOutcome> {
-    const directory = path.dirname(targetPath);
+async function restoreLinkableDisplaced(targetPath: string, displacedPath: string): Promise<RestoreOutcome> {
     try {
         await fs.link(displacedPath, targetPath);
     } catch (error) {
-        const reason = errorCode(error) === 'EEXIST' ? 'conflict' : 'error';
-        const conflictPath = privateTempPath(directory, 'conflict');
-        try {
-            await fs.rename(displacedPath, conflictPath);
+        if (errorCode(error) === 'EEXIST') {
+            const preserved = await preserveAsRecoveryCopy(targetPath, displacedPath);
+            if (preserved.status === 'preserved') {
+                return {
+                    status: 'preserved',
+                    reason: 'conflict',
+                    conflictName: preserved.conflictName,
+                    recoveryPath: preserved.recoveryPath
+                };
+            }
             return {
                 status: 'preserved',
-                reason,
-                conflictName: path.basename(conflictPath),
-                code: classifyErrorCode(error),
-                message: errorMessage(error, 'The notebook file could not be restored.')
-            };
-        } catch {
-            // Rename failed; the displaced entry still holds the previous bytes.
-            return {
-                status: 'preserved',
-                reason,
-                conflictName: path.basename(displacedPath),
-                code: classifyErrorCode(error),
-                message: errorMessage(error, 'The notebook file could not be restored.')
+                reason: 'conflict',
+                conflictName: preserved.conflictName,
+                recoveryPath: preserved.sourcePath
             };
         }
+        const code = classifyErrorCode(error);
+        return {
+            status: 'preserved',
+            reason: 'error',
+            conflictName: path.basename(displacedPath),
+            recoveryPath: displacedPath,
+            code,
+            message: errorMessage(error, 'The notebook destination could not be restored.')
+        };
     }
     await safeUnlink(displacedPath);
     return { status: 'restored' };
+}
+
+async function restoreNonRegularDisplaced(targetPath: string, displacedPath: string): Promise<RestoreOutcome> {
+    let displacedStat;
+    try {
+        displacedStat = await fs.lstat(displacedPath);
+    } catch (error) {
+        const code = classifyErrorCode(error);
+        return {
+            status: 'preserved',
+            reason: 'error',
+            conflictName: path.basename(displacedPath),
+            recoveryPath: displacedPath,
+            code,
+            message: errorMessage(error, 'The notebook destination could not be restored.')
+        };
+    }
+    if (!displacedStat.isDirectory()) {
+        return restoreLinkableDisplaced(targetPath, displacedPath);
+    }
+
+    let targetExists = true;
+    try {
+        await fs.lstat(targetPath);
+    } catch (error) {
+        if (errorCode(error) === 'ENOENT') {
+            targetExists = false;
+        }
+    }
+    if (!targetExists) {
+        try {
+            await fs.rename(displacedPath, targetPath);
+            return { status: 'restored' };
+        } catch (error) {
+            const code = classifyErrorCode(error);
+            return {
+                status: 'preserved',
+                reason: 'error',
+                conflictName: path.basename(displacedPath),
+                recoveryPath: displacedPath,
+                code,
+                message: errorMessage(error, 'The notebook destination could not be restored.')
+            };
+        }
+    }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        const candidate = recoveryPathFor(targetPath);
+        try {
+            await fs.rename(displacedPath, candidate);
+            return { status: 'preserved', reason: 'conflict', conflictName: path.basename(candidate), recoveryPath: candidate };
+        } catch (error) {
+            if (errorCode(error) === 'EEXIST') {
+                continue;
+            }
+        }
+    }
+    return {
+        status: 'preserved',
+        reason: 'conflict',
+        conflictName: path.basename(displacedPath),
+        recoveryPath: displacedPath
+    };
+}
+
+async function restoreDisplaced(targetPath: string, displacedPath: string): Promise<RestoreOutcome> {
+    try {
+        await fs.link(displacedPath, targetPath);
+    } catch (error) {
+        if (errorCode(error) === 'EEXIST') {
+            const preserved = await preserveAsRecoveryCopy(targetPath, displacedPath);
+            if (preserved.status === 'preserved') {
+                return {
+                    status: 'preserved',
+                    reason: 'conflict',
+                    conflictName: preserved.conflictName,
+                    recoveryPath: preserved.recoveryPath
+                };
+            }
+            return {
+                status: 'preserved',
+                reason: 'conflict',
+                conflictName: preserved.conflictName,
+                recoveryPath: preserved.sourcePath
+            };
+        }
+        const displacedStat = await fs.lstat(displacedPath).catch(() => undefined);
+        if (displacedStat && !displacedStat.isFile()) {
+            return displacedStat.isDirectory()
+                ? restoreNonRegularDisplaced(targetPath, displacedPath)
+                : restoreLinkableDisplaced(targetPath, displacedPath);
+        }
+        return {
+            status: 'preserved',
+            reason: 'error',
+            conflictName: path.basename(displacedPath),
+            recoveryPath: displacedPath,
+            code: classifyErrorCode(error),
+            message: errorMessage(error, 'The notebook file could not be restored.')
+        };
+    }
+    await safeUnlink(displacedPath);
+    return { status: 'restored' };
+}
+
+function attachRecovery(
+    result: NotebookFileOverwriteResult,
+    restore: RestoreOutcome,
+    fallbackMessage?: string
+): NotebookFileOverwriteResult {
+    if (restore.status === 'restored') {
+        return result;
+    }
+    return {
+        ...result,
+        message: appendPreservedMessage(
+            fallbackMessage ?? result.message ?? 'The notebook file could not be replaced.',
+            restore.conflictName
+        ),
+        ...(restore.recoveryPath ? { recoveryPath: restore.recoveryPath } : {})
+    };
 }
 
 async function restoreAfterFailure(
@@ -205,29 +484,15 @@ async function restoreAfterFailure(
 ): Promise<NotebookFileOverwriteResult> {
     await safeUnlink(stagedPath);
     const restore = await restoreDisplaced(targetPath, displacedPath);
-    if (restore.status === 'restored') {
-        return failureResult;
-    }
-    return overwriteFailure(
-        failureResult.code ?? 'failed',
-        appendPreservedMessage(failureResult.message ?? 'The notebook file could not be replaced.', restore.conflictName)
-    );
+    return attachRecovery(failureResult, restore, failureResult.message);
 }
 
 function isValidExpectedVersion(value: unknown): value is NotebookFileVersion {
     if (!value || typeof value !== 'object') {
         return false;
     }
-    const version = value as Partial<NotebookFileVersion>;
-    return (
-        typeof version.mtime === 'number' &&
-        Number.isFinite(version.mtime) &&
-        typeof version.etag === 'string' &&
-        version.etag.trim().length > 0 &&
-        typeof version.size === 'number' &&
-        Number.isFinite(version.size) &&
-        version.size >= 0
-    );
+    const token = (value as Partial<NotebookFileVersion>).token;
+    return typeof token === 'string' && token.trim().length > 0 && token.length <= 1024;
 }
 
 /** Resolve a validated local notebook file URI to an absolute filesystem path. */
@@ -271,6 +536,23 @@ function resolveOverwritePath(uriValue: string): { ok: true; filePath: string } 
     }
     const code: NotebookFileOverwriteErrorCode = resolved.result.code === 'unsupportedScheme' ? 'unsupportedScheme' : 'invalid';
     return { ok: false, result: overwriteFailure(code, resolved.result.message ?? 'Notebook destination is invalid.') };
+}
+
+/** Read a strong version token for an existing local notebook destination. */
+export async function readNotebookFileVersion(request: NotebookFileVersionRequest): Promise<NotebookFileVersionResult> {
+    if (!request || typeof request !== 'object' || typeof request.uri !== 'string') {
+        return { ok: false, code: 'invalid', message: 'Notebook version request is invalid.' };
+    }
+    const resolved = resolveOverwritePath(request.uri);
+    if (!resolved.ok) {
+        const code = resolved.result.code === 'unsupportedScheme' ? 'unsupportedScheme' : 'invalid';
+        return { ok: false, code, message: resolved.result.message };
+    }
+    const snapshot = await computeNotebookVersion(resolved.filePath, resolved.filePath);
+    if (!snapshot.ok) {
+        return snapshot;
+    }
+    return { ok: true, version: snapshot.version };
 }
 
 /** Create a new notebook file exclusively, preserving any existing destination. */
@@ -368,6 +650,24 @@ export async function replaceNotebookFileConditional(request: NotebookFileOverwr
         return overwriteFailure(code, classifiedMessage(code, error, 'The notebook replacement could not be prepared.'));
     }
 
+    // Reject non-regular destinations before moving them. A race after this
+    // inspection is handled again after the rename so a directory is restored
+    // to its original pathname instead of becoming a hidden conflict entry.
+    try {
+        const initialStat = await fs.lstat(targetPath);
+        if (!initialStat.isFile()) {
+            await safeUnlink(stagedPath);
+            return overwriteFailure('modified', 'The notebook destination is not a regular file.');
+        }
+    } catch (error) {
+        await safeUnlink(stagedPath);
+        if (errorCode(error) === 'ENOENT') {
+            return overwriteFailure('modified', 'The notebook file no longer exists at the selected destination.');
+        }
+        const code = classifyErrorCode(error);
+        return overwriteFailure(code, classifiedMessage(code, error, 'The notebook destination could not be inspected.'));
+    }
+
     // Atomically move the current destination aside for inspection.
     const displacedPath = privateTempPath(directory, 'displaced');
     try {
@@ -396,40 +696,32 @@ export async function replaceNotebookFileConditional(request: NotebookFileOverwr
 
     if (!displacedStat.isFile()) {
         await safeUnlink(stagedPath);
-        const restore = await restoreDisplaced(targetPath, displacedPath);
-        if (restore.status === 'restored') {
-            return overwriteFailure('modified', 'The notebook destination is not a regular file.');
-        }
-        return overwriteFailure(
-            'modified',
-            appendPreservedMessage('The notebook destination is not a regular file.', restore.conflictName)
-        );
+        const restore = await restoreNonRegularDisplaced(targetPath, displacedPath);
+        const failureResult = overwriteFailure('modified', 'The notebook destination is not a regular file.');
+        return restore.status === 'restored' ? failureResult : attachRecovery(failureResult, restore);
     }
 
-    const displacedMtime = displacedStat.mtime.getTime();
-    const displacedSize = displacedStat.size;
-    const displacedVersion: NotebookFileVersion = {
-        mtime: displacedMtime,
-        size: displacedSize,
-        etag: etag({ mtime: displacedMtime, size: displacedSize })
-    };
-    const expected = request.expected;
-    const matches =
-        displacedVersion.mtime === expected.mtime && displacedVersion.size === expected.size && displacedVersion.etag === expected.etag;
-
-    if (!matches) {
+    const snapshot = await computeNotebookVersion(targetPath, displacedPath);
+    if (!snapshot.ok) {
         await safeUnlink(stagedPath);
         const restore = await restoreDisplaced(targetPath, displacedPath);
+        const message =
+            snapshot.code === 'notRegular'
+                ? 'The notebook destination is not a regular file.'
+                : 'The notebook file changed since overwrite consent was granted.';
+        const failureResult = overwriteFailure('modified', message);
+        return restore.status === 'restored' ? failureResult : attachRecovery(failureResult, restore, message);
+    }
+
+    const expected = request.expected;
+    if (snapshot.version.token !== expected.token) {
+        await safeUnlink(stagedPath);
+        const restore = await restoreDisplaced(targetPath, displacedPath);
+        const failureResult = overwriteFailure('modified', 'The notebook file changed since overwrite consent was granted.');
         if (restore.status === 'restored') {
-            return overwriteFailure('modified', 'The notebook file changed since overwrite consent was granted.');
+            return failureResult;
         }
-        if (restore.reason === 'conflict') {
-            return overwriteFailure('modified', appendPreservedMessage('The notebook file changed concurrently.', restore.conflictName));
-        }
-        return overwriteFailure(
-            'modified',
-            appendPreservedMessage('The notebook file changed and could not be restored.', restore.conflictName)
-        );
+        return attachRecovery(failureResult, restore, failureResult.message);
     }
 
     try {
@@ -449,8 +741,22 @@ export async function replaceNotebookFileConditional(request: NotebookFileOverwr
     } catch (error) {
         if (errorCode(error) === 'EEXIST') {
             await safeUnlink(stagedPath);
-            await safeUnlink(displacedPath);
-            return overwriteFailure('modified', 'The notebook file was created or replaced concurrently.');
+            const preserved = await preserveAsRecoveryCopy(targetPath, displacedPath);
+            const base = 'The notebook file was created or replaced concurrently.';
+            if (preserved.status === 'preserved') {
+                return {
+                    ok: false,
+                    code: 'modified',
+                    message: appendPreservedMessage(base, preserved.conflictName),
+                    recoveryPath: preserved.recoveryPath
+                };
+            }
+            return {
+                ok: false,
+                code: 'modified',
+                message: appendPreservedMessage(base, preserved.conflictName),
+                recoveryPath: preserved.sourcePath
+            };
         }
         const code = classifyErrorCode(error);
         return restoreAfterFailure(
@@ -459,6 +765,28 @@ export async function replaceNotebookFileConditional(request: NotebookFileOverwr
             stagedPath,
             overwriteFailure(code, classifiedMessage(code, error, 'The notebook file could not be replaced.'))
         );
+    }
+
+    // An already-open handle can still write the displaced inode after token
+    // validation (and even during publication). Recheck after publishing and
+    // retain those bytes as a recovery copy before dropping our displaced link.
+    const published = await computeNotebookVersion(targetPath, displacedPath);
+    if (!published.ok || published.version.token !== expected.token) {
+        await safeUnlink(stagedPath);
+        const preserved = await preserveAsRecoveryCopy(targetPath, displacedPath);
+        const base = 'The notebook was saved, but the previous file changed through an open handle.';
+        if (preserved.status === 'preserved') {
+            return {
+                ok: true,
+                message: appendPreservedMessage(base, preserved.conflictName),
+                recoveryPath: preserved.recoveryPath
+            };
+        }
+        return {
+            ok: true,
+            message: appendPreservedMessage(base, preserved.conflictName),
+            recoveryPath: preserved.sourcePath
+        };
     }
 
     await safeUnlink(stagedPath);

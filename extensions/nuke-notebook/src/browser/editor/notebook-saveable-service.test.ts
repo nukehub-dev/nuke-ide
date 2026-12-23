@@ -70,14 +70,13 @@ vi.mock('./safe-notebook-model', () => ({
                   ...(typeof stat.mtime === 'number' ? { mtime: stat.mtime } : {}),
                   ...(typeof stat.size === 'number' ? { size: stat.size } : {})
               }
-            : undefined,
-    notebookFileVersionKey: (fingerprint: Record<string, unknown> | undefined) => (fingerprint ? JSON.stringify(fingerprint) : undefined)
+            : undefined
 }));
 
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import { URI } from '@theia/core/lib/common/uri';
 import { NotebookEditorWidget } from '@theia/notebook/lib/browser/notebook-editor-widget';
-import type { NotebookFileCreateResult, NotebookFileOverwriteResult } from '../../common/nuke-notebook-protocol';
+import type { NotebookFileCreateResult, NotebookFileOverwriteResult, NotebookFileVersionResult } from '../../common/nuke-notebook-protocol';
 import { NotebookSaveableService } from './notebook-saveable-service';
 
 function createDeferred<T>() {
@@ -129,13 +128,14 @@ function createHarness(selections: Array<URI | undefined>, options?: { readonly 
         writeFile: vi.fn(async () => ({ mtime: 2000, etag: 'version-2', size: 12 }))
     };
     const messageService = {
-        info: vi.fn(async () => undefined),
-        warn: vi.fn(async () => undefined),
-        error: vi.fn(async () => undefined)
+        info: vi.fn(async (_message: string) => undefined),
+        warn: vi.fn(async (_message: string) => undefined),
+        error: vi.fn(async (_message: string) => undefined)
     };
     const logger = { warn: vi.fn() };
     const notebookBackend = {
         createFileExclusive: vi.fn(async (..._args: unknown[]): Promise<NotebookFileCreateResult> => ({ ok: true })),
+        readFileVersion: vi.fn(async (): Promise<NotebookFileVersionResult> => ({ ok: true, version: { token: 'token-1' } })),
         replaceFileConditional: vi.fn(async (..._args: unknown[]): Promise<NotebookFileOverwriteResult> => ({ ok: true }))
     };
     const service = new NotebookSaveableService();
@@ -206,7 +206,11 @@ describe('NotebookSaveableService', () => {
         const confirmMock = harness.service.confirmOverwrite as unknown as ReturnType<typeof vi.fn>;
         expect(confirmMock.mock.calls[0][0].toString()).toBe('file:///workspace/occupied.ipynb');
         expect(harness.fileService.resolve).toHaveBeenCalledTimes(1);
-        expect(harness.fileService.resolve.mock.invocationCallOrder[0]).toBeLessThan(confirmMock.mock.invocationCallOrder[0]);
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledWith({ uri: 'file:///workspace/occupied.ipynb' });
+        expect(harness.fileService.resolve.mock.invocationCallOrder[0]).toBeLessThan(
+            harness.notebookBackend.readFileVersion.mock.invocationCallOrder[0]
+        );
+        expect(harness.notebookBackend.readFileVersion.mock.invocationCallOrder[0]).toBeLessThan(confirmMock.mock.invocationCallOrder[0]);
         expect(harness.fileService.writeFile).not.toHaveBeenCalled();
         expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
         expect(harness.saveable.serialize).toHaveBeenCalledTimes(1);
@@ -221,11 +225,13 @@ describe('NotebookSaveableService', () => {
             'file:///workspace/untitled.ipynb'
         );
         expect(accepted.fileService.resolve).toHaveBeenCalledTimes(3);
+        expect(accepted.notebookBackend.readFileVersion).toHaveBeenCalledTimes(3);
+        expect(accepted.notebookBackend.readFileVersion).toHaveBeenCalledWith({ uri: 'file:///workspace/untitled.ipynb' });
         expect(accepted.notebookBackend.replaceFileConditional).toHaveBeenCalledTimes(1);
         expect(accepted.notebookBackend.replaceFileConditional).toHaveBeenCalledWith({
             uri: 'file:///workspace/untitled.ipynb',
             content: '{"cells":[]}',
-            expected: { mtime: 1000, etag: 'version-1', size: 12 }
+            expected: { token: 'token-1' }
         });
         expect(accepted.fileService.writeFile).not.toHaveBeenCalled();
         expect(accepted.fileService.createFile).not.toHaveBeenCalled();
@@ -243,7 +249,7 @@ describe('NotebookSaveableService', () => {
         expect(harness.notebookBackend.replaceFileConditional).toHaveBeenCalledWith({
             uri: 'file:///workspace/existing.ipynb',
             content: '{"cells":[]}',
-            expected: { mtime: 1000, etag: 'version-1', size: 12 }
+            expected: { token: 'token-1' }
         });
         expect(harness.fileService.writeFile).not.toHaveBeenCalled();
         expect(harness.fileService.createFile).not.toHaveBeenCalled();
@@ -272,11 +278,112 @@ describe('NotebookSaveableService', () => {
         expect(harness.notebookBackend.replaceFileConditional).toHaveBeenCalledWith({
             uri: 'file:///workspace/occupied.ipynb',
             content: '{"cells":[]}',
-            expected: { mtime: 1000, etag: 'version-1', size: 12 }
+            expected: { token: 'token-1' }
         });
         expect(harness.fileService.writeFile).not.toHaveBeenCalled();
         expect(harness.fileService.createFile).not.toHaveBeenCalled();
         expect(harness.notebookBackend.createFileExclusive).not.toHaveBeenCalled();
+    });
+
+    it('requires token-bound in-app confirmation for canonical existing Electron destinations', async () => {
+        const declinedThenRetried = createHarness([new URI('file:///workspace/occupied.ipynb'), new URI('file:///workspace/retry.ipynb')]);
+        (declinedThenRetried.service as unknown as { isElectron: () => boolean }).isElectron = () => true;
+        declinedThenRetried.fileService.exists.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        declinedThenRetried.service.confirmOverwrite = vi.fn(async () => true);
+        const declinedConfirm = vi.fn(async (_target: URI) => false);
+        Object.assign(declinedThenRetried.service as unknown as Record<string, unknown>, {
+            confirmNormalizedOverwrite: declinedConfirm
+        });
+        const retried = await declinedThenRetried.service.saveAs(declinedThenRetried.widget);
+        expect(retried?.toString()).toBe('file:///workspace/retry.ipynb');
+        expect(declinedConfirm).toHaveBeenCalledTimes(1);
+        expect(declinedConfirm.mock.calls[0][0].toString()).toBe('file:///workspace/occupied.ipynb');
+        expect(declinedThenRetried.service.confirmOverwrite).not.toHaveBeenCalled();
+        expect(declinedThenRetried.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
+        expect(declinedThenRetried.notebookBackend.createFileExclusive).toHaveBeenCalledTimes(1);
+
+        const accepted = createHarness([new URI('file:///workspace/occupied.ipynb')]);
+        (accepted.service as unknown as { isElectron: () => boolean }).isElectron = () => true;
+        accepted.fileService.exists.mockResolvedValueOnce(true);
+        accepted.service.confirmOverwrite = vi.fn(async () => false);
+        const acceptedConfirm = vi.fn(async (_target: URI) => true);
+        Object.assign(accepted.service as unknown as Record<string, unknown>, { confirmNormalizedOverwrite: acceptedConfirm });
+        const overwritten = await accepted.service.saveAs(accepted.widget);
+        expect(overwritten?.toString()).toBe('file:///workspace/occupied.ipynb');
+        expect(acceptedConfirm).toHaveBeenCalledTimes(1);
+        expect(accepted.service.confirmOverwrite).not.toHaveBeenCalled();
+        expect(accepted.notebookBackend.replaceFileConditional).toHaveBeenCalledWith({
+            uri: 'file:///workspace/occupied.ipynb',
+            content: '{"cells":[]}',
+            expected: { token: 'token-1' }
+        });
+        expect(openMock).toHaveBeenCalledWith(expect.anything(), overwritten);
+    });
+
+    it('re-prompts when an Electron destination token changes after canonical overwrite consent', async () => {
+        const harness = createHarness([new URI('file:///workspace/occupied.ipynb'), undefined]);
+        (harness.service as unknown as { isElectron: () => boolean }).isElectron = () => true;
+        harness.fileService.exists.mockResolvedValueOnce(true);
+        harness.service.confirmOverwrite = vi.fn(async () => true);
+        const confirmGate = createDeferred<boolean>();
+        const confirm = vi.fn(async () => confirmGate.promise);
+        Object.assign(harness.service as unknown as Record<string, unknown>, { confirmNormalizedOverwrite: confirm });
+        harness.notebookBackend.readFileVersion
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-2' } });
+        const pending = harness.service.saveAs(harness.widget);
+        await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+        confirmGate.resolve(true);
+        const result = await pending;
+        expect(result).toBeUndefined();
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledTimes(2);
+        expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed before Save As could write it'));
+        expect(harness.fileDialogService.showSaveDialog).toHaveBeenCalledTimes(2);
+        expect(harness.saveable.serialize).not.toHaveBeenCalled();
+    });
+
+    it('warns with a bounded recovery message that includes a mixed Unicode recovery basename', async () => {
+        const harness = createHarness([new URI('file:///workspace/occupied.ipynb')]);
+        harness.fileService.exists.mockResolvedValueOnce(true);
+        harness.service.confirmOverwrite = vi.fn(async () => true);
+        const longName = `${'a'.repeat(112)}${'📊'.repeat(12)}.recovered-20260101000000-12345678.ipynb`;
+        expect(longName.length).toBeLessThanOrEqual(176);
+        const recoveryPath = `/workspace/${longName}`;
+        harness.notebookBackend.replaceFileConditional.mockResolvedValueOnce({
+            ok: false,
+            code: 'modified',
+            recoveryPath
+        });
+        const result = await harness.service.saveAs(harness.widget);
+        expect(result).toBeUndefined();
+        const warnings = harness.messageService.warn.mock.calls.map(([message]) => String(message));
+        const recoveryWarning = warnings.find((message) => message.includes(longName));
+        expect(recoveryWarning).toBeDefined();
+        expect(recoveryWarning!.length).toBeLessThanOrEqual(240);
+        expect(recoveryWarning!.endsWith(longName)).toBe(true);
+    });
+
+    it('warns with a bounded recovery message that includes a long recovery basename', async () => {
+        const harness = createHarness([new URI('file:///workspace/occupied.ipynb')]);
+        harness.fileService.exists.mockResolvedValueOnce(true);
+        harness.service.confirmOverwrite = vi.fn(async () => true);
+        const longName = `${'r'.repeat(136)}.recovered-20260101000000-12345678.ipynb`;
+        const recoveryPath = `/workspace/${longName}`;
+        harness.notebookBackend.replaceFileConditional.mockResolvedValueOnce({
+            ok: true,
+            recoveryPath
+        });
+        const result = await harness.service.saveAs(harness.widget);
+        expect(result?.toString()).toBe('file:///workspace/occupied.ipynb');
+        const warnings = harness.messageService.warn.mock.calls.map(([message]) => String(message));
+        const recoveryWarning = warnings.find((message) => message.includes(longName));
+        expect(recoveryWarning).toBeDefined();
+        expect(recoveryWarning!.length).toBeLessThanOrEqual(240);
+        expect(recoveryWarning!.endsWith(longName)).toBe(true);
+        expect(openMock).toHaveBeenCalledWith(expect.anything(), result);
+        expect(harness.saveable.revert).toHaveBeenCalledWith({ soft: true });
+        expect(harness.widget.close).toHaveBeenCalledTimes(1);
     });
 
     it('fails closed without prompting or writing when destination version metadata is unavailable before confirmation', async () => {
@@ -294,6 +401,7 @@ describe('NotebookSaveableService', () => {
             const result = await harness.service.saveAs(harness.widget);
             expect(result).toBeUndefined();
             expect(harness.fileService.resolve).toHaveBeenCalledTimes(1);
+            expect(harness.notebookBackend.readFileVersion).not.toHaveBeenCalled();
             expect(harness.service.confirmOverwrite).not.toHaveBeenCalled();
             expect(harness.saveable.serialize).not.toHaveBeenCalled();
             expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
@@ -310,6 +418,81 @@ describe('NotebookSaveableService', () => {
         }
     });
 
+    it('fails closed before prompting or writing when the backend version token is unavailable', async () => {
+        const cases: Array<{
+            readonly label: string;
+            readonly prepare: (harness: ReturnType<typeof createHarness>) => void;
+            readonly readCalls: number;
+        }> = [
+            {
+                label: 'readFileVersion unavailable',
+                prepare: (harness) => {
+                    harness.notebookBackend.readFileVersion = undefined as unknown as typeof harness.notebookBackend.readFileVersion;
+                },
+                readCalls: 0
+            },
+            {
+                label: 'failed result',
+                prepare: (harness) => {
+                    harness.notebookBackend.readFileVersion.mockResolvedValueOnce({
+                        ok: false,
+                        code: 'failed',
+                        message: 'version lookup failed'
+                    });
+                },
+                readCalls: 1
+            },
+            {
+                label: 'rejected readFileVersion',
+                prepare: (harness) => {
+                    harness.notebookBackend.readFileVersion.mockRejectedValueOnce(new Error('rpc closed'));
+                },
+                readCalls: 1
+            },
+            {
+                label: 'missing version object',
+                prepare: (harness) => {
+                    harness.notebookBackend.readFileVersion.mockResolvedValueOnce({ ok: true });
+                },
+                readCalls: 1
+            },
+            {
+                label: 'empty token',
+                prepare: (harness) => {
+                    harness.notebookBackend.readFileVersion.mockResolvedValueOnce({ ok: true, version: { token: '' } });
+                },
+                readCalls: 1
+            }
+        ];
+        for (const testCase of cases) {
+            const harness = createHarness([new URI('file:///workspace/occupied.ipynb')]);
+            harness.fileService.exists.mockResolvedValueOnce(true);
+            harness.service.confirmOverwrite = vi.fn(async () => true);
+            testCase.prepare(harness);
+            const result = await harness.service.saveAs(harness.widget);
+            expect(result, testCase.label).toBeUndefined();
+            expect(harness.fileService.resolve, testCase.label).toHaveBeenCalledTimes(1);
+            if (typeof harness.notebookBackend.readFileVersion === 'function') {
+                expect(harness.notebookBackend.readFileVersion, testCase.label).toHaveBeenCalledWith({
+                    uri: 'file:///workspace/occupied.ipynb'
+                });
+                expect(harness.notebookBackend.readFileVersion, testCase.label).toHaveBeenCalledTimes(testCase.readCalls);
+            } else {
+                expect(testCase.readCalls, testCase.label).toBe(0);
+            }
+            expect(harness.service.confirmOverwrite, testCase.label).not.toHaveBeenCalled();
+            expect(harness.saveable.serialize, testCase.label).not.toHaveBeenCalled();
+            expect(harness.notebookBackend.replaceFileConditional, testCase.label).not.toHaveBeenCalled();
+            expect(harness.fileService.writeFile, testCase.label).not.toHaveBeenCalled();
+            expect(harness.fileService.createFile, testCase.label).not.toHaveBeenCalled();
+            expect(harness.saveable.revert, testCase.label).not.toHaveBeenCalled();
+            expect(harness.widget.close, testCase.label).not.toHaveBeenCalled();
+            expect(openMock, testCase.label).not.toHaveBeenCalled();
+            expect(harness.fileDialogService.showSaveDialog, testCase.label).toHaveBeenCalledTimes(1);
+            expect(harness.messageService.error, testCase.label).toHaveBeenCalledWith(expect.stringContaining('could not be verified'));
+        }
+    });
+
     it('re-prompts and preserves the destination when the version changes while overwrite confirmation is open', async () => {
         const harness = createHarness([new URI('file:///workspace/untitled.ipynb'), undefined]);
         harness.fileService.exists.mockResolvedValueOnce(true);
@@ -318,6 +501,9 @@ describe('NotebookSaveableService', () => {
         harness.fileService.resolve
             .mockResolvedValueOnce({ mtime: 1000, etag: 'version-1', size: 12 })
             .mockResolvedValueOnce({ mtime: 2000, etag: 'version-2', size: 13 });
+        harness.notebookBackend.readFileVersion
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-2' } });
         const pending = harness.service.saveAs(harness.widget);
         await vi.waitFor(() => expect(harness.service.confirmOverwrite).toHaveBeenCalledTimes(1));
         expect(harness.fileService.resolve).toHaveBeenCalledTimes(1);
@@ -325,6 +511,7 @@ describe('NotebookSaveableService', () => {
         const result = await pending;
         expect(result).toBeUndefined();
         expect(harness.fileService.resolve).toHaveBeenCalledTimes(2);
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledTimes(2);
         expect(harness.saveable.serialize).not.toHaveBeenCalled();
         expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
         expect(harness.fileService.writeFile).not.toHaveBeenCalled();
@@ -346,9 +533,14 @@ describe('NotebookSaveableService', () => {
             .mockResolvedValueOnce({ mtime: 1000, etag: 'version-1', size: 12 })
             .mockResolvedValueOnce({ mtime: 1000, etag: 'version-1', size: 12 })
             .mockResolvedValueOnce({ mtime: 2000, etag: 'version-2', size: 13 });
+        harness.notebookBackend.readFileVersion
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-2' } });
         const result = await harness.service.saveAs(harness.widget);
         expect(result).toBeUndefined();
         expect(harness.fileService.resolve).toHaveBeenCalledTimes(3);
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledTimes(3);
         expect(harness.saveable.serialize).toHaveBeenCalledTimes(1);
         expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
         expect(harness.fileService.writeFile).not.toHaveBeenCalled();
@@ -368,9 +560,14 @@ describe('NotebookSaveableService', () => {
             .mockResolvedValueOnce({ mtime: 1000, etag: 'version-1', size: 12 })
             .mockResolvedValueOnce({ mtime: 1000, etag: 'version-1', size: 12 })
             .mockResolvedValueOnce({ mtime: 2000, etag: 'version-1', size: 12 });
+        harness.notebookBackend.readFileVersion
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-2' } });
         const result = await harness.service.saveAs(harness.widget);
         expect(result).toBeUndefined();
         expect(harness.fileService.resolve).toHaveBeenCalledTimes(3);
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledTimes(3);
         expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
         expect(harness.fileService.writeFile).not.toHaveBeenCalled();
         expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed before Save As could write it'));
@@ -378,6 +575,61 @@ describe('NotebookSaveableService', () => {
         expect(harness.saveable.revert).not.toHaveBeenCalled();
         expect(harness.widget.close).not.toHaveBeenCalled();
         expect(openMock).not.toHaveBeenCalled();
+    });
+
+    it('re-prompts when unchanged metadata hides a changed backend version token', async () => {
+        const harness = createHarness([new URI('file:///workspace/same-size.ipynb'), undefined]);
+        harness.fileService.exists.mockResolvedValueOnce(true);
+        harness.service.confirmOverwrite = vi.fn(async () => true);
+        harness.fileService.resolve.mockResolvedValue({ mtime: 1000, etag: 'version-1', size: 12 });
+        harness.notebookBackend.readFileVersion
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-2' } });
+        const result = await harness.service.saveAs(harness.widget);
+        expect(result).toBeUndefined();
+        expect(harness.fileService.resolve).toHaveBeenCalledTimes(3);
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledTimes(3);
+        expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
+        expect(harness.fileService.writeFile).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed before Save As could write it'));
+        expect(harness.messageService.error).not.toHaveBeenCalled();
+        expect(harness.fileDialogService.showSaveDialog).toHaveBeenCalledTimes(2);
+        expect(harness.saveable.revert).not.toHaveBeenCalled();
+        expect(harness.widget.close).not.toHaveBeenCalled();
+        expect(openMock).not.toHaveBeenCalled();
+        expect(harness.saveable.dirty).toBe(true);
+    });
+
+    it('re-prompts when the backend token changes with identical metadata while overwrite confirmation is open', async () => {
+        const harness = createHarness([new URI('file:///workspace/untitled.ipynb'), undefined]);
+        harness.fileService.exists.mockResolvedValueOnce(true);
+        const confirmGate = createDeferred<boolean>();
+        harness.service.confirmOverwrite = vi.fn(async () => confirmGate.promise);
+        harness.fileService.resolve.mockResolvedValue({ mtime: 1000, etag: 'version-1', size: 12 });
+        harness.notebookBackend.readFileVersion
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-1' } })
+            .mockResolvedValueOnce({ ok: true, version: { token: 'token-2' } });
+        const pending = harness.service.saveAs(harness.widget);
+        await vi.waitFor(() => expect(harness.service.confirmOverwrite).toHaveBeenCalledTimes(1));
+        expect(harness.fileService.resolve).toHaveBeenCalledTimes(1);
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledTimes(1);
+        confirmGate.resolve(true);
+        const result = await pending;
+        expect(result).toBeUndefined();
+        expect(harness.fileService.resolve).toHaveBeenCalledTimes(2);
+        expect(harness.notebookBackend.readFileVersion).toHaveBeenCalledTimes(2);
+        expect(harness.saveable.serialize).not.toHaveBeenCalled();
+        expect(harness.notebookBackend.replaceFileConditional).not.toHaveBeenCalled();
+        expect(harness.fileService.writeFile).not.toHaveBeenCalled();
+        expect(harness.fileService.createFile).not.toHaveBeenCalled();
+        expect(harness.saveable.revert).not.toHaveBeenCalled();
+        expect(harness.widget.close).not.toHaveBeenCalled();
+        expect(openMock).not.toHaveBeenCalled();
+        expect(harness.saveable.dirty).toBe(true);
+        expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed before Save As could write it'));
+        expect(harness.messageService.error).not.toHaveBeenCalled();
+        expect(harness.fileDialogService.showSaveDialog).toHaveBeenCalledTimes(2);
     });
 
     it('re-prompts without reverting or opening when the backend reports the destination as modified', async () => {
@@ -396,13 +648,76 @@ describe('NotebookSaveableService', () => {
         expect(harness.notebookBackend.replaceFileConditional).toHaveBeenCalledWith({
             uri: 'file:///workspace/occupied.ipynb',
             content: '{"cells":[]}',
-            expected: { mtime: 1000, etag: 'version-1', size: 12 }
+            expected: { token: 'token-1' }
         });
         expect(harness.fileService.writeFile).not.toHaveBeenCalled();
         expect(harness.fileService.createFile).not.toHaveBeenCalled();
         expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed before Save As could write it'));
         expect(harness.messageService.error).not.toHaveBeenCalled();
         expect(harness.fileDialogService.showSaveDialog).toHaveBeenCalledTimes(2);
+        expect(harness.saveable.revert).not.toHaveBeenCalled();
+        expect(harness.widget.close).not.toHaveBeenCalled();
+        expect(openMock).not.toHaveBeenCalled();
+        expect(harness.saveable.dirty).toBe(true);
+    });
+
+    it('warns with a bounded recovery location and re-prompts when a modified destination leaves a recovered copy', async () => {
+        const harness = createHarness([new URI('file:///workspace/occupied.IPYNB'), undefined]);
+        harness.fileService.exists.mockResolvedValueOnce(true);
+        harness.service.confirmOverwrite = vi.fn(async () => true);
+        const recoveryPath = `/workspace/${'deep/'.repeat(60)}recovered-name.ipynb`;
+        harness.notebookBackend.replaceFileConditional.mockResolvedValueOnce({
+            ok: false,
+            code: 'modified',
+            message: 'destination changed',
+            recoveryPath
+        });
+        const result = await harness.service.saveAs(harness.widget);
+        expect(result).toBeUndefined();
+        expect(harness.notebookBackend.replaceFileConditional).toHaveBeenCalledTimes(1);
+        expect(harness.notebookBackend.replaceFileConditional).toHaveBeenCalledWith({
+            uri: 'file:///workspace/occupied.ipynb',
+            content: '{"cells":[]}',
+            expected: { token: 'token-1' }
+        });
+        expect(harness.fileService.writeFile).not.toHaveBeenCalled();
+        expect(harness.fileService.createFile).not.toHaveBeenCalled();
+        const warnings = harness.messageService.warn.mock.calls.map(([message]) => String(message));
+        expect(warnings).toContainEqual(expect.stringContaining('changed before Save As could write it'));
+        const recoveryWarning = warnings.find((message) => message.includes('recovered-name.ipynb'));
+        expect(recoveryWarning).toBeDefined();
+        expect(recoveryWarning!.length).toBeLessThanOrEqual(240);
+        expect(recoveryWarning).toContain('...');
+        expect(recoveryWarning).not.toContain(recoveryPath);
+        expect(recoveryWarning!.endsWith('recovered-name.ipynb')).toBe(true);
+        expect(harness.messageService.error).not.toHaveBeenCalled();
+        expect(harness.fileDialogService.showSaveDialog).toHaveBeenCalledTimes(2);
+        expect(harness.saveable.revert).not.toHaveBeenCalled();
+        expect(harness.widget.close).not.toHaveBeenCalled();
+        expect(openMock).not.toHaveBeenCalled();
+        expect(harness.saveable.dirty).toBe(true);
+        expect(harness.widget.isDisposed).toBe(false);
+    });
+
+    it('reports both the recovery location and the error when a non-modified overwrite failure leaves a recovered copy', async () => {
+        const harness = createHarness([new URI('file:///workspace/occupied.ipynb')]);
+        harness.fileService.exists.mockResolvedValueOnce(true);
+        harness.service.confirmOverwrite = vi.fn(async () => true);
+        harness.notebookBackend.replaceFileConditional.mockResolvedValueOnce({
+            ok: false,
+            code: 'permission',
+            message: 'permission denied',
+            recoveryPath: '/workspace/occupied.recovered.ipynb'
+        });
+        const result = await harness.service.saveAs(harness.widget);
+        expect(result).toBeUndefined();
+        expect(harness.notebookBackend.replaceFileConditional).toHaveBeenCalledTimes(1);
+        expect(harness.fileService.writeFile).not.toHaveBeenCalled();
+        expect(harness.fileService.createFile).not.toHaveBeenCalled();
+        expect(harness.notebookBackend.createFileExclusive).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('/workspace/occupied.recovered.ipynb'));
+        expect(harness.messageService.error).toHaveBeenCalledWith(expect.stringContaining('permission denied'));
+        expect(harness.fileDialogService.showSaveDialog).toHaveBeenCalledTimes(1);
         expect(harness.saveable.revert).not.toHaveBeenCalled();
         expect(harness.widget.close).not.toHaveBeenCalled();
         expect(openMock).not.toHaveBeenCalled();

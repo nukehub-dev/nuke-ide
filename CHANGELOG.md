@@ -100,6 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
 - nuke-notebook: New Jupyter Notebook opens an untitled notebook without overwriting existing files, exposes one creation action and normalizes `.ipynb` suffixes on Save As.
 - nuke-notebook: Save As keeps newer edits/outputs and open sources, binds overwrite consent to the observed file version, and preserves competing or concurrently replaced files.
+- nuke-notebook: Save As detects equal-size/timestamp replacements, requires Electron overwrite confirmation for occupied names, preserves open-handle and symlink conflicts as visible recovery copies, and keeps folder replacements in place.
 - nuke-notebook: Analysis provenance metadata is saved inside the notebook's standard metadata and remains removable without changing cells or rerun behavior.
 - nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.
 - nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.

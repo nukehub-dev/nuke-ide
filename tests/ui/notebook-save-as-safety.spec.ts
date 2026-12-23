@@ -594,6 +594,219 @@ test.describe('notebook Save As safety', () => {
         }
     });
 
+    test('re-prompts when an existing normalized destination is replaced with matching size and timestamp before the conditional overwrite', async ({
+        page
+    }, testInfo) => {
+        let launcher: NotebookProfileLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+        const stamp = new Date('2026-01-01T00:00:00.000Z');
+
+        try {
+            const preflight = preflightNotebookProfile({ profile: 'native' });
+            launcher = await launchNotebookProfile({
+                profile: preflight.profile,
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
+                    const target = path.join(workspace, OCCUPIED_NOTEBOOK);
+                    fs.utimesSync(target, stamp, stamp);
+                }
+            });
+            const workspace = launcher.workspace;
+            const occupiedPath = path.join(workspace, OCCUPIED_NOTEBOOK);
+            const originalBytes = fs.readFileSync(occupiedPath);
+            const originalStat = fs.statSync(occupiedPath);
+            const originalText = originalBytes.toString('utf8');
+            const replacementText = originalText.replace('value = 41', 'value = 42');
+            expect(replacementText).not.toBe(originalText);
+            const replacementBytes = Buffer.from(replacementText, 'utf8');
+            expect(replacementBytes.byteLength).toBe(originalBytes.byteLength);
+            const incomingPath = path.join(workspace, 'incoming-replacement.ipynb');
+            let armed = false;
+            let requestSeen = false;
+            let injected = false;
+            let forwarded = false;
+            let mutationVerified = false;
+
+            await routeOutboundSocketFrames(page, (frame) => {
+                const isConditionalOverwrite =
+                    frame.text.includes('/services/nuke-notebook') &&
+                    frame.text.includes('replaceFileConditional') &&
+                    frame.text.includes(OCCUPIED_NOTEBOOK) &&
+                    frame.text.includes('expected');
+                if (armed && !injected && isConditionalOverwrite) {
+                    requestSeen = true;
+                    fs.writeFileSync(incomingPath, replacementBytes);
+                    fs.utimesSync(incomingPath, stamp, stamp);
+                    fs.renameSync(incomingPath, occupiedPath);
+                    const current = fs.statSync(occupiedPath);
+                    mutationVerified =
+                        current.ino !== originalStat.ino &&
+                        current.size === originalStat.size &&
+                        current.mtime.getTime() === originalStat.mtime.getTime() &&
+                        fs.readFileSync(occupiedPath).equals(replacementBytes);
+                    injected = true;
+                    frame.forward();
+                    forwarded = true;
+                    return;
+                }
+                frame.forward();
+            });
+
+            await page.goto(launcher.url);
+            await waitForWorkbench(page, 120_000);
+            await expect(page.locator('#theia-statusBar')).toBeVisible({ timeout: 60_000 });
+            await openSaveDialogForNewNotebook(page);
+            await fillSaveDialogAndSubmit(page, 'occupied');
+            const overwriteDialog = page.locator('.dialogOverlay', { hasText: 'already exists' }).last();
+            await expect(overwriteDialog).toBeVisible({ timeout: 15_000 });
+            armed = true;
+            await overwriteDialog.locator('.dialogControl button', { hasText: /^OK$/ }).click();
+
+            await expect.poll(() => requestSeen, { message: 'replaceFileConditional RPC must be observed after consent' }).toBe(true);
+            await expect
+                .poll(() => injected, { message: 'second writer must have run before forwarding replaceFileConditional' })
+                .toBe(true);
+            await expect.poll(() => forwarded).toBe(true);
+            expect(mutationVerified, 'replacement must keep size and mtime while changing inode and bytes').toBe(true);
+            await expect(
+                page
+                    .locator('.theia-notifications-overlay .theia-notification-message')
+                    .filter({ hasText: /changed before Save As/i })
+                    .first()
+            ).toBeVisible({ timeout: 30_000 });
+            const preserved = fs.readFileSync(occupiedPath);
+            expect(preserved.equals(replacementBytes), 'equal-metadata replacement was overwritten').toBe(true);
+            const preservedStat = fs.statSync(occupiedPath);
+            expect(preservedStat.ino).not.toBe(originalStat.ino);
+            expect(preservedStat.size).toBe(originalStat.size);
+            expect(preservedStat.mtime.getTime()).toBe(originalStat.mtime.getTime());
+            await expect(page.locator('.lm-TabBar-tabLabel', { hasText: 'Untitled-notebook-1.ipynb' })).toBeVisible({
+                timeout: 15_000
+            });
+            const saveDialog = saveDialogOverlay(page);
+            await expect(saveDialog).toBeVisible({ timeout: 30_000 });
+            await saveDialog.locator('.dialogControl button', { hasText: 'Cancel' }).click();
+            await expect(saveDialog).toBeHidden({ timeout: 10_000 });
+            expect(fs.readFileSync(occupiedPath).equals(replacementBytes)).toBe(true);
+
+            const unexpected = filterSaveAsPageErrors(pageErrors);
+            expect(unexpected, `console/page errors during equal-metadata Save As:\n${unexpected.join('\n')}`).toEqual([]);
+            const serverErrors = scanNotebookServerErrors(launcher.logs());
+            expect(serverErrors, `notebook server errors:\n${serverErrors.join('\n')}`).toEqual([]);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeLauncher(launcher, pageErrors, completed, skipped, testInfo);
+        }
+    });
+
+    test('re-prompts and keeps a directory replacement at its original pathname during Save As', async ({ page }, testInfo) => {
+        let launcher: NotebookProfileLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+
+        try {
+            const preflight = preflightNotebookProfile({ profile: 'native' });
+            launcher = await launchNotebookProfile({
+                profile: preflight.profile,
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
+                }
+            });
+            const workspace = launcher.workspace;
+            const occupiedPath = path.join(workspace, OCCUPIED_NOTEBOOK);
+            const movedOriginalPath = path.join(workspace, 'moved-original.ipynb');
+            let armed = false;
+            let requestSeen = false;
+            let injected = false;
+            let forwarded = false;
+
+            await routeOutboundSocketFrames(page, (frame) => {
+                const isConditionalOverwrite =
+                    frame.text.includes('/services/nuke-notebook') &&
+                    frame.text.includes('replaceFileConditional') &&
+                    frame.text.includes(OCCUPIED_NOTEBOOK) &&
+                    frame.text.includes('expected');
+                if (armed && !injected && isConditionalOverwrite) {
+                    requestSeen = true;
+                    fs.renameSync(occupiedPath, movedOriginalPath);
+                    fs.mkdirSync(occupiedPath);
+                    fs.writeFileSync(path.join(occupiedPath, 'keep.txt'), 'keep');
+                    injected = true;
+                    frame.forward();
+                    forwarded = true;
+                    return;
+                }
+                frame.forward();
+            });
+
+            await page.goto(launcher.url);
+            await waitForWorkbench(page, 120_000);
+            await expect(page.locator('#theia-statusBar')).toBeVisible({ timeout: 60_000 });
+            await openSaveDialogForNewNotebook(page);
+            await fillSaveDialogAndSubmit(page, 'occupied');
+            const overwriteDialog = page.locator('.dialogOverlay', { hasText: 'already exists' }).last();
+            await expect(overwriteDialog).toBeVisible({ timeout: 15_000 });
+            armed = true;
+            await overwriteDialog.locator('.dialogControl button', { hasText: /^OK$/ }).click();
+
+            await expect.poll(() => requestSeen, { message: 'replaceFileConditional RPC must be observed after consent' }).toBe(true);
+            await expect
+                .poll(() => injected, { message: 'directory replacement must run before forwarding replaceFileConditional' })
+                .toBe(true);
+            await expect.poll(() => forwarded).toBe(true);
+            await expect(
+                page
+                    .locator('.theia-notifications-overlay .theia-notification-message')
+                    .filter({ hasText: /changed before Save As/i })
+                    .first()
+            ).toBeVisible({ timeout: 30_000 });
+            expect(fs.statSync(occupiedPath).isDirectory(), 'directory replacement was moved away').toBe(true);
+            expect(fs.readFileSync(path.join(occupiedPath, 'keep.txt'), 'utf8')).toBe('keep');
+            expect(fs.existsSync(movedOriginalPath)).toBe(true);
+            expect(fs.readdirSync(workspace).filter((name) => name.startsWith('.nuke-notebook-'))).toEqual([]);
+            await expect(page.locator('.lm-TabBar-tabLabel', { hasText: 'Untitled-notebook-1.ipynb' })).toBeVisible({
+                timeout: 15_000
+            });
+            const saveDialog = saveDialogOverlay(page);
+            await expect(saveDialog).toBeVisible({ timeout: 30_000 });
+            await saveDialog.locator('.dialogControl button', { hasText: 'Cancel' }).click();
+            await expect(saveDialog).toBeHidden({ timeout: 10_000 });
+            expect(fs.statSync(occupiedPath).isDirectory()).toBe(true);
+            expect(fs.readFileSync(path.join(occupiedPath, 'keep.txt'), 'utf8')).toBe('keep');
+
+            const unexpected = filterSaveAsPageErrors(pageErrors);
+            expect(unexpected, `console/page errors during directory-replacement Save As:\n${unexpected.join('\n')}`).toEqual([]);
+            const serverErrors = scanNotebookServerErrors(launcher.logs());
+            expect(serverErrors, `notebook server errors:\n${serverErrors.join('\n')}`).toEqual([]);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeLauncher(launcher, pageErrors, completed, skipped, testInfo);
+        }
+    });
+
     test('retains asynchronous execution output that arrives while the write acknowledgement is delayed', async ({ page }, testInfo) => {
         test.setTimeout(240_000);
         let launcher: NotebookProfileLauncher | undefined;

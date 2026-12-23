@@ -257,6 +257,7 @@ class FakeBackend implements NukeNotebookBackendServiceInterface, BackendEvents 
     readonly restart = vi.fn(async (_request: SessionActionRequest) => ({ ok: true, generation: 2 }));
     readonly shutdown = vi.fn(async (_request: SessionActionRequest) => ({ ok: true }));
     readonly createFileExclusive = vi.fn(async () => ({ ok: true }));
+    readonly readFileVersion = vi.fn(async () => ({ ok: true, version: { token: 'v1' } }));
     readonly replaceFileConditional = vi.fn(async () => ({ ok: true }));
     readonly disposeOwner = vi.fn(async () => undefined);
 

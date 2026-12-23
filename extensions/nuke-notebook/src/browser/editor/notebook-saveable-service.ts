@@ -51,7 +51,7 @@ import {
     type NukeNotebookBackendServiceInterface
 } from '../../common/nuke-notebook-protocol';
 import { normalizeNotebookFilePath } from '../ux/notebook-new-notebook';
-import { notebookFileFingerprint, notebookFileVersionKey } from './safe-notebook-model';
+import { notebookFileFingerprint } from './safe-notebook-model';
 
 function normalizeDestination(selected: URI): URI {
     const originalPath = selected.path?.toString?.() ?? '';
@@ -140,19 +140,17 @@ export class NotebookSaveableService extends FilesystemSaveableService {
                     );
                     return undefined;
                 }
-                const normalizedChanged = !target.isEqual(selected);
-                const overwrite =
-                    normalizedChanged && this.isElectronHost()
-                        ? await this.confirmNormalizedOverwrite(target)
-                        : await this.confirmOverwrite(target);
+                // The native Electron picker's consent is not tied to the version
+                // token observed here, so every existing destination (including
+                // canonical `.ipynb` names) needs an explicit in-app confirmation.
+                const overwrite = this.isElectronHost()
+                    ? await this.confirmNormalizedOverwrite(target)
+                    : await this.confirmOverwrite(target);
                 if (!overwrite) {
                     continue;
                 }
                 const confirmedVersion = await this.readDestinationVersion(target);
-                if (
-                    !confirmedVersion ||
-                    notebookFileVersionKey(confirmedVersion.fingerprint) !== notebookFileVersionKey(overwriteVersion.fingerprint)
-                ) {
+                if (!confirmedVersion || confirmedVersion.fingerprint.token !== overwriteVersion.fingerprint.token) {
                     this.warnDestinationChanged(target);
                     continue;
                 }
@@ -214,10 +212,7 @@ export class NotebookSaveableService extends FilesystemSaveableService {
 
             if (overwriteVersion) {
                 const currentVersion = await this.readDestinationVersion(target);
-                if (
-                    !currentVersion ||
-                    notebookFileVersionKey(currentVersion.fingerprint) !== notebookFileVersionKey(overwriteVersion.fingerprint)
-                ) {
+                if (!currentVersion || currentVersion.fingerprint.token !== overwriteVersion.fingerprint.token) {
                     this.warnDestinationChanged(target);
                     continue;
                 }
@@ -235,18 +230,20 @@ export class NotebookSaveableService extends FilesystemSaveableService {
                     const result = await this.notebookBackend.replaceFileConditional({
                         uri: target.toString(),
                         content: buffer.toString(),
-                        expected: {
-                            mtime: overwriteVersion.fingerprint.mtime,
-                            etag: overwriteVersion.fingerprint.etag,
-                            size: overwriteVersion.fingerprint.size
-                        }
+                        expected: overwriteVersion.fingerprint
                     });
                     if (!result?.ok) {
+                        if (typeof result?.recoveryPath === 'string' && result.recoveryPath.length > 0) {
+                            this.warnRecovery(result.recoveryPath);
+                        }
                         if (result?.code === 'modified') {
                             this.warnDestinationChanged(target);
                             continue;
                         }
                         throw new Error(result?.message || 'Conditional notebook overwrite failed.');
+                    }
+                    if (typeof result.recoveryPath === 'string' && result.recoveryPath.length > 0) {
+                        this.warnRecovery(result.recoveryPath);
                     }
                 } else {
                     if (!this.notebookBackend || typeof this.notebookBackend.createFileExclusive !== 'function') {
@@ -353,13 +350,14 @@ export class NotebookSaveableService extends FilesystemSaveableService {
             ) {
                 return undefined;
             }
-            return {
-                fingerprint: {
-                    mtime: fingerprint.mtime,
-                    etag: fingerprint.etag,
-                    size: fingerprint.size
-                }
-            };
+            if (!this.notebookBackend || typeof this.notebookBackend.readFileVersion !== 'function') {
+                return undefined;
+            }
+            const result = await this.notebookBackend.readFileVersion({ uri: target.toString() });
+            if (!result?.ok || !result.version || typeof result.version.token !== 'string' || result.version.token.length === 0) {
+                return undefined;
+            }
+            return { fingerprint: { token: result.version.token } };
         } catch {
             return undefined;
         }
@@ -371,6 +369,22 @@ export class NotebookSaveableService extends FilesystemSaveableService {
 
     protected warnDestinationChanged(target: URI): void {
         this.notify(`The file ${target.path.base} changed before Save As could write it. Choose another notebook name or Cancel.`, 'warn');
+    }
+
+    protected warnRecovery(recoveryPath: string): void {
+        const prefix = 'A recoverable copy of the original notebook was kept at ';
+        const fullPath = `${prefix}${recoveryPath}`;
+        if (fullPath.length <= 240) {
+            this.notify(fullPath, 'warn');
+            return;
+        }
+        const basename = recoveryPath.split(/[\\/]/).filter(Boolean).pop() || recoveryPath;
+        const abbreviated = `${prefix}.../${basename}`;
+        if (abbreviated.length <= 240) {
+            this.notify(abbreviated, 'warn');
+            return;
+        }
+        this.notify(`${prefix}${basename.slice(basename.length - Math.max(3, 240 - prefix.length))}`, 'warn');
     }
 
     protected notifySourceChangedDuringPreparation(): void {

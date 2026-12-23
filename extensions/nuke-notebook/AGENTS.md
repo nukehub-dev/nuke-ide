@@ -12,10 +12,11 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 
 - Keep `vscode.ipynb` as the only `jupyter-notebook` serializer; never register a duplicate view type or proprietary format. New, open, save and templates use standard nbformat 4 `.ipynb`.
 - New notebook creation opens an untitled model through the built-in notebook provider and never writes a destination file; keep one visible creation command, with `ipynb.newUntitledIpynb` as a hidden alias when nuke-notebook is present. See `docs/dev/notebook-ux.md`.
-- Save As normalizes `.ipynb` paths, binds overwrite consent to a version observed before prompting and
-  publishes new or replaced files only through backend staged `createFileExclusive`/`replaceFileConditional`
-  no-replace operations; keep changed or closed sources instead of reverting them. See
-  `docs/dev/files-and-trust.md#save-as`.
+- Save As normalizes `.ipynb` paths, binds overwrite consent (including in-app Electron consent) to a
+  backend identity/content token read before prompting, publishes only through staged
+  `createFileExclusive`/`replaceFileConditional` no-replace operations, restores symlinks without
+  replacement, and retains budgeted discoverable recovery copies for conflicts/late open-handle writes;
+  keep changed or closed sources instead of reverting them. See `docs/dev/files-and-trust.md#save-as`.
 - Frontend addresses Python by opaque target id + revision from Core; sessions use connection-scoped ownership derived by the backend, opaque session IDs and a monotonic generation. Never submit or persist executable paths, command lines or session IDs in notebooks.
 - `src/common/nuke-notebook-protocol.ts` owns wire DTOs, limits, event schema version and the bounded error vocabulary; unknown schema versions and stale generations fail closed.
 - `python/notebook_helper.py` is launched with the target interpreter in isolated mode (`-I`) and speaks 4-byte big-endian length-prefixed UTF-8 JSON frames on stdin/stdout only; kernel stdio must never corrupt frames. Use `jupyter_client` with an in-memory kernelspec; no global kernelspec or server.

@@ -30,7 +30,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import { etag } from '@theia/filesystem/lib/common/files';
 import { NotebookServerEvent, StartSessionRequest } from '../common/nuke-notebook-protocol';
 import type { PythonTargetResolution } from 'nuke-core/lib/common/python-target-protocol';
 import { NotebookSessionSupervisor } from './notebook-session-supervisor';
@@ -314,16 +313,16 @@ describe('NotebookConnectionService', () => {
             const original = '{"cells":[],"metadata":{"version":1}}\n';
             const replacement = '{"cells":[{"cell_type":"markdown","source":["next"]}],"metadata":{"version":2}}\n';
             fs.writeFileSync(target, original);
-            const stat = fs.statSync(target);
-            const mtime = stat.mtime.getTime();
-            const size = stat.size;
-            const expected = { mtime, size, etag: etag({ mtime, size }) };
             const service = new NotebookConnectionService(
                 createStubSupervisor() as unknown as NotebookSessionSupervisor,
                 { resolveExactTarget: vi.fn() },
                 { onEvent: vi.fn() },
                 'owner-files'
             );
+            const version = await service.readFileVersion({ uri: FileUri.create(target).toString() });
+            expect(version.ok).toBe(true);
+            expect(version.version?.token).toMatch(/^[0-9a-f]{64}$/);
+            const expected = version.version!;
 
             const result = await service.replaceFileConditional({
                 uri: FileUri.create(target).toString(),

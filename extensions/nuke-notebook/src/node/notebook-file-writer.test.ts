@@ -31,9 +31,13 @@ import type { FileHandle } from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import { etag } from '@theia/filesystem/lib/common/files';
-import type { NotebookFileOverwriteRequest, NotebookFileVersion } from '../common/nuke-notebook-protocol';
-import { createNotebookFileExclusive, replaceNotebookFileConditional, resolveNotebookFilePath } from './notebook-file-writer';
+import type { NotebookFileOverwriteRequest, NotebookFileVersion, NotebookFileVersionRequest } from '../common/nuke-notebook-protocol';
+import {
+    createNotebookFileExclusive,
+    readNotebookFileVersion,
+    replaceNotebookFileConditional,
+    resolveNotebookFilePath
+} from './notebook-file-writer';
 
 const tempDirs: string[] = [];
 
@@ -47,11 +51,13 @@ function fileUri(filePath: string): string {
     return FileUri.create(path.resolve(filePath)).toString();
 }
 
-function versionOf(filePath: string): NotebookFileVersion {
-    const stat = nodeFs.statSync(filePath);
-    const mtime = stat.mtime.getTime();
-    const size = stat.size;
-    return { mtime, size, etag: etag({ mtime, size }) };
+async function versionOf(filePath: string): Promise<NotebookFileVersion> {
+    const result = await readNotebookFileVersion({ uri: fileUri(filePath) });
+    expect(result.ok).toBe(true);
+    if (!result.version) {
+        throw new Error('expected a file version token');
+    }
+    return result.version;
 }
 
 function temporaryEntries(dir: string): string[] {
@@ -224,7 +230,7 @@ describe('notebook file conditional replacement', () => {
         const replacement = '{"cells":[{"cell_type":"markdown","source":["updated"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}\n';
         nodeFs.writeFileSync(target, original);
         nodeFs.chmodSync(target, 0o640);
-        const expected = versionOf(target);
+        const expected = await versionOf(target);
 
         const result = await replaceNotebookFileConditional({ uri: fileUri(target), content: replacement, expected });
         expect(result).toEqual({ ok: true });
@@ -240,7 +246,7 @@ describe('notebook file conditional replacement', () => {
         const original = '{"cells":[],"metadata":{"version":1},"nbformat":4,"nbformat_minor":5}\n';
         const replacement = '{"cells":[],"metadata":{"version":2},"nbformat":4,"nbformat_minor":5,"extra":true}\n';
         nodeFs.writeFileSync(target, original);
-        const expected = versionOf(target);
+        const expected = await versionOf(target);
         nodeFs.writeFileSync(target, replacement);
 
         const result = await replaceNotebookFileConditional({
@@ -261,14 +267,14 @@ describe('notebook file conditional replacement', () => {
         const replacement = '{"version":"2"}\n';
         expect(Buffer.byteLength(original)).toBe(Buffer.byteLength(replacement));
         nodeFs.writeFileSync(target, original);
-        const expected = versionOf(target);
+        const originalStat = nodeFs.statSync(target);
+        const expected = await versionOf(target);
         nodeFs.writeFileSync(target, replacement);
-        const newer = new Date(expected.mtime + 10_000);
+        const newer = new Date(originalStat.mtime.getTime() + 10_000);
         nodeFs.utimesSync(target, newer, newer);
-        const current = versionOf(target);
-        expect(current.size).toBe(expected.size);
-        expect(current.mtime).toBeGreaterThan(expected.mtime);
-        expect(current.etag).not.toBe(expected.etag);
+        const current = await versionOf(target);
+        expect(nodeFs.statSync(target).size).toBe(originalStat.size);
+        expect(current.token).not.toBe(expected.token);
 
         const result = await replaceNotebookFileConditional({
             uri: fileUri(target),
@@ -280,12 +286,184 @@ describe('notebook file conditional replacement', () => {
         expect(temporaryEntries(dir)).toEqual([]);
     });
 
+    it('rejects an equal-size replacement with a preserved timestamp and different inode', async () => {
+        const dir = tempDir();
+        const target = path.join(dir, 'identity.ipynb');
+        const original = '{"version":"1"}\n';
+        const replacement = '{"version":"2"}\n';
+        expect(Buffer.byteLength(original)).toBe(Buffer.byteLength(replacement));
+        const stamp = new Date('2026-01-01T00:00:00.000Z');
+        nodeFs.writeFileSync(target, original);
+        nodeFs.utimesSync(target, stamp, stamp);
+        const originalStat = nodeFs.statSync(target);
+        const expected = await versionOf(target);
+        const other = path.join(dir, 'other.ipynb');
+        nodeFs.writeFileSync(other, replacement);
+        nodeFs.utimesSync(other, stamp, stamp);
+        nodeFs.renameSync(other, target);
+        const currentStat = nodeFs.statSync(target);
+        expect(currentStat.ino).not.toBe(originalStat.ino);
+        expect(currentStat.size).toBe(originalStat.size);
+        expect(currentStat.mtime.getTime()).toBe(originalStat.mtime.getTime());
+
+        const result = await replaceNotebookFileConditional({
+            uri: fileUri(target),
+            content: '{"version":"3"}\n',
+            expected
+        });
+        expect(result).toMatchObject({ ok: false, code: 'modified' });
+        expect(nodeFs.readFileSync(target, 'utf8')).toBe(replacement);
+        expect(temporaryEntries(dir)).toEqual([]);
+    });
+
+    it('rejects a same-inode edit with a preserved timestamp and size', async () => {
+        const dir = tempDir();
+        const target = path.join(dir, 'same-inode.ipynb');
+        const original = '{"version":"1"}\n';
+        const replacement = '{"version":"2"}\n';
+        expect(Buffer.byteLength(original)).toBe(Buffer.byteLength(replacement));
+        const stamp = new Date('2026-01-01T00:00:00.000Z');
+        nodeFs.writeFileSync(target, original);
+        nodeFs.utimesSync(target, stamp, stamp);
+        const originalStat = nodeFs.statSync(target);
+        const expected = await versionOf(target);
+        nodeFs.writeFileSync(target, replacement);
+        nodeFs.utimesSync(target, stamp, stamp);
+        const currentStat = nodeFs.statSync(target);
+        expect(currentStat.ino).toBe(originalStat.ino);
+        expect(currentStat.size).toBe(originalStat.size);
+        expect(currentStat.mtime.getTime()).toBe(originalStat.mtime.getTime());
+
+        const result = await replaceNotebookFileConditional({
+            uri: fileUri(target),
+            content: '{"version":"3"}\n',
+            expected
+        });
+        expect(result).toMatchObject({ ok: false, code: 'modified' });
+        expect(nodeFs.readFileSync(target, 'utf8')).toBe(replacement);
+        expect(temporaryEntries(dir)).toEqual([]);
+    });
+
+    it('rejects directory destinations before moving them and preserves their contents and pathname', async () => {
+        const dir = tempDir();
+        const target = path.join(dir, 'directory.ipynb');
+        nodeFs.mkdirSync(target);
+        nodeFs.writeFileSync(path.join(target, 'keep.txt'), 'keep');
+
+        const result = await replaceNotebookFileConditional({
+            uri: fileUri(target),
+            content: '{"cells":[]}\n',
+            expected: { token: 'directory-placeholder' }
+        });
+        expect(result).toMatchObject({ ok: false, code: 'modified' });
+        expect(nodeFs.readFileSync(path.join(target, 'keep.txt'), 'utf8')).toBe('keep');
+        expect(temporaryEntries(dir)).toEqual([]);
+        expect(nodeFs.readdirSync(dir)).toEqual([path.basename(target)]);
+    });
+
+    it('restores a directory that appears between destination inspection and rename', async () => {
+        const dir = tempDir();
+        const target = path.join(dir, 'directory-race.ipynb');
+        nodeFs.writeFileSync(target, '{"cells":[]}\n');
+        const expected = await versionOf(target);
+        const originalRename = nodeFs.promises.rename.bind(nodeFs.promises);
+        let raced = false;
+        vi.spyOn(nodeFs.promises, 'rename').mockImplementation(async (from, to) => {
+            if (!raced && String(from) === target && String(to).includes('.displaced.tmp')) {
+                raced = true;
+                nodeFs.rmSync(target);
+                nodeFs.mkdirSync(target);
+                nodeFs.writeFileSync(path.join(target, 'keep.txt'), 'keep');
+            }
+            return originalRename(from, to);
+        });
+
+        const result = await replaceNotebookFileConditional({
+            uri: fileUri(target),
+            content: '{"cells":[{"source":["next"]}]}\n',
+            expected
+        });
+        expect(raced).toBe(true);
+        expect(result).toMatchObject({ ok: false, code: 'modified' });
+        expect(nodeFs.statSync(target).isDirectory()).toBe(true);
+        expect(nodeFs.readFileSync(path.join(target, 'keep.txt'), 'utf8')).toBe('keep');
+        expect(temporaryEntries(dir)).toEqual([]);
+        expect(nodeFs.readdirSync(dir)).toEqual([path.basename(target)]);
+    });
+
+    it('reads strong version tokens and rejects missing, invalid or non-regular destinations', async () => {
+        const dir = tempDir();
+        const target = path.join(dir, 'version.ipynb');
+        nodeFs.writeFileSync(target, '{"version":"1"}\n');
+        const first = await readNotebookFileVersion({ uri: fileUri(target) });
+        expect(first.ok).toBe(true);
+        expect(first.version?.token).toMatch(/^[0-9a-f]{64}$/);
+        nodeFs.writeFileSync(target, '{"version":"2"}\n');
+        const second = await readNotebookFileVersion({ uri: fileUri(target) });
+        expect(second.ok).toBe(true);
+        expect(second.version?.token).not.toBe(first.version?.token);
+
+        const directory = path.join(dir, 'folder.ipynb');
+        nodeFs.mkdirSync(directory);
+        expect(await readNotebookFileVersion({ uri: fileUri(directory) })).toMatchObject({ ok: false, code: 'notRegular' });
+        expect(await readNotebookFileVersion({ uri: fileUri(path.join(dir, 'missing.ipynb')) })).toMatchObject({
+            ok: false,
+            code: 'missing'
+        });
+        expect(await readNotebookFileVersion({ uri: 'untitled:Untitled.ipynb' })).toMatchObject({
+            ok: false,
+            code: 'unsupportedScheme'
+        });
+        expect(await readNotebookFileVersion({ uri: fileUri(path.join(dir, 'notes.txt')) })).toMatchObject({
+            ok: false,
+            code: 'invalid'
+        });
+        expect(await readNotebookFileVersion(null as unknown as NotebookFileVersionRequest)).toMatchObject({
+            ok: false,
+            code: 'invalid'
+        });
+        expect(temporaryEntries(dir)).toEqual([]);
+    });
+
+    it('binds version tokens to the normalized destination path', async () => {
+        const dir = tempDir();
+        const first = path.join(dir, 'first.ipynb');
+        const second = path.join(dir, 'second.ipynb');
+        const original = '{"cells":[],"metadata":{"value":"original"}}\n';
+        const next = '{"cells":[],"metadata":{"value":"next"}}\n';
+        const stamp = new Date('2026-01-01T00:00:00.000Z');
+        nodeFs.writeFileSync(first, original);
+        nodeFs.utimesSync(first, stamp, stamp);
+        nodeFs.linkSync(first, second);
+        const firstVersion = await versionOf(first);
+        const secondVersion = await versionOf(second);
+        expect(firstVersion.token).not.toBe(secondVersion.token);
+
+        const crossPath = await replaceNotebookFileConditional({
+            uri: fileUri(second),
+            content: next,
+            expected: firstVersion
+        });
+        expect(crossPath).toMatchObject({ ok: false, code: 'modified' });
+        expect(nodeFs.readFileSync(second, 'utf8')).toBe(original);
+
+        const correctPath = await replaceNotebookFileConditional({
+            uri: fileUri(second),
+            content: next,
+            expected: secondVersion
+        });
+        expect(correctPath).toEqual({ ok: true });
+        expect(nodeFs.readFileSync(second, 'utf8')).toBe(next);
+        expect(nodeFs.readFileSync(first, 'utf8')).toBe(original);
+        expect(temporaryEntries(dir)).toEqual([]);
+    });
+
     it('rejects missing destinations, invalid requests, oversized content and unsupported schemes without mutation', async () => {
         const dir = tempDir();
         const target = path.join(dir, 'existing.ipynb');
         const original = '{"cells":[],"metadata":{"keep":true}}\n';
         nodeFs.writeFileSync(target, original);
-        const expected = versionOf(target);
+        const expected = await versionOf(target);
 
         const missingTarget = path.join(dir, 'missing.ipynb');
         const missing = await replaceNotebookFileConditional({
@@ -302,14 +480,12 @@ describe('notebook file conditional replacement', () => {
             'not-a-request',
             { uri: fileUri(target), content: 'next' },
             { uri: fileUri(target), content: 42, expected },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, mtime: Number.NaN } },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, mtime: Number.POSITIVE_INFINITY } },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, etag: '' } },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, etag: '   ' } },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, etag: 5 } },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, size: -1 } },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, size: Number.NaN } },
-            { uri: fileUri(target), content: 'next', expected: { ...expected, size: Number.POSITIVE_INFINITY } },
+            { uri: fileUri(target), content: 'next', expected: {} },
+            { uri: fileUri(target), content: 'next', expected: { token: '' } },
+            { uri: fileUri(target), content: 'next', expected: { token: '   ' } },
+            { uri: fileUri(target), content: 'next', expected: { token: 5 } },
+            { uri: fileUri(target), content: 'next', expected: { token: 'x'.repeat(1025) } },
+            { uri: fileUri(target), content: 'next', expected: { mtime: 1, size: 2, etag: 'old' } },
             { uri: fileUri(path.join(dir, 'notes.txt')), content: 'next', expected },
             { uri: fileUri(target), content: 'next', expected: null }
         ];
@@ -342,7 +518,7 @@ describe('notebook file conditional replacement', () => {
         const target = path.join(dir, 'no-hardlinks.ipynb');
         const original = '{"cells":[],"metadata":{"keep":true}}\n';
         nodeFs.writeFileSync(target, original);
-        const expected = versionOf(target);
+        const expected = await versionOf(target);
         const unsupported = Object.assign(new Error('hard links unsupported'), { code: 'ENOTSUP' });
         vi.spyOn(nodeFs.promises, 'link').mockRejectedValueOnce(unsupported);
 
@@ -364,7 +540,7 @@ describe('notebook file conditional replacement', () => {
         const replacement = '{"cells":[],"metadata":{"version":2}}\n';
         const competing = '{"cells":[],"metadata":{"competing":true}}\n';
         nodeFs.writeFileSync(target, original);
-        const expected = versionOf(target);
+        const expected = await versionOf(target);
         const originalLink = nodeFs.promises.link.bind(nodeFs.promises);
         let raced = false;
         vi.spyOn(nodeFs.promises, 'link').mockImplementation(async (existingPath, newPath) => {
@@ -379,18 +555,21 @@ describe('notebook file conditional replacement', () => {
         expect(raced).toBe(true);
         expect(result).toMatchObject({ ok: false, code: 'modified' });
         expect(nodeFs.readFileSync(target, 'utf8')).toBe(competing);
+        expect(result.recoveryPath).toBeTruthy();
+        expect(path.basename(result.recoveryPath!)).toMatch(/\.recovered-\d{14}-[0-9a-f]{8}\.ipynb$/);
+        expect(nodeFs.readFileSync(result.recoveryPath!, 'utf8')).toBe(original);
+        expect(nodeFs.readdirSync(dir).sort()).toEqual([path.basename(target), path.basename(result.recoveryPath!)].sort());
         expect(temporaryEntries(dir)).toEqual([]);
-        expect(nodeFs.readdirSync(dir)).toEqual([path.basename(target)]);
     });
 
-    it('preserves displaced bytes at a conflict sibling on a double race during restore', async () => {
+    it('preserves displaced bytes at a discoverable recovery copy on a double race during restore', async () => {
         const dir = tempDir();
         const target = path.join(dir, 'double-race.ipynb');
         const original = '{"cells":[],"metadata":{"version":1}}\n';
         const changed = '{"cells":[],"metadata":{"changed":true}}\n';
         const competing = '{"cells":[],"metadata":{"competing":true}}\n';
         nodeFs.writeFileSync(target, original);
-        const expected = versionOf(target);
+        const expected = await versionOf(target);
         nodeFs.writeFileSync(target, changed);
         const originalLink = nodeFs.promises.link.bind(nodeFs.promises);
         let raced = false;
@@ -411,11 +590,131 @@ describe('notebook file conditional replacement', () => {
         expect(result).toMatchObject({ ok: false, code: 'modified' });
         expect(result.message?.length ?? 0).toBeLessThanOrEqual(240);
         expect(nodeFs.readFileSync(target, 'utf8')).toBe(competing);
+        expect(result.recoveryPath).toBeTruthy();
+        expect(path.basename(result.recoveryPath!)).toMatch(/\.recovered-\d{14}-[0-9a-f]{8}\.ipynb$/);
+        expect(nodeFs.readFileSync(result.recoveryPath!, 'utf8')).toBe(changed);
 
         const entries = nodeFs.readdirSync(dir);
-        const conflicts = entries.filter((name) => name.startsWith('.nuke-notebook-') && name.includes('.conflict.'));
-        expect(conflicts).toHaveLength(1);
-        expect(nodeFs.readFileSync(path.join(dir, conflicts[0]), 'utf8')).toBe(changed);
-        expect(temporaryEntries(dir).filter((name) => !name.includes('.conflict.'))).toEqual([]);
+        expect(entries.sort()).toEqual([path.basename(target), path.basename(result.recoveryPath!)].sort());
+        expect(temporaryEntries(dir)).toEqual([]);
+    });
+
+    it('retains bytes written through an already-open handle before publication cleanup', async () => {
+        const dir = tempDir();
+        const target = path.join(dir, 'open-handle.ipynb');
+        const original = '{"cells":[],"metadata":{"value":"original"}}\n';
+        const snapshot = '{"cells":[],"metadata":{"value":"snapshot"}}\n';
+        const external = '{"cells":[],"metadata":{"value":"external-handle-write"}}\n';
+        nodeFs.writeFileSync(target, original);
+        const expected = await versionOf(target);
+        const handle = await nodeFs.promises.open(target, 'r+');
+        const originalLink = nodeFs.promises.link.bind(nodeFs.promises);
+        let injected = false;
+        vi.spyOn(nodeFs.promises, 'link').mockImplementation(async (existingPath, newPath) => {
+            if (String(newPath) === target && String(existingPath).endsWith('.stage.tmp') && !injected) {
+                injected = true;
+                await handle.writeFile(external);
+                await handle.truncate(Buffer.byteLength(external));
+                await handle.sync();
+                await handle.close();
+            }
+            return originalLink(existingPath, newPath);
+        });
+
+        const result = await replaceNotebookFileConditional({
+            uri: fileUri(target),
+            content: snapshot,
+            expected
+        });
+        if (!injected) {
+            await handle.close();
+        }
+        expect(injected).toBe(true);
+        expect(result).toMatchObject({ ok: true });
+        expect(nodeFs.readFileSync(target, 'utf8')).toBe(snapshot);
+        expect(result.recoveryPath).toBeTruthy();
+        expect(nodeFs.readFileSync(result.recoveryPath!, 'utf8')).toBe(external);
+        expect(path.basename(result.recoveryPath!)).toMatch(/\.recovered-\d{14}-[0-9a-f]{8}\.ipynb$/);
+        expect(temporaryEntries(dir)).toEqual([]);
+        expect(nodeFs.readdirSync(dir).sort()).toEqual([path.basename(target), path.basename(result.recoveryPath!)].sort());
+    });
+
+    it('restores a symlink without replacing a concurrently created file', async () => {
+        const dir = tempDir();
+        const target = path.join(dir, 'symlink-race.ipynb');
+        const linked = path.join(dir, 'linked.ipynb');
+        const original = '{"cells":[],"metadata":{"value":"original"}}\n';
+        const external = '{"cells":[],"metadata":{"value":"external"}}\n';
+        nodeFs.writeFileSync(target, original);
+        const expected = await versionOf(target);
+        nodeFs.writeFileSync(linked, '{"cells":[],"metadata":{"value":"linked"}}\n');
+        const originalRename = nodeFs.promises.rename.bind(nodeFs.promises);
+        const originalLink = nodeFs.promises.link.bind(nodeFs.promises);
+        let displaced = false;
+        let occupied = false;
+        vi.spyOn(nodeFs.promises, 'rename').mockImplementation(async (from, to) => {
+            if (!displaced && String(from) === target && String(to).endsWith('.displaced.tmp')) {
+                displaced = true;
+                nodeFs.unlinkSync(target);
+                nodeFs.symlinkSync('linked.ipynb', target);
+            }
+            return originalRename(from, to);
+        });
+        vi.spyOn(nodeFs.promises, 'link').mockImplementation(async (existingPath, newPath) => {
+            if (!occupied && String(existingPath).endsWith('.displaced.tmp') && String(newPath) === target) {
+                occupied = true;
+                nodeFs.writeFileSync(target, external, { flag: 'wx' });
+            }
+            return originalLink(existingPath, newPath);
+        });
+
+        const result = await replaceNotebookFileConditional({
+            uri: fileUri(target),
+            content: '{"cells":[],"metadata":{"value":"snapshot"}}\n',
+            expected
+        });
+        expect(displaced && occupied).toBe(true);
+        expect(result).toMatchObject({ ok: false, code: 'modified' });
+        expect(nodeFs.readFileSync(target, 'utf8')).toBe(external);
+        expect(result.recoveryPath).toBeTruthy();
+        expect(nodeFs.lstatSync(result.recoveryPath!).isSymbolicLink()).toBe(true);
+        expect(nodeFs.readlinkSync(result.recoveryPath!)).toBe('linked.ipynb');
+        expect(temporaryEntries(dir)).toEqual([]);
+    });
+
+    it('budgets recovery names for multibyte, mixed Unicode and maximum-length stems', async () => {
+        for (const stem of ['結'.repeat(78), 'a'.repeat(160), `${'a'.repeat(112)}${'📊'.repeat(24)}`]) {
+            const dir = tempDir();
+            const target = path.join(dir, `${stem}.ipynb`);
+            const original = '{"cells":[],"metadata":{"value":"original"}}\n';
+            const external = '{"cells":[],"metadata":{"value":"external"}}\n';
+            nodeFs.writeFileSync(target, original);
+            const expected = await versionOf(target);
+            const originalLink = nodeFs.promises.link.bind(nodeFs.promises);
+            let injected = false;
+            vi.spyOn(nodeFs.promises, 'link').mockImplementation(async (existingPath, newPath) => {
+                if (String(newPath) === target && !injected) {
+                    injected = true;
+                    nodeFs.writeFileSync(target, external, { flag: 'wx' });
+                }
+                return originalLink(existingPath, newPath);
+            });
+            const result = await replaceNotebookFileConditional({
+                uri: fileUri(target),
+                content: '{"cells":[],"metadata":{"value":"snapshot"}}\n',
+                expected
+            });
+            vi.restoreAllMocks();
+            expect(injected).toBe(true);
+            expect(result).toMatchObject({ ok: false, code: 'modified' });
+            expect(result.recoveryPath).toBeTruthy();
+            const recoveryName = path.basename(result.recoveryPath!);
+            expect(recoveryName).toMatch(/\.recovered-\d{14}-[0-9a-f]{8}\.ipynb$/);
+            expect(recoveryName.length).toBeLessThanOrEqual(176);
+            expect(Buffer.byteLength(recoveryName, 'utf8')).toBeLessThanOrEqual(250);
+            expect(nodeFs.readFileSync(result.recoveryPath!, 'utf8')).toBe(original);
+            expect(nodeFs.readFileSync(target, 'utf8')).toBe(external);
+            expect(temporaryEntries(dir)).toEqual([]);
+        }
     });
 });

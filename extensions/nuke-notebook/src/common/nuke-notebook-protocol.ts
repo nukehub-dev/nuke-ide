@@ -268,11 +268,23 @@ export interface NotebookFileCreateResult {
     message?: string;
 }
 
-/** Storage version recorded when explicit overwrite consent is granted. */
+/** Opaque backend-issued storage version bound to a normalized destination path. */
 export interface NotebookFileVersion {
-    mtime: number;
-    etag: string;
-    size: number;
+    token: string;
+}
+
+export interface NotebookFileVersionRequest {
+    /** Local `file:` URI selected by the user. */
+    uri: string;
+}
+
+export type NotebookFileVersionErrorCode = 'missing' | 'notRegular' | 'invalid' | 'unsupportedScheme' | 'permission' | 'failed';
+
+export interface NotebookFileVersionResult {
+    ok: boolean;
+    version?: NotebookFileVersion;
+    code?: NotebookFileVersionErrorCode;
+    message?: string;
 }
 
 /** Request to replace an existing notebook only if its version is unchanged. */
@@ -292,6 +304,8 @@ export interface NotebookFileOverwriteResult {
     ok: boolean;
     code?: NotebookFileOverwriteErrorCode;
     message?: string;
+    /** Discoverable sibling path retaining the displaced original when publication/restoration failed. */
+    recoveryPath?: string;
 }
 
 /** Backend RPC methods exposed to the browser. */
@@ -303,6 +317,7 @@ export interface NukeNotebookBackendServiceInterface {
     restart(request: SessionActionRequest): Promise<RestartSessionResult>;
     shutdown(request: SessionActionRequest): Promise<SessionActionResult>;
     createFileExclusive(request: NotebookFileCreateRequest): Promise<NotebookFileCreateResult>;
+    readFileVersion(request: NotebookFileVersionRequest): Promise<NotebookFileVersionResult>;
     replaceFileConditional(request: NotebookFileOverwriteRequest): Promise<NotebookFileOverwriteResult>;
     disposeOwner(): Promise<void>;
 }

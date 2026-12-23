@@ -43,6 +43,7 @@ function createFakeBackend() {
         restart: vi.fn(async (_request: SessionActionRequest) => ({ ok: true, generation: 2 })),
         shutdown: vi.fn(async (_request: SessionActionRequest) => ({ ok: true })),
         createFileExclusive: vi.fn(async () => ({ ok: true })),
+        readFileVersion: vi.fn(async () => ({ ok: true, version: { token: 'v1' } })),
         replaceFileConditional: vi.fn(async () => ({ ok: true })),
         disposeOwner: vi.fn(async () => undefined),
         onDidCloseConnection: (listener: () => void) => {

@@ -48,6 +48,8 @@ import {
     NotebookFileCreateResult,
     NotebookFileOverwriteRequest,
     NotebookFileOverwriteResult,
+    NotebookFileVersionRequest,
+    NotebookFileVersionResult,
     RestartSessionResult,
     SessionActionRequest,
     SessionActionResult,
@@ -58,7 +60,7 @@ import {
 import type { PythonTargetResolution } from 'nuke-core/lib/common/python-target-protocol';
 import { isNativeNotebookExecutionProfile, normalizePluginProfile } from 'nuke-core/lib/common/nuke-plugin-profile';
 import { createNotebookError, NotebookEventEmitter, NotebookSessionSupervisor } from './notebook-session-supervisor';
-import { createNotebookFileExclusive, replaceNotebookFileConditional } from './notebook-file-writer';
+import { createNotebookFileExclusive, readNotebookFileVersion, replaceNotebookFileConditional } from './notebook-file-writer';
 
 /** Exact-target lookup implemented by Core's Python target service. */
 export interface PythonTargetLookup {
@@ -203,6 +205,10 @@ export class NotebookConnectionService implements NukeNotebookBackendServiceInte
 
     async createFileExclusive(request: NotebookFileCreateRequest): Promise<NotebookFileCreateResult> {
         return createNotebookFileExclusive(request);
+    }
+
+    async readFileVersion(request: NotebookFileVersionRequest): Promise<NotebookFileVersionResult> {
+        return readNotebookFileVersion(request);
     }
 
     async replaceFileConditional(request: NotebookFileOverwriteRequest): Promise<NotebookFileOverwriteResult> {
