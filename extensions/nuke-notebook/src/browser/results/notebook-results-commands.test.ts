@@ -187,6 +187,7 @@ describe('NotebookResultsCommandContribution registration', () => {
         expect([...harness.registered.keys()].sort()).toEqual(
             [
                 NOTEBOOK_COMMANDS.TOGGLE_RESULTS,
+                NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS,
                 NOTEBOOK_COMMANDS.PIN_OUTPUT,
                 NOTEBOOK_COMMANDS.UNPIN_OUTPUT,
                 NOTEBOOK_COMMANDS.COMPARE_OUTPUTS,
@@ -233,6 +234,42 @@ describe('NotebookResultsCommandContribution toggle and pin commands', () => {
         expect(harness.shell.closeWidget).toHaveBeenCalledWith('nuke-notebook-results');
         expect(harness.shell.addWidget).toHaveBeenCalledTimes(1);
         expect(model.applyEdits).not.toHaveBeenCalled();
+    });
+
+    it('opens the results dock focused on one current output and rejects stale identities', async () => {
+        const harness = setup();
+        const model = makeModel({
+            1: [plotly(1, 2), { outputId: 'out-text', outputs: [textItem('text/plain', 'plain result')] }]
+        });
+        activeEditor(harness, model);
+        const show = harness.registered.get(NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS)!;
+        const focused: string[] = [];
+        harness.resultsService.onDidRequestOutputFocus((identity) => focused.push(`${identity.cellHandle}:${identity.outputId}`));
+
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => items[1]);
+        expect(await show.execute!()).toBe(true);
+        expect(harness.widgetManager.getOrCreateWidget).toHaveBeenCalledWith('nuke-notebook-results');
+        expect(harness.shell.activateWidget).toHaveBeenCalledTimes(1);
+        expect(focused).toEqual(['1:out-text']);
+        expect(model.dirty).toBe(false);
+        expect(model.applyEdits).not.toHaveBeenCalled();
+
+        // A supplied identity from an earlier output list is revalidated and refused when stale.
+        const stale = {
+            documentKey: 'old-document',
+            cellHandle: 1,
+            outputId: 'out-text'
+        };
+        expect(await show.execute!(stale)).toBe(false);
+        expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('no longer current'));
+        expect(focused).toHaveLength(1);
+
+        // Cell-anchored requests filter to that cell's current outputs.
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => items[0]);
+        expect(await show.execute!({ cellHandle: 1 })).toBe(true);
+        expect(focused).toHaveLength(2);
+        expect(await show.execute!({ cellHandle: 99 })).toBe(false);
+        expect(harness.messageService.info).toHaveBeenCalledWith(expect.stringContaining('no outputs'), expect.any(String));
     });
 
     it('pins a selected output without dirtying the notebook and reports capacity explicitly', async () => {

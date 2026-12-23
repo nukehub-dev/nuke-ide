@@ -26,7 +26,25 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Requirements live in `src/common/packages.json` and mirror `extensions/nuke-core/src/common/package-registry.json` and `applications/docker/environment.yml`.
 - The `NotebookEnvironmentDeletionParticipant` registers with Core's `NukeEnvironmentDeletionRegistry` to report active notebook sessions using an environment before Core deletes it; matching uses target display name/path and never exposes executable launch records or stops sessions itself.
 - Native execution UI activates for `native` and `native-with-python` profiles; `legacy`/`bridge` keep the existing Jupyter
-  plugin route and `minimal` prunes optional native tools. See `docs/dev/native-controller.md` and `docs/dev/runtime.md`.
+  plugin route and `minimal` prunes optional native tools. Kernel registration waits for positive backend readiness
+  (`ready` and native execution enabled) and fails closed otherwise. See `docs/dev/native-controller.md` and `docs/dev/runtime.md`.
+- `nuke.notebook.interface` (`classic` default, `workbench` opt-in) is read when a notebook editor is created; never recreate
+  or migrate an open model on preference change. Workbench rebinds only `NotebookMainToolbarRenderer` in the standard
+  notebook child container, preserves stock/contributed actions, uses scoped theme-token CSS, real accessible buttons,
+  shared `Tooltip` and a stock-toolbar fallback on render failure. See `docs/dev/notebook-ux.md#workbench-interface`.
+- Plugin profile staging tools must refuse overlapping source/destination trees, symlinked or unmarked non-empty outputs,
+  symlinked plugin directories and plugins outside the pinned extension-pack inventory instead of deleting or copying them.
+  Keep `legacy` as the default until host gates pass.
+- Workbench cell toolbar/sidebar replacement keeps stock menu visibility/args/contributions, uses real accessible buttons
+  and shared Tooltip, applies cell operations as one grouped undoable edit, and scopes CSS to Workbench containers only.
+  Duplicate clears outputs, internal execution metadata and saved `execution_count` while assigning a unique ID. Convert
+  refuses Markdown attachments or code outputs with an explicit reason instead of dropping data on save; Code→Markdown
+  clears execution state. The Workbench outline dock reuses section rules and never executes on navigation; Show Output in
+  Results revalidates current output identity before focusing.
+- Workbench runtime status derives only established state (suggested kernel never connected), sanitizes saved error
+  summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, and ignores delayed
+  events after model/session/target replacement. Saved error MIME outputs count as failed for navigation. Helper/transport
+  failure recovery restart starts a fresh session on the same target without replaying cells.
 
 ## Work Guidance
 

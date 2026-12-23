@@ -52,6 +52,7 @@ export const NOTEBOOK_COMMAND_LABELS: Readonly<Record<NotebookCommandKey, string
     OPEN_ARTIFACT: 'Open Artifact',
     TOGGLE_OUTLINE: 'Toggle Notebook Outline',
     TOGGLE_RESULTS: 'Toggle Notebook Results',
+    SHOW_OUTPUT_IN_RESULTS: 'Show Output in Results',
     JUMP_TO_FAILURE: 'Jump to Failure',
     JUMP_TO_RUNNING: 'Jump to Running',
     NEXT_ERROR: 'Next Error',
@@ -84,6 +85,7 @@ export const NOTEBOOK_UX_COMMAND_KEYS: readonly NotebookCommandKey[] = [
 /** Command keys reserved for the results/pins/outputs workflow. */
 export const NOTEBOOK_RESERVED_RESULT_KEYS: readonly NotebookCommandKey[] = [
     'TOGGLE_RESULTS',
+    'SHOW_OUTPUT_IN_RESULTS',
     'INSERT_ANALYSIS',
     'OPEN_ARTIFACT',
     'PIN_OUTPUT',

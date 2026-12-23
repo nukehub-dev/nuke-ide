@@ -109,15 +109,16 @@
   },
   "main": "scripts/electron-main.js",
   "scripts": {
-    "bundle": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode development && node ../../scripts/patch-electron-main.js",
-    "bundle:prod": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode production && node ../../scripts/patch-electron-main.js",
+    "bundle": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode development",
+    "bundle:prod": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode production",
     "rebuild": "theia rebuild:electron --cacheRoot .. --modules node-pty,native-keymap,find-git-repositories,drivelist,keytar,ssh2",
     "start": "node ../../scripts/start-with-plugin-profile.js electron",
     "watch": "yarn rebuild && theia build --watch --mode development",
-    "dist": "electron-builder",
-    "dist:dir": "electron-builder --dir",
-    "package": "yarn bundle:prod && electron-builder",
-    "package:all": "yarn bundle:prod && electron-builder -mwl"
+    "dist": "yarn stage:plugins && electron-builder",
+    "dist:dir": "yarn stage:plugins && electron-builder --dir",
+    "package": "yarn bundle:prod && yarn stage:plugins && electron-builder",
+    "package:all": "yarn bundle:prod && yarn stage:plugins && electron-builder -mwl",
+    "stage:plugins": "node ../../scripts/stage-electron-plugins.js"
   },
   "theia": {
     "target": "electron",

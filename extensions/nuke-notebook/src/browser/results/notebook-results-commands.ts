@@ -64,6 +64,11 @@ export namespace NotebookResultsCommands {
         label: 'Toggle Notebook Results',
         category: 'Notebook'
     };
+    export const SHOW_OUTPUT_IN_RESULTS: Command = {
+        id: NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS,
+        label: 'Show Output in Results',
+        category: 'Notebook'
+    };
     export const PIN_OUTPUT: Command = {
         id: NOTEBOOK_COMMANDS.PIN_OUTPUT,
         label: 'Pin Output',
@@ -160,6 +165,9 @@ export class NotebookResultsCommandContribution implements CommandContribution {
         commands.registerCommand(NotebookResultsCommands.TOGGLE_RESULTS, {
             execute: () => this.toggleResults()
         });
+        commands.registerCommand(NotebookResultsCommands.SHOW_OUTPUT_IN_RESULTS, {
+            execute: (input?: unknown) => this.showOutputInResults(input)
+        });
         commands.registerCommand(NotebookResultsCommands.PIN_OUTPUT, {
             execute: () => this.pinOutput()
         });
@@ -241,6 +249,76 @@ export class NotebookResultsCommandContribution implements CommandContribution {
             }
         }
         await this.ensureResultsWidget(true);
+        return true;
+    }
+
+    /**
+     * Open the results dock focused on one current output. Accepts an optional
+     * identity-like input (for adjacent cell/output actions), revalidates it
+     * against freshly listed outputs and never acts on stale identities.
+     */
+    async showOutputInResults(input?: unknown): Promise<boolean> {
+        const active = await this.refreshActiveNotebookOutputs();
+        if (!active) {
+            await this.messageService.info('Open a notebook to view its results.');
+            return false;
+        }
+        if (active.outputs.length === 0) {
+            await this.messageService.info('This notebook has no cell outputs to show.', 'Run a cell and try again.');
+            return false;
+        }
+        let chosen: NotebookOutputRecord | undefined;
+        let candidates: readonly NotebookOutputRecord[] = active.outputs;
+        if (input && typeof input === 'object' && !Array.isArray(input)) {
+            const candidate = input as { documentKey?: unknown; cellHandle?: unknown; outputId?: unknown };
+            if (
+                typeof candidate.documentKey === 'string' &&
+                typeof candidate.cellHandle === 'number' &&
+                typeof candidate.outputId === 'string'
+            ) {
+                chosen = active.outputs.find(
+                    (output) =>
+                        output.documentKey === candidate.documentKey &&
+                        output.cellHandle === candidate.cellHandle &&
+                        output.outputId === candidate.outputId
+                );
+                if (!chosen) {
+                    await this.messageService.warn('The selected output is no longer current; open the results dock and choose it again.');
+                    return false;
+                }
+            } else if (typeof candidate.cellHandle === 'number') {
+                candidates = active.outputs.filter((output) => output.cellHandle === candidate.cellHandle);
+                if (candidates.length === 0) {
+                    await this.messageService.info('This cell has no outputs to show.', 'Run the cell and try again.');
+                    return false;
+                }
+            }
+        }
+        if (!chosen && candidates.length === 1) {
+            chosen = candidates[0];
+        }
+        if (!chosen) {
+            const picked = await this.quickPickService.show<ValueQuickPickItem<NotebookOutputRecord>>(this.outputPickItems(candidates), {
+                title: 'Show Output in Results',
+                placeholder: 'Choose a current notebook output to inspect in the results dock'
+            });
+            if (!picked) {
+                return false;
+            }
+            chosen = picked.value;
+        }
+        const fresh = this.resultsService.getCurrentOutput(active.editor.model as any, chosen.cellHandle, chosen.outputId, {
+            workspaceTrusted: await this.isWorkspaceTrusted()
+        });
+        if (!fresh || fresh.documentKey !== chosen.documentKey) {
+            await this.messageService.warn('The selected output changed; open the results dock and choose it again.');
+            return false;
+        }
+        await this.ensureResultsWidget(true);
+        if (!this.resultsService.requestOutputFocus(fresh.identity)) {
+            await this.messageService.warn('The selected output is no longer current.');
+            return false;
+        }
         return true;
     }
 

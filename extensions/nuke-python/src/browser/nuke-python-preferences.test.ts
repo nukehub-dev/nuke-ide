@@ -43,6 +43,16 @@ describe('NukePythonPreferences', () => {
         expect(prop.description).toContain('structured');
     });
 
+    it('declares a user-scope restricted language server path preference', () => {
+        const prop = NukePythonPreferenceSchema.properties['nuke.python.basedPyright.serverPath'];
+        expect(prop).toBeDefined();
+        expect(prop.type).toBe('string');
+        expect(prop.default).toBe('');
+        expect(prop.scope).toBe(1);
+        expect(prop.restricted).toBe(true);
+        expect(prop.description).toContain('user scope');
+    });
+
     it('binds the preference schema and proxy', () => {
         const bind = vi.fn((token: unknown) => {
             return {

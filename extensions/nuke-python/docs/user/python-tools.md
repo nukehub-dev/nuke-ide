@@ -40,6 +40,17 @@ Completion, hover and **Go to Definition** for standalone Python files follow th
 - When `jedi` is absent, completion falls back to matching Python keywords and built-ins; hover/definition return nothing. NukeIDE does not silently install `jedi` into a scientific environment.
 - Providers are registered only in `bridge`/`native` profiles (`nukePython.toolsActive`), so Microsoft Python remains the sole provider in `legacy`/`native-with-python`. Requests are bounded (1 MiB source, 5 s timeout, output caps) and ignored when the editor position is cancelled.
 
+## Experimental Python language server
+
+Nuke Python includes an opt-in BasedPyright language-server path for standalone saved Python files. Jedi remains the default and owns completion; the language server adds type diagnostics, hover, go-to-definition and references when explicitly started for the active file's trusted workspace and selected Core target.
+
+- **Nuke Python: Start Python Language Server** requires a saved `file:` `.py`/`.pyi` file inside a workspace folder, workspace trust, the selected Core environment and the `bridge`/`native` action-owner profile. The backend independently verifies workspace trust and reads the server path from user-scope settings rather than trusting values from the editor window. No server, interpreter probe or process starts on workbench boot or folder open.
+- **Nuke Python: Stop Python Language Server** stops the owned session and withdraws its providers/markers. **Nuke Python: Show Python Language Server Status** reports state, server name/version, open document count and bounded errors.
+- Server resolution is backend-only: an IDE-configured user setting `nuke.python.basedPyright.serverPath` (user scope only; workspace/folder values are ignored) or `NUKE_PYTHON_BASEDPYRIGHT_SERVER`, or a target-installed `basedpyright-langserver` beside the selected interpreter. Install `basedpyright` into the selected environment (`npm`/`pip` per its docs) or configure a trusted executable path; NukeIDE never installs it automatically and does not search `PATH`.
+- The server process is launched with the backend-resolved target interpreter identity/configuration (`python.pythonPath`, open-file diagnostics in standard mode), is scoped to the connection, trusted workspace root and target revision, and is cleaned up on stop, target/workspace/trust change, process death or disconnect. Trust, target and workspace changes during startup cancel or stop the session instead of leaving an outdated server running. Workspace `pyrightconfig.json`/`pyproject.toml` files that try to override `venvPath`/`venv` (or extend outside the workspace) are refused with a bounded error instead of claiming the wrong interpreter.
+- While the server is active it owns hover, definition and references alongside diagnostics under the `nuke-python-basedpyright` marker owner; Jedi yields hover/definition. Failures stop the server and fall back to Jedi without dark diagnostics. Rename returns a reviewable edit preview only; NukeIDE does not apply language-server workspace edits, and server-initiated edits/commands are refused.
+- Not supported in this version: completion through the language server (Jedi remains the single completion provider), rename apply, notebook-cell language-server mapping, automatic server installation or an IDE-bundled server payload.
+
 ## Debugging
 
 **Nuke Python: Debug Python File** is available from the command palette, **Tools → Python**, and the editor toolbar/context menu where Nuke Python owns actions. It starts a Nuke-owned launch configuration (`type: "nuke-python"`) for the active saved Python file with the selected Core target id + revision.
@@ -51,11 +62,13 @@ Completion, hover and **Go to Definition** for standalone Python files follow th
 ## Preferences
 
 - `nuke.python.arguments` (array of strings, default `[]`): default structured arguments passed to **Run Python File**. There are no shell strings to quote; each array entry is one argv entry.
+- `nuke.python.basedPyright.serverPath` (string, default `""`, user scope only): optional absolute path to a `basedpyright-langserver` executable/Node entrypoint for the experimental language server. Workspace/folder values are ignored; relative, missing, non-executable or shell-launcher (`.cmd`/`.bat` on Windows) paths are rejected.
 
 ## Troubleshooting
 
 - **Editor action hidden**: Nuke Python owns visible editor toolbar/context-menu actions only in the `bridge` and `native` plugin profiles. In `legacy` and `native-with-python` the Microsoft Python plugin remains the visible action owner; in `minimal` optional native extensions are pruned. Use the **Nuke Python** command palette entries or the **Tools → Python** menu, or launch a `bridge`/`native` profile when Nuke Python should own the editor actions. Nuke Python commands remain registered explicitly where the extension is present.
 - **Missing Ruff/Pytest/debugpy/Jedi**: install the optional tool into the selected target environment (`ruff`, `pytest`, `debugpy>=1.8,<2`, `jedi>=0.18,<1`); ensure `ruff` is available on `PATH` or set `NUKE_RUFF_PATH` for Ruff. Completion has a keyword fallback; hover/definition need Jedi, debugging needs debugpy. Nuke Python does not silently install tools.
+- **Python language server unavailable**: install `basedpyright` in the selected environment so `basedpyright-langserver` sits beside the target interpreter, or set the user-scope `nuke.python.basedPyright.serverPath`. The command fails with a clear message and the notebook/editor stays on the existing Jedi path; workspace-level server paths are ignored.
 - **Debug session fails immediately**: check that `debugpy` is installed in the selected Core environment and that the target still exists/current revision; rebuilds/deletions make the target stale. Choose the environment again and retry.
 - **Stale environment**: rebuilding or deleting the selected environment changes its revision; reselect the environment (the error points to **Nuke: Switch Environment**) before running.
 - **Not supported**: notebook cell debugging and notebook-cell intelligence are handled separately by Nuke Notebook and are intentionally not intercepted by Nuke Python.

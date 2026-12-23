@@ -18,6 +18,6 @@ Command palette entries are grouped under `Nuke Python`:
 - **Nuke Python: Discover Tests** and **Run Python Tests** — explicit pytest discovery and execution with node IDs and machine-readable outcomes.
 - **Nuke Python: Debug Python File** — starts a Nuke-owned `nuke-python` debugpy launch for the active file and selected Core environment.
 - **Test Explorer** — **Nuke Python (pytest)** Refresh Tests/Run Test/Run All Tests uses the same controlled pytest event stream; it is idle until you refresh.
-- **Completion, hover and Go to Definition** — requests run against the selected Core target's environment (Jedi when installed; basic keyword completions otherwise).
+- **Completion, hover and Go to Definition** — requests run against the selected Core target's environment (Jedi when installed; basic keyword completions otherwise). An experimental opt-in Python language server adds type diagnostics, hover, definition and references when explicitly started (`Start Python Language Server`).
 
 Nuke Python is optional (`NUKE_EXCLUDE_EXTENSIONS=nuke-python`). Nuke Python owns visible Python editor actions only in the `bridge` and `native` plugin profiles; `legacy` and `native-with-python` keep the Microsoft Python plugin as the visible editor action owner, and `minimal` prunes optional native extensions. The Nuke Python commands stay available explicitly in the palette and Tools → Python menu without duplicating toolbar buttons.

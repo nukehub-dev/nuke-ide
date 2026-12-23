@@ -52,11 +52,19 @@ import {
     NotebookModelFactory,
     NotebookModelProps
 } from '@theia/notebook/lib/browser/view-model/notebook-model';
+import { NotebookEditorProps, NotebookEditorWidgetContainerFactory } from '@theia/notebook/lib/browser/notebook-editor-widget';
 import {
     NUKE_NOTEBOOK_BACKEND_PATH,
     NukeNotebookBackendService,
     NukeNotebookBackendServiceInterface
 } from '../common/nuke-notebook-protocol';
+import {
+    bindNukeNotebookPreferences,
+    NOTEBOOK_INTERFACE_PREFERENCE,
+    NukeNotebookPreferences,
+    resolveNotebookInterfaceMode
+} from './notebook-workbench-preferences';
+import { createNukeNotebookEditorWidget } from './editor/notebook-editor-container';
 import { NotebookRpcClient } from './notebook-rpc-client';
 import { NotebookSessionService } from './notebook-session-service';
 import { NotebookKernelController } from './kernel/kernel-controller';
@@ -70,6 +78,7 @@ import { NotebookResultsService } from './results/notebook-results-service';
 import { NotebookArtifactService } from './results/notebook-artifact-service';
 import { NotebookResultsClipboard, NotebookResultsCommandContribution } from './results/notebook-results-commands';
 import { NotebookResultsViewContribution, NotebookResultsWidget } from './results/notebook-results-widget';
+import { NotebookOutlineWidget } from './outline/notebook-outline-widget';
 import { NotebookAnalysisService } from './analysis/notebook-analysis-service';
 import { NotebookAnalysisCommandContribution } from './analysis/notebook-analysis-commands';
 import { NotebookPromptActionContribution } from './ai/notebook-prompt-actions';
@@ -77,6 +86,7 @@ import { NotebookEnvironmentDeletionParticipant } from './ux/notebook-environmen
 
 export default new ContainerModule(
     (bind: interfaces.Bind, unbind: interfaces.Unbind, isBound: interfaces.IsBound, rebind: interfaces.Rebind) => {
+        bindNukeNotebookPreferences(bind);
         bind(NotebookRpcClient).toSelf().inSingletonScope();
         bind<NukeNotebookBackendServiceInterface>(NukeNotebookBackendService)
             .toDynamicValue((ctx) => {
@@ -99,6 +109,21 @@ export default new ContainerModule(
             return child.get(NotebookModel);
         });
         rebind(SaveableService).to(NotebookSaveableService).inSingletonScope();
+
+        // Read the interface preference once per notebook editor creation. A
+        // preference change applies the next time a notebook is opened and
+        // never recreates a dirty or open model. Preference read failures fall
+        // back to the stock Classic interface.
+        rebind(NotebookEditorWidgetContainerFactory).toFactory((ctx) => (props: NotebookEditorProps) => {
+            let mode = resolveNotebookInterfaceMode(undefined);
+            try {
+                const preferences = ctx.container.get(NukeNotebookPreferences) as Record<string, unknown>;
+                mode = resolveNotebookInterfaceMode(preferences[NOTEBOOK_INTERFACE_PREFERENCE]);
+            } catch {
+                mode = 'classic';
+            }
+            return createNukeNotebookEditorWidget(ctx.container, props, mode);
+        });
 
         bind(NotebookEnvironmentDeletionParticipant).toSelf().inSingletonScope();
         bind(FrontendApplicationContribution)
@@ -135,6 +160,13 @@ export default new ContainerModule(
             }))
             .inSingletonScope();
         bindViewContribution(bind, NotebookResultsViewContribution);
+        bind(NotebookOutlineWidget).toSelf();
+        bind(WidgetFactory)
+            .toDynamicValue((ctx) => ({
+                id: NotebookOutlineWidget.ID,
+                createWidget: () => ctx.container.get(NotebookOutlineWidget)
+            }))
+            .inSingletonScope();
         bind(NotebookAnalysisService).toSelf().inSingletonScope();
         bind(NotebookAnalysisCommandContribution).toSelf().inSingletonScope();
         bind(CommandContribution).toService(NotebookAnalysisCommandContribution);

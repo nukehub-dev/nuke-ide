@@ -35,8 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Python targets have stable opaque identities and revisions, targeted readiness and install previews, and filtered
   launch environments that keep venvs sharing a Python binary distinct.
 - nuke-core: Plugin profile verification requires each profile's Microsoft providers, and deleting an environment warns about
-  registered active work with Delete Anyway/Cancel before type-to-confirm.
+  registered active work with Delete Anyway/Cancel before type-to-confirm. Build and launch paths resolve profile names
+  consistently, stage per-launch verified trees, require Nuke Python for bridge, package Electron with a verified profile
+  manifest, and stage Docker images for the selected profile.
 - nuke-core: Core's environment pickers show advisory notebook readiness next to each Python environment without blocking selection or starting kernels.
+- nuke-notebook: Opt-in Workbench notebook interface (`nuke.notebook.interface`) adds a responsive accessible toolbar with live kernel status, preserved stock/contributed actions, keyboard navigation and Classic fallback.
+- nuke-notebook: Workbench adds accessible cell toolbars with Insert/Move/Duplicate/Convert/output-collapse/Show in Results actions, a filterable Notebook Outline dock with Run Section, and a runtime banner for live progress, failed-cell tracebacks, stale outputs and crash recovery.
 - nuke-notebook: Standard `.ipynb` files run in explicit local Python environments through a native kernel controller with
   interrupt, restart, shutdown, safe saves, passive output policy, outline navigation, frozen pins and explicit comparisons.
 - nuke-notebook: Analyze in Notebook recipes preview and insert editable Markdown and Python cells for OpenMC statepoints,
@@ -46,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-notebook: Deleting an environment warns about active notebook sessions using it before deletion proceeds.
 - nuke-python: Python files gain target-aware completion, hover and go-to-definition, pytest Test Explorer integration and
   debugpy launch/breakpoint debugging; Nuke Python owns visible Python editor actions only in bridge/native profiles.
+- nuke-python: An experimental opt-in BasedPyright language server adds target-bound diagnostics, hover, definition and references with explicit start/stop/status commands, workspace config guards and preview-only rename.
 - nuke-essentials: The standard Debug and Testing views, commands and keybindings are enabled for Nuke Python's debugpy
   sessions and pytest Test Explorer controller.
 - nuke-python: Python files and selections run against the selected Core interpreter with structured arguments, a framed
@@ -99,10 +104,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Large STEP files use a scale-aware display tolerance on first open, and killed model processes report their signal or likely out-of-memory cause instead of a null exit code.
 - nuke-core: Background package detection no longer overrides a newly configured Python environment.
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
+- nuke-core: Plugin staging rejects plugins outside the pinned inventory, Docker startup rejects a mismatched or empty/whitespace `NUKE_PLUGIN_PROFILE` against baked plugins, Electron verifies packaged plugin contents and pruned minimal packages, and CI plugin caches use exact pinned keys.
 - nuke-notebook: New Jupyter Notebook opens an untitled notebook without overwriting existing files, exposes one creation action and normalizes `.ipynb` suffixes on Save As.
 - nuke-notebook: Save As keeps newer edits/outputs and open sources, binds overwrite consent to the observed file version, and preserves competing or concurrently replaced files.
 - nuke-notebook: Save As detects equal-size/timestamp replacements, requires Electron overwrite confirmation for occupied names, preserves open-handle and symlink conflicts as visible recovery copies, and keeps folder replacements in place.
 - nuke-notebook: Analysis provenance metadata is saved inside the notebook's standard metadata and remains removable without changing cells or rerun behavior.
+- nuke-notebook: Native kernels register only after verified profile readiness, and plugin staging refuses overlapping, symlinked or unmarked destinations instead of deleting them.
+- nuke-notebook: Explicit Restart after a helper crash or lost connection starts a fresh session on the same confirmed environment without replaying cells, and saved error outputs count as failed for failure navigation.
+- nuke-notebook: Duplicating a cell clears its saved execution count and outputs, and conversions that would drop Markdown attachments or code outputs are disabled with an explanation instead of losing data on save.
+- nuke-python: The BasedPyright language server independently authorizes workspace trust and server paths on the backend, lets newer starts supersede older pending starts, scopes session-specific stops/cleanup to the matching session, and ensures Stop during replacement or pending startup cancels the replacement before it can launch.
 - nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.
 - nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.
 

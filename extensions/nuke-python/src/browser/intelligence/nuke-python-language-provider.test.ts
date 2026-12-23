@@ -88,6 +88,7 @@ vi.mock('nuke-core/lib/browser/services', () => ({ NukeCoreService: class NukeCo
 vi.mock('@theia/workspace/lib/browser/workspace-service', () => ({ WorkspaceService: class WorkspaceService {} }));
 
 import { NukePythonLanguageProvider } from './nuke-python-language-provider';
+import { NukePythonLanguageServerState } from './nuke-python-language-server-state';
 
 const TARGET = { id: 'target-1', kind: 'venv' as const, displayName: 'Project', revision: 'rev-1' };
 
@@ -192,6 +193,47 @@ describe('NukePythonLanguageProvider', () => {
         expect(locations?.[0].uri.filePath).toBe('/workspace/mod.py');
         expect(locations?.[0].range.startLineNumber).toBe(4);
         expect(locations?.[0].range.startColumn).toBe(2);
+        provider.dispose();
+    });
+
+    it('yields hover and definition to an active language server while keeping Jedi fallback and completion available', async () => {
+        const { provider, frontend } = createHarness();
+        const state = new NukePythonLanguageServerState();
+        Object.assign(provider as unknown as Record<string, unknown>, { languageServerState: state });
+        await provider.initialize();
+        const hover = mocks.providers.hover as {
+            provideHover: (model: unknown, position: unknown, token: unknown) => Promise<{ contents: { value: string }[] } | null>;
+        };
+        const definition = mocks.providers.definition as {
+            provideDefinition: (model: unknown, position: unknown, token: unknown) => Promise<unknown>;
+        };
+        const completion = mocks.providers.completion as {
+            provideCompletionItems: (
+                model: unknown,
+                position: unknown,
+                context: unknown,
+                token: unknown
+            ) => Promise<{ suggestions: { label: string }[] }>;
+        };
+
+        expect(await hover.provideHover(model, position, token)).toEqual({ contents: [{ value: 'def sum(...)' }] });
+        state.setActive('session-1', '/workspace');
+        expect(await hover.provideHover(model, position, token)).toBeNull();
+        expect(await definition.provideDefinition(model, position, token)).toBeNull();
+        expect(frontend.hover).toHaveBeenCalledTimes(1);
+        expect(frontend.definition).not.toHaveBeenCalled();
+        expect((await completion.provideCompletionItems(model, position, {}, token)).suggestions[0].label).toBe('sum');
+        expect(await provider.provideJediDefinition(model as never, position as never, token)).toHaveLength(1);
+        expect(await provider.provideJediHover(model as never, position as never, token)).toEqual({
+            contents: [{ value: 'def sum(...)' }]
+        });
+
+        const outside = { ...model, uri: { toString: () => 'file:///outside/app.py' } };
+        expect(await hover.provideHover(outside as never, position, token)).toEqual({ contents: [{ value: 'def sum(...)' }] });
+        state.clear('other-session');
+        expect(state.isActive).toBe(true);
+        state.clear('session-1');
+        expect(state.isActive).toBe(false);
         provider.dispose();
     });
 });

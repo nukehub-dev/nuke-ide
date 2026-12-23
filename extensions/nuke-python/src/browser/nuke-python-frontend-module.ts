@@ -50,6 +50,8 @@ import { NukePythonCommandContribution } from './commands/nuke-python-command-co
 import { NukePythonDebugCommandContribution } from './debug/nuke-python-debug-command-contribution';
 import { NukePytestTestContribution } from './testing/nuke-pytest-test-contribution';
 import { NukePythonLanguageProvider } from './intelligence/nuke-python-language-provider';
+import { NukePythonLanguageServerController } from './intelligence/nuke-python-language-server-controller';
+import { NukePythonLanguageServerState } from './intelligence/nuke-python-language-server-state';
 
 export default new ContainerModule((bind: interfaces.Bind) => {
     bindNukePythonPreferences(bind);
@@ -61,14 +63,17 @@ export default new ContainerModule((bind: interfaces.Bind) => {
             const frontend = ctx.container.get(NukePythonFrontendService);
             const client: NukePythonClient = {
                 onOutput: (event) => frontend.handleOutput(event),
-                onExit: (event) => frontend.handleExit(event)
+                onExit: (event) => frontend.handleExit(event),
+                onLanguageServerEvent: (event) => frontend.handleLanguageServerEvent(event)
             };
             const proxy = connectionProvider.createProxy<NukePythonBackendServiceInterface>(NUKE_PYTHON_BACKEND_PATH, client);
             frontend.setBackend(proxy);
             return proxy;
         })
         .inSingletonScope();
+    bind(NukePythonLanguageServerState).toSelf().inSingletonScope();
     bind(NukePythonLanguageProvider).toSelf().inSingletonScope();
+    bind(NukePythonLanguageServerController).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution)
         .toDynamicValue((ctx) => ({
             onStart: () => {

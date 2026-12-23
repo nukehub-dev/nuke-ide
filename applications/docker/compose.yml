@@ -14,11 +14,15 @@ services:
       args:
         NUKE_EXTENSIONS: ${NUKE_EXTENSIONS:-}
         NUKE_EXCLUDE_EXTENSIONS: ${NUKE_EXCLUDE_EXTENSIONS:-}
+        NUKE_PLUGIN_PROFILE: ${NUKE_PLUGIN_PROFILE:-legacy}
     image: nuke-ide:latest
     container_name: nuke-ide
     ports:
       - '3000:3000'
     environment:
+      # Must match the verified plugin profile baked into the image; container
+      # startup fails closed when this runtime value disagrees with the image.
+      NUKE_PLUGIN_PROFILE: ${NUKE_PLUGIN_PROFILE:-legacy}
       # Headless VTK for the Python converter backends
       QT_QPA_PLATFORM: offscreen
       VTK_USE_OFFSCREEN: '1'

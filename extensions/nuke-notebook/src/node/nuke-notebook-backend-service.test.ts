@@ -88,13 +88,8 @@ describe('NotebookConnectionService', () => {
     it('reports readiness from the helper script without spawning', async () => {
         const supervisor = createStubSupervisor();
         const lookup: PythonTargetLookup = { resolveExactTarget: vi.fn() };
-        const service = new NotebookConnectionService(
-            supervisor as unknown as NotebookSessionSupervisor,
-            lookup,
-            { onEvent: vi.fn() },
-            'owner-fixed'
-        );
         const previousProfile = process.env.NUKE_PLUGIN_PROFILE;
+        let lastService: NotebookConnectionService | undefined;
         try {
             const profiles: Array<[string | undefined, string, boolean]> = [
                 [undefined, 'legacy', false],
@@ -111,6 +106,14 @@ describe('NotebookConnectionService', () => {
                 } else {
                     process.env.NUKE_PLUGIN_PROFILE = envValue;
                 }
+                // Each connection resolves its profile once at creation.
+                const service = new NotebookConnectionService(
+                    supervisor as unknown as NotebookSessionSupervisor,
+                    lookup,
+                    { onEvent: vi.fn() },
+                    'owner-fixed'
+                );
+                lastService = service;
                 expect(await service.getReadiness(), `profile ${String(envValue)}`).toEqual({
                     ready: nativeExecution,
                     message: nativeExecution
@@ -119,6 +122,15 @@ describe('NotebookConnectionService', () => {
                     profile: expectedProfile,
                     nativeExecution
                 });
+                if (nativeExecution) {
+                    // A disabled connection must not allow execution even if
+                    // the ambient environment changes later.
+                    process.env.NUKE_PLUGIN_PROFILE = 'legacy';
+                    expect((await service.getReadiness()).nativeExecution).toBe(true);
+                } else {
+                    process.env.NUKE_PLUGIN_PROFILE = 'native';
+                    expect((await service.getReadiness()).nativeExecution).toBe(false);
+                }
             }
         } finally {
             if (previousProfile === undefined) {
@@ -127,11 +139,18 @@ describe('NotebookConnectionService', () => {
                 process.env.NUKE_PLUGIN_PROFILE = previousProfile;
             }
         }
-        expect(service.ownerId).toBe('owner-fixed');
+        expect(lastService?.ownerId).toBe('owner-fixed');
+        const unavailableService = new NotebookConnectionService(
+            supervisor as unknown as NotebookSessionSupervisor,
+            lookup,
+            { onEvent: vi.fn() },
+            'owner-fixed',
+            { profile: 'native', nativeExecution: true }
+        );
         supervisor.isHelperAvailable.mockReturnValue(false);
-        const unavailable = await service.getReadiness();
+        const unavailable = await unavailableService.getReadiness();
         expect(unavailable.ready).toBe(false);
-        expect(unavailable.nativeExecution).toBe(false);
+        expect(unavailable.nativeExecution).toBe(true);
         expect(unavailable.message).toBeTruthy();
         expect(supervisor.startSession).not.toHaveBeenCalled();
         expect(lookup.resolveExactTarget).not.toHaveBeenCalled();
@@ -145,7 +164,10 @@ describe('NotebookConnectionService', () => {
             resolveExactTarget: vi.fn(async () => resolution)
         };
         const client = { onEvent: vi.fn() };
-        const service = new NotebookConnectionService(supervisor as unknown as NotebookSessionSupervisor, lookup, client);
+        const service = new NotebookConnectionService(supervisor as unknown as NotebookSessionSupervisor, lookup, client, undefined, {
+            profile: 'native',
+            nativeExecution: true
+        });
         expect(service.ownerId).toMatch(/^[0-9a-f-]{36}$/);
         const request = startRequest();
         const result = await service.startSession(request);
@@ -193,7 +215,8 @@ describe('NotebookConnectionService', () => {
             supervisor as unknown as NotebookSessionSupervisor,
             lookup,
             { onEvent: vi.fn() },
-            'owner'
+            'owner',
+            { profile: 'native', nativeExecution: true }
         );
         const result = await service.startSession(startRequest({ workspaceTrusted: false }));
         expect(result.ok).toBe(false);
@@ -205,7 +228,10 @@ describe('NotebookConnectionService', () => {
     it('rejects stale, unavailable, malformed, and throwing target lookups without leaking details', async () => {
         const supervisor = createStubSupervisor();
         const serviceWith = (lookup: PythonTargetLookup): NotebookConnectionService =>
-            new NotebookConnectionService(supervisor as unknown as NotebookSessionSupervisor, lookup, { onEvent: vi.fn() }, 'owner');
+            new NotebookConnectionService(supervisor as unknown as NotebookSessionSupervisor, lookup, { onEvent: vi.fn() }, 'owner', {
+                profile: 'native',
+                nativeExecution: true
+            });
 
         const stale = await serviceWith({
             resolveExactTarget: async () => ({ error: 'staleTarget', message: 'path /secret/executable moved' })
@@ -251,7 +277,8 @@ describe('NotebookConnectionService', () => {
             supervisorFailure as unknown as NotebookSessionSupervisor,
             { resolveExactTarget: async () => resolution },
             { onEvent: vi.fn() },
-            'owner'
+            'owner',
+            { profile: 'native', nativeExecution: true }
         );
         const failed = await failing.startSession(startRequest());
         expect(failed.error?.code).toBe('unavailableTarget');

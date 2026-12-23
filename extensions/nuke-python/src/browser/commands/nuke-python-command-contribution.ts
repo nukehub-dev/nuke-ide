@@ -69,6 +69,7 @@ import {
 import { NukePythonFrontendService } from '../nuke-python-frontend-service';
 import { NukePythonOutputController } from '../nuke-python-output-controller';
 import { NukePythonPreferences } from '../nuke-python-preferences';
+import { NukePythonLanguageServerController } from '../intelligence/nuke-python-language-server-controller';
 import {
     buildFileRunRequest,
     EDITOR_MENU_WHEN,
@@ -86,6 +87,7 @@ import {
     NUKE_PYTHON_COMMAND_IDS,
     NUKE_PYTHON_COMMAND_LABELS,
     RUFF_MARKER_OWNER,
+    TOOLS_MENU_ACTIVE_WHEN,
     validatePytestInputTarget
 } from './nuke-python-command-model';
 
@@ -142,6 +144,21 @@ export const NUKE_PYTHON_COMMANDS: Record<keyof typeof NUKE_PYTHON_COMMAND_IDS, 
     runTests: {
         id: NUKE_PYTHON_COMMAND_IDS.runTests,
         label: NUKE_PYTHON_COMMAND_LABELS.runTests,
+        category: NUKE_PYTHON_COMMAND_CATEGORY
+    },
+    startLanguageServer: {
+        id: NUKE_PYTHON_COMMAND_IDS.startLanguageServer,
+        label: NUKE_PYTHON_COMMAND_LABELS.startLanguageServer,
+        category: NUKE_PYTHON_COMMAND_CATEGORY
+    },
+    stopLanguageServer: {
+        id: NUKE_PYTHON_COMMAND_IDS.stopLanguageServer,
+        label: NUKE_PYTHON_COMMAND_LABELS.stopLanguageServer,
+        category: NUKE_PYTHON_COMMAND_CATEGORY
+    },
+    showLanguageServerStatus: {
+        id: NUKE_PYTHON_COMMAND_IDS.showLanguageServerStatus,
+        label: NUKE_PYTHON_COMMAND_LABELS.showLanguageServerStatus,
         category: NUKE_PYTHON_COMMAND_CATEGORY
     }
 };
@@ -200,6 +217,9 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
     @inject(EnvironmentActionsHelper)
     protected readonly environmentActions: EnvironmentActionsHelper;
 
+    @inject(NukePythonLanguageServerController)
+    protected readonly languageServerController!: NukePythonLanguageServerController;
+
     protected subscribed = false;
     protected readonly subscriptions: { dispose(): void }[] = [];
     protected readonly activeWork = new Map<string, PythonToolKind>();
@@ -221,12 +241,17 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
         commands.registerCommand(NUKE_PYTHON_COMMANDS.lintDocument, { execute: () => this.lintDocument() });
         commands.registerCommand(NUKE_PYTHON_COMMANDS.discoverTests, { execute: () => this.discoverTests() });
         commands.registerCommand(NUKE_PYTHON_COMMANDS.runTests, { execute: () => this.runTests() });
+        commands.registerCommand(NUKE_PYTHON_COMMANDS.startLanguageServer, { execute: () => this.startLanguageServer() });
+        commands.registerCommand(NUKE_PYTHON_COMMANDS.stopLanguageServer, { execute: () => this.stopLanguageServer() });
+        commands.registerCommand(NUKE_PYTHON_COMMANDS.showLanguageServerStatus, {
+            execute: () => this.showLanguageServerStatus()
+        });
     }
 
     registerMenus(menus: MenuModelRegistry): void {
         const pythonMenu = [...NukeMenus.TOOLS, '8_python'];
         menus.registerSubmenu(pythonMenu, 'Python');
-        const entries: { command: Command; order: string }[] = [
+        const entries: { command: Command; order: string; when?: string }[] = [
             { command: NUKE_PYTHON_COMMANDS.runFile, order: 'a' },
             { command: NUKE_PYTHON_COMMANDS.runSelection, order: 'b' },
             { command: NUKE_PYTHON_COMMANDS.startRepl, order: 'c' },
@@ -236,13 +261,17 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
             { command: NUKE_PYTHON_COMMANDS.formatDocument, order: 'g' },
             { command: NUKE_PYTHON_COMMANDS.lintDocument, order: 'h' },
             { command: NUKE_PYTHON_COMMANDS.discoverTests, order: 'i' },
-            { command: NUKE_PYTHON_COMMANDS.runTests, order: 'j' }
+            { command: NUKE_PYTHON_COMMANDS.runTests, order: 'j' },
+            { command: NUKE_PYTHON_COMMANDS.startLanguageServer, order: 'k', when: TOOLS_MENU_ACTIVE_WHEN },
+            { command: NUKE_PYTHON_COMMANDS.stopLanguageServer, order: 'l', when: TOOLS_MENU_ACTIVE_WHEN },
+            { command: NUKE_PYTHON_COMMANDS.showLanguageServerStatus, order: 'm', when: TOOLS_MENU_ACTIVE_WHEN }
         ];
         for (const entry of entries) {
             menus.registerMenuAction(pythonMenu, {
                 commandId: entry.command.id,
                 label: entry.command.label,
-                order: entry.order
+                order: entry.order,
+                ...(entry.when ? { when: entry.when } : {})
             });
         }
         const editorMenu = [...EDITOR_CONTEXT_MENU, 'nuke_python'];
@@ -252,7 +281,10 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
             { command: NUKE_PYTHON_COMMANDS.formatDocument, order: 'c' },
             { command: NUKE_PYTHON_COMMANDS.lintDocument, order: 'd' },
             { command: NUKE_PYTHON_COMMANDS.startRepl, order: 'e' },
-            { command: NUKE_PYTHON_COMMANDS.stop, order: 'f' }
+            { command: NUKE_PYTHON_COMMANDS.stop, order: 'f' },
+            { command: NUKE_PYTHON_COMMANDS.startLanguageServer, order: 'g' },
+            { command: NUKE_PYTHON_COMMANDS.stopLanguageServer, order: 'h' },
+            { command: NUKE_PYTHON_COMMANDS.showLanguageServerStatus, order: 'i' }
         ];
         for (const entry of editorEntries) {
             menus.registerMenuAction(editorMenu, {
@@ -298,6 +330,15 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
             tooltip: NUKE_PYTHON_COMMANDS.stop.label,
             icon: '$(debug-stop)',
             priority: 97,
+            group: 'nuke-python',
+            when: EDITOR_TOOLBAR_WHEN
+        });
+        registry.registerItem({
+            id: `${NUKE_PYTHON_COMMANDS.showLanguageServerStatus.id}.toolbar`,
+            command: NUKE_PYTHON_COMMANDS.showLanguageServerStatus.id,
+            tooltip: NUKE_PYTHON_COMMANDS.showLanguageServerStatus.label,
+            icon: '$(pulse)',
+            priority: 96,
             group: 'nuke-python',
             when: EDITOR_TOOLBAR_WHEN
         });
@@ -490,20 +531,21 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
         return result;
     }
 
-    protected async ensureTrusted(): Promise<boolean> {
+    protected async ensureTrusted(purpose = 'Python execution'): Promise<boolean> {
+        const message = `${purpose} requires a trusted workspace.`;
         try {
             if (!this.workspaceTrustService || typeof this.workspaceTrustService.getWorkspaceTrust !== 'function') {
-                await this.messageService.error('Python execution requires a trusted workspace.');
+                await this.messageService.error(message);
                 return false;
             }
             const trusted = await this.workspaceTrustService.getWorkspaceTrust();
             if (trusted !== true) {
-                await this.messageService.error('Python execution requires a trusted workspace.');
+                await this.messageService.error(message);
                 return false;
             }
             return true;
         } catch {
-            await this.messageService.error('Python execution requires a trusted workspace.');
+            await this.messageService.error(message);
             return false;
         }
     }
@@ -1056,6 +1098,120 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
             await this.messageService.error(
                 this.errorMessage(error, mode === 'discover' ? 'Python test discovery failed.' : 'Python tests failed to run.')
             );
+        }
+    }
+
+    protected async startLanguageServer(): Promise<void> {
+        this.ensureSubscribed();
+        const described = this.describeEditor(this.getActiveEditor());
+        if (!described.ok) {
+            await this.messageService.error(described.error);
+            return;
+        }
+        const { info } = described;
+        if (info.uri.scheme !== 'file' || !info.filePath) {
+            await this.messageService.error('Save the Python file as a .py file before starting the language server.');
+            return;
+        }
+        if (!(await this.fileExistsOnDisk(info.uri))) {
+            await this.messageService.error('The saved Python file is unavailable.');
+            return;
+        }
+        if (!(await this.ensureTrusted('The Python language server'))) {
+            return;
+        }
+        let profile;
+        try {
+            profile = await this.frontend.getProfileInfo();
+        } catch {
+            profile = undefined;
+        }
+        if (!profile?.nukeToolsActive) {
+            await this.messageService.error('The Python language server requires the Nuke Python action-owner profile (bridge or native).');
+            return;
+        }
+        const target = await this.resolveActiveTarget();
+        if (!target) {
+            return;
+        }
+        const roots = await this.getWorkspaceRoots();
+        const workspaceRoot = findContainingRoot(info.filePath, roots);
+        if (!workspaceRoot) {
+            await this.messageService.error('Open a workspace folder containing the Python file before starting the language server.');
+            return;
+        }
+        if (!this.languageServerController) {
+            await this.messageService.error('Python language server is unavailable.');
+            return;
+        }
+        try {
+            const result = await this.languageServerController.start({
+                targetId: target.id,
+                targetRevision: target.revision,
+                workspaceRoot,
+                activeUri: info.uriString
+            });
+            if (!result || !result.ok) {
+                await this.messageService.error(result?.error?.message ?? 'Python language server could not be started.');
+                return;
+            }
+            const server = result.session?.serverName ? ` (${result.session.serverName})` : '';
+            await this.messageService.info(`Python language server started${server}.`);
+        } catch (error) {
+            await this.messageService.error(this.errorMessage(error, 'Python language server could not be started.'));
+        }
+    }
+
+    protected async stopLanguageServer(): Promise<void> {
+        if (!this.languageServerController) {
+            await this.messageService.info('Python language server is not running.');
+            return;
+        }
+        try {
+            const result = await this.languageServerController.stop();
+            if (result?.error?.message) {
+                await this.messageService.error(result.error.message);
+                return;
+            }
+            if (result?.stopped) {
+                await this.messageService.info('Python language server stopped.');
+            } else {
+                await this.messageService.info('Python language server is not running.');
+            }
+        } catch (error) {
+            await this.messageService.error(this.errorMessage(error, 'Python language server could not be stopped.'));
+        }
+    }
+
+    protected async showLanguageServerStatus(): Promise<void> {
+        if (!this.languageServerController) {
+            await this.messageService.error('Python language server is unavailable.');
+            return;
+        }
+        try {
+            const result = await this.languageServerController.getStatus();
+            if (!result || !result.status) {
+                await this.messageService.error(result?.error?.message ?? 'Could not read Python language server status.');
+                return;
+            }
+            if (!result.ok && result.error) {
+                await this.messageService.error(result.error.message);
+                return;
+            }
+            const status = result.status;
+            const parts: string[] = [status.state];
+            if (status.serverName) {
+                parts.push(`${status.serverName}${status.serverVersion ? ` ${status.serverVersion}` : ''}`);
+            }
+            if (typeof status.openDocuments === 'number') {
+                parts.push(`${status.openDocuments} open document(s)`);
+            }
+            if (status.lastError) {
+                parts.push(status.lastError);
+            }
+            await this.messageService.info(`Python language server: ${parts.join(' | ')}`);
+        } catch (error) {
+            await this.messageService.error(this.errorMessage(error, 'Could not read Python language server status.'));
         }
     }
 

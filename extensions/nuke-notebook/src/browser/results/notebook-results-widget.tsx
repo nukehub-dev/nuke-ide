@@ -352,6 +352,8 @@ function PinMetadata(props: { readonly pin: PinnedResult }): React.ReactElement 
 
 interface NotebookResultsPanelProps {
     readonly activeNotebookLabel?: string;
+    readonly focusedOutputKey?: string;
+    readonly focusToken?: number;
     readonly outputs: readonly NotebookOutputRecord[];
     readonly pins: readonly PinnedPinView[];
     readonly compareItems: readonly CompareItemView[];
@@ -389,6 +391,14 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
 
     const selectedOutput = props.outputs.find((output) => outputIdentityKey(output) === selectedOutputKey) ?? props.outputs[0];
     const selectedPin = props.pins.find((entry) => entry.pin.pinId === selectedPinId) ?? props.pins[0];
+
+    React.useEffect(() => {
+        if (!props.focusedOutputKey || !props.outputs.some((output) => outputIdentityKey(output) === props.focusedOutputKey)) {
+            return;
+        }
+        setTab('live');
+        setSelectedOutputKey(props.focusedOutputKey);
+    }, [props.focusedOutputKey, props.focusToken, props.outputs]);
     const baselineItem = props.compareItems.find((item) => item.key === baselineKey);
     const latestItem = props.compareItems.find((item) => item.key === latestKey);
 
@@ -1134,6 +1144,8 @@ export class NotebookResultsWidget extends ReactWidget {
     protected readonly modelDisposables = new DisposableCollection();
     protected readonly cellDisposables = new DisposableCollection();
     protected cellHandlesSignature = '';
+    protected focusedOutputKey?: string;
+    protected focusToken = 0;
     protected readonly pinProjectionCache = new Map<string, { pin: PinnedResult; trusted: boolean; projection: ResultOutputProjection }>();
 
     constructor() {
@@ -1150,6 +1162,14 @@ export class NotebookResultsWidget extends ReactWidget {
     protected init(): void {
         this.toDispose.push(this.resultsService.onDidChange(() => this.handleExternalChange()));
         this.toDispose.push(this.resultsService.onDidChangeComparison(() => this.update()));
+        this.toDispose.push(
+            this.resultsService.onDidRequestOutputFocus((identity) => {
+                this.focusedOutputKey = `output:${identity.documentKey}:${identity.cellHandle}:${identity.outputId}`;
+                this.focusToken += 1;
+                this.refreshFromActiveNotebook();
+                this.update();
+            })
+        );
         if (this.trustService?.onDidChangeWorkspaceTrust) {
             this.toDispose.push(
                 this.trustService.onDidChangeWorkspaceTrust((trusted) => {
@@ -1522,6 +1542,7 @@ export class NotebookResultsWidget extends ReactWidget {
         return (
             <NotebookResultsPanel
                 {...(activeLabel ? { activeNotebookLabel: activeLabel } : {})}
+                {...(this.focusedOutputKey ? { focusedOutputKey: this.focusedOutputKey, focusToken: this.focusToken } : {})}
                 outputs={this.outputs}
                 pins={pins}
                 compareItems={compareItems}

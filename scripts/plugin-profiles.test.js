@@ -4,7 +4,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+    PROFILES,
     REQUIRED_PLUGINS,
+    SUPPORTED_PROFILES,
+    checkRuntimePluginProfile,
     resolvePluginProfile,
     stagePluginDirectory,
     validateDeployedPlugins,
@@ -352,6 +355,92 @@ describe('plugin profiles', () => {
         }
     });
 
+    it('rejects unexpected plugins outside the pinned extension-pack inventory', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = createPluginSource(dir);
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            writePlugin(source, 'eclipse-theia.builtin-extension-pack', {
+                extensionPack: [...REQUIRED_PLUGINS, 'vscode.child']
+            });
+            writePlugin(source, 'vscode.child');
+            writePlugin(source, 'example.extra');
+            const out = path.join(dir, 'staged');
+            expect(() => stagePluginDirectory('legacy', root, source, out)).toThrow(
+                /Unexpected plugin "example\.extra" is outside the pinned plugin inventory/
+            );
+            expect(fs.existsSync(out)).toBe(false);
+
+            fs.rmSync(path.join(source, 'example.extra'), { recursive: true, force: true });
+            const manifest = stagePluginDirectory('legacy', root, source, out);
+            expect(manifest.plugins).toContain('vscode.child');
+            expect(manifest.plugins).not.toContain('example.extra');
+
+            // Verification with the root package also rejects extra deployed plugins.
+            writePlugin(out, 'example.extra');
+            const verification = verifyPluginDirectory('legacy', out, root);
+            expect(verification.valid).toBe(false);
+            expect(
+                verification.errors.some((error) =>
+                    error.includes('plugin "example.extra" is deployed outside the pinned plugin inventory')
+                )
+            ).toBe(true);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('checks the deployed runtime profile manifest against the runtime environment', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = createPluginSource(dir);
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            const out = path.join(dir, 'staged');
+            stagePluginDirectory('legacy', root, source, out);
+
+            const matched = checkRuntimePluginProfile(out, { envProfile: ' Legacy ', rootPackagePath: root });
+            expect(matched.profile).toBe('legacy');
+            expect(matched.installedIds).toContain('ms-python.python');
+            expect(checkRuntimePluginProfile(out, { envProfile: undefined, rootPackagePath: root }).profile).toBe('legacy');
+            expect(() => checkRuntimePluginProfile(out, { envProfile: 'native', rootPackagePath: root })).toThrow(
+                /does not match the deployed plugin profile "legacy"/
+            );
+            expect(checkRuntimePluginProfile(out, { envProfile: '   ', rootPackagePath: root }).profile).toBe('legacy');
+            expect(() => checkRuntimePluginProfile(out, { envProfile: 'bogus', rootPackagePath: root })).toThrow(
+                /Unknown NUKE_PLUGIN_PROFILE/
+            );
+
+            const nativeOut = path.join(dir, 'staged-native');
+            stagePluginDirectory('native', root, source, nativeOut);
+            expect(checkRuntimePluginProfile(nativeOut, { envProfile: 'native', rootPackagePath: root }).profile).toBe('native');
+            for (const emptyOverride of ['', '   ', undefined]) {
+                expect(
+                    () => checkRuntimePluginProfile(nativeOut, { envProfile: emptyOverride, rootPackagePath: root }),
+                    `empty runtime override ${JSON.stringify(emptyOverride)} must not pass as native`
+                ).toThrow(/resolves to profile "legacy".*does not match the deployed plugin profile "native"/);
+            }
+            expect(() => checkRuntimePluginProfile(path.join(dir, 'missing'), { envProfile: 'legacy' })).toThrow(/manifest is missing/);
+
+            writePlugin(out, 'example.extra');
+            expect(() => checkRuntimePluginProfile(out, { envProfile: 'legacy', rootPackagePath: root })).toThrow(
+                /outside the pinned plugin inventory/
+            );
+            fs.rmSync(path.join(out, 'example.extra'), { recursive: true, force: true });
+
+            const manifestPath = path.join(out, '.nuke-plugin-profile.json');
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+            manifest.plugins = manifest.plugins.filter((/** @type {string} */ id) => id !== 'vscode.ipynb');
+            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+            expect(() => checkRuntimePluginProfile(out, { envProfile: 'legacy', rootPackagePath: root })).toThrow(
+                /plugin list does not match the deployed plugins/
+            );
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     it('refuses unsafe staging targets', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
         try {
@@ -360,6 +449,206 @@ describe('plugin profiles', () => {
             const root = path.join(dir, 'package.json');
             fs.writeFileSync(root, JSON.stringify(rootPackage));
             expect(() => stagePluginDirectory('native', root, source, source)).toThrow(/Refusing to stage/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('keeps the declared profile registry aligned with supported profiles and required built-ins', () => {
+        expect(SUPPORTED_PROFILES).toEqual(['legacy', 'bridge', 'native', 'native-with-python', 'minimal']);
+        expect(Object.keys(PROFILES)).toEqual(SUPPORTED_PROFILES);
+        expect(REQUIRED_PLUGINS).toEqual([
+            'vscode.ipynb',
+            'vscode.python',
+            'vscode.builtin-notebook-renderers',
+            'pkief.material-icon-theme'
+        ]);
+        for (const profile of SUPPORTED_PROFILES) {
+            const plan = resolvePluginProfile(profile, rootPackage);
+            expect(plan.name).toBe(profile);
+            expect(plan.description.length).toBeGreaterThan(0);
+            expect(plan.requiredIds).toEqual([...new Set([...REQUIRED_PLUGINS, ...plan.requiredProviderIds])]);
+            expect(plan.requiredIds).toEqual(expect.arrayContaining(REQUIRED_PLUGINS));
+            expect(plan.notebookExecution).toBe(PROFILES[profile].notebookExecution);
+        }
+    });
+
+    it('applies excluded id prefixes while keeping each profile provider set exact', () => {
+        const fullSuite = {
+            theiaPlugins: {
+                ...rootPackage.theiaPlugins,
+                'ms-python.debugpy': 'https://example.invalid/debugpy.vsix',
+                'ms-toolsai.jupyter-renderers': 'https://example.invalid/jupyter-renderers.vsix',
+                'example.helper': 'https://example.invalid/helper.vsix'
+            }
+        };
+        const suiteIds = ['ms-python.python', 'ms-python.debugpy', 'ms-toolsai.jupyter', 'ms-toolsai.jupyter-renderers'];
+        const expectedKept = {
+            legacy: suiteIds,
+            bridge: ['ms-toolsai.jupyter', 'ms-toolsai.jupyter-renderers'],
+            native: [],
+            'native-with-python': ['ms-python.python', 'ms-python.debugpy'],
+            minimal: []
+        };
+        for (const [profile, kept] of Object.entries(expectedKept)) {
+            const plan = resolvePluginProfile(profile, fullSuite);
+            const pinnedPlugins = Object.keys(plan.plugins);
+            for (const id of suiteIds) {
+                expect(pinnedPlugins.includes(id), `${profile} ${id}`).toBe(kept.includes(id));
+            }
+            expect(pinnedPlugins).toContain('example.helper');
+        }
+    });
+
+    it('rejects missing, whitespace, or non-string pinned URLs on allowed plugins', () => {
+        for (const badUrl of ['', '   ', null, 42]) {
+            const incompatibleRoot = {
+                theiaPlugins: {
+                    ...rootPackage.theiaPlugins,
+                    'example.helper': badUrl
+                }
+            };
+            expect(() => resolvePluginProfile('native', incompatibleRoot)).toThrow(/Plugin "example\.helper" has no pinned download URL/);
+        }
+    });
+
+    it('refuses profile definitions that exclude required built-ins or required providers', () => {
+        const savedNative = PROFILES.native;
+        const savedLegacy = PROFILES.legacy;
+        try {
+            PROFILES.native = { ...savedNative, excludeIds: ['vscode.ipynb'], excludePrefixes: [] };
+            expect(() => resolvePluginProfile('native', rootPackage)).toThrow(/excludes required built-in plugin "vscode\.ipynb"/);
+            PROFILES.legacy = { ...savedLegacy, excludeIds: ['ms-python.python'], excludePrefixes: ['ms-python.'] };
+            expect(() => resolvePluginProfile('legacy', rootPackage)).toThrow(/excludes required provider plugin "ms-python\.python"/);
+        } finally {
+            PROFILES.native = savedNative;
+            PROFILES.legacy = savedLegacy;
+        }
+    });
+
+    it('fails closed on duplicate case aliases, forbidden prefix variants, and extension packs', () => {
+        const plugin = (id, packageJson = {}) => {
+            const [publisher, ...rest] = id.split('.');
+            return {
+                id,
+                version: '1.0.0',
+                packageJson: { publisher, name: rest.join('.'), version: '1.0.0', contributes: {}, ...packageJson },
+                files: new Set()
+            };
+        };
+        const duplicate = [...deployedPlugins(), plugin('VSCODE.IPYNB')];
+        const duplicateResult = validateDeployedPlugins('native', duplicate);
+        expect(duplicateResult.valid).toBe(false);
+        expect(duplicateResult.errors.some((error) => error.includes('duplicate plugin id "vscode.ipynb"'))).toBe(true);
+
+        const forbiddenAlias = [...deployedPlugins(), plugin('MS-PYTHON.DEBUGPY')];
+        const forbiddenAliasResult = validateDeployedPlugins('native', forbiddenAlias);
+        expect(forbiddenAliasResult.valid).toBe(false);
+        expect(forbiddenAliasResult.errors.some((error) => error.includes('forbidden Microsoft plugin "ms-python.debugpy"'))).toBe(true);
+
+        const forbiddenPack = deployedPlugins().map((entry) =>
+            entry.id === 'vscode.ipynb' ? { ...entry, packageJson: { ...entry.packageJson, extensionPack: ['ms-toolsai.jupyter'] } } : entry
+        );
+        const packResult = validateDeployedPlugins('native', forbiddenPack);
+        expect(packResult.valid).toBe(false);
+        expect(packResult.errors.some((error) => error.includes('references a forbidden Microsoft plugin: ms-toolsai.jupyter'))).toBe(true);
+    });
+
+    it('fails closed on malformed or missing manifests and missing main entrypoints', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            expect(() => verifyPluginDirectory('native', path.join(dir, 'missing'))).toThrow(/does not exist/);
+
+            const manifestless = path.join(dir, 'manifestless');
+            for (const id of REQUIRED_PLUGINS) {
+                if (id === 'vscode.ipynb') {
+                    fs.mkdirSync(path.join(manifestless, id), { recursive: true });
+                } else {
+                    writePlugin(manifestless, id);
+                }
+            }
+            const manifestlessResult = verifyPluginDirectory('native', manifestless);
+            expect(manifestlessResult.valid).toBe(false);
+            expect(manifestlessResult.errors).toEqual(
+                expect.arrayContaining([expect.stringContaining('required plugin "vscode.ipynb" is missing')])
+            );
+
+            const malformed = path.join(dir, 'malformed');
+            for (const id of REQUIRED_PLUGINS) {
+                writePlugin(malformed, id);
+            }
+            fs.writeFileSync(path.join(malformed, 'vscode.ipynb', 'package.json'), '{ not json');
+            expect(() => verifyPluginDirectory('native', malformed)).toThrow(/Invalid plugin manifest/);
+
+            const missingMain = deployedPlugins().map((entry) =>
+                entry.id === 'vscode.ipynb'
+                    ? {
+                          ...entry,
+                          packageJson: { ...entry.packageJson, main: './out/win32.node' },
+                          files: new Set(['extension.js'])
+                      }
+                    : entry
+            );
+            expect(validateDeployedPlugins('native', missingMain).errors).toEqual(
+                expect.arrayContaining([expect.stringMatching(/main entrypoint "\.\/out\/win32\.node" is missing/)])
+            );
+
+            const source = createPluginSource(path.join(dir, 'stage'));
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            fs.writeFileSync(path.join(source, 'vscode.ipynb', 'package.json'), '{ bad');
+            const out = path.join(dir, 'staged');
+            fs.mkdirSync(out, { recursive: true });
+            fs.writeFileSync(path.join(out, 'keep.txt'), 'old');
+            expect(() => stagePluginDirectory('native', root, source, out)).toThrow(/non-empty directory without a profile manifest/);
+            expect(fs.readFileSync(path.join(out, 'keep.txt'), 'utf-8')).toBe('old');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('refuses staging over ancestors or inside the source, symlinked destinations and root package directory', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const inner = path.join(dir, 'inner');
+            const source = createPluginSource(inner);
+            const outsideRoot = path.join(dir, 'package-outside.json');
+            fs.writeFileSync(outsideRoot, JSON.stringify(rootPackage));
+            expect(() => stagePluginDirectory('native', outsideRoot, source, inner)).toThrow(
+                /Refusing to stage plugins over the source plugin directory/
+            );
+            const inside = path.join(source, 'inside-target');
+            fs.mkdirSync(inside, { recursive: true });
+            fs.writeFileSync(path.join(inside, 'keep.txt'), 'source sentinel');
+            expect(() => stagePluginDirectory('native', outsideRoot, source, inside)).toThrow(
+                /Refusing to stage plugins inside the source plugin directory/
+            );
+            expect(fs.readFileSync(path.join(inside, 'keep.txt'), 'utf-8')).toBe('source sentinel');
+
+            const parent = path.join(dir, 'parent');
+            fs.mkdirSync(parent, { recursive: true });
+            fs.symlinkSync(source, path.join(parent, 'link'), 'dir');
+            expect(() => stagePluginDirectory('native', outsideRoot, source, path.join(parent, 'link', 'inside-target'))).toThrow(
+                /Refusing to stage plugins inside the source plugin directory/
+            );
+            expect(fs.readFileSync(path.join(inside, 'keep.txt'), 'utf-8')).toBe('source sentinel');
+
+            const symlinkOut = path.join(dir, 'symlink-out');
+            const existingTarget = path.join(dir, 'existing-out');
+            fs.mkdirSync(existingTarget, { recursive: true });
+            fs.symlinkSync(existingTarget, symlinkOut, 'dir');
+            expect(() => stagePluginDirectory('native', outsideRoot, source, symlinkOut)).toThrow(/Refusing unsafe staging directory/);
+            expect(fs.existsSync(symlinkOut)).toBe(true);
+            expect(fs.existsSync(existingTarget)).toBe(true);
+
+            const appDir = path.join(dir, 'app');
+            fs.mkdirSync(appDir, { recursive: true });
+            const root = path.join(appDir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            const otherSource = createPluginSource(path.join(dir, 'other'));
+            expect(() => stagePluginDirectory('native', root, otherSource, appDir)).toThrow(/Refusing unsafe staging directory/);
+            expect(fs.existsSync(root)).toBe(true);
+            expect(fs.existsSync(path.join(appDir, '.nuke-plugin-profile.json'))).toBe(false);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }

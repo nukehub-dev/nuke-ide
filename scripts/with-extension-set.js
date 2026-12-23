@@ -63,11 +63,11 @@ const ALL = 'all';
  * requirements here lets incompatible requests fail before a build starts.
  */
 const PLUGIN_PROFILES = {
-    legacy: { requiresNotebook: false, minimal: false },
-    bridge: { requiresNotebook: false, minimal: false },
-    native: { requiresNotebook: true, minimal: false },
-    'native-with-python': { requiresNotebook: true, minimal: false },
-    minimal: { requiresNotebook: false, minimal: true }
+    legacy: { requiredExtensions: [], minimal: false },
+    bridge: { requiredExtensions: ['nuke-python'], minimal: false },
+    native: { requiredExtensions: ['nuke-notebook', 'nuke-python'], minimal: false },
+    'native-with-python': { requiredExtensions: ['nuke-notebook', 'nuke-python'], minimal: false },
+    minimal: { requiredExtensions: [], minimal: true }
 };
 
 const APP_DIRS = ['applications/browser', 'applications/electron'];
@@ -95,10 +95,13 @@ function computeExclusion(availableOptional, env) {
     const notes = [];
     const allowList = parseList(env.NUKE_EXTENSIONS);
     const denyList = parseList(env.NUKE_EXCLUDE_EXTENSIONS);
-    const pluginProfileName = (env.NUKE_PLUGIN_PROFILE || '').trim();
+    const rawPluginProfileName = env.NUKE_PLUGIN_PROFILE || '';
+    const pluginProfileName = rawPluginProfileName.trim().toLowerCase();
     const pluginProfile = pluginProfileName ? PLUGIN_PROFILES[pluginProfileName] : undefined;
     if (pluginProfileName && !pluginProfile) {
-        throw new Error(`Unknown NUKE_PLUGIN_PROFILE "${pluginProfileName}". Known profiles: ${Object.keys(PLUGIN_PROFILES).join(', ')}`);
+        throw new Error(
+            `Unknown NUKE_PLUGIN_PROFILE "${rawPluginProfileName}". Known profiles: ${Object.keys(PLUGIN_PROFILES).join(', ')}`
+        );
     }
 
     for (const name of [...allowList, ...denyList]) {
@@ -125,8 +128,8 @@ function computeExclusion(availableOptional, env) {
         };
     }
 
-    if (pluginProfile?.requiresNotebook) {
-        for (const required of ['nuke-notebook', 'nuke-python']) {
+    if (pluginProfile?.requiredExtensions?.length) {
+        for (const required of pluginProfile.requiredExtensions) {
             if (!availableOptional.includes(required)) {
                 throw new Error(`NUKE_PLUGIN_PROFILE=${pluginProfileName} requires the ${required} extension dependency`);
             }
@@ -338,4 +341,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL, computeExclusion, parseList };
+module.exports = { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL, PLUGIN_PROFILES, computeExclusion, parseList };

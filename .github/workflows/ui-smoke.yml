@@ -79,6 +79,9 @@ jobs:
       - name: Build the browser app
         run: yarn build:browser
 
+      - name: Download plugins
+        run: yarn download:plugins
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 

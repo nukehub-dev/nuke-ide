@@ -53,10 +53,15 @@ files:
 
 # Place plugins and Python scripts outside the ASAR so external processes can access them
 extraResources:
-  - from: ../../plugins
+  - from: .plugins-profile
     to: app/plugins
     filter:
       - '**/*'
+      - '.nuke-plugin-profile.json'
+  - from: ../../scripts
+    to: app/scripts
+    filter:
+      - plugin-profiles.js
   - from: ../../extensions/nuke-visualizer/python
     to: python/nuke-visualizer
   - from: ../../extensions/openmc-studio/python

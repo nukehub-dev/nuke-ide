@@ -63,6 +63,7 @@ Developer contract for native local notebook execution. The browser-facing wire 
 - **Shutdown:** emits `shuttingDown`, cancels queued/active work, rejects pending commands, sends `shutdown`, waits up to `shutdownGraceMs` for graceful exit, then signals the exact helper process group (`SIGTERM` on POSIX `-pid` because the helper is spawned detached; Windows `child.kill`), waits a bounded interval, then escalates to `SIGKILL`. No process-name kills are used. The private runtime directory is removed even on failure/crash/transport loss, and the helper's `finally` shuts down the kernel through `shutdown_kernel(now=True)` and removes connection/IPC files.
 - **Unexpected exit / kernel crash / transport loss:** active batch gets a failed `cellFinished` (when a cell is active) and a terminal `batchFinished`; pending commands reject; `sessionStatus failed` carries `kernelExited` or `transportLost`; the process/private directory are cleaned and code is never replayed. Late helper frames are ignored.
 - **Dispose/shutdown:** `disposeOwner(ownerId)` shuts down only that owner's sessions (used on RPC close); `shutdownAll()` shuts down every session.
+- **Session restart in the browser service:** an explicit confirmed `restartNotebook(uri, true)` after a helper/transport failure that cleared the live session but retained the confirmed target starts a fresh `startSessionInternal` on that exact target revision and returns its generation; it never replays previous cells. Restart without a target still reports no active session.
 
 ## Tests
 

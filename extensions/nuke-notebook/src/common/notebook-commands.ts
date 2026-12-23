@@ -45,6 +45,7 @@ export const NOTEBOOK_COMMANDS = {
     OPEN_ARTIFACT: 'nuke.notebook.openArtifact',
     TOGGLE_OUTLINE: 'nuke.notebook.toggleOutline',
     TOGGLE_RESULTS: 'nuke.notebook.toggleResults',
+    SHOW_OUTPUT_IN_RESULTS: 'nuke.notebook.showOutputInResults',
     JUMP_TO_FAILURE: 'nuke.notebook.jumpToFailure',
     JUMP_TO_RUNNING: 'nuke.notebook.jumpToRunning',
     NEXT_ERROR: 'nuke.notebook.nextError',

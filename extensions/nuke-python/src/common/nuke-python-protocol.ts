@@ -40,6 +40,27 @@ import type {
     PythonHoverResult,
     PythonIntelligenceRequest
 } from './nuke-python-intelligence';
+import type {
+    PythonLanguageServerCloseDocumentRequest,
+    PythonLanguageServerCloseDocumentResult,
+    PythonLanguageServerDefinitionResult,
+    PythonLanguageServerDiagnosticsRequest,
+    PythonLanguageServerDiagnosticsResult,
+    PythonLanguageServerDocumentResult,
+    PythonLanguageServerDocumentUpdateRequest,
+    PythonLanguageServerEvent,
+    PythonLanguageServerHoverResult,
+    PythonLanguageServerPositionRequest,
+    PythonLanguageServerReferencesResult,
+    PythonLanguageServerRenameRequest,
+    PythonLanguageServerRenameResult,
+    PythonLanguageServerStartRequest,
+    PythonLanguageServerStartResult,
+    PythonLanguageServerStatusRequest,
+    PythonLanguageServerStatusResult,
+    PythonLanguageServerStopRequest,
+    PythonLanguageServerStopResult
+} from './nuke-python-language-server';
 
 export type { PythonTargetRef };
 export type {
@@ -48,6 +69,37 @@ export type {
     PythonHoverResult,
     PythonIntelligenceRequest
 } from './nuke-python-intelligence';
+export type {
+    PythonLanguageServerCloseDocumentRequest,
+    PythonLanguageServerCloseDocumentResult,
+    PythonLanguageServerDefinitionResult,
+    PythonLanguageServerDiagnostic,
+    PythonLanguageServerDiagnosticsEvent,
+    PythonLanguageServerDiagnosticsRequest,
+    PythonLanguageServerDiagnosticsResult,
+    PythonLanguageServerDocumentResult,
+    PythonLanguageServerDocumentUpdateRequest,
+    PythonLanguageServerEvent,
+    PythonLanguageServerFileEdit,
+    PythonLanguageServerHoverResult,
+    PythonLanguageServerLocation,
+    PythonLanguageServerPositionRequest,
+    PythonLanguageServerRange,
+    PythonLanguageServerReferencesResult,
+    PythonLanguageServerRenameRequest,
+    PythonLanguageServerRenameResult,
+    PythonLanguageServerSessionInfo,
+    PythonLanguageServerStartRequest,
+    PythonLanguageServerStartResult,
+    PythonLanguageServerState,
+    PythonLanguageServerStatus,
+    PythonLanguageServerStatusEvent,
+    PythonLanguageServerStatusRequest,
+    PythonLanguageServerStatusResult,
+    PythonLanguageServerStopRequest,
+    PythonLanguageServerStopResult,
+    PythonLanguageServerTextEdit
+} from './nuke-python-language-server';
 
 export const NUKE_PYTHON_BACKEND_PATH = '/services/nuke-python';
 export const NukePythonBackendService = Symbol('NukePythonBackendService');
@@ -60,7 +112,18 @@ export const PYTHON_TOOL_LIMITS = {
 } as const;
 
 export type PythonToolErrorCode =
-    'unavailableTarget' | 'staleTarget' | 'denied' | 'busy' | 'timeout' | 'unsupported' | 'transportLost' | 'notFound' | 'failed';
+    | 'unavailableTarget'
+    | 'staleTarget'
+    | 'unavailableServer'
+    | 'staleSession'
+    | 'staleDocument'
+    | 'denied'
+    | 'busy'
+    | 'timeout'
+    | 'unsupported'
+    | 'transportLost'
+    | 'notFound'
+    | 'failed';
 
 export interface PythonToolError {
     code: PythonToolErrorCode;
@@ -220,6 +283,7 @@ export interface PythonExitEvent {
 export interface NukePythonClient {
     onOutput(event: PythonOutputEvent): void;
     onExit(event: PythonExitEvent): void;
+    onLanguageServerEvent?(event: PythonLanguageServerEvent): void;
 }
 
 export interface NukePythonBackendServiceInterface {
@@ -235,5 +299,15 @@ export interface NukePythonBackendServiceInterface {
     complete(request: PythonIntelligenceRequest): Promise<PythonCompletionResult>;
     hover(request: PythonIntelligenceRequest): Promise<PythonHoverResult>;
     definition(request: PythonIntelligenceRequest): Promise<PythonDefinitionResult>;
+    startLanguageServer(request: PythonLanguageServerStartRequest): Promise<PythonLanguageServerStartResult>;
+    stopLanguageServer(request: PythonLanguageServerStopRequest): Promise<PythonLanguageServerStopResult>;
+    getLanguageServerStatus(request?: PythonLanguageServerStatusRequest): Promise<PythonLanguageServerStatusResult>;
+    updateLanguageServerDocument(request: PythonLanguageServerDocumentUpdateRequest): Promise<PythonLanguageServerDocumentResult>;
+    closeLanguageServerDocument(request: PythonLanguageServerCloseDocumentRequest): Promise<PythonLanguageServerCloseDocumentResult>;
+    languageServerHover(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerHoverResult>;
+    languageServerDefinition(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerDefinitionResult>;
+    languageServerReferences(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerReferencesResult>;
+    languageServerRename(request: PythonLanguageServerRenameRequest): Promise<PythonLanguageServerRenameResult>;
+    getLanguageServerDiagnostics(request: PythonLanguageServerDiagnosticsRequest): Promise<PythonLanguageServerDiagnosticsResult>;
     disposeOwner(): Promise<void>;
 }

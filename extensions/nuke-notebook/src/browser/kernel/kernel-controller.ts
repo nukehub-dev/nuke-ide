@@ -33,7 +33,7 @@
  */
 
 import { injectable, inject, optional, postConstruct } from '@theia/core/shared/inversify';
-import { Disposable, DisposableCollection } from '@theia/core/lib/common';
+import { Disposable, DisposableCollection, Emitter, Event } from '@theia/core/lib/common';
 import { NotebookKernelService } from '@theia/notebook/lib/browser/service/notebook-kernel-service';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import { NukeCoreService } from 'nuke-core/lib/browser/services';
@@ -94,6 +94,10 @@ export class NotebookKernelController implements Disposable {
     protected readonly listenerDisposables = new DisposableCollection();
     protected readonly host: NativeNotebookKernelHost;
     protected refreshTask?: Promise<void>;
+    protected readinessTask?: Promise<boolean>;
+    protected readinessState: 'unknown' | 'pending' | 'enabled' | 'disabled' = 'unknown';
+    protected readonly readinessChangedEmitter = new Emitter<'unknown' | 'pending' | 'enabled' | 'disabled'>();
+    readonly onDidChangeReadiness: Event<'unknown' | 'pending' | 'enabled' | 'disabled'> = this.readinessChangedEmitter.event;
     protected initialized = false;
     protected disposed = false;
     protected nativeExecutionEnabled = true;
@@ -124,34 +128,90 @@ export class NotebookKernelController implements Disposable {
      * profiles keep the Microsoft Jupyter plugin as the single visible
      * execution owner and minimal prunes optional native tools. Without an
      * injected backend (unit tests or embedded use) the controller keeps its
-     * historical eager behavior.
+     * historical eager behavior. With a backend, registration waits for an
+     * explicit positive readiness response and fails closed on pending,
+     * rejected or disabled readiness.
      */
     protected initializeFromRuntime(): void {
-        if (!this.backendService || typeof this.backendService.getReadiness !== 'function') {
+        if (!this.hasRuntimeReadiness()) {
+            this.setReadinessState('enabled');
+            this.nativeExecutionEnabled = true;
             this.scheduleRefresh();
             return;
         }
-        void Promise.resolve(this.backendService.getReadiness())
+        this.setReadinessState('pending');
+        this.nativeExecutionEnabled = false;
+        void this.loadRuntimeReadiness().then((enabled) => {
+            if (enabled && !this.disposed) {
+                this.scheduleRefresh();
+            }
+        });
+    }
+
+    protected hasRuntimeReadiness(): boolean {
+        return !!this.backendService && typeof this.backendService.getReadiness === 'function';
+    }
+
+    /**
+     * Query backend readiness once, coalescing concurrent callers. Only an
+     * explicit `nativeExecution === true` response authorizes registration;
+     * every other response or rejection clears existing kernels and disables
+     * native execution until a later explicit probe succeeds.
+     */
+    protected loadRuntimeReadiness(): Promise<boolean> {
+        if (this.readinessTask) {
+            return this.readinessTask;
+        }
+        const task = Promise.resolve()
+            .then(() => this.backendService?.getReadiness())
             .then((info) => {
                 if (this.disposed) {
-                    return;
+                    return false;
                 }
-                if (info && info.nativeExecution === false) {
-                    this.nativeExecutionEnabled = false;
-                    return;
+                const enabled = !!info && info.nativeExecution === true && info.ready === true;
+                this.nativeExecutionEnabled = enabled;
+                this.setReadinessState(enabled ? 'enabled' : 'disabled');
+                if (!enabled) {
+                    this.unregisterAllKernels();
                 }
-                this.scheduleRefresh();
+                return enabled;
             })
-            .catch(() => {
+            .catch((error) => {
                 if (!this.disposed) {
-                    this.scheduleRefresh();
+                    console.warn('[NukeNotebook] Unable to verify native notebook execution readiness:', error);
+                    this.nativeExecutionEnabled = false;
+                    this.setReadinessState('disabled');
+                    this.unregisterAllKernels();
+                }
+                return false;
+            })
+            .finally(() => {
+                if (this.readinessTask === task) {
+                    this.readinessTask = undefined;
                 }
             });
+        this.readinessTask = task;
+        return task;
     }
 
     /** Whether the active profile enables native notebook execution. */
     isNativeExecutionEnabled(): boolean {
         return this.nativeExecutionEnabled;
+    }
+
+    /** Current runtime readiness resolution for Workbench status presentation. */
+    getReadinessState(): 'unknown' | 'pending' | 'enabled' | 'disabled' {
+        return this.readinessState;
+    }
+
+    protected setReadinessState(state: 'unknown' | 'pending' | 'enabled' | 'disabled'): void {
+        if (this.readinessState === state) {
+            return;
+        }
+        this.readinessState = state;
+        if (!this.disposed) {
+            this.readinessChangedEmitter.fire(state);
+        }
     }
 
     protected scheduleRefresh(): void {
@@ -168,7 +228,7 @@ export class NotebookKernelController implements Disposable {
         if (this.refreshTask) {
             return this.refreshTask;
         }
-        const task = this.doRefreshKernels().finally(() => {
+        const task = this.authorizedRefresh().finally(() => {
             if (this.refreshTask === task) {
                 this.refreshTask = undefined;
             }
@@ -177,8 +237,27 @@ export class NotebookKernelController implements Disposable {
         return task;
     }
 
-    protected async doRefreshKernels(): Promise<void> {
+    protected async authorizedRefresh(): Promise<void> {
         if (this.disposed) {
+            return;
+        }
+        if (this.hasRuntimeReadiness() && this.readinessState !== 'enabled') {
+            const enabled = await this.loadRuntimeReadiness();
+            if (!enabled || this.disposed) {
+                return;
+            }
+        }
+        await this.doRefreshKernels();
+    }
+
+    protected unregisterAllKernels(): void {
+        for (const targetId of Array.from(this.registrations.keys())) {
+            this.unregisterKernel(targetId);
+        }
+    }
+
+    protected async doRefreshKernels(): Promise<void> {
+        if (this.disposed || (this.hasRuntimeReadiness() && this.readinessState !== 'enabled')) {
             return;
         }
         let listed;
@@ -189,7 +268,7 @@ export class NotebookKernelController implements Disposable {
             console.warn('[NukeNotebook] Unable to list Python targets for notebook kernels:', error);
             return;
         }
-        if (this.disposed) {
+        if (this.disposed || !this.nativeExecutionEnabled || (this.hasRuntimeReadiness() && this.readinessState !== 'enabled')) {
             return;
         }
         const targets = this.normalizeTargets(listed?.targets ?? []);
@@ -328,6 +407,7 @@ export class NotebookKernelController implements Disposable {
         }
         this.disposed = true;
         this.listenerDisposables.dispose();
+        this.readinessChangedEmitter.dispose();
         for (const targetId of Array.from(this.registrations.keys())) {
             this.unregisterKernel(targetId);
         }

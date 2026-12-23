@@ -48,6 +48,25 @@ import {
     PythonFormatResult,
     PythonHoverResult,
     PythonIntelligenceRequest,
+    PythonLanguageServerCloseDocumentRequest,
+    PythonLanguageServerCloseDocumentResult,
+    PythonLanguageServerDefinitionResult,
+    PythonLanguageServerDiagnosticsRequest,
+    PythonLanguageServerDiagnosticsResult,
+    PythonLanguageServerDocumentResult,
+    PythonLanguageServerDocumentUpdateRequest,
+    PythonLanguageServerEvent,
+    PythonLanguageServerHoverResult,
+    PythonLanguageServerPositionRequest,
+    PythonLanguageServerReferencesResult,
+    PythonLanguageServerRenameRequest,
+    PythonLanguageServerRenameResult,
+    PythonLanguageServerStartRequest,
+    PythonLanguageServerStartResult,
+    PythonLanguageServerStatusRequest,
+    PythonLanguageServerStatusResult,
+    PythonLanguageServerStopRequest,
+    PythonLanguageServerStopResult,
     PythonLintRequest,
     PythonLintResult,
     PythonOutputEvent,
@@ -88,6 +107,10 @@ export class NukePythonFrontendService {
     /** Profile info after each successful backend profile query. */
     readonly onDidChangeProfileInfo: Event<PythonProfileInfo> = this.profileInfoEmitter.event;
 
+    private readonly languageServerEventEmitter = new Emitter<PythonLanguageServerEvent>();
+    /** Diagnostics and status events from the active language server session. */
+    readonly onLanguageServerEvent: Event<PythonLanguageServerEvent> = this.languageServerEventEmitter.event;
+
     setBackend(backend: NukePythonBackendServiceInterface): void {
         this.backend = backend;
         void this.refreshProfileContextKey();
@@ -101,6 +124,11 @@ export class NukePythonFrontendService {
     /** Forward a backend exit event to frontend subscribers. */
     handleExit(event: PythonExitEvent): void {
         this.exitEmitter.fire(event);
+    }
+
+    /** Forward a backend language server event to frontend subscribers. */
+    handleLanguageServerEvent(event: PythonLanguageServerEvent): void {
+        this.languageServerEventEmitter.fire(event);
     }
 
     /** Read profile info and refresh the `nukePython.toolsActive` context key. */
@@ -173,10 +201,51 @@ export class NukePythonFrontendService {
         return this.requireBackend().definition(request);
     }
 
+    async startLanguageServer(request: PythonLanguageServerStartRequest): Promise<PythonLanguageServerStartResult> {
+        return this.requireBackend().startLanguageServer(request);
+    }
+
+    async stopLanguageServer(request: PythonLanguageServerStopRequest): Promise<PythonLanguageServerStopResult> {
+        return this.requireBackend().stopLanguageServer(request);
+    }
+
+    async getLanguageServerStatus(request?: PythonLanguageServerStatusRequest): Promise<PythonLanguageServerStatusResult> {
+        return this.requireBackend().getLanguageServerStatus(request);
+    }
+
+    async updateLanguageServerDocument(request: PythonLanguageServerDocumentUpdateRequest): Promise<PythonLanguageServerDocumentResult> {
+        return this.requireBackend().updateLanguageServerDocument(request);
+    }
+
+    async closeLanguageServerDocument(request: PythonLanguageServerCloseDocumentRequest): Promise<PythonLanguageServerCloseDocumentResult> {
+        return this.requireBackend().closeLanguageServerDocument(request);
+    }
+
+    async languageServerHover(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerHoverResult> {
+        return this.requireBackend().languageServerHover(request);
+    }
+
+    async languageServerDefinition(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerDefinitionResult> {
+        return this.requireBackend().languageServerDefinition(request);
+    }
+
+    async languageServerReferences(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerReferencesResult> {
+        return this.requireBackend().languageServerReferences(request);
+    }
+
+    async languageServerRename(request: PythonLanguageServerRenameRequest): Promise<PythonLanguageServerRenameResult> {
+        return this.requireBackend().languageServerRename(request);
+    }
+
+    async getLanguageServerDiagnostics(request: PythonLanguageServerDiagnosticsRequest): Promise<PythonLanguageServerDiagnosticsResult> {
+        return this.requireBackend().getLanguageServerDiagnostics(request);
+    }
+
     dispose(): void {
         this.outputEmitter.dispose();
         this.exitEmitter.dispose();
         this.profileInfoEmitter.dispose();
+        this.languageServerEventEmitter.dispose();
     }
 
     protected setToolsActive(active: boolean): void {

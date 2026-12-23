@@ -108,7 +108,7 @@ interface PluginProfilesModule {
     readonly SUPPORTED_PROFILES: string[];
     readonly REQUIRED_PLUGINS: string[];
     resolvePluginProfile(profileName: string, rootPackage: Record<string, unknown>): PluginProfilePlan;
-    verifyPluginDirectory(profileName: string, dir: string): PluginDirectoryVerification;
+    verifyPluginDirectory(profileName: string, dir: string, rootPackagePath?: string): PluginDirectoryVerification;
     stagePluginDirectory(profileName: string, rootPackagePath: string, sourceDir: string, outDir: string): StagedPluginProfileManifest;
 }
 
@@ -270,7 +270,8 @@ export function assertProfilePlugins(stagedDir: string, profile: string, repoRoo
     const profileName = assertNotebookProfileName(profile);
     const resolved = path.resolve(stagedDir);
     const pluginProfiles = loadPluginProfiles(repoRoot);
-    const verification = pluginProfiles.verifyPluginDirectory(profileName, resolved);
+    const rootPackagePath = path.join(repoRoot, 'package.json');
+    const verification = pluginProfiles.verifyPluginDirectory(profileName, resolved, rootPackagePath);
     const errors = [...verification.errors];
     const manifest = readStagedProfileManifest(resolved);
     if (manifest.schema !== 1) {
@@ -284,7 +285,7 @@ export function assertProfilePlugins(stagedDir: string, profile: string, repoRoo
     if (JSON.stringify(listed) !== JSON.stringify(installed)) {
         errors.push(`staged manifest plugin list [${listed.join(', ')}] does not match staged directory [${installed.join(', ')}]`);
     }
-    const rootPackage = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf-8')) as Record<string, unknown>;
+    const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, 'utf-8')) as Record<string, unknown>;
     const plan = pluginProfiles.resolvePluginProfile(profileName, rootPackage);
     const forbidden = new Set(plan.forbiddenIds.map(normalizePluginId));
     const forbiddenPrefixes = Array.isArray(plan.forbiddenPrefixes) ? plan.forbiddenPrefixes.map(normalizePluginId) : [];

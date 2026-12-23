@@ -70,6 +70,91 @@ async function expandTestTreeRow(page: Page, text: string): Promise<void> {
     await expect(view.locator('.theia-TreeNode', { hasText: text }).first()).toBeVisible();
 }
 
+test('native profile Python language server: explicit start, status and stop with a fake server', async ({ page }, testInfo) => {
+    test.setTimeout(180_000);
+    let launcher: NotebookProfileLauncher | undefined;
+    let target: NotebookPythonTarget | undefined;
+    let completed = false;
+    let skipped = false;
+    const pageErrors = collectErrors(page);
+    const lspFile = 'lsp_smoke.py';
+
+    try {
+        const preflight = preflightNotebookProfile({ profile: 'native' });
+        target = await ensureNotebookPythonTarget();
+        const fakeServer = path.join(
+            preflight.repoRoot,
+            'extensions',
+            'nuke-python',
+            'tests',
+            'fixtures',
+            'fake-python-language-server.cjs'
+        );
+        launcher = await launchNotebookProfile({
+            profile: preflight.profile,
+            pluginsSourceDir: preflight.pluginsSourceDir,
+            repoRoot: preflight.repoRoot,
+            pythonTargetPath: target.executable,
+            extraEnv: {
+                NUKE_PYTHON_BASEDPYRIGHT_SERVER: fakeServer,
+                NUKE_FAKE_LSP_MARKER: 'browser-e2e'
+            },
+            testOutputDir: testInfo.outputPath(),
+            prepareWorkspace: (workspace) => {
+                writeWorkspacePythonSettings(workspace, target!.executable);
+                fs.writeFileSync(path.join(workspace, lspFile), ['value = 1', 'FAKE_ERROR', 'print(value)', ''].join('\n'), 'utf8');
+            }
+        });
+
+        await page.goto(launcher.url);
+        await waitForWorkbench(page, 120_000);
+        await expect(page.locator('#theia-statusBar')).toBeVisible({ timeout: 60_000 });
+        await openFileByQuickOpen(page, lspFile);
+        await expect(page.locator('.lm-TabBar-tabLabel', { hasText: lspFile })).toBeVisible({ timeout: 60_000 });
+        await expect(page.locator('.theia-editor .monaco-editor').first()).toBeVisible({ timeout: 60_000 });
+
+        await runCommand(page, 'Start Python Language Server');
+        await expect(page.locator('.theia-notifications-overlay')).toContainText(/Python language server started/i, { timeout: 30_000 });
+        await runCommand(page, 'Show Python Language Server Status');
+        await expect(page.locator('.theia-notifications-overlay')).toContainText(/fake-basedpyright/i, { timeout: 30_000 });
+        await expect(page.locator('.theia-notifications-overlay')).toContainText(/open document/i, { timeout: 30_000 });
+
+        await runCommand(page, 'Stop Python Language Server');
+        await expect(page.locator('.theia-notifications-overlay')).toContainText(/Python language server stopped/i, { timeout: 30_000 });
+
+        const unexpectedPageErrors = filteredPageErrors(pageErrors);
+        expect(unexpectedPageErrors, `console/page errors:\n${unexpectedPageErrors.join('\n')}`).toEqual([]);
+        const serverErrors = filteredServerErrors(launcher.logs());
+        expect(serverErrors, `server errors:\n${serverErrors.join('\n')}`).toEqual([]);
+        completed = true;
+    } catch (error) {
+        if (error instanceof NotebookHarnessPrerequisiteError) {
+            skipped = true;
+            test.skip(true, error.message);
+            return;
+        }
+        throw error;
+    } finally {
+        const failed = !completed && !skipped;
+        if (launcher) {
+            if (failed) {
+                try {
+                    await testInfo.attach('notebook-server.log', { body: launcher.logs(), contentType: 'text/plain' });
+                    if (pageErrors.length > 0) {
+                        await testInfo.attach('notebook-page-errors.txt', { body: pageErrors.join('\n'), contentType: 'text/plain' });
+                    }
+                } catch {
+                    // Best-effort diagnostics attachment.
+                }
+            }
+            await launcher.cleanup({ preserve: failed });
+        }
+        if (target) {
+            await target.cleanup();
+        }
+    }
+});
+
 test('native profile Python editor tools: completion, Test Explorer and debugpy', async ({ page }, testInfo) => {
     test.setTimeout(300_000);
     let launcher: NotebookProfileLauncher | undefined;

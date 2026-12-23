@@ -47,6 +47,7 @@ import { NukeCoreService } from 'nuke-core/lib/browser/services';
 import type { PythonTargetRef } from 'nuke-core/lib/common/python-target-protocol';
 import { NukePythonFrontendService } from '../nuke-python-frontend-service';
 import type { PythonIntelligenceRequest } from '../../common/nuke-python-intelligence';
+import { NukePythonLanguageServerState } from './nuke-python-language-server-state';
 
 const PYTHON_LANGUAGE_ID = 'python';
 
@@ -84,6 +85,9 @@ export class NukePythonLanguageProvider implements Disposable {
 
     @inject(NukeCoreService)
     protected readonly nukeCore: NukeCoreService;
+
+    @inject(NukePythonLanguageServerState)
+    protected readonly languageServerState?: NukePythonLanguageServerState;
 
     private readonly disposables = new DisposableCollection();
     private registered = false;
@@ -139,41 +143,20 @@ export class NukePythonLanguageProvider implements Disposable {
             this.disposables.push(
                 monaco.languages.registerHoverProvider(PYTHON_LANGUAGE_ID, {
                     provideHover: async (model, position, token) => {
-                        if (token.isCancellationRequested) {
+                        if (this.isLanguageServerOwned(model)) {
                             return null;
                         }
-                        const request = await this.buildRequest(model, position);
-                        if (!request || token.isCancellationRequested) {
-                            return null;
-                        }
-                        const result = await this.frontend.hover(request);
-                        if (!result?.ok || token.isCancellationRequested || result.contents.length === 0) {
-                            return null;
-                        }
-                        return {
-                            contents: result.contents.map((value) => ({ value }))
-                        };
+                        return this.provideJediHover(model, position, token);
                     }
                 })
             );
             this.disposables.push(
                 monaco.languages.registerDefinitionProvider(PYTHON_LANGUAGE_ID, {
                     provideDefinition: async (model, position, token) => {
-                        if (token.isCancellationRequested) {
+                        if (this.isLanguageServerOwned(model)) {
                             return null;
                         }
-                        const request = await this.buildRequest(model, position);
-                        if (!request || token.isCancellationRequested) {
-                            return null;
-                        }
-                        const result = await this.frontend.definition(request);
-                        if (!result?.ok || token.isCancellationRequested || result.locations.length === 0) {
-                            return null;
-                        }
-                        return result.locations.map((location) => ({
-                            uri: monaco.Uri.file(location.filePath),
-                            range: new monaco.Range(location.line, location.column, location.line, location.column + 1)
-                        }));
+                        return this.provideJediDefinition(model, position, token);
                     }
                 })
             );
@@ -190,6 +173,56 @@ export class NukePythonLanguageProvider implements Disposable {
         this.disposed = true;
         this.disposables.dispose();
         this.registered = false;
+    }
+
+    /** True while the active language server session owns this model's hover/definition. */
+    protected isLanguageServerOwned(model: monaco.editor.ITextModel): boolean {
+        return this.languageServerState?.isActiveForModelUri(model.uri.toString()) === true;
+    }
+
+    /** Jedi hover path shared with the language server provider's failure fallback. */
+    async provideJediHover(
+        model: monaco.editor.ITextModel,
+        position: monaco.Position,
+        token: { isCancellationRequested: boolean }
+    ): Promise<{ contents: { value: string }[] } | null> {
+        if (this.disposed || token.isCancellationRequested) {
+            return null;
+        }
+        const request = await this.buildRequest(model, position);
+        if (!request || token.isCancellationRequested || this.disposed) {
+            return null;
+        }
+        const result = await this.frontend.hover(request);
+        if (!result?.ok || token.isCancellationRequested || result.contents.length === 0) {
+            return null;
+        }
+        return {
+            contents: result.contents.map((value) => ({ value }))
+        };
+    }
+
+    /** Jedi definition path shared with the language server provider's failure fallback. */
+    async provideJediDefinition(
+        model: monaco.editor.ITextModel,
+        position: monaco.Position,
+        token: { isCancellationRequested: boolean }
+    ): Promise<{ uri: monaco.Uri; range: monaco.Range }[] | null> {
+        if (this.disposed || token.isCancellationRequested) {
+            return null;
+        }
+        const request = await this.buildRequest(model, position);
+        if (!request || token.isCancellationRequested || this.disposed) {
+            return null;
+        }
+        const result = await this.frontend.definition(request);
+        if (!result?.ok || token.isCancellationRequested || result.locations.length === 0) {
+            return null;
+        }
+        return result.locations.map((location) => ({
+            uri: monaco.Uri.file(location.filePath),
+            range: new monaco.Range(location.line, location.column, location.line, location.column + 1)
+        }));
     }
 
     protected async buildRequest(

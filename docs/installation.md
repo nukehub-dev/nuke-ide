@@ -301,7 +301,7 @@ The same variables are exposed as Docker build args (also passed through by `com
 NUKE_EXTENSIONS=all yarn docker:build
 ```
 
-The selection only affects the bundled IDE; it does not change the Docker Python environment.
+The selection only affects the bundled IDE; it does not change the Docker Python environment. `NUKE_PLUGIN_PROFILE` is baked into the image together with its verified plugin tree; starting a container with a different runtime value fails immediately instead of loading mismatched plugins.
 
 ## Troubleshooting
 

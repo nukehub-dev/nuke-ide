@@ -34,6 +34,7 @@
 
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { ConnectionHandler, JsonRpcConnectionHandler } from '@theia/core/lib/common';
+import { PreferenceProvider, PreferenceScope } from '@theia/core/lib/common/preferences';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { ConnectionContainerModule } from '@theia/core/lib/node/messaging/connection-container-module';
 import { DebugAdapterContribution } from '@theia/debug/lib/common/debug-model';
@@ -42,6 +43,7 @@ import { NUKE_PYTHON_BACKEND_PATH, NukePythonClient } from '../common/nuke-pytho
 import { NukePythonDebugAdapterContribution } from './debug/nuke-python-debug-adapter';
 import { NukePythonConnectionService } from './nuke-python-backend-service';
 import { PythonIntelligenceService } from './python-intelligence-service';
+import { PythonLanguageServerService } from './python-language-server-service';
 import { PythonPytestService } from './python-pytest-service';
 import { PythonReplService } from './python-repl-service';
 import { PythonRuffService } from './python-ruff-service';
@@ -68,6 +70,18 @@ export default new ContainerModule((bind) => {
     bind(PythonIntelligenceService)
         .toDynamicValue(({ container }) => new PythonIntelligenceService({ lookup: container.get(PythonTargetService) }))
         .inSingletonScope();
+    bind(PythonLanguageServerService)
+        .toDynamicValue(({ container }) => {
+            const userPreferences = container.getNamed<PreferenceProvider>(PreferenceProvider, PreferenceScope.User);
+            return new PythonLanguageServerService({
+                lookup: container.get(PythonTargetService),
+                userPreferences: {
+                    ready: userPreferences.ready,
+                    getPreferences: () => userPreferences.getPreferences()
+                }
+            });
+        })
+        .inSingletonScope();
     const connections = new Set<NukePythonConnectionService>();
     bind<ConnectionHandler>(ConnectionHandler)
         .toDynamicValue(
@@ -78,7 +92,8 @@ export default new ContainerModule((bind) => {
                         repls: container.get(PythonReplService),
                         ruff: container.get(PythonRuffService),
                         pytest: container.get(PythonPytestService),
-                        intelligence: container.get(PythonIntelligenceService)
+                        intelligence: container.get(PythonIntelligenceService),
+                        languageServer: container.get(PythonLanguageServerService)
                     };
                     const lookup = container.get(PythonTargetService);
                     const connection = new NukePythonConnectionService(services, lookup, client);

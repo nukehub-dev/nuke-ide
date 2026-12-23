@@ -57,6 +57,9 @@ vi.mock('nuke-core/lib/browser/nuke-core-menus', () => ({ NukeMenus: { TOOLS: ['
 vi.mock('../nuke-python-frontend-service', () => ({ NukePythonFrontendService: class NukePythonFrontendService {} }));
 vi.mock('../nuke-python-output-controller', () => ({ NukePythonOutputController: class NukePythonOutputController {} }));
 vi.mock('../nuke-python-preferences', () => ({ NukePythonPreferences: Symbol('NukePythonPreferences') }));
+vi.mock('../intelligence/nuke-python-language-server-controller', () => ({
+    NukePythonLanguageServerController: class NukePythonLanguageServerController {}
+}));
 
 import URI from '@theia/core/lib/common/uri';
 import type { NukeEnvironment } from 'nuke-core/lib/common/nuke-core-protocol';
@@ -210,6 +213,7 @@ function createHarness(options: Partial<HarnessState> = {}) {
     const outputListeners: ((event: any) => void)[] = [];
     const exitListeners: ((event: any) => void)[] = [];
     const frontend = {
+        getProfileInfo: vi.fn(async (): Promise<any> => ({ profile: 'native', nukeToolsActive: true })),
         runFile: vi.fn(async (): Promise<any> => ({ ok: true, runId: 'run-1' })),
         startRepl: vi.fn(async (): Promise<any> => ({ ok: true, replId: 'repl-1' })),
         executeRepl: vi.fn(async (): Promise<any> => ({ ok: true })),
@@ -246,6 +250,14 @@ function createHarness(options: Partial<HarnessState> = {}) {
     };
     const environmentActions = { openEnvTerminal: vi.fn(async () => undefined) };
     const preferences = { 'nuke.python.arguments': ['--flag', 'two words'] };
+    const languageServerController = {
+        start: vi.fn(async (): Promise<any> => ({ ok: true, session: { sessionId: 'session-1', serverName: 'basedpyright' } })),
+        stop: vi.fn(async (): Promise<any> => ({ ok: true, stopped: true, sessionId: 'session-1' })),
+        getStatus: vi.fn(async (): Promise<any> => ({
+            ok: true,
+            status: { state: 'running', serverName: 'basedpyright', openDocuments: 1 }
+        }))
+    };
     const contribution = new NukePythonCommandContribution();
     Object.assign(contribution as unknown as Record<string, unknown>, {
         messageService,
@@ -261,7 +273,8 @@ function createHarness(options: Partial<HarnessState> = {}) {
         preferences,
         problemManager,
         terminalService,
-        environmentActions
+        environmentActions,
+        languageServerController
     });
     const registeredCommands = new Map<string, { command: any; handler: any }>();
     contribution.registerCommands({
@@ -319,6 +332,7 @@ function createHarness(options: Partial<HarnessState> = {}) {
         toolbarItems,
         outputListeners,
         exitListeners,
+        languageServerController,
         run
     };
 }
@@ -337,19 +351,36 @@ describe('NukePythonCommandContribution', () => {
                 'nuke.python.formatDocument',
                 'nuke.python.lintDocument',
                 'nuke.python.discoverTests',
-                'nuke.python.runTests'
+                'nuke.python.runTests',
+                'nuke.python.startLanguageServer',
+                'nuke.python.stopLanguageServer',
+                'nuke.python.showLanguageServerStatus'
             ].sort()
         );
         const runFile = harness.registeredCommands.get('nuke.python.runFile')!;
         expect(runFile.command).toMatchObject({ label: 'Run Python File', category: 'Nuke Python' });
+        expect(harness.registeredCommands.get('nuke.python.startLanguageServer')!.command).toMatchObject({
+            label: 'Start Python Language Server',
+            category: 'Nuke Python'
+        });
         expect(harness.menuSubmenus).toContainEqual({ path: ['main', '7_tools', '8_python'], label: 'Python' });
         const pythonMenuActions = harness.menuActions.filter((entry) => entry.path[2] === '8_python');
-        expect(pythonMenuActions).toHaveLength(10);
-        expect(pythonMenuActions.every((entry) => entry.item.when === undefined)).toBe(true);
+        expect(pythonMenuActions).toHaveLength(13);
+        expect(
+            pythonMenuActions
+                .filter((entry) => entry.item.commandId.startsWith('nuke.python.') && entry.item.when === undefined)
+                .map((entry) => entry.item.commandId)
+        ).toHaveLength(10);
+        expect(
+            pythonMenuActions
+                .filter((entry) => entry.item.when === 'nukePython.toolsActive')
+                .map((entry) => entry.item.commandId)
+                .sort()
+        ).toEqual(['nuke.python.showLanguageServerStatus', 'nuke.python.startLanguageServer', 'nuke.python.stopLanguageServer']);
         const editorMenuActions = harness.menuActions.filter((entry) => entry.path[0] === 'editor_context_menu');
-        expect(editorMenuActions.length).toBe(6);
+        expect(editorMenuActions.length).toBe(9);
         expect(editorMenuActions.every((entry) => entry.item.when === 'nukePython.toolsActive && editorLangId == python')).toBe(true);
-        expect(harness.toolbarItems.length).toBe(4);
+        expect(harness.toolbarItems.length).toBe(5);
         expect(harness.toolbarItems.every((item) => item.when === 'nukePython.toolsActive && resourceLangId == python')).toBe(true);
     });
 
@@ -762,5 +793,78 @@ describe('NukePythonCommandContribution', () => {
         testHarness.frontend.discoverTests.mockRejectedValue(new Error('discover offline'));
         await testHarness.run('discoverTests');
         expect(testHarness.messageService.error).toHaveBeenCalledWith('discover offline');
+    });
+
+    it('starts, stops and reports the experimental language server only on explicit action', async () => {
+        const harness = createHarness();
+        expect(harness.languageServerController.start).not.toHaveBeenCalled();
+        await harness.run('startLanguageServer');
+        expect(harness.workspaceTrustService.getWorkspaceTrust).toHaveBeenCalled();
+        expect(harness.languageServerController.start).toHaveBeenCalledWith({
+            targetId: 'target-1',
+            targetRevision: 'rev-1',
+            workspaceRoot: '/workspace',
+            activeUri: 'file:///workspace/app.py'
+        });
+        expect(harness.messageService.info).toHaveBeenCalledWith('Python language server started (basedpyright).');
+
+        await harness.run('stopLanguageServer');
+        expect(harness.languageServerController.stop).toHaveBeenCalledTimes(1);
+        expect(harness.messageService.info).toHaveBeenCalledWith('Python language server stopped.');
+
+        harness.languageServerController.stop.mockResolvedValue({ ok: true, stopped: false });
+        await harness.run('stopLanguageServer');
+        expect(harness.messageService.info).toHaveBeenCalledWith('Python language server is not running.');
+
+        await harness.run('showLanguageServerStatus');
+        expect(harness.languageServerController.getStatus).toHaveBeenCalledTimes(1);
+        expect(harness.messageService.info).toHaveBeenCalledWith('Python language server: running | basedpyright | 1 open document(s)');
+
+        harness.languageServerController.getStatus.mockResolvedValue({
+            ok: true,
+            status: { state: 'failed', lastError: 'process died' }
+        });
+        await harness.run('showLanguageServerStatus');
+        expect(harness.messageService.info).toHaveBeenCalledWith('Python language server: failed | process died');
+
+        const untitled = createHarness();
+        untitled.editorWidget.editor.uri = new URI('untitled:Untitled-1');
+        await untitled.run('startLanguageServer');
+        expect(untitled.messageService.error).toHaveBeenCalledWith(
+            'Save the Python file as a .py file before starting the language server.'
+        );
+        expect(untitled.languageServerController.start).not.toHaveBeenCalled();
+
+        const missingFile = createHarness({ fileExists: false });
+        await missingFile.run('startLanguageServer');
+        expect(missingFile.messageService.error).toHaveBeenCalledWith('The saved Python file is unavailable.');
+        expect(missingFile.languageServerController.start).not.toHaveBeenCalled();
+
+        const untrusted = createHarness();
+        untrusted.workspaceTrustService.getWorkspaceTrust.mockResolvedValue(false);
+        await untrusted.run('startLanguageServer');
+        expect(untrusted.messageService.error).toHaveBeenCalledWith('The Python language server requires a trusted workspace.');
+        expect(untrusted.languageServerController.start).not.toHaveBeenCalled();
+
+        const legacyProfile = createHarness();
+        legacyProfile.frontend.getProfileInfo.mockResolvedValue({ profile: 'legacy', nukeToolsActive: false });
+        await legacyProfile.run('startLanguageServer');
+        expect(legacyProfile.messageService.error).toHaveBeenCalledWith(expect.stringContaining('action-owner profile'));
+        expect(legacyProfile.languageServerController.start).not.toHaveBeenCalled();
+
+        const noWorkspace = createHarness();
+        noWorkspace.workspaceService.roots = Promise.resolve([]);
+        noWorkspace.workspaceService.tryGetRoots = () => [];
+        await noWorkspace.run('startLanguageServer');
+        expect(noWorkspace.messageService.error).toHaveBeenCalledWith(expect.stringContaining('Open a workspace folder containing'));
+        expect(noWorkspace.languageServerController.start).not.toHaveBeenCalled();
+
+        const failed = createHarness();
+        failed.languageServerController.start.mockResolvedValue({
+            ok: false,
+            error: { code: 'unavailableServer', message: 'Install basedpyright in the selected environment' }
+        });
+        await failed.run('startLanguageServer');
+        expect(failed.messageService.error).toHaveBeenCalledWith('Install basedpyright in the selected environment');
     });
 });

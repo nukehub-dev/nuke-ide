@@ -31,7 +31,9 @@ export NUKE_PLUGIN_PROFILE=native
 yarn --cwd applications/browser start
 ```
 
-The start wrapper verifies the staged plugin tree and fails closed if a forbidden Microsoft plugin is still present, directly or through a dependency, or if a profile-required provider is missing. `yarn ext:list` previews extension selection; `NUKE_EXTENSIONS` and `NUKE_EXCLUDE_EXTENSIONS` remain respected, and incompatible combinations (for example `minimal` with `NUKE_EXTENSIONS=all` or `native` without `nuke-notebook`/`nuke-python`) fail with an explicit error.
+The start wrapper verifies the staged plugin tree and fails closed if a forbidden Microsoft plugin is still present, directly or through a dependency, or if a profile-required provider is missing. Staging refuses destinations inside or over the source tree, symlinked or unmarked non-empty destinations, and symlinked plugin directories, so a stale or shared download tree is never deleted by accident. Native kernels register only after a positive readiness response (`ready` and native execution enabled); pending, rejected or disabled readiness waits without registering.
+
+`yarn ext:list` previews extension selection; `NUKE_EXTENSIONS` and `NUKE_EXCLUDE_EXTENSIONS` remain respected, and incompatible combinations (for example `minimal` with `NUKE_EXTENSIONS=all` or `native` without `nuke-notebook`/`nuke-python`) fail with an explicit error.
 
 ## Interoperability gates
 

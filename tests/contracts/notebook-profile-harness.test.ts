@@ -1,11 +1,18 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+    NUKE_PLUGIN_PROFILES as CORE_PLUGIN_PROFILES,
+    isNativeNotebookExecutionProfile,
+    isNukePythonActionOwnerProfile
+} from '../../extensions/nuke-core/src/common/nuke-plugin-profile';
+import {
     BoundedLogBuffer,
     NATIVE_SMOKE_CELL_IDS,
     NATIVE_SMOKE_NOTEBOOK,
+    NUKE_PLUGIN_PROFILES as HARNESS_PLUGIN_PROFILES,
     NATIVE_TWO_TARGET_CELL_IDS,
     NATIVE_TWO_TARGET_NOTEBOOK,
     NOTEBOOK_TARGET_MARKER_MODULE,
@@ -48,6 +55,60 @@ import {
 } from '../ui/notebook-profile-launcher';
 
 const repoRoot = path.resolve(__dirname, '..', '..');
+const requireFromRoot = createRequire(path.join(repoRoot, 'package.json'));
+const pluginProfiles = requireFromRoot(path.join(repoRoot, 'scripts/plugin-profiles.js')) as {
+    SUPPORTED_PROFILES: string[];
+    REQUIRED_PLUGINS: string[];
+    resolvePluginProfile(
+        profileName: string,
+        rootPackage: Record<string, unknown>
+    ): {
+        name: string;
+        description: string;
+        notebookExecution: boolean;
+        nativeExtensions?: string[];
+        plugins: Record<string, string>;
+        excludeIds: string[];
+        forbiddenIds: string[];
+        forbiddenPrefixes: string[];
+        requiredIds: string[];
+        requiredProviderIds: string[];
+    };
+};
+const extensionSelection = requireFromRoot(path.join(repoRoot, 'scripts/with-extension-set.js')) as {
+    REQUIRED: string[];
+    OPTIONAL: Record<string, string[]>;
+    DEFAULT_EXCLUDED: string[];
+    computeExclusion(availableOptional: string[], env: NodeJS.ProcessEnv): { excluded: string[]; notes: string[] };
+};
+const repoPackage = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf-8')) as {
+    theiaPlugins: Record<string, string>;
+};
+
+const EXPECTED_PROVIDER_CONTRACT: Record<string, string[]> = {
+    legacy: ['ms-python.python', 'ms-toolsai.jupyter'],
+    bridge: ['ms-toolsai.jupyter'],
+    native: [],
+    'native-with-python': ['ms-python.python'],
+    minimal: []
+};
+
+const EXPECTED_NATIVE_EXECUTION: Record<string, boolean> = {
+    legacy: false,
+    bridge: false,
+    native: true,
+    'native-with-python': true,
+    minimal: false
+};
+
+const EXPECTED_PYTHON_ACTION_OWNER: Record<string, boolean> = {
+    legacy: false,
+    bridge: true,
+    native: true,
+    'native-with-python': false,
+    minimal: false
+};
+
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix = 'nuke-notebook-contract-'): string {
@@ -122,10 +183,6 @@ function createPluginSource(root: string): string {
     writePlugin(source, 'pkief.material-icon-theme');
     writePlugin(source, 'ms-python.python', { files: { 'extension.js': '// microsoft python\n' } });
     writePlugin(source, 'ms-toolsai.jupyter', { files: { 'extension.js': '// microsoft jupyter\n' } });
-    writePlugin(source, 'example.helper', {
-        extra: { main: './extension.js' },
-        files: { 'extension.js': '// helper\n' }
-    });
     return source;
 }
 
@@ -140,6 +197,11 @@ describe('notebook profile plugin staging', () => {
         const root = makeTempDir();
         const source = createPluginSource(root);
         const out = path.join(root, 'staged-native');
+        writePlugin(source, 'unexpected.extra');
+        expect(() => stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: out, repoRoot })).toThrow(
+            /outside the pinned plugin inventory/
+        );
+        fs.rmSync(path.join(source, 'unexpected.extra'), { recursive: true, force: true });
         const manifest = stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: out, repoRoot });
         expect(manifest.schema).toBe(1);
         expect(manifest.profile).toBe('native');
@@ -147,7 +209,7 @@ describe('notebook profile plugin staging', () => {
         expect(manifest.requiredIds).toEqual(
             expect.arrayContaining(['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'])
         );
-        expect(manifest.plugins).toEqual(expect.arrayContaining(['vscode.ipynb', 'example.helper']));
+        expect(manifest.plugins).toEqual(expect.arrayContaining(['vscode.ipynb']));
         expect(manifest.plugins).not.toContain('ms-python.python');
         expect(manifest.plugins).not.toContain('ms-toolsai.jupyter');
         expect(fs.existsSync(path.join(out, 'ms-python.python'))).toBe(false);
@@ -289,6 +351,207 @@ describe('notebook profile plugin staging', () => {
         writeNestedVsixPlugin(staged, 'example.nested');
         fs.mkdirSync(path.join(staged, 'not-a-plugin'), { recursive: true });
         expect(inspectPluginIdentities(staged)).toEqual(['example.nested', 'pkg.with.dots', 'vscode.ipynb']);
+    });
+});
+
+describe('profile ownership and extension-selection contracts', () => {
+    it('keeps build profile registries aligned with Core profile contracts', () => {
+        expect([...HARNESS_PLUGIN_PROFILES]).toEqual([...CORE_PLUGIN_PROFILES]);
+        expect([...pluginProfiles.SUPPORTED_PROFILES]).toEqual([...CORE_PLUGIN_PROFILES]);
+        for (const profile of CORE_PLUGIN_PROFILES) {
+            const plan = pluginProfiles.resolvePluginProfile(profile, repoPackage);
+            expect(plan.name).toBe(profile);
+            expect(plan.requiredProviderIds).toEqual(EXPECTED_PROVIDER_CONTRACT[profile]);
+            expect(plan.notebookExecution).toBe(EXPECTED_NATIVE_EXECUTION[profile]);
+            expect(plan.notebookExecution).toBe(isNativeNotebookExecutionProfile(profile));
+            expect(isNukePythonActionOwnerProfile(profile)).toBe(EXPECTED_PYTHON_ACTION_OWNER[profile]);
+            expect(plan.requiredIds).toEqual(expect.arrayContaining([...pluginProfiles.REQUIRED_PLUGINS, ...plan.requiredProviderIds]));
+        }
+    });
+
+    it('writes staged manifest fields that match the resolved profile contract for every profile', () => {
+        const root = makeTempDir();
+        const source = createPluginSource(root);
+        for (const profile of CORE_PLUGIN_PROFILES) {
+            const plan = pluginProfiles.resolvePluginProfile(profile, repoPackage);
+            const out = path.join(root, `staged-${profile}`);
+            const manifest = stageProfilePlugins({ profile, sourceDir: source, outDir: out, repoRoot });
+            const persisted = readJson(path.join(out, '.nuke-plugin-profile.json')) as Record<string, unknown>;
+            expect(manifest.schema).toBe(1);
+            expect(manifest.profile).toBe(profile);
+            expect(persisted.schema).toBe(1);
+            expect(persisted.profile).toBe(profile);
+            expect(persisted.description).toBe(plan.description);
+            expect(persisted.notebookExecution).toBe(plan.notebookExecution);
+            expect(persisted.notebookExecution).toBe(isNativeNotebookExecutionProfile(profile));
+            expect(persisted.nativeExtensions).toEqual(plan.nativeExtensions);
+            expect(persisted.forbiddenIds).toEqual(plan.forbiddenIds);
+            expect(persisted.forbiddenPrefixes).toEqual(plan.forbiddenPrefixes);
+            expect(persisted.requiredIds).toEqual(plan.requiredIds);
+            expect(manifest.forbiddenIds).toEqual(plan.forbiddenIds);
+            expect(manifest.forbiddenPrefixes).toEqual(plan.forbiddenPrefixes);
+            expect(manifest.requiredIds).toEqual(plan.requiredIds);
+            expect(manifest.notebookExecution).toBe(plan.notebookExecution);
+            const installed = inspectPluginIdentities(out);
+            expect(persisted.plugins).toEqual([...manifest.plugins].sort());
+            expect(persisted.plugins).toEqual(installed);
+            expect(persisted.plugins).toEqual(expect.arrayContaining(pluginProfiles.REQUIRED_PLUGINS));
+            for (const provider of ['ms-python.python', 'ms-toolsai.jupyter']) {
+                if (plan.requiredProviderIds.includes(provider)) {
+                    expect(persisted.plugins).toContain(provider);
+                } else {
+                    expect(persisted.plugins).not.toContain(provider);
+                }
+            }
+        }
+    });
+
+    it('guards minimal and native-profile extension selections before a build', () => {
+        expect(extensionSelection.REQUIRED).toEqual(['nuke-core', 'nuke-essentials']);
+        const optional = Object.keys(extensionSelection.OPTIONAL);
+        expect(optional).toEqual(expect.arrayContaining(['nuke-notebook', 'nuke-python']));
+        for (const name of extensionSelection.REQUIRED) {
+            expect(optional).not.toContain(name);
+        }
+        const minimal = extensionSelection.computeExclusion(optional, { NUKE_PLUGIN_PROFILE: 'minimal' });
+        for (const name of optional) {
+            expect(minimal.excluded).toContain(name);
+        }
+        expect(minimal.excluded).not.toContain('nuke-core');
+        expect(minimal.excluded).not.toContain('nuke-essentials');
+        expect(() => extensionSelection.computeExclusion(optional, { NUKE_PLUGIN_PROFILE: 'minimal', NUKE_EXTENSIONS: 'all' })).toThrow(
+            /minimal/
+        );
+        expect(() =>
+            extensionSelection.computeExclusion(optional, { NUKE_PLUGIN_PROFILE: 'minimal', NUKE_EXTENSIONS: 'nuke-notebook' })
+        ).toThrow(/minimal/);
+
+        for (const profile of ['native', 'native-with-python']) {
+            const base = { NUKE_PLUGIN_PROFILE: profile };
+            const defaultSet = extensionSelection.computeExclusion(optional, base);
+            expect(defaultSet.excluded).not.toContain('nuke-notebook');
+            expect(defaultSet.excluded).not.toContain('nuke-python');
+            for (const required of ['nuke-notebook', 'nuke-python']) {
+                const omitted = required === 'nuke-notebook' ? 'nuke-python' : 'nuke-notebook';
+                expect(() => extensionSelection.computeExclusion(optional, { ...base, NUKE_EXCLUDE_EXTENSIONS: required })).toThrow(
+                    new RegExp(required)
+                );
+                expect(() => extensionSelection.computeExclusion(optional, { ...base, NUKE_EXTENSIONS: omitted })).toThrow(
+                    new RegExp(required)
+                );
+            }
+            expect(() => extensionSelection.computeExclusion(optional, { ...base, NUKE_EXCLUDE_EXTENSIONS: 'all' })).toThrow(
+                /requires nuke-notebook/
+            );
+            const all = extensionSelection.computeExclusion(optional, { ...base, NUKE_EXTENSIONS: 'all' });
+            expect(all.excluded).not.toContain('nuke-notebook');
+            expect(all.excluded).not.toContain('nuke-python');
+            const explicit = extensionSelection.computeExclusion(optional, {
+                ...base,
+                NUKE_EXTENSIONS: 'nuke-notebook,nuke-python,nuke-cad'
+            });
+            expect(explicit.excluded).not.toContain('nuke-notebook');
+            expect(explicit.excluded).not.toContain('nuke-python');
+            expect(explicit.excluded).toContain('nuke-docs');
+        }
+    });
+
+    it('keeps native kernel registration disabled after readiness reports native execution off', async () => {
+        vi.resetModules();
+        const noopDecorator = (): undefined => undefined;
+        const mockIds = [
+            '@theia/core/shared/inversify',
+            '@theia/core/lib/common',
+            '@theia/notebook/lib/browser/service/notebook-kernel-service',
+            '@theia/notebook/lib/browser/service/notebook-service',
+            '@theia/notebook/lib/browser/service/notebook-execution-state-service',
+            '@theia/workspace/lib/browser',
+            '@theia/workspace/lib/browser/workspace-trust-service',
+            '@theia/core/lib/common/message-service',
+            '@theia/core/lib/common/quick-pick-service',
+            'nuke-core/lib/browser/services',
+            '../../extensions/nuke-notebook/src/browser/notebook-session-service',
+            '../../extensions/nuke-notebook/src/browser/kernel/native-notebook-kernel'
+        ];
+        vi.doMock('@theia/core/shared/inversify', () => ({
+            injectable: () => (target: unknown) => target,
+            inject: () => noopDecorator,
+            optional: () => noopDecorator,
+            postConstruct: () => noopDecorator
+        }));
+        vi.doMock('@theia/core/lib/common', () => ({
+            Disposable: { create: (dispose: () => void) => ({ dispose }) },
+            DisposableCollection: class {
+                push(): void {}
+                dispose(): void {}
+            },
+            Emitter: class {
+                readonly event = () => ({ dispose: () => undefined });
+                fire(): void {}
+                dispose(): void {}
+            }
+        }));
+        vi.doMock('@theia/notebook/lib/browser/service/notebook-kernel-service', () => ({
+            NotebookKernelService: class NotebookKernelService {}
+        }));
+        vi.doMock('@theia/notebook/lib/browser/service/notebook-service', () => ({
+            NotebookService: class NotebookService {}
+        }));
+        vi.doMock('@theia/notebook/lib/browser/service/notebook-execution-state-service', () => ({
+            NotebookExecutionStateService: class NotebookExecutionStateService {}
+        }));
+        vi.doMock('@theia/workspace/lib/browser', () => ({ WorkspaceService: class WorkspaceService {} }));
+        vi.doMock('@theia/workspace/lib/browser/workspace-trust-service', () => ({
+            WorkspaceTrustService: class WorkspaceTrustService {}
+        }));
+        vi.doMock('@theia/core/lib/common/message-service', () => ({ MessageService: class MessageService {} }));
+        vi.doMock('@theia/core/lib/common/quick-pick-service', () => ({ QuickPickService: Symbol('QuickPickService') }));
+        vi.doMock('nuke-core/lib/browser/services', () => ({ NukeCoreService: class NukeCoreService {} }));
+        vi.doMock('../../extensions/nuke-notebook/src/browser/notebook-session-service', () => ({
+            NotebookSessionService: class NotebookSessionService {}
+        }));
+        vi.doMock('../../extensions/nuke-notebook/src/browser/kernel/native-notebook-kernel', () => ({
+            NativeNotebookKernel: class NativeNotebookKernel {}
+        }));
+        try {
+            const { NotebookKernelController } = await import('../../extensions/nuke-notebook/src/browser/kernel/kernel-controller');
+            const envListeners: Array<() => void> = [];
+            const registerKernel = vi.fn(() => ({ dispose: vi.fn() }));
+            const listPythonTargets = vi.fn(async () => ({ targets: [], selectedTargetId: undefined }));
+            const controller = new NotebookKernelController();
+            const internals = controller as unknown as Record<string, unknown>;
+            internals.notebookKernelService = { registerKernel, selectKernelForNotebook: vi.fn() };
+            internals.notebookSessionService = {
+                executeCellsFromKernel: vi.fn(async () => undefined),
+                cancelCellsFromKernel: vi.fn(async () => undefined),
+                failExecutionRequest: vi.fn(async () => undefined),
+                selectTargetForNotebook: vi.fn(async () => ({ ok: true }))
+            };
+            internals.nukeCore = {
+                listPythonTargets,
+                onEnvironmentChanged: (listener: () => void) => {
+                    envListeners.push(listener);
+                    return { dispose: vi.fn() };
+                }
+            };
+            internals.backendService = {
+                getReadiness: vi.fn(async () => ({ ready: false, nativeExecution: false, profile: 'legacy' }))
+            };
+            (controller as unknown as { init(): void }).init();
+            await vi.waitFor(() => expect(controller.isNativeExecutionEnabled()).toBe(false));
+            expect(envListeners).toHaveLength(1);
+            envListeners[0]();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(listPythonTargets).not.toHaveBeenCalled();
+            expect(registerKernel).not.toHaveBeenCalled();
+            expect(controller.getRegisteredKernels()).toEqual([]);
+            controller.dispose();
+        } finally {
+            for (const id of mockIds) {
+                vi.doUnmock(id);
+            }
+            vi.resetModules();
+        }
     });
 });
 

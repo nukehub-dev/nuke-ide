@@ -1,6 +1,6 @@
 # Opt-in notebook profile E2E
 
-`tests/ui/notebook-native.spec.ts`, `tests/ui/notebook-native-two-targets.spec.ts`, `tests/ui/notebook-creation-safety.spec.ts`, `tests/ui/notebook-save-as-safety.spec.ts`, `tests/ui/notebook-scientific-workflow.spec.ts`, `tests/ui/notebook-python-profiles.spec.ts`, `tests/ui/notebook-python-tools.spec.ts` and `tests/ui/notebook-jupyterlab-interop.spec.ts` are opt-in real-browser harnesses for native notebook, creation safety, Save As concurrency safety, scientific workflow, Python tool and JupyterLab interoperability evidence. Each launches its own disposable browser backend (or JupyterLab server) with a staged plugin profile; they are not part of `yarn test:ui`, and `playwright.config.ts` is unchanged.
+`tests/ui/notebook-native.spec.ts`, `tests/ui/notebook-native-two-targets.spec.ts`, `tests/ui/notebook-creation-safety.spec.ts`, `tests/ui/notebook-save-as-safety.spec.ts`, `tests/ui/notebook-scientific-workflow.spec.ts`, `tests/ui/notebook-python-profiles.spec.ts`, `tests/ui/notebook-python-tools.spec.ts`, `tests/ui/notebook-workbench.spec.ts` and `tests/ui/notebook-jupyterlab-interop.spec.ts` are opt-in real-browser harnesses for native notebook, creation safety, Save As concurrency safety, scientific workflow, Python tool, workbench interface and JupyterLab interoperability evidence. Each launches its own disposable browser backend (or JupyterLab server) with a staged plugin profile; they are not part of `yarn test:ui`, and `playwright.config.ts` is unchanged.
 
 ## Run
 
@@ -22,6 +22,14 @@ Two-target and fault-path evidence against an existing copyable venv:
 NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \
   NUKE_NOTEBOOK_E2E=1 npx playwright test -c playwright.notebook.config.ts \
   tests/ui/notebook-native.spec.ts tests/ui/notebook-native-two-targets.spec.ts
+```
+
+Workbench interface evidence (Classic baseline, opt-in via real workspace settings, command forwarding, responsive tiers, dark/light, 200% zoom approximation, two editors, real kernel run):
+
+```bash
+NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \
+  NUKE_NOTEBOOK_E2E=1 npx playwright test -c playwright.notebook.config.ts \
+  tests/ui/notebook-workbench.spec.ts
 ```
 
 Python tools and profile evidence:
@@ -136,6 +144,17 @@ Additional checks in `notebook-python-tools.spec.ts` (native profile, Python tar
 - Opens the Testing activity-bar container, runs **Refresh Tests**, expands **Nuke Python (pytest)** → workspace root → `tests/test_python_tools.py` → `test_alpha`, runs **Run All Tests** and verifies the passing test state in **Test Runs**.
 - Runs **Nuke Python: Debug Python File** on a script, starts a real debugpy stdio session, toggles the Debug Console and verifies streamed script output.
 - Asserts zero unexpected page/server errors (filtering only exact baseline plugin-host deprecation warnings and the upstream Theia TestTreeWidget React key warning).
+
+Additional checks in `notebook-workbench.spec.ts` (native profile, disposable workspaces; **7 tests**):
+
+- Classic baseline measures the stock toolbar at content widths 1272/926/622/422/262 px, confirms bytes unchanged and no kernel session, and records the stock controls' tags/roles/tab indices.
+- Opt-in via workspace `nuke.notebook.interface: "workbench"` takes effect on next open without recreating the open notebook DOM; separate launch after removing the preference restores Classic with unchanged bytes.
+- Workbench toolbar invariants: one named `role="toolbar"` per notebook, real `<button>` controls, no stock duplicate, no native `title` attributes, shared `NukeTooltip` on hover, single roving tab stop with Arrow/Home/End/Tab behavior, Enter/Escape menu and focus return, Select Kernel picker cancel, Outline opens the filterable Notebook Outline dock (filter count and Escape clear verified, closing via the toolbar control), Add Code/Markdown insertion, Monaco arrow keys stay in the editor, and an empty notebook's Clear All Outputs is absent or disabled/inert. Accessible workbench cell toolbars expose Insert/Cell/More and Show in Results as real buttons.
+- Responsive layout checks all six measured width tiers from wide 1372 px through below-viable 300 px: no toolbar/document overflow, Run All directly reachable at ~422 px, Run All/kernel/More reachable at ~262 px, every stock and Nuke action reachable at every width, focus recovered when an action moves into More, dark and light themes via workspace setting, and a 200%-zoom approximate small viewport.
+- Two open notebook tabs each get exactly one Workbench toolbar; Code/Markdown insertion targets the active model; closing a dirty editor discards only that editor and disposes its toolbar; reopening restores one toolbar with no duplicate action.
+- Real Select Kernel opens the stock picker (cancel returns focus), selects a disposable Python target, updates kernel/status presentation, runs Run All through the native kernel, and saves nbformat 4.5 with preserved IDs/metadata/counts/outputs while pre-save disk bytes stay unchanged.
+- Cell safety: a Markdown cell with an attachment and a code cell with saved output disable lossy conversions with visible reasons and no mutation; duplicating the executed cell inserts a cell with no copied output/execution count, and saving writes `execution_count: null`, empty outputs, a unique ID, preserved source/metadata and the attachment intact.
+- Asserts zero unexpected page/server errors after filtering only exact baseline noise (plugin-host DEP0205 and DEP0040 deprecations; upstream Theia `NotebookCellActionBar` pre-mount React warning reproduced in Classic after adding a cell and dirty-closing; launcher process-group shutdown race line).
 
 Additional checks in `notebook-jupyterlab-interop.spec.ts` (JupyterLab + NukeIDE native profile; **2 tests, 16 validated save stages**):
 

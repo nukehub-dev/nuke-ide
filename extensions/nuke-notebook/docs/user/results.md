@@ -4,8 +4,8 @@ Nuke Notebook keeps the default view focused on code and outputs and makes scien
 
 ## Outline and execution state
 
-- The **Outline** lists Markdown headings and cell labels with stable row identities. Collapsing a section changes the view only; jumping to a heading or error never runs code.
-- Cells show distinct states: running, queued, failed, interrupted, changed since execution and saved output from an earlier session. Editing a cell marks its previous result as out of date; NukeIDE does not claim full dependency analysis.
+- The **Outline** lists Markdown headings and cell labels with stable row identities. In Classic it opens as a keyboard picker; in Workbench **Outline** opens a filterable dock with nested sections/code cells, current-section highlight, execution badges, collapse/expand, **Jump to running/failure** and a **Run Section** footer for the current section. Collapsing a section changes the view only; jumping to a heading or error never runs code.
+- Cells show distinct states: running, queued, failed, interrupted, changed since execution and saved output from an earlier session. Saved notebook error outputs count as failed even when runtime metadata is missing. Editing a cell marks its previous result as out of date; NukeIDE does not claim full dependency analysis.
 - **Jump to Running**, **Jump to Failure**, **Next Error**, **Previous Error** and **Run Section** operate on the active notebook. **Run Section** snapshots the section at dispatch and skips cells that were removed or edited while queued. It never runs on navigation.
 - Long output starts bounded with **Expand**, **Find** and **Copy**. Truncation during execution is shown separately from output hidden by the viewer.
 
@@ -22,6 +22,7 @@ Nuke Notebook keeps the default view focused on code and outputs and makes scien
 ## Notebook Results dock
 
 - **Toggle Notebook Results** opens or hides the **Notebook Results** dock for the active notebook. Its tabs show the current live output preview, **Pinned** snapshots and **Compare**.
+- **Show Output in Results** (also in the Workbench cell **Cell** menu for cells with outputs) opens the dock focused on that exact output, revalidating the current output identity first; a stale or replaced output is refused with a bounded message.
 - **Pin Output** freezes a completed output with its run label, timestamp, target display name, field, axes, units, normalization and source-cell link. Updates and later runs never mutate an existing pin; deleting the source marks the pin detached. Pins live in memory and are bounded by count and size.
 - Pins can be removed with **Unpin Output**. Export is always an explicit action: **Export CSV (raw numeric)**, **Export CSV (spreadsheet-safe)**, **Export JSON** or **Copy Output Text**. Pinning and pin UI actions never dirty the notebook.
 - **Compare Outputs** chooses a baseline and latest result from pins or current outputs. **Compare** overlays compatible series only when quantity, units, coordinate grid, bin edges, score, normalization and region match exactly. Unknown or incompatible data is shown side by side with a reason. Table results require explicit x and y column choices.

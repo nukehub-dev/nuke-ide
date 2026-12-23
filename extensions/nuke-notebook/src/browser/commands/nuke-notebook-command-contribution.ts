@@ -37,11 +37,13 @@
  * @module nuke-notebook/browser/commands
  */
 
-import { injectable, inject } from '@theia/core/shared/inversify';
+import { injectable, inject, optional } from '@theia/core/shared/inversify';
 import { Command, CommandContribution, CommandRegistry, MenuContribution, MenuModelRegistry, URI } from '@theia/core/lib/common';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { QuickPickItem, QuickPickSeparator, QuickPickService } from '@theia/core/lib/common/quick-pick-service';
-import { ApplicationShell } from '@theia/core/lib/browser';
+import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
+import { NOTEBOOK_INTERFACE_PREFERENCE, NukeNotebookPreferences, resolveNotebookInterfaceMode } from '../notebook-workbench-preferences';
+import { NOTEBOOK_OUTLINE_WIDGET_ID } from '../outline/notebook-outline-constants';
 import { CommonMenus } from '@theia/core/lib/browser/common-menus';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { NotebookOpenHandler } from '@theia/notebook/lib/browser/notebook-open-handler';
@@ -224,6 +226,14 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
 
     @inject(EnvironmentActionsHelper)
     protected readonly envActions: EnvironmentActionsHelper;
+
+    @inject(NukeNotebookPreferences)
+    @optional()
+    protected readonly preferences?: NukeNotebookPreferences;
+
+    @inject(WidgetManager)
+    @optional()
+    protected readonly widgetManager?: WidgetManager;
 
     /** Last notebook-environment choice per notebook URI, used to order the picker. */
     protected readonly previousTargetsByUri = new Map<string, string>();
@@ -1063,9 +1073,53 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         return true;
     }
 
+    protected notebookInterfaceMode(): 'classic' | 'workbench' {
+        if (!this.preferences) {
+            return 'classic';
+        }
+        try {
+            return resolveNotebookInterfaceMode((this.preferences as unknown as Record<string, unknown>)[NOTEBOOK_INTERFACE_PREFERENCE]);
+        } catch {
+            return 'classic';
+        }
+    }
+
+    protected async toggleOutlineDock(context: ActiveNotebookContext): Promise<void> {
+        if (!this.widgetManager) {
+            await this.messageService.warn('The Notebook Outline view is not available in this build.');
+            return;
+        }
+        interface OutlineWidgetLike {
+            readonly id: string;
+            readonly isAttached?: boolean;
+            readonly isVisible?: boolean;
+            showNotebook?(model: unknown): void;
+        }
+        const existing = this.widgetManager.tryGetWidget(NOTEBOOK_OUTLINE_WIDGET_ID) as OutlineWidgetLike | undefined;
+        if (existing && existing.isAttached === true && existing.isVisible !== false) {
+            const area = this.shell.getAreaFor?.(existing as any);
+            const expanded = area === undefined || this.shell.isExpanded?.(area) !== false;
+            if (expanded) {
+                await this.shell.closeWidget(existing.id);
+                return;
+            }
+        }
+        const widget =
+            existing ?? ((await this.widgetManager.getOrCreateWidget(NOTEBOOK_OUTLINE_WIDGET_ID)) as unknown as OutlineWidgetLike);
+        if (widget.isAttached !== true) {
+            await this.shell.addWidget(widget as any, { area: 'right' });
+        }
+        widget.showNotebook?.(context.model);
+        await this.shell.activateWidget(widget.id);
+    }
+
     protected async toggleOutline(): Promise<void> {
         const context = await this.requireActiveNotebook('Open a notebook to view its outline.');
         if (!context) {
+            return;
+        }
+        if (this.notebookInterfaceMode() === 'workbench' && this.widgetManager) {
+            await this.toggleOutlineDock(context);
             return;
         }
         const documentKey = outlineDocumentKey(context);

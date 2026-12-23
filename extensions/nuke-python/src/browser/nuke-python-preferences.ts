@@ -38,6 +38,7 @@ import { interfaces } from '@theia/core/shared/inversify';
 import {
     createPreferenceProxy,
     PreferenceProxy,
+    PreferenceScope,
     PreferenceService,
     PreferenceSchema,
     PreferenceContribution
@@ -53,6 +54,15 @@ export const NukePythonPreferenceSchema: PreferenceSchema = {
             description:
                 'Default arguments passed to Python files run with Nuke Python: Run Python File. ' +
                 'Arguments are passed as a structured argv array without shell interpolation.'
+        },
+        'nuke.python.basedPyright.serverPath': {
+            type: 'string',
+            default: '',
+            scope: PreferenceScope.User,
+            restricted: true,
+            description:
+                'Optional absolute path to an IDE-owned BasedPyright language server executable for the experimental ' +
+                'Nuke Python language server. Only user scope applies; workspace settings are ignored.'
         }
     }
 };
@@ -61,6 +71,8 @@ export const NukePythonPreferenceSchema: PreferenceSchema = {
 export interface NukePythonConfiguration {
     /** Default structured command-line arguments for Python file runs. */
     'nuke.python.arguments': string[];
+    /** Optional user-scope path to an IDE-owned BasedPyright language server executable. */
+    'nuke.python.basedPyright.serverPath': string;
 }
 
 /** Symbol used to bind the {@link PreferenceContribution} for Nuke Python. */

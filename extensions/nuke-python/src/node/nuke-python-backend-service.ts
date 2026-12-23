@@ -48,6 +48,25 @@ import {
     PythonFormatResult,
     PythonHoverResult,
     PythonIntelligenceRequest,
+    PythonLanguageServerCloseDocumentRequest,
+    PythonLanguageServerCloseDocumentResult,
+    PythonLanguageServerDefinitionResult,
+    PythonLanguageServerDiagnosticsRequest,
+    PythonLanguageServerDiagnosticsResult,
+    PythonLanguageServerDocumentResult,
+    PythonLanguageServerDocumentUpdateRequest,
+    PythonLanguageServerEvent,
+    PythonLanguageServerHoverResult,
+    PythonLanguageServerPositionRequest,
+    PythonLanguageServerReferencesResult,
+    PythonLanguageServerRenameRequest,
+    PythonLanguageServerRenameResult,
+    PythonLanguageServerStartRequest,
+    PythonLanguageServerStartResult,
+    PythonLanguageServerStatusRequest,
+    PythonLanguageServerStatusResult,
+    PythonLanguageServerStopRequest,
+    PythonLanguageServerStopResult,
     PythonLintRequest,
     PythonLintResult,
     PythonOutputEvent,
@@ -66,6 +85,7 @@ import {
 } from '../common/nuke-python-protocol';
 import { makePythonError, PythonEventEmitter } from './python-process-utils';
 import { PythonIntelligenceService } from './python-intelligence-service';
+import { PythonLanguageServerService } from './python-language-server-service';
 import { PythonPytestService } from './python-pytest-service';
 import { PythonReplService } from './python-repl-service';
 import { PythonRuffService } from './python-ruff-service';
@@ -79,12 +99,14 @@ export interface NukePythonServices {
     ruff: PythonRuffService;
     pytest: PythonPytestService;
     intelligence: PythonIntelligenceService;
+    languageServer?: PythonLanguageServerService;
 }
 
 export class NukePythonConnectionService implements NukePythonBackendServiceInterface {
     readonly ownerId: string;
     readonly lookup: PythonTargetLookup;
     private readonly emitEvent: PythonEventEmitter;
+    private readonly emitLanguageServerEvent: (event: PythonLanguageServerEvent) => void;
 
     constructor(
         private readonly services: NukePythonServices,
@@ -100,6 +122,15 @@ export class NukePythonConnectionService implements NukePythonBackendServiceInte
                     this.client.onOutput(event);
                 } else {
                     this.client.onExit(event);
+                }
+            } catch {
+                // Client notification failures must not affect backend services.
+            }
+        };
+        this.emitLanguageServerEvent = (event: PythonLanguageServerEvent): void => {
+            try {
+                if (typeof this.client.onLanguageServerEvent === 'function') {
+                    this.client.onLanguageServerEvent(event);
                 }
             } catch {
                 // Client notification failures must not affect backend services.
@@ -231,11 +262,150 @@ export class NukePythonConnectionService implements NukePythonBackendServiceInte
         }
     }
 
+    async startLanguageServer(request: PythonLanguageServerStartRequest): Promise<PythonLanguageServerStartResult> {
+        if (!this.services.languageServer) {
+            return {
+                ok: false,
+                error: makePythonError('unavailableServer', 'Python language server is unavailable.')
+            };
+        }
+        try {
+            return await this.services.languageServer.start(this.ownerId, request, this.emitLanguageServerEvent);
+        } catch {
+            return { ok: false, error: makePythonError('failed', 'Python language server could not be started.') };
+        }
+    }
+
+    async stopLanguageServer(request: PythonLanguageServerStopRequest): Promise<PythonLanguageServerStopResult> {
+        if (!this.services.languageServer) {
+            return { ok: true, stopped: false };
+        }
+        try {
+            return await this.services.languageServer.stop(this.ownerId, request);
+        } catch {
+            return { ok: false, stopped: false, error: makePythonError('failed', 'Python language server could not be stopped.') };
+        }
+    }
+
+    async getLanguageServerStatus(request?: PythonLanguageServerStatusRequest): Promise<PythonLanguageServerStatusResult> {
+        if (!this.services.languageServer) {
+            return { ok: true, status: { state: 'stopped' } };
+        }
+        try {
+            return await this.services.languageServer.status(this.ownerId, request);
+        } catch {
+            return {
+                ok: false,
+                status: { state: 'failed', lastError: 'Python language server status is unavailable.' },
+                error: makePythonError('failed', 'Python language server status is unavailable.')
+            };
+        }
+    }
+
+    async updateLanguageServerDocument(request: PythonLanguageServerDocumentUpdateRequest): Promise<PythonLanguageServerDocumentResult> {
+        if (!this.services.languageServer) {
+            return { ok: false, error: makePythonError('unavailableServer', 'Python language server is unavailable.') };
+        }
+        try {
+            return await this.services.languageServer.updateDocument(this.ownerId, request);
+        } catch {
+            return { ok: false, error: makePythonError('failed', 'Python language server document update failed.') };
+        }
+    }
+
+    async closeLanguageServerDocument(request: PythonLanguageServerCloseDocumentRequest): Promise<PythonLanguageServerCloseDocumentResult> {
+        if (!this.services.languageServer) {
+            return { ok: false, error: makePythonError('unavailableServer', 'Python language server is unavailable.') };
+        }
+        try {
+            return await this.services.languageServer.closeDocument(this.ownerId, request);
+        } catch {
+            return { ok: false, error: makePythonError('failed', 'Python language server document close failed.') };
+        }
+    }
+
+    async languageServerHover(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerHoverResult> {
+        if (!this.services.languageServer) {
+            return { ok: false, contents: [], error: makePythonError('unavailableServer', 'Python language server is unavailable.') };
+        }
+        try {
+            return await this.services.languageServer.hover(this.ownerId, request);
+        } catch {
+            return { ok: false, contents: [], error: makePythonError('failed', 'Python language server hover failed.') };
+        }
+    }
+
+    async languageServerDefinition(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerDefinitionResult> {
+        if (!this.services.languageServer) {
+            return { ok: false, locations: [], error: makePythonError('unavailableServer', 'Python language server is unavailable.') };
+        }
+        try {
+            return await this.services.languageServer.definition(this.ownerId, request);
+        } catch {
+            return { ok: false, locations: [], error: makePythonError('failed', 'Python language server definition lookup failed.') };
+        }
+    }
+
+    async languageServerReferences(request: PythonLanguageServerPositionRequest): Promise<PythonLanguageServerReferencesResult> {
+        if (!this.services.languageServer) {
+            return { ok: false, locations: [], error: makePythonError('unavailableServer', 'Python language server is unavailable.') };
+        }
+        try {
+            return await this.services.languageServer.references(this.ownerId, request);
+        } catch {
+            return { ok: false, locations: [], error: makePythonError('failed', 'Python language server references lookup failed.') };
+        }
+    }
+
+    async languageServerRename(request: PythonLanguageServerRenameRequest): Promise<PythonLanguageServerRenameResult> {
+        if (!this.services.languageServer) {
+            return {
+                ok: false,
+                applied: false,
+                files: [],
+                totalEdits: 0,
+                error: makePythonError('unavailableServer', 'Python language server is unavailable.')
+            };
+        }
+        try {
+            const result = await this.services.languageServer.rename(this.ownerId, request);
+            return { ...result, applied: false };
+        } catch {
+            return {
+                ok: false,
+                applied: false,
+                files: [],
+                totalEdits: 0,
+                error: makePythonError('failed', 'Python language server rename preview failed.')
+            };
+        }
+    }
+
+    async getLanguageServerDiagnostics(request: PythonLanguageServerDiagnosticsRequest): Promise<PythonLanguageServerDiagnosticsResult> {
+        if (!this.services.languageServer) {
+            return {
+                ok: false,
+                diagnostics: [],
+                error: makePythonError('unavailableServer', 'Python language server is unavailable.')
+            };
+        }
+        try {
+            return await this.services.languageServer.diagnostics(this.ownerId, request);
+        } catch {
+            return {
+                ok: false,
+                diagnostics: [],
+                error: makePythonError('failed', 'Python language server diagnostics lookup failed.')
+            };
+        }
+    }
+
     async disposeOwner(): Promise<void> {
         const disposals = [
             this.services.runs.disposeOwner(this.ownerId),
             this.services.repls.disposeOwner(this.ownerId),
-            this.services.pytest.disposeOwner(this.ownerId)
+            this.services.pytest.disposeOwner(this.ownerId),
+            ...(this.services.languageServer ? [this.services.languageServer.disposeOwner(this.ownerId)] : [])
         ];
         await Promise.all(disposals.map((task) => task.catch(() => undefined)));
     }

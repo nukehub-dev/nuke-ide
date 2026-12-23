@@ -57,9 +57,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-plugins-${{ hashFiles('package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-plugins-
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v2-${{ hashFiles('package.json') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -146,9 +144,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-plugins-${{ hashFiles('package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-plugins-
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v2-${{ hashFiles('package.json') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -230,9 +226,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-plugins-${{ hashFiles('package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-plugins-
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v2-${{ hashFiles('package.json') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile

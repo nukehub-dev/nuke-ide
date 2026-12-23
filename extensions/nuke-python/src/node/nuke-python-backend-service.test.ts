@@ -90,9 +90,25 @@ function createFakes() {
         hover: vi.fn(async () => ({ ok: true, contents: ['def sqrt'] })),
         definition: vi.fn(async () => ({ ok: true, locations: [] }))
     };
-    const services = { runs, repls, ruff, pytest, intelligence } as unknown as NukePythonServices;
+    const languageServer = {
+        start: vi.fn(async (ownerId: string, request: unknown, emit: (event: unknown) => void) => {
+            emitters.push({ ownerId, emit: emit as never });
+            return { ok: true, session: { sessionId: 'session-1', targetId: 't', targetRevision: 'r', workspaceRoot: '/w' } };
+        }),
+        stop: vi.fn(async () => ({ ok: true, stopped: true, sessionId: 'session-1' })),
+        status: vi.fn(async () => ({ ok: true, status: { state: 'running', sessionId: 'session-1' } })),
+        updateDocument: vi.fn(async () => ({ ok: true })),
+        closeDocument: vi.fn(async () => ({ ok: true })),
+        hover: vi.fn(async () => ({ ok: true, contents: ['def f()'] })),
+        definition: vi.fn(async () => ({ ok: true, locations: [] })),
+        references: vi.fn(async () => ({ ok: true, locations: [] })),
+        rename: vi.fn(async () => ({ ok: true, applied: false, files: [], totalEdits: 0 })),
+        diagnostics: vi.fn(async () => ({ ok: true, diagnostics: [] })),
+        disposeOwner: vi.fn(async () => undefined)
+    };
+    const services = { runs, repls, ruff, pytest, intelligence, languageServer } as unknown as NukePythonServices;
     const lookup: PythonTargetLookup = { resolveExactTarget: vi.fn() };
-    return { services, lookup, runs, repls, ruff, pytest, intelligence, emitters, makeEmitter };
+    return { services, lookup, runs, repls, ruff, pytest, intelligence, languageServer, emitters, makeEmitter };
 }
 
 const savedProfile = process.env.NUKE_PLUGIN_PROFILE;
@@ -300,5 +316,83 @@ describe('NukePythonConnectionService', () => {
         expect(fakes.runs.disposeOwner).toHaveBeenCalledWith(service.ownerId);
         expect(fakes.repls.disposeOwner).toHaveBeenCalledWith(service.ownerId);
         expect(fakes.pytest.disposeOwner).toHaveBeenCalledWith(service.ownerId);
+        expect(fakes.languageServer.disposeOwner).toHaveBeenCalledWith(service.ownerId);
+    });
+
+    it('delegates language server methods with owner scoping and forwards language server events', async () => {
+        const fakes = createFakes();
+        const languageServerEvents: unknown[] = [];
+        const client: NukePythonClient = {
+            onOutput: vi.fn(),
+            onExit: vi.fn(),
+            onLanguageServerEvent: vi.fn((event) => languageServerEvents.push(event))
+        };
+        const service = new NukePythonConnectionService(fakes.services, fakes.lookup, client, 'owner-1');
+        const startRequest = {
+            targetId: 't',
+            targetRevision: 'r',
+            workspaceRoot: '/workspace'
+        };
+        expect(await service.startLanguageServer(startRequest)).toMatchObject({ ok: true, session: { sessionId: 'session-1' } });
+        expect(fakes.languageServer.start).toHaveBeenCalledWith('owner-1', startRequest, expect.any(Function));
+        const emit = fakes.emitters[0].emit;
+        const diagnostics = {
+            schema: 1,
+            kind: 'diagnostics',
+            sessionId: 'session-1',
+            uri: 'file:///workspace/a.py',
+            diagnostics: []
+        } as const;
+        emit(diagnostics as never);
+        expect(languageServerEvents).toEqual([diagnostics]);
+        expect(await service.stopLanguageServer({ sessionId: 'session-1' })).toEqual({
+            ok: true,
+            stopped: true,
+            sessionId: 'session-1'
+        });
+        expect(fakes.languageServer.stop).toHaveBeenCalledWith('owner-1', { sessionId: 'session-1' });
+        expect(await service.getLanguageServerStatus({ sessionId: 'session-1' })).toMatchObject({ ok: true });
+        expect(fakes.languageServer.status).toHaveBeenCalledWith('owner-1', { sessionId: 'session-1' });
+        const update = { sessionId: 'session-1', uri: 'file:///workspace/a.py', version: 1, source: 'x' };
+        expect(await service.updateLanguageServerDocument(update)).toEqual({ ok: true });
+        expect(fakes.languageServer.updateDocument).toHaveBeenCalledWith('owner-1', update);
+        expect(await service.closeLanguageServerDocument({ sessionId: 'session-1', uri: update.uri })).toEqual({ ok: true });
+        expect(fakes.languageServer.closeDocument).toHaveBeenCalledWith('owner-1', {
+            sessionId: 'session-1',
+            uri: update.uri
+        });
+        const position = { sessionId: 'session-1', uri: update.uri, line: 1, column: 1 };
+        expect(await service.languageServerHover(position)).toEqual({ ok: true, contents: ['def f()'] });
+        expect(fakes.languageServer.hover).toHaveBeenCalledWith('owner-1', position);
+        expect(await service.languageServerDefinition(position)).toEqual({ ok: true, locations: [] });
+        expect(fakes.languageServer.definition).toHaveBeenCalledWith('owner-1', position);
+        expect(await service.languageServerReferences(position)).toEqual({ ok: true, locations: [] });
+        expect(fakes.languageServer.references).toHaveBeenCalledWith('owner-1', position);
+        expect(await service.languageServerRename({ ...position, newName: 'name' })).toMatchObject({
+            ok: true,
+            applied: false
+        });
+        expect(fakes.languageServer.rename).toHaveBeenCalledWith('owner-1', { ...position, newName: 'name' });
+        expect(await service.getLanguageServerDiagnostics({ sessionId: 'session-1', uri: update.uri })).toEqual({
+            ok: true,
+            diagnostics: []
+        });
+        expect(fakes.languageServer.diagnostics).toHaveBeenCalledWith('owner-1', {
+            sessionId: 'session-1',
+            uri: update.uri
+        });
+
+        fakes.languageServer.start.mockRejectedValueOnce(new Error('secret TOKEN=abc'));
+        expect(await service.startLanguageServer(startRequest)).toMatchObject({ ok: false, error: { code: 'failed' } });
+        fakes.languageServer.hover.mockRejectedValueOnce(new Error('secret TOKEN=abc'));
+        expect(await service.languageServerHover(position)).toMatchObject({
+            ok: false,
+            contents: [],
+            error: { code: 'failed' }
+        });
+        fakes.languageServer.rename.mockRejectedValueOnce(new Error('secret TOKEN=abc'));
+        const renameFailure = await service.languageServerRename({ ...position, newName: 'name' });
+        expect(renameFailure).toMatchObject({ ok: false, applied: false, files: [], totalEdits: 0 });
+        expect(renameFailure.error?.message).not.toContain('secret');
     });
 });

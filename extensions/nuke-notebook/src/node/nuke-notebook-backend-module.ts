@@ -37,7 +37,7 @@ import { ContainerModule } from '@theia/core/shared/inversify';
 import { ConnectionHandler, JsonRpcConnectionHandler } from '@theia/core/lib/common';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { PythonTargetService } from 'nuke-core/lib/node/services';
-import { isNativeNotebookExecutionProfile } from 'nuke-core/lib/common/nuke-plugin-profile';
+import { isNativeNotebookExecutionProfile, normalizePluginProfile } from 'nuke-core/lib/common/nuke-plugin-profile';
 import { NUKE_NOTEBOOK_BACKEND_PATH, NukeNotebookClient } from '../common/nuke-notebook-protocol';
 import { NotebookSessionSupervisor } from './notebook-session-supervisor';
 import { NotebookConnectionService } from './nuke-notebook-backend-service';
@@ -51,8 +51,9 @@ export default new ContainerModule((bind) => {
                 new JsonRpcConnectionHandler<NukeNotebookClient>(NUKE_NOTEBOOK_BACKEND_PATH, (client) => {
                     const supervisor = container.get(NotebookSessionSupervisor);
                     const lookup = container.get(PythonTargetService);
-                    const nativeExecution = isNativeNotebookExecutionProfile(process.env.NUKE_PLUGIN_PROFILE);
-                    const connection = new NotebookConnectionService(supervisor, lookup, client, undefined, { nativeExecution });
+                    const profile = normalizePluginProfile(process.env.NUKE_PLUGIN_PROFILE);
+                    const nativeExecution = isNativeNotebookExecutionProfile(profile);
+                    const connection = new NotebookConnectionService(supervisor, lookup, client, undefined, { profile, nativeExecution });
                     const closeEvents = (client as { onDidCloseConnection?: (listener: () => void) => { dispose(): void } })
                         .onDidCloseConnection;
                     if (typeof closeEvents === 'function') {

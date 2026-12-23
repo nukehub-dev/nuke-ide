@@ -223,6 +223,90 @@ describe('NotebookKernelController', () => {
         harness.controller.dispose();
     });
 
+    it('waits for positive readiness before registering and fails closed while pending', async () => {
+        const harness = createHarness();
+        let resolveReadiness: ((value: { ready: boolean; nativeExecution: boolean; profile: string }) => void) | undefined;
+        const getReadiness = vi.fn(
+            () =>
+                new Promise<{ ready: boolean; nativeExecution: boolean; profile: string }>((resolve) => {
+                    resolveReadiness = resolve;
+                })
+        );
+        (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
+        (harness.controller as unknown as { init(): void }).init();
+        expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+        expect(harness.envListeners).toHaveLength(1);
+        harness.envListeners[0]();
+        const explicit = harness.controller.refreshKernels();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(getReadiness).toHaveBeenCalledTimes(1);
+        expect(harness.listPythonTargets).not.toHaveBeenCalled();
+        expect(harness.registerKernel).not.toHaveBeenCalled();
+        resolveReadiness!({ ready: false, nativeExecution: false, profile: 'legacy' });
+        await explicit;
+        expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+        expect(harness.registerKernel).not.toHaveBeenCalled();
+        harness.controller.dispose();
+    });
+
+    it('enables registration only after readiness explicitly allows native execution', async () => {
+        const harness = createHarness();
+        let resolveReadiness: ((value: { ready: boolean; nativeExecution: boolean; profile: string }) => void) | undefined;
+        const getReadiness = vi.fn(
+            () =>
+                new Promise<{ ready: boolean; nativeExecution: boolean; profile: string }>((resolve) => {
+                    resolveReadiness = resolve;
+                })
+        );
+        (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
+        (harness.controller as unknown as { init(): void }).init();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        resolveReadiness!({ ready: true, nativeExecution: true, profile: 'native' });
+        await vi.waitFor(() => expect(harness.controller.getRegisteredKernels()).toHaveLength(3));
+        expect(harness.controller.isNativeExecutionEnabled()).toBe(true);
+        expect(harness.listPythonTargets).toHaveBeenCalledTimes(1);
+        expect(harness.registerKernel).toHaveBeenCalledTimes(3);
+        harness.controller.dispose();
+    });
+
+    it('does not register native kernels when the helper readiness is unavailable', async () => {
+        const harness = createHarness();
+        const getReadiness = vi.fn(async () => ({ ready: false, nativeExecution: true, profile: 'native' }));
+        (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
+        (harness.controller as unknown as { init(): void }).init();
+        await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+        expect(harness.listPythonTargets).not.toHaveBeenCalled();
+        expect(harness.registerKernel).not.toHaveBeenCalled();
+        harness.controller.dispose();
+    });
+
+    it('fails closed when readiness rejects and retries only on explicit refresh', async () => {
+        const harness = createHarness();
+        const getReadiness = vi
+            .fn()
+            .mockRejectedValueOnce(new Error('rpc unavailable'))
+            .mockResolvedValueOnce({ ready: true, nativeExecution: true, profile: 'native' });
+        (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
+        (harness.controller as unknown as { init(): void }).init();
+        await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+        expect(harness.listPythonTargets).not.toHaveBeenCalled();
+        expect(harness.registerKernel).not.toHaveBeenCalled();
+        // Environment events must not trigger implicit registration.
+        harness.envListeners[0]();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(getReadiness).toHaveBeenCalledTimes(1);
+        expect(harness.registerKernel).not.toHaveBeenCalled();
+        // An explicit refresh may re-probe readiness and register once allowed.
+        await harness.controller.refreshKernels();
+        expect(getReadiness).toHaveBeenCalledTimes(2);
+        expect(harness.registerKernel).toHaveBeenCalledTimes(3);
+        harness.controller.dispose();
+    });
+
     it('refreshes on Core environment changes and disposes registrations', async () => {
         const harness = createHarness();
         (harness.controller as unknown as { init(): void }).init();

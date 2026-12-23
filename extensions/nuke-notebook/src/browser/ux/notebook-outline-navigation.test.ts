@@ -100,6 +100,24 @@ describe('notebook-outline-navigation', () => {
         expect(states.get(6)?.state).toBe('queued');
     });
 
+    it('marks cells with saved notebook error outputs as failed when runtime metadata is absent', () => {
+        const cells: NavigationCellLike[] = [
+            codeCell(1, '1 / 0', {
+                outputs: [{ outputs: [{ mime: 'application/vnd.code.notebook.error' }, { mime: 'text/plain' }] }]
+            }),
+            codeCell(2, 'print("ok")', { outputs: [{ outputs: [{ mime: 'text/plain' }] }] }),
+            codeCell(3, '1 / 0', {
+                outputs: [{ outputs: [{ mime: 'application/vnd.jupyter.error' }] }]
+            })
+        ];
+        const states = deriveCellStates(cells);
+        expect(states.get(1)?.state).toBe('failed');
+        expect(states.get(2)?.state).toBe('saved');
+        expect(states.get(3)?.state).toBe('failed');
+        expect(findCellWithState(cells, states, ['failed'])).toBe(1);
+        expect(findCellWithState(cells, states, ['failed'], 1, 'next')).toBe(3);
+    });
+
     it('finds failure and running cells in both directions without wrapping', () => {
         const cells = [codeCell(1, 'a'), codeCell(2, 'b'), codeCell(3, 'c'), codeCell(4, 'd')];
         const states = deriveCellStates(cells, { activeCellHandles: [2], queuedCellHandles: [4] });

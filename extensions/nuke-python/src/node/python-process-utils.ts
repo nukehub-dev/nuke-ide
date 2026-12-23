@@ -58,6 +58,9 @@ export type PythonEventEmitter = (event: PythonOutputEvent | PythonExitEvent) =>
 const DEFAULT_ERROR_MESSAGES: Record<PythonToolErrorCode, string> = {
     unavailableTarget: 'Selected Python target is unavailable.',
     staleTarget: 'Selected Python target changed; refresh targets and try again.',
+    unavailableServer: 'Python language server is unavailable.',
+    staleSession: 'Python language server session is no longer active.',
+    staleDocument: 'Python document changed; refresh and try again.',
     denied: 'The requested Python operation is not permitted.',
     busy: 'The Python tool is busy.',
     timeout: 'The Python operation timed out.',

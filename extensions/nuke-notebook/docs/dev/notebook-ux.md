@@ -131,7 +131,9 @@ the notebook pinned to its live target.
 
 - `Interrupt Notebook` calls `interruptNotebook(uri)` and shows a bounded error on failure.
 - `Restart Notebook Kernel` requires explicit `Restart Notebook Kernel` confirmation (variables are
-  lost), calls `restartNotebook(uri, true)`, and reports the new generation or a bounded error.
+  lost), calls `restartNotebook(uri, true)`, and reports the new generation or a bounded error. If a
+  helper/transport failure cleared the live session but the confirmed target remains, an explicit
+  restart starts a fresh session on that exact target revision without replaying cells.
 - `Shutdown Notebook Session` requires confirmation, calls `shutdownNotebook(uri)`, and cancel leaves
   the session running.
 - `src/browser/ux/notebook-session-list-model.ts` formats only the caller-scoped summaries returned by
@@ -148,12 +150,21 @@ the notebook pinned to its live target.
 - `toOutlineCells` maps live cells to outline cells (source/text plus simple `Figure N`/`Output N`
   labels derived from output MIME types without parsing output data).
 - `deriveCellStates` combines cell internal metadata (`lastRunSuccess`), saved outputs, and session
-  `activeCellHandles`/`queuedCellHandles` into running, queued, failed, saved and idle states.
-- `Toggle Notebook Outline` opens a keyboard-accessible picker with heading-level indentation and code
-  fallback labels. Selecting a row selects/focuses the cell through the notebook view model
-  (`setSelectedCell(cell, true)`) and never executes code. Collapse keys live in an in-memory map keyed
-  by document URI and model instance; `Collapse all headings`/`Expand all headings` actions mutate the
-  map. The outline is a command-driven picker until a results dock/outline widget arrives.
+  `activeCellHandles`/`queuedCellHandles` into running, queued, failed, saved and idle states. Saved
+  output bundles with explicit notebook error MIME types (`application/vnd.code.notebook.error`,
+  `application/vnd.jupyter.error`) count as failed when runtime metadata is absent.
+- `Toggle Notebook Outline` keeps its keyboard-accessible QuickPick picker in Classic mode. Selecting a
+  row selects/focuses the cell through the notebook view model (`setSelectedCell(cell, true)`) and never
+  executes code. Collapse keys live in an in-memory map keyed by document URI and model instance;
+  `Collapse all headings`/`Expand all headings` actions mutate the map.
+- In Workbench mode the command opens the **Notebook Outline** dock (`src/browser/outline/`):
+  `notebook-outline-panel-model.ts` builds nested heading/code rows with stable keys, collapse state,
+  execution badges, current-selection highlight and hierarchy-preserving filtering (match count
+  announced; Escape clears the filter first); `notebook-outline-widget.tsx` tracks the active notebook,
+  disposes model/session/execution subscriptions, jumps without executing, exposes Jump to
+  running/failure, and shows a Run Section footer using `resolveRunSectionHandles` (rechecking
+  surviving handles and calling the session service's explicit execution path; empty sections explain
+  why Run is unavailable). `notebook-outline-constants.ts` keeps widget IDs free of React/CSS imports.
 - `Jump to Failure`/`Jump to Running` and `Next Error`/`Previous Error` locate cells with
   `findCellWithState` relative to the selected cell and select them without executing.
 - `Run Notebook Section` resolves the selected cell (or first cell), finds the nearest preceding
@@ -168,15 +179,101 @@ the notebook pinned to its live target.
 - `MenuContribution` registers **New Jupyter Notebook** under `CommonMenus.FILE_NEW_TEXT` (File →
   New, order `a2`). The built-in `vscode.ipynb` creation command is hidden from the palette and its
   `file/newFile` menu entry while nuke-notebook owns creation, so File, palette, Nuke Tools and the
-  analysis **New Jupyter Notebook** action all use the same untitled creation flow. No toolbar Run
-  All/Run buttons are added; notebook execution stays on Theia's stock Run/Interrupt/Select Kernel
-  toolbar and the stock `Shift+Enter`, `Ctrl+Enter`, `Alt+Enter` shortcuts. This contribution adds no
-  keybindings.
+  analysis **New Jupyter Notebook** action all use the same untitled creation flow. Notebook
+  execution stays on the stock `Shift+Enter`, `Ctrl+Enter`, `Alt+Enter` shortcuts. Classic keeps
+  Theia's stock main toolbar; the opt-in Workbench interface replaces only that toolbar (see below).
+  This contribution adds no keybindings.
 - `src/browser/ux/nuke-notebook-tools-contribution.ts` contributes a `Nuke Notebook` Nuke Tools
   section with New Jupyter Notebook, Choose Notebook Environment, Use Workspace Environment, Install
   Notebook Support, Show Notebook Sessions and Toggle Notebook Outline. All items are visible when the
   extension is present and use the registered command ids.
 - `Toggle Notebook Results` and the result/output commands remain owned by the results workflow.
+
+## Workbench interface
+
+`nuke.notebook.interface` selects `classic` (default during rollout) or `workbench`. It is read once
+when a notebook editor widget is created; changing it takes effect the next time a notebook is opened
+and never recreates, migrates or dirties an open model. Invalid or unreadable preference values fall
+back to Classic.
+
+`nuke-notebook-frontend-module.ts` rebinds Theia's `NotebookEditorWidgetContainerFactory` and
+mirrors the installed factory: for `jupyter-notebook` editors in Workbench mode it rebinds only
+`NotebookMainToolbarRenderer` inside the per-editor child container before resolving
+`NotebookEditorWidget` once. Every other notebook type and Classic resolve the stock widget
+untouched, so widget identity, the model/serializer, Save As, analysis and results bindings remain
+shared. This depends on Theia 1.78 internals (`createNotebookEditorWidgetContainer` and the renderer
+token); recheck `src/browser/editor/notebook-editor-container.ts` and the Workbench browser spec
+after upgrading `@theia/notebook`.
+
+`src/browser/workbench/` owns the Workbench surface:
+
+- `notebook-workbench-toolbar-model.ts` is a pure adapter: it walks `NotebookMenus.NOTEBOOK_MAIN_TOOLBAR`
+  recursively retaining each contribution's path, order, visibility, enablement, groups and
+  invocation; stock actions run `node.run(path, model.uri)` and Select Kernel receives the model.
+  Nuke actions (`Outline`, `Run Section`, `Results`, restart/shutdown/interrupt lifecycle entries in
+  More) are exposed only when their commands are registered and Run Section honours native execution
+  readiness. Unknown visible stock actions are retained under More with separators only between
+  non-empty groups. Running state replaces Run All with Interrupt in the primary slot. Missing
+  commands are omitted rather than faked, and disabled reasons are preserved.
+- `notebook-workbench-toolbar.tsx` renders real buttons in a named `role="toolbar"` with a single
+  roving tab stop, Left/Right/Home/End navigation, Escape/Enter/Space menu behavior returning focus
+  to the invoker, a body-portal accessible menu matching the shared `NukeActionMenu` contract, shared
+  `Tooltip` hints and no native `title` attributes. It subscribes once to menu, command, context,
+  kernel, session, execution and model-dispose events and disposes everything on unmount. A render
+  error boundary falls back to the stock `NotebookMainToolbar` for the same child without reopening
+  the file.
+- Compact `Select Kernel` presentation shows a real selected kernel and live session state
+  (`Ready`, `Starting`, `Queued`, `Running`, `Failed`, `Disconnected`, etc.); a merely suggested
+  kernel is never shown as connected. Full identity stays available on focus/tooltip.
+- `ResizeObserver` measures the toolbar container and selects six width tiers (`>=900`, `760–899`,
+  `480–759`, `320–479`, `240–319`, below `240`): insertion collapses into `Add`, Outline/Results move
+  to More, Run All remains directly reachable at ~422 px, Run/kernel/More remain reachable at ~262 px,
+  and extreme widths expose a single labelled `Actions` menu containing every live action. The
+  toolbar never scrolls or clips actions horizontally.
+- `notebook-workbench.css` scopes every selector under `.nuke-notebook-workbench` and uses Theia
+  theme tokens with exact variable case; it does not override global notebook IDs.
+
+Workbench mode is independent of plugin profiles and execution ownership. The stock built-in pack,
+`vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are never disabled for it.
+
+### Workbench cells and navigation
+
+- `notebook-workbench-cell-toolbar-factory.tsx` exports `WorkbenchNotebookCellToolbarFactory`
+  (extends the stock factory for the child-container token rebind) and implements the accessible cell
+  toolbar/side gutter: real buttons with accessible names, shared `Tooltip`, roving focus, local
+  accessible menus, compact overflow, and stock menu fidelity (visibility, enablement, `when`,
+  context, args, contributed submenus/unknown entries retained). Insert actions call existing stock
+  insert commands when the focused editor targets the same model/cell and otherwise use a pure anchored
+  `applyEdits` fallback; Move/Duplicate/Convert operations use one grouped undoable edit and preserve
+  metadata. Duplicate assigns a unique ID, clears outputs/internal execution metadata and strips saved
+  `execution_count` so an unexecuted copy never shows or saves the source count. Convert fails closed
+  with a disabled reason when Markdown attachments or code outputs would be dropped; Code→Markdown
+  without outputs clears execution state. Output collapse uses the stock toggle command or a direct
+  `outputVisible` fallback. **Show in Results** forwards `{ cellHandle }` to
+  `nuke.notebook.showOutputInResults` when outputs exist.
+- `notebook-workbench-cell-model.ts` holds the pure menu/layout/edit helpers and tests.
+- `notebook-workbench-cells.css` is imported by the factory, scoped under
+  `.theia-notebook-main-container:has(.nuke-notebook-workbench-toolbar)` so Classic is unaffected. It
+  styles workbench-only cell spacing, selection boundary, stable gutters, Markdown reading measure and
+  responsive overflow without setting fixed editor/output heights or overriding Monaco colors.
+
+### Workbench runtime and recovery banner
+
+- `notebook-workbench-runtime-model.ts` is a pure presentation/tracking model deriving provider
+  availability, trust/read-only restrictions, selected/bound target, live session, active/queued cells
+  and failed-cell summaries independently; a suggested kernel is never labelled connected. It extracts
+  saved notebook error output passively (bounded, ANSI/path sanitized), tracks view-scoped source
+  provenance for stale-output warnings only after an observed execution completes, records known queue
+  snapshots and skipped queued work, and dedupes polite live-region announcements.
+- `notebook-workbench-runtime-status.tsx` is rendered as a sibling below the toolbar by
+  `WorkbenchNotebookMainToolbarRenderer` inside a fragment (with its own hide-on-error boundary). It is
+  hidden when idle with no actionable warning, never steals focus, wraps/truncates at narrow widths,
+  uses real buttons/shared Tooltips and existing commands only (Jump to Running/Failure, Interrupt,
+  Restart/Shutdown/Select Kernel/Choose Environment/Install Support/Manage Workspace Trust/Run Cell for
+  stale output, traceback show/hide/copy). Subscriptions are attached in effects and disposed on
+  unmount; delayed events for a replaced model/session/target are ignored.
+- `notebook-workbench-runtime-model.test.ts` and `notebook-workbench-runtime-status.test.tsx` cover the
+  state table, failure extraction, stale/queue tracking, race rejection, announcements and markup.
 
 ## DI Bindings
 
@@ -202,12 +299,34 @@ bind(FrontendApplicationContribution).toService(NotebookCreationCommandOwner);
 bind(NukeNotebookToolsContribution).toSelf().inSingletonScope();
 bind(NukeToolsContribution).toService(NukeNotebookToolsContribution);
 rebind(SaveableService).to(NotebookSaveableService).inSingletonScope();
+bindNukeNotebookPreferences(bind);
+rebind(NotebookEditorWidgetContainerFactory).toFactory((ctx) => (props: NotebookEditorProps) => {
+  let mode = resolveNotebookInterfaceMode(undefined);
+  try {
+    const preferences = ctx.container.get(NukeNotebookPreferences) as Record<string, unknown>;
+    mode = resolveNotebookInterfaceMode(preferences[NOTEBOOK_INTERFACE_PREFERENCE]);
+  } catch {
+    mode = 'classic';
+  }
+  return createNukeNotebookEditorWidget(ctx.container, props, mode);
+});
+// In configureNotebookEditorContainer, workbench mode also rebinds:
+child.rebind(NotebookCellToolbarFactory).to(WorkbenchNotebookCellToolbarFactory).inSingletonScope();
+// Outline dock:
+bind(NotebookOutlineWidget).toSelf();
+bind(WidgetFactory)
+  .toDynamicValue((ctx) => ({
+    id: NotebookOutlineWidget.ID,
+    createWidget: () => ctx.container.get(NotebookOutlineWidget)
+  }))
+  .inSingletonScope();
 ```
 
 `NukeNotebookCommandContribution` injects: `ApplicationShell`, `NotebookSessionService`,
 `NotebookKernelController`, `NotebookService`, `NotebookEditorWidgetService`, `NotebookOpenHandler`,
 `CommandRegistry`, `MessageService`, `QuickPickService`, `NotebookCreationService`, `WorkspaceService`
-and `EnvironmentActionsHelper`.
+and `EnvironmentActionsHelper`, plus optional `NukeNotebookPreferences` and `WidgetManager` (used by
+`Toggle Notebook Outline` to open/close the Workbench outline dock or fall back to the Classic picker).
 
 ## Verification
 

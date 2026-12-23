@@ -57,6 +57,14 @@ Jupyter plugin route and `minimal` prunes optional native tools.
   For a sole auto-suggested target, the session service prompts with `QuickPickService` before the first
   spawn unless the target/kernel was explicitly confirmed. Explicit picker selections are observed via
   `onDidChangeSelectedKernel`; auto-selection during stock execution is ignored via a microtask guard.
+  With the backend RPC available, registration waits for a positive `{ready: true, nativeExecution: true}`
+  readiness response; pending, rejected, disabled or helper-unavailable readiness registers no kernels,
+  environment-change events never trigger an implicit registration while disabled, and an explicit
+  refresh re-probes readiness before registering. The backend connection resolves its plugin profile
+  once at connection creation so readiness and execution gating always agree.
+  `getReadinessState()` and `onDidChangeReadiness` expose the `unknown`/`pending`/`enabled`/`disabled`
+  resolution to the Workbench runtime banner. After a helper/transport failure clears the live session,
+  an explicit confirmed restart starts a fresh session on the same confirmed target without replaying cells.
 
 ## DI Bindings
 

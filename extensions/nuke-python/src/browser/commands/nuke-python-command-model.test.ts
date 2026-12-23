@@ -48,6 +48,7 @@ import {
     NUKE_PYTHON_COMMAND_CATEGORY,
     NUKE_PYTHON_COMMAND_IDS,
     NUKE_PYTHON_COMMAND_LABELS,
+    TOOLS_MENU_ACTIVE_WHEN,
     validatePytestInputTarget
 } from './nuke-python-command-model';
 
@@ -70,7 +71,10 @@ describe('nuke-python command model', () => {
             formatDocument: 'nuke.python.formatDocument',
             lintDocument: 'nuke.python.lintDocument',
             discoverTests: 'nuke.python.discoverTests',
-            runTests: 'nuke.python.runTests'
+            runTests: 'nuke.python.runTests',
+            startLanguageServer: 'nuke.python.startLanguageServer',
+            stopLanguageServer: 'nuke.python.stopLanguageServer',
+            showLanguageServerStatus: 'nuke.python.showLanguageServerStatus'
         });
         expect(NUKE_PYTHON_COMMAND_CATEGORY).toBe('Nuke Python');
         expect(Object.values(NUKE_PYTHON_COMMAND_LABELS)).toEqual([
@@ -83,12 +87,16 @@ describe('nuke-python command model', () => {
             'Format Python Document',
             'Lint Python Document',
             'Discover Python Tests',
-            'Run Python Tests'
+            'Run Python Tests',
+            'Start Python Language Server',
+            'Stop Python Language Server',
+            'Show Python Language Server Status'
         ]);
         expect(EDITOR_TOOLBAR_WHEN).toContain('nukePython.toolsActive');
         expect(EDITOR_TOOLBAR_WHEN).toContain('python');
         expect(EDITOR_MENU_WHEN).toContain('nukePython.toolsActive');
         expect(EDITOR_MENU_WHEN).toContain('editorLangId == python');
+        expect(TOOLS_MENU_ACTIVE_WHEN).toBe('nukePython.toolsActive');
     });
 
     it('detects notebook cells and python documents', () => {

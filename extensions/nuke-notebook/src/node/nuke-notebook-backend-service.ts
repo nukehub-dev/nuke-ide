@@ -58,7 +58,7 @@ import {
     NotebookRuntimeInfo
 } from '../common/nuke-notebook-protocol';
 import type { PythonTargetResolution } from 'nuke-core/lib/common/python-target-protocol';
-import { isNativeNotebookExecutionProfile, normalizePluginProfile } from 'nuke-core/lib/common/nuke-plugin-profile';
+import { isNativeNotebookExecutionProfile, normalizePluginProfile, NukePluginProfile } from 'nuke-core/lib/common/nuke-plugin-profile';
 import { createNotebookError, NotebookEventEmitter, NotebookSessionSupervisor } from './notebook-session-supervisor';
 import { createNotebookFileExclusive, readNotebookFileVersion, replaceNotebookFileConditional } from './notebook-file-writer';
 
@@ -82,6 +82,7 @@ function sanitizeEnvironment(environment: unknown): Record<string, string> {
 export class NotebookConnectionService implements NukeNotebookBackendServiceInterface {
     readonly ownerId: string;
 
+    protected readonly profile: NukePluginProfile;
     protected readonly nativeExecution: boolean;
 
     constructor(
@@ -89,17 +90,20 @@ export class NotebookConnectionService implements NukeNotebookBackendServiceInte
         private readonly lookup: PythonTargetLookup,
         private readonly client: NukeNotebookClient,
         ownerId?: string,
-        options?: { nativeExecution?: boolean }
+        options?: { profile?: string; nativeExecution?: boolean }
     ) {
         this.ownerId = ownerId && ownerId.length > 0 ? ownerId : randomUUID();
-        // The production module passes the resolved profile; direct unit-test
-        // construction keeps the historical allowed default.
-        this.nativeExecution = options?.nativeExecution ?? true;
+        // Resolve the profile once per connection so readiness and execution
+        // gating can never disagree. The production module passes the resolved
+        // profile explicitly; direct construction derives it from the current
+        // environment.
+        this.profile = normalizePluginProfile(options?.profile ?? process.env.NUKE_PLUGIN_PROFILE);
+        this.nativeExecution = options?.nativeExecution ?? isNativeNotebookExecutionProfile(this.profile);
     }
 
     async getReadiness(): Promise<NotebookRuntimeInfo> {
-        const profile = normalizePluginProfile(process.env.NUKE_PLUGIN_PROFILE);
-        const nativeExecution = isNativeNotebookExecutionProfile(profile);
+        const profile = this.profile;
+        const nativeExecution = this.nativeExecution;
         if (this.supervisor.isHelperAvailable()) {
             return {
                 ready: nativeExecution,

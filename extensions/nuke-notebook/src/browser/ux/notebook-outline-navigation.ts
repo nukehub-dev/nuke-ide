@@ -122,6 +122,19 @@ export function hasCellOutputs(cell: NavigationCellLike): boolean {
     return Array.isArray(cell.outputs) && cell.outputs.length > 0;
 }
 
+/** True when a saved cell output contains an explicit notebook error MIME bundle. */
+export function hasCellErrorOutput(cell: NavigationCellLike): boolean {
+    for (const output of cell.outputs ?? []) {
+        for (const item of output?.outputs ?? []) {
+            const mime = typeof item?.mime === 'string' ? item.mime.toLowerCase() : '';
+            if (mime === 'application/vnd.code.notebook.error' || mime === 'application/vnd.jupyter.error') {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /**
  * Derive outline execution visual states from cell internal metadata and the
  * session service's active/queued handles.
@@ -141,7 +154,7 @@ export function deriveCellStates(
             state = 'running';
         } else if (queued.has(cell.handle)) {
             state = 'queued';
-        } else if (lastRunSuccess === false) {
+        } else if (lastRunSuccess === false || (lastRunSuccess === undefined && hasCellErrorOutput(cell))) {
             state = 'failed';
         } else if (hasSavedOutput) {
             state = 'saved';

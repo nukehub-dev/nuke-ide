@@ -27,7 +27,10 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@theia/core/lib/browser', () => ({ ApplicationShell: class ApplicationShell {} }));
+vi.mock('@theia/core/lib/browser', () => ({
+    ApplicationShell: class ApplicationShell {},
+    WidgetManager: class WidgetManager {}
+}));
 vi.mock('@theia/core/lib/common/message-service', () => ({ MessageService: class MessageService {} }));
 vi.mock('@theia/core/lib/common/quick-pick-service', () => ({ QuickPickService: Symbol('QuickPickService') }));
 vi.mock('@theia/workspace/lib/browser', () => ({ WorkspaceService: class WorkspaceService {} }));

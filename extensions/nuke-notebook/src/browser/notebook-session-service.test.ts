@@ -953,6 +953,28 @@ describe('NotebookSessionService', () => {
         expect(service.listSessions()).toEqual([]);
     });
 
+    it('restarts a fresh session on the same target after helper or transport loss without replaying cells', async () => {
+        const harness = makeHarness([new FakeCell(1, 'x = 1')]);
+        const { backend, service, uri } = harness;
+        await service.startSessionForNotebook(uri, TARGET_A);
+        expect(backend.startSession).toHaveBeenCalledTimes(1);
+        // Transport loss clears the live session but preserves the confirmed target.
+        backend.closeConnection();
+        expect(service.getSessionState(uri)?.session).toBeUndefined();
+        expect(service.getSessionState(uri)?.status).toBe('failed');
+
+        const restarted = await service.restartNotebook(uri, true);
+        expect(restarted.ok).toBe(true);
+        expect(backend.startSession).toHaveBeenCalledTimes(2);
+        expect(backend.restart).not.toHaveBeenCalled();
+        expect(backend.executeBatch).not.toHaveBeenCalled();
+        expect(backend.startSession.mock.calls[1][0].targetId).toBe(TARGET_A.id);
+        expect(backend.startSession.mock.calls[1][0].targetRevision).toBe(TARGET_A.revision);
+        expect(service.getSessionState(uri)?.target?.id).toBe(TARGET_A.id);
+        expect(service.getSessionState(uri)?.status).toBe('ready');
+        expect(service.getSessionState(uri)?.session?.generation).toBe(1);
+    });
+
     it('completes active work and shuts down the backend session when the model is removed', async () => {
         const harness = makeHarness([new FakeCell(1, 'slow')]);
         const { backend, service, uri, notebookService, model } = harness;

@@ -56,7 +56,10 @@ export const NUKE_PYTHON_COMMAND_IDS = {
     formatDocument: 'nuke.python.formatDocument',
     lintDocument: 'nuke.python.lintDocument',
     discoverTests: 'nuke.python.discoverTests',
-    runTests: 'nuke.python.runTests'
+    runTests: 'nuke.python.runTests',
+    startLanguageServer: 'nuke.python.startLanguageServer',
+    stopLanguageServer: 'nuke.python.stopLanguageServer',
+    showLanguageServerStatus: 'nuke.python.showLanguageServerStatus'
 } as const;
 
 /** Palette labels (grouped under the `Nuke Python` category). */
@@ -70,7 +73,10 @@ export const NUKE_PYTHON_COMMAND_LABELS = {
     formatDocument: 'Format Python Document',
     lintDocument: 'Lint Python Document',
     discoverTests: 'Discover Python Tests',
-    runTests: 'Run Python Tests'
+    runTests: 'Run Python Tests',
+    startLanguageServer: 'Start Python Language Server',
+    stopLanguageServer: 'Stop Python Language Server',
+    showLanguageServerStatus: 'Show Python Language Server Status'
 } as const;
 
 export const NUKE_PYTHON_COMMAND_CATEGORY = 'Nuke Python';
@@ -78,6 +84,7 @@ export const PYTHON_LANGUAGE_ID = 'python';
 export const RUFF_MARKER_OWNER = 'nuke-python-ruff';
 export const EDITOR_TOOLBAR_WHEN = 'nukePython.toolsActive && resourceLangId == python';
 export const EDITOR_MENU_WHEN = 'nukePython.toolsActive && editorLangId == python';
+export const TOOLS_MENU_ACTIVE_WHEN = 'nukePython.toolsActive';
 
 /** True when the URI belongs to a notebook cell rather than a standalone editor. */
 export function isNotebookCellUri(uriString: string | undefined): boolean {

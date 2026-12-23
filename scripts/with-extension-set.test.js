@@ -70,6 +70,24 @@ describe('computeExclusion', () => {
         expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bogus' })).toThrow(/Unknown NUKE_PLUGIN_PROFILE/);
     });
 
+    it('normalizes profile names consistently with Core and enforces bridge Python ownership', () => {
+        const normalized = computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: '  Native ' });
+        expect(normalized.excluded).not.toContain('nuke-notebook');
+        expect(normalized.excluded).not.toContain('nuke-python');
+
+        const bridgeDefault = computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bridge' });
+        expect(bridgeDefault.excluded).not.toContain('nuke-python');
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bridge', NUKE_EXCLUDE_EXTENSIONS: 'nuke-python' })).toThrow(
+            /requires nuke-python/
+        );
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bridge', NUKE_EXTENSIONS: 'nuke-cad' })).toThrow(
+            /requires nuke-python/
+        );
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bridge', NUKE_EXCLUDE_EXTENSIONS: 'all' })).toThrow(
+            /requires nuke-python/
+        );
+    });
+
     it('keeps nuke-notebook and nuke-python for native profiles and validates allow lists', () => {
         const nativeDefault = computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'native' });
         expect(nativeDefault.excluded).not.toContain('nuke-notebook');

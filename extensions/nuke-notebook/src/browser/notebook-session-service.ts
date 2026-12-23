@@ -894,8 +894,28 @@ export class NotebookSessionService implements Disposable {
             return { ok: false, error: createNotebookError('denied', 'Restarting the Python kernel requires confirmation.') };
         }
         const entry = this.entries.get(uri.toString());
-        if (!entry || !entry.session) {
+        if (!entry) {
             return { ok: false, error: createNotebookError('unavailableTarget', 'No active notebook session to restart.') };
+        }
+        if (!entry.session) {
+            // Explicit Restart after a kernel/helper exit starts a fresh session
+            // on the same confirmed target; it never replays previous cells.
+            if (!entry.target) {
+                return { ok: false, error: createNotebookError('unavailableTarget', 'No active notebook session to restart.') };
+            }
+            const model = this.getModel(uri);
+            if (!model) {
+                return { ok: false, error: createNotebookError('staleDocument', 'The notebook document is not available.') };
+            }
+            this.cancelWorkLocally(entry, 'Kernel restart.', 'kernelExited');
+            const started = await this.startSessionInternal(entry, entry.target);
+            if (started.ok && started.session) {
+                return { ok: true, generation: started.session.generation };
+            }
+            return {
+                ok: false,
+                error: started.error ?? createNotebookError('kernelExited', 'The Python kernel could not be restarted.')
+            };
         }
         const session = entry.session;
         let document: DocumentRef;

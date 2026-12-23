@@ -1,0 +1,111 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('./workbench/notebook-workbench-toolbar', () => ({
+    WorkbenchNotebookMainToolbarRenderer: class WorkbenchNotebookMainToolbarRenderer {}
+}));
+vi.mock('./workbench/notebook-workbench-cell-toolbar-factory', () => ({
+    WorkbenchNotebookCellToolbarFactory: class WorkbenchNotebookCellToolbarFactory {}
+}));
+vi.mock('@theia/notebook/lib/browser/notebook-editor-widget', () => ({
+    createNotebookEditorWidgetContainer: vi.fn(),
+    NotebookEditorWidget: class NotebookEditorWidget {}
+}));
+vi.mock('@theia/notebook/lib/browser/view/notebook-main-toolbar', () => ({
+    NotebookMainToolbarRenderer: Symbol('NotebookMainToolbarRenderer')
+}));
+vi.mock('@theia/notebook/lib/browser/view/notebook-cell-toolbar-factory', () => ({
+    NotebookCellToolbarFactory: Symbol('NotebookCellToolbarFactory')
+}));
+
+import { NOTEBOOK_VIEW_TYPE } from '../common/nuke-notebook-protocol';
+import {
+    NukeNotebookPreferenceSchema,
+    NOTEBOOK_INTERFACE_PREFERENCE,
+    resolveNotebookInterfaceMode
+} from './notebook-workbench-preferences';
+import { configureNotebookEditorContainer } from './editor/notebook-editor-container';
+import { NotebookMainToolbarRenderer } from '@theia/notebook/lib/browser/view/notebook-main-toolbar';
+import { NotebookCellToolbarFactory } from '@theia/notebook/lib/browser/view/notebook-cell-toolbar-factory';
+import { WorkbenchNotebookMainToolbarRenderer } from './workbench/notebook-workbench-toolbar';
+import { WorkbenchNotebookCellToolbarFactory } from './workbench/notebook-workbench-cell-toolbar-factory';
+
+describe('notebook interface preference', () => {
+    it('declares classic as the reversible default with both modes', () => {
+        const schema = NukeNotebookPreferenceSchema.properties[NOTEBOOK_INTERFACE_PREFERENCE];
+        expect(schema.type).toBe('string');
+        expect(schema.default).toBe('classic');
+        expect(schema.enum).toEqual(['classic', 'workbench']);
+    });
+
+    it('normalizes only an exact workbench value to the redesigned interface', () => {
+        expect(resolveNotebookInterfaceMode('workbench')).toBe('workbench');
+        expect(resolveNotebookInterfaceMode('classic')).toBe('classic');
+        expect(resolveNotebookInterfaceMode('WORKBENCH')).toBe('classic');
+        expect(resolveNotebookInterfaceMode(undefined)).toBe('classic');
+        expect(resolveNotebookInterfaceMode('other')).toBe('classic');
+    });
+});
+
+function fakeContainer() {
+    const bound = new Map<unknown, { target: unknown; transient?: boolean }>();
+    return {
+        bound,
+        rebind: vi.fn((token: unknown) => ({
+            to: (target: unknown) => ({
+                inSingletonScope: () => {
+                    bound.set(token, { target });
+                },
+                inTransientScope: () => {
+                    bound.set(token, { target, transient: true });
+                }
+            })
+        }))
+    };
+}
+
+describe('notebook editor container interface selection', () => {
+    it('rebinds only the main toolbar renderer for standard notebooks in workbench mode', () => {
+        const container = fakeContainer();
+        configureNotebookEditorContainer(container as never, { notebookType: NOTEBOOK_VIEW_TYPE }, 'workbench');
+        expect(container.bound.size).toBe(2);
+        expect(container.bound.get(NotebookMainToolbarRenderer)?.target).toBe(WorkbenchNotebookMainToolbarRenderer);
+        expect(container.bound.get(NotebookCellToolbarFactory)?.target).toBe(WorkbenchNotebookCellToolbarFactory);
+    });
+
+    it('keeps the stock container untouched in classic mode and for other notebook types', () => {
+        const classic = fakeContainer();
+        configureNotebookEditorContainer(classic as never, { notebookType: NOTEBOOK_VIEW_TYPE }, 'classic');
+        expect(classic.rebind).not.toHaveBeenCalled();
+
+        const otherType = fakeContainer();
+        configureNotebookEditorContainer(otherType as never, { notebookType: 'text' }, 'workbench');
+        expect(otherType.rebind).not.toHaveBeenCalled();
+    });
+});

@@ -1111,10 +1111,12 @@ export class NotebookResultsService implements Disposable {
     protected currentComparison?: ResultComparisonRequest;
     protected readonly changedEmitter = new Emitter<void>();
     protected readonly comparisonEmitter = new Emitter<ResultComparisonRequest | undefined>();
+    protected readonly outputFocusEmitter = new Emitter<ResultOutputIdentity>();
     protected disposed = false;
 
     readonly onDidChange: Event<void> = this.changedEmitter.event;
     readonly onDidChangeComparison: Event<ResultComparisonRequest | undefined> = this.comparisonEmitter.event;
+    readonly onDidRequestOutputFocus: Event<ResultOutputIdentity> = this.outputFocusEmitter.event;
 
     constructor(
         @inject(NotebookService) protected readonly notebookService: ResultsNotebookServiceLike,
@@ -1148,6 +1150,7 @@ export class NotebookResultsService implements Disposable {
         this.disposables.dispose();
         this.changedEmitter.dispose();
         this.comparisonEmitter.dispose();
+        this.outputFocusEmitter.dispose();
     }
 
     /** Resolve the current workspace id without inventing a path. */
@@ -1353,6 +1356,24 @@ export class NotebookResultsService implements Disposable {
             return false;
         }
         return records.some((candidate) => candidate.cellHandle === identity.cellHandle && candidate.outputId === identity.outputId);
+    }
+
+    /**
+     * Ask the results dock to select one currently listed output. Stale or
+     * unknown identities are rejected instead of focusing a replacement run.
+     */
+    requestOutputFocus(identity: ResultOutputIdentity): boolean {
+        if (!this.isIdentityCurrent(identity)) {
+            return false;
+        }
+        const record = (this.outputsByDocument.get(identity.documentKey) ?? []).find(
+            (candidate) => candidate.cellHandle === identity.cellHandle && candidate.outputId === identity.outputId
+        );
+        if (!record) {
+            return false;
+        }
+        this.outputFocusEmitter.fire({ ...record.identity });
+        return true;
     }
 
     /** Remove current outputs and detach pins for a removed/disposed model. */

@@ -17,11 +17,14 @@
 ###############################################################################
 FROM docker.io/library/node:24-bookworm AS build
 
-# Extension selection for `yarn build:browser` (scripts/with-extension-set.js).
+# Extension selection for `yarn build:browser` (scripts/with-extension-set.js)
+# and plugin profile for staging/verification (scripts/plugin-profiles.js).
 ARG NUKE_EXTENSIONS
 ARG NUKE_EXCLUDE_EXTENSIONS
+ARG NUKE_PLUGIN_PROFILE=legacy
 ENV NUKE_EXTENSIONS=$NUKE_EXTENSIONS \
-    NUKE_EXCLUDE_EXTENSIONS=$NUKE_EXCLUDE_EXTENSIONS
+    NUKE_EXCLUDE_EXTENSIONS=$NUKE_EXCLUDE_EXTENSIONS \
+    NUKE_PLUGIN_PROFILE=$NUKE_PLUGIN_PROFILE
 
 # Native node modules (e.g. native-keymap) need X11/xkbfile headers to compile.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -34,6 +37,13 @@ COPY . .
 RUN yarn install --frozen-lockfile \
     && yarn build:browser \
     && yarn download:plugins \
+    # Stage and verify the requested plugin profile in a private build tree,
+    # then replace the shared download directory with the verified profile so
+    # the runtime image contains only the declared provider set.
+    && node scripts/plugin-profiles.js stage "$NUKE_PLUGIN_PROFILE" --source plugins --out .plugins-runtime \
+    && rm -rf plugins \
+    && mv .plugins-runtime plugins \
+    && test -f plugins/.nuke-plugin-profile.json \
     # Slim the runtime payload: download caches and dev-only dependencies the
     # browser backend never loads. Must happen in this stage so the files never
     # reach the final image layers.
@@ -89,9 +99,11 @@ RUN /opt/conda/envs/ide/bin/pip install --no-deps build123d==0.9.1 ocpsvg==0.6.0
         > /opt/conda/envs/ide/lib/python3.13/site-packages/_nuke_ocp79.pth \
     && rm -rf /root/.cache
 
-# Built application (browser bundle, extensions, plugins, node_modules)
+# Built application (browser bundle, extensions, verified profile plugins, node_modules)
 WORKDIR /opt/nuke-ide
 COPY --from=build /opt/nuke-ide /opt/nuke-ide
+ARG NUKE_PLUGIN_PROFILE=legacy
+ENV NUKE_PLUGIN_PROFILE=$NUKE_PLUGIN_PROFILE
 
 # Headless VTK + unbuffered Python output for backend log scraping.
 # The ide env's bin dir provides both `python` and `node`.
@@ -105,6 +117,7 @@ EXPOSE 3000
 WORKDIR /opt/nuke-ide/applications/browser
 # nuke-core auto-detects the 'ide' conda env (it satisfies all package
 # requirements), so no IDE configuration is needed inside the container.
-CMD ["node", "../../node_modules/.bin/theia", "start", \
-     "--plugins=local-dir:../../plugins", \
-     "--hostname=0.0.0.0", "--port=3000"]
+# Validate the runtime profile against the profile baked into plugins/ before
+# starting: `docker run -e NUKE_PLUGIN_PROFILE=<other>` or a compose override
+# that disagrees with the image fails fast instead of serving mismatched plugins.
+CMD ["sh", "-c", "node ../../scripts/plugin-profiles.js check-runtime --dir ../../plugins && exec node ../../node_modules/.bin/theia start --plugins=local-dir:../../plugins --hostname=0.0.0.0 --port=3000"]
