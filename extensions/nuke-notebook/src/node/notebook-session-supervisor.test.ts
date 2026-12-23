@@ -746,6 +746,216 @@ describe('NotebookSessionSupervisor executeBatch', () => {
     });
 });
 
+describe('NotebookSessionSupervisor inspectVariables', () => {
+    it('sends one fixed schema request and returns a validated bounded summary', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const session = started.session!;
+        const promise = harness.supervisor.inspectVariables('owner-1', {
+            schemaVersion: 1,
+            session,
+            document: request.document
+        });
+        await waitFor(() => child.receivedFrames.some((frame) => frame.type === 'inspectVariables'));
+        const frame = child.receivedFrames.find((item) => item.type === 'inspectVariables')!;
+        expect(frame).toEqual({
+            type: 'inspectVariables',
+            requestId: expect.any(String),
+            generation: 1,
+            schemaVersion: 1
+        });
+        expect(Object.keys(frame).sort()).toEqual(['generation', 'requestId', 'schemaVersion', 'type']);
+        child.send({
+            type: 'result',
+            command: 'inspectVariables',
+            requestId: frame.requestId,
+            schemaVersion: 1,
+            generation: 1,
+            ok: true,
+            variables: [
+                { name: 'alpha', type: 'int' },
+                { name: 'beta', type: 'list' }
+            ],
+            totalCount: 2,
+            truncated: false,
+            snapshotSequence: 3
+        });
+        await expect(promise).resolves.toEqual({
+            schemaVersion: 1,
+            ok: true,
+            variables: [
+                { name: 'alpha', type: 'int' },
+                { name: 'beta', type: 'list' }
+            ],
+            totalCount: 2,
+            truncated: false,
+            snapshotSequence: 3,
+            generation: 1
+        });
+        expect(events.filter((event) => event.kind !== 'sessionStatus')).toHaveLength(0);
+    });
+
+    it('counts Unicode code points for variable name length limits', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const session = started.session!;
+        const base = { schemaVersion: 1, session, document: request.document };
+        const unicodeName = '\u{20000}'.repeat(41);
+        expect(unicodeName.length).toBe(82);
+        expect([...unicodeName].length).toBe(41);
+
+        const accepted = harness.supervisor.inspectVariables('owner-1', base);
+        await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === 1);
+        let frame = child.receivedFrames.filter((item) => item.type === 'inspectVariables')[0];
+        child.send({
+            type: 'result',
+            command: 'inspectVariables',
+            requestId: frame.requestId,
+            schemaVersion: 1,
+            generation: 1,
+            ok: true,
+            variables: [{ name: unicodeName, type: 'int' }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 1
+        });
+        await expect(accepted).resolves.toMatchObject({
+            ok: true,
+            variables: [{ name: unicodeName, type: 'int' }],
+            totalCount: 1,
+            truncated: false
+        });
+
+        const rejected = harness.supervisor.inspectVariables('owner-1', base);
+        await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === 2);
+        frame = child.receivedFrames.filter((item) => item.type === 'inspectVariables')[1];
+        child.send({
+            type: 'result',
+            command: 'inspectVariables',
+            requestId: frame.requestId,
+            schemaVersion: 1,
+            generation: 1,
+            ok: true,
+            variables: [{ name: '\u{20000}'.repeat(81), type: 'int' }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 2
+        });
+        await expect(rejected).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+    });
+
+    it('enforces protocol, ownership, generation, document, idle state and single-flight limits', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const session = started.session!;
+        const base = { schemaVersion: 1, session, document: request.document };
+        await expect(harness.supervisor.inspectVariables('owner-1', { ...base, schemaVersion: 2 })).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+        await expect(harness.supervisor.inspectVariables('owner-2', base)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'denied' }
+        });
+        await expect(
+            harness.supervisor.inspectVariables('owner-1', { ...base, session: { ...session, generation: 2 } })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'staleDocument' } });
+        await expect(
+            harness.supervisor.inspectVariables('owner-1', { ...base, document: { ...request.document, revision: 0 } })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'staleDocument' } });
+        expect(child.receivedFrames.filter((frame) => frame.type === 'inspectVariables')).toHaveLength(0);
+
+        const batch = harness.supervisor.executeBatch('owner-1', batchRequest(session, request.document));
+        await waitFor(() => child.receivedFrames.some((frame) => frame.type === 'executeBatch'));
+        await expect(harness.supervisor.inspectVariables('owner-1', base)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'busy' }
+        });
+        child.send({ type: 'batchFinished', generation: 1, runId: 'run-1', status: 'ok' });
+        expect(await batch).toEqual({ ok: true, runId: 'run-1' });
+
+        const first = harness.supervisor.inspectVariables('owner-1', base);
+        await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === 1);
+        const frame = child.receivedFrames.find((item) => item.type === 'inspectVariables')!;
+        await expect(harness.supervisor.inspectVariables('owner-1', base)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'busy' }
+        });
+        await expect(
+            harness.supervisor.executeBatch('owner-1', batchRequest(session, request.document, { runId: 'run-during-inspect' }))
+        ).resolves.toMatchObject({ ok: false, error: { code: 'busy' } });
+        expect(child.receivedFrames.filter((item) => item.type === 'executeBatch')).toHaveLength(1);
+        child.send({
+            type: 'result',
+            command: 'inspectVariables',
+            requestId: frame.requestId,
+            schemaVersion: 1,
+            generation: 1,
+            ok: true,
+            variables: [],
+            totalCount: 0,
+            truncated: false,
+            snapshotSequence: 1
+        });
+        expect(await first).toMatchObject({ ok: true, snapshotSequence: 1 });
+    });
+
+    it('fails closed on malformed helper summaries, timeouts and pending restart race', async () => {
+        const harness = createHarness({ variableInspectTimeoutMs: 25 });
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const session = started.session!;
+        const base = { schemaVersion: 1, session, document: request.document };
+
+        const malformed = harness.supervisor.inspectVariables('owner-1', base);
+        await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === 1);
+        let frame = child.receivedFrames.filter((item) => item.type === 'inspectVariables')[0];
+        child.send({
+            type: 'result',
+            command: 'inspectVariables',
+            requestId: frame.requestId,
+            schemaVersion: 1,
+            generation: 1,
+            ok: true,
+            variables: [{ name: 'x', type: 'not-a-type' }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 1
+        });
+        await expect(malformed).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+
+        const timedOut = harness.supervisor.inspectVariables('owner-1', base);
+        await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === 2);
+        frame = child.receivedFrames.filter((item) => item.type === 'inspectVariables')[1];
+        await expect(timedOut).resolves.toMatchObject({ ok: false, error: { code: 'timeout' } });
+        child.send({
+            type: 'result',
+            command: 'inspectVariables',
+            requestId: frame.requestId,
+            schemaVersion: 1,
+            generation: 1,
+            ok: true,
+            variables: [],
+            totalCount: 0,
+            truncated: false,
+            snapshotSequence: 99
+        });
+
+        const pending = harness.supervisor.inspectVariables('owner-1', base);
+        await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === 3);
+        const restart = harness.supervisor.restart('owner-1', { session, document: request.document });
+        await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'interrupted' } });
+        await waitFor(() => child.receivedFrames.some((frame) => frame.type === 'restart'));
+        const restartFrame = child.receivedFrames.find((item) => item.type === 'restart')!;
+        child.send({ type: 'ready', protocol: 1, pythonVersion: '3.13.0', generation: 2 });
+        child.send({ type: 'result', command: 'restart', requestId: restartFrame.requestId, ok: true, generation: 2 });
+        await expect(restart).resolves.toEqual({ ok: true, generation: 2 });
+    });
+});
+
 describe('NotebookSessionSupervisor actions and failure cleanup', () => {
     it('interrupts with an acknowledgement and stops the batch as interrupted', async () => {
         const harness = createHarness();

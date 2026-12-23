@@ -558,6 +558,20 @@ export class NotebookWorkbenchContext {
         this.layout.openInspectorTab('session');
     }
 
+    /** Activate this notebook's editor after a view that inspects its kernel. */
+    focusNotebook(): boolean {
+        const editor = this.getEditorWidget();
+        if (!editor || !this.shell) {
+            return false;
+        }
+        try {
+            void this.shell.activateWidget(editor.id);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     pinOutput(record: NotebookOutputRecord, overrides: PinOutputOverrides = {}): PinResult {
         const targetDisplayName = overrides.targetDisplayName ?? this.getTargetDisplayName();
         return this.resultsService.pinOutput(record, {

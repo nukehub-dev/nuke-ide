@@ -36,7 +36,7 @@
  */
 
 export type WorkbenchPaneId = 'outline' | 'inspector';
-export type WorkbenchInspectorTab = 'session' | 'pins';
+export type WorkbenchInspectorTab = 'session' | 'pins' | 'variables';
 export type WorkbenchResponsiveMode = 'wide' | 'medium' | 'narrow' | 'compact';
 
 export const WORKBENCH_LAYOUT_LIMITS = {
@@ -541,7 +541,8 @@ export function toPersistedWorkbenchLayout(state: WorkbenchLayoutState): Persist
         inspectorRequested: state.inspectorRequested,
         outlineWidth: clampPaneWidth('outline', state.outlineWidth),
         inspectorWidth: clampPaneWidth('inspector', state.inspectorWidth),
-        activeInspectorTab: state.activeInspectorTab === 'pins' ? 'pins' : 'session',
+        activeInspectorTab:
+            state.activeInspectorTab === 'pins' || state.activeInspectorTab === 'variables' ? state.activeInspectorTab : 'session',
         lastOpenedPane: state.lastOpenedPane === 'inspector' ? 'inspector' : 'outline'
     };
 }
@@ -555,7 +556,8 @@ export function resolvePersistedWorkbenchLayout(raw: unknown): WorkbenchLayoutSt
     const record = raw as Record<string, unknown>;
     const outlineWidth = finitePositive(record.outlineWidth);
     const inspectorWidth = finitePositive(record.inspectorWidth);
-    const activeInspectorTab: WorkbenchInspectorTab = record.activeInspectorTab === 'pins' ? 'pins' : 'session';
+    const activeInspectorTab: WorkbenchInspectorTab =
+        record.activeInspectorTab === 'pins' || record.activeInspectorTab === 'variables' ? record.activeInspectorTab : 'session';
     const lastOpenedPane: WorkbenchPaneId = record.lastOpenedPane === 'inspector' ? 'inspector' : 'outline';
     return {
         ...defaults,

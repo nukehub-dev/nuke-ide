@@ -1356,6 +1356,29 @@ test.describe('notebook workbench interface', () => {
             expect(loadStream?.name).toBe('stdout');
             await captureEvidenceScreenshot(page, testInfo, 'workbench-run-complete');
 
+            // Explicit kernel variable snapshot: names/coarse types only, no values,
+            // no automatic inspection when opening the tab and stale refresh after runs.
+            const inspector = container.locator('.nuke-notebook-workbench-inspector-pane');
+            await inspector.getByRole('tab', { name: 'Variables' }).click();
+            const variablesPanel = inspector.locator('.nuke-notebook-workbench-inspector-tab-panel');
+            await expect(variablesPanel).toContainText('values are never inspected');
+            const inspectVariablesButton = variablesPanel.getByRole('button', { name: 'Inspect variables' });
+            await expect(inspectVariablesButton).toBeVisible();
+            await expect.poll(async () => await inspectVariablesButton.getAttribute('aria-disabled'), { timeout: 30_000 }).not.toBe('true');
+            await expect(variablesPanel.locator('.nuke-notebook-workbench-inspector-variable-table')).toHaveCount(0);
+            await inspectVariablesButton.click();
+            const variableTable = variablesPanel.locator('.nuke-notebook-workbench-inspector-variable-table');
+            await expect(variableTable).toBeVisible({ timeout: 20_000 });
+            await expect(variableTable).toContainText('material');
+            await expect(variableTable).toContainText('attenuation');
+            await expect(variableTable).toContainText('str');
+            await expect(variableTable).toContainText('float');
+            await expect(variableTable).not.toContainText('Concrete');
+            await expect(variablesPanel).toContainText(/Snapshot #1/);
+            await expect(variablesPanel.getByRole('button', { name: 'Refresh' })).toBeVisible();
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-variables-snapshot');
+            await inspector.getByRole('tab', { name: 'Session' }).click();
+
             // A real failing cell renders inline host-side and exposes actionable
             // failure status; fixing and rerunning the cell recovers in place.
             const compareCell = container.locator('.theia-notebook-cell').nth(4);
@@ -1386,6 +1409,17 @@ test.describe('notebook workbench interface', () => {
             await expect(runtimeBanner).toHaveCount(0, { timeout: 15_000 });
             await captureEvidenceScreenshot(page, testInfo, 'workbench-recovered');
 
+            await inspector.getByRole('tab', { name: 'Variables' }).click();
+            const staleVariableNote = variablesPanel.locator('.nuke-notebook-workbench-inspector-stale');
+            await expect(staleVariableNote).toContainText(/refresh/i);
+            const refreshVariablesButton = variablesPanel.getByRole('button', { name: 'Refresh' });
+            await expect.poll(async () => await refreshVariablesButton.getAttribute('aria-disabled'), { timeout: 30_000 }).not.toBe('true');
+            await refreshVariablesButton.click();
+            await expect(staleVariableNote).toHaveCount(0, { timeout: 20_000 });
+            await expect(variablesPanel).toContainText(/Snapshot #2/);
+            await expect(variableTable).toContainText('material');
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-variables-refreshed');
+
             await recordWorkbenchEvidence(testInfo, 'workbench-kernel-run', {
                 toolbarAccessibleName: invariants.accessibleName,
                 profile: app.profile,
@@ -1410,6 +1444,12 @@ test.describe('notebook workbench interface', () => {
                     failureBanner: true,
                     tracebackExpanded: true,
                     recoveredInPlace: true
+                },
+                variables: {
+                    explicitInspection: true,
+                    namesOnly: true,
+                    staleAfterRun: true,
+                    refreshedSnapshot: 2
                 }
             });
 

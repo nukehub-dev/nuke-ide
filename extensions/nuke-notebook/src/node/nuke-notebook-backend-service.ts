@@ -41,6 +41,8 @@ import { randomUUID } from 'crypto';
 import {
     ExecuteBatchRequest,
     ExecuteBatchResult,
+    InspectVariablesRequest,
+    InspectVariablesResult,
     NukeNotebookBackendServiceInterface,
     NukeNotebookClient,
     NotebookServerEvent,
@@ -193,6 +195,10 @@ export class NotebookConnectionService implements NukeNotebookBackendServiceInte
 
     async executeBatch(request: ExecuteBatchRequest): Promise<ExecuteBatchResult> {
         return this.supervisor.executeBatch(this.ownerId, request);
+    }
+
+    async inspectVariables(request: InspectVariablesRequest): Promise<InspectVariablesResult> {
+        return this.supervisor.inspectVariables(this.ownerId, request);
     }
 
     async interrupt(request: SessionActionRequest): Promise<SessionActionResult> {

@@ -43,6 +43,7 @@ the unit suite runs in the minimal pytest profile.
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import base64
 import importlib.metadata
@@ -71,6 +72,69 @@ MAX_METADATA_BYTES = 64 * 1024
 MAX_STREAM_BUFFER_BYTES = 4096
 EVENT_FRAME_OVERHEAD = 96 * 1024
 
+# Mirrors NOTEBOOK_VARIABLE_LIMITS in src/common/nuke-notebook-protocol.ts.
+VARIABLE_INSPECT_MAX_ROWS = 100
+VARIABLE_INSPECT_MAX_NAME_LENGTH = 80
+VARIABLE_INSPECT_MAX_RESPONSE_BYTES = 64 * 1024
+VARIABLE_INSPECT_TIMEOUT = 2.0
+VARIABLE_INSPECT_TAG = "nuke-variables-v1"
+VARIABLE_INSPECT_TYPES = frozenset(
+    {
+        "bool",
+        "int",
+        "float",
+        "complex",
+        "str",
+        "bytes",
+        "list",
+        "tuple",
+        "dict",
+        "set",
+        "frozenset",
+        "NoneType",
+        "object",
+    }
+)
+
+# Fixed expression evaluated through Jupyter's user_expressions channel with an
+# empty silent execute request. That request adds no notebook history or
+# notebook events, but registered IPython execute hooks such as post_execute
+# may run. The expression reads only the namespace mapping and exact built-in
+# str keys, compares exact built-in value types and returns names/coarse type
+# labels. It never calls repr(), str(), len(), attribute access or iteration on
+# user values. Unsupported key names are filtered before sorting and slicing so
+# they cannot crowd out valid rows; truncation reports skipped names.
+VARIABLE_INSPECTION_EXPRESSION = (
+    "(lambda b, shell: (lambda candidates: (lambda names: ["
+    "'nuke-variables-v1', b.len(candidates), "
+    "b.len(names) > 100 or b.len(candidates) > b.len(names), "
+    "[("
+    "name, ("
+    "'NoneType' if shell.user_ns[name] is None else "
+    "'bool' if b.type(shell.user_ns[name]) is b.bool else "
+    "'int' if b.type(shell.user_ns[name]) is b.int else "
+    "'float' if b.type(shell.user_ns[name]) is b.float else "
+    "'complex' if b.type(shell.user_ns[name]) is b.complex else "
+    "'str' if b.type(shell.user_ns[name]) is b.str else "
+    "'bytes' if b.type(shell.user_ns[name]) is b.bytes else "
+    "'list' if b.type(shell.user_ns[name]) is b.list else "
+    "'tuple' if b.type(shell.user_ns[name]) is b.tuple else "
+    "'dict' if b.type(shell.user_ns[name]) is b.dict else "
+    "'set' if b.type(shell.user_ns[name]) is b.set else "
+    "'frozenset' if b.type(shell.user_ns[name]) is b.frozenset else "
+    "'object'"
+    ")) for name in names[:100]]"
+    "])("
+    "b.sorted(name for name in candidates "
+    "if b.len(name) > 0 and b.len(name) <= 80 "
+    "and b.all(b.ord(c) >= 32 and b.ord(c) != 127 for c in name))"
+    "))("
+    "[name for name in shell.user_ns.keys() "
+    "if b.type(name) is b.str and name[:1] != '_' and name not in "
+    "('In', 'Out', 'get_ipython', 'open', 'quit', 'exit')]"
+    "))(__builtins__, __builtins__.__import__('IPython').get_ipython())"
+)
+
 STDOUT_MIME = "application/vnd.code.notebook.stdout"
 STDERR_MIME = "application/vnd.code.notebook.stderr"
 ERROR_MIME = "application/vnd.code.notebook.error"
@@ -88,6 +152,90 @@ BINARY_IMAGE_MIMES = frozenset(
 
 class FrameError(Exception):
     """Bounded framing error; never carries payload bytes."""
+
+
+class InspectVariablesError(Exception):
+    """Bounded failure for explicit fixed-request variable inspection."""
+
+    def __init__(
+        self, code: str, message: str, *, retryable: bool = False, terminal: bool = False
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+        self.terminal = terminal
+
+
+def parse_variable_summary_literal(text: str) -> tuple[list[dict[str, str]], int, bool]:
+    """Validate a kernel evaluation result and return bounded name/type rows."""
+    if not isinstance(text, str):
+        raise InspectVariablesError(
+            "unsupported", "Variable inspection is not supported by this kernel."
+        )
+    if len(text.encode("utf-8")) > VARIABLE_INSPECT_MAX_RESPONSE_BYTES:
+        raise InspectVariablesError(
+            "outputLimited",
+            "Variable summary exceeded the size limit.",
+            retryable=True,
+            terminal=False,
+        )
+    try:
+        parsed = ast.literal_eval(text)
+    except Exception:
+        raise InspectVariablesError(
+            "unsupported", "Variable inspection is not supported by this kernel."
+        ) from None
+    if not isinstance(parsed, (list, tuple)) or len(parsed) != 4:
+        raise InspectVariablesError(
+            "unsupported", "Variable inspection returned an invalid summary."
+        )
+    tag, total, truncated, rows = parsed
+    if (
+        tag != VARIABLE_INSPECT_TAG
+        or type(total) is not int
+        or total < 0
+        or type(truncated) is not bool
+        or not isinstance(rows, (list, tuple))
+    ):
+        raise InspectVariablesError(
+            "unsupported", "Variable inspection returned an invalid summary."
+        )
+    variables: list[dict[str, str]] = []
+    skipped_unsupported_name = False
+    for row in rows[:VARIABLE_INSPECT_MAX_ROWS]:
+        if not isinstance(row, (list, tuple)) or len(row) != 2:
+            raise InspectVariablesError(
+                "unsupported", "Variable inspection returned an invalid summary."
+            )
+        name, type_label = row
+        if (
+            type(name) is not str
+            or type(type_label) is not str
+            or type_label not in VARIABLE_INSPECT_TYPES
+        ):
+            raise InspectVariablesError(
+                "unsupported", "Variable inspection returned an invalid summary."
+            )
+        if (
+            not name
+            or len(name) > VARIABLE_INSPECT_MAX_NAME_LENGTH
+            or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        ):
+            skipped_unsupported_name = True
+            continue
+        variables.append({"name": name, "type": type_label})
+    if total < len(variables):
+        raise InspectVariablesError(
+            "unsupported", "Variable inspection returned an invalid summary."
+        )
+    truncated_flag = (
+        bool(truncated)
+        or skipped_unsupported_name
+        or total > len(variables)
+        or len(rows) > VARIABLE_INSPECT_MAX_ROWS
+    )
+    return variables, total, truncated_flag
 
 
 # ---------------------------------------------------------------------------
@@ -1460,6 +1608,91 @@ class KernelRunner:
         self._emit_cell_finished(run_id, generation, handle, status, execution_count, error)
         return status, error, execution_count
 
+    async def inspect_variables(self) -> tuple[list[dict[str, str]], int, bool]:
+        """Request a bounded namespace summary through one empty silent execute.
+
+        The request adds no notebook history or notebook events, but registered
+        kernel execute hooks such as IPython post_execute may run.
+        """
+        if self.run_task is not None and not self.run_task.done():
+            raise InspectVariablesError(
+                "busy", "Notebook kernel is busy.", retryable=True, terminal=False
+            )
+        if self.kc is None:
+            raise InspectVariablesError(
+                "kernelExited", "Notebook kernel is not running.", terminal=True
+            )
+        try:
+            msg_id = self.kc.execute(
+                "",
+                silent=True,
+                store_history=False,
+                allow_stdin=False,
+                stop_on_error=False,
+                user_expressions={"summary": VARIABLE_INSPECTION_EXPRESSION},
+            )
+        except Exception:
+            raise InspectVariablesError(
+                "transportLost",
+                "Notebook kernel is unavailable.",
+                retryable=True,
+                terminal=True,
+            ) from None
+        reply: dict[str, Any] | None = None
+        idle_seen = False
+        deadline = asyncio.get_running_loop().time() + VARIABLE_INSPECT_TIMEOUT
+        while not (reply is not None and idle_seen):
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise InspectVariablesError(
+                    "timeout",
+                    "Variable inspection timed out.",
+                    retryable=True,
+                    terminal=False,
+                )
+            try:
+                channel, msg = await asyncio.wait_for(
+                    self._msg_queue.get(), timeout=min(0.1, remaining)
+                )
+            except TimeoutError:
+                if self.kernel_exited or not await self.kernel_alive():
+                    self.kernel_exited = True
+                    raise InspectVariablesError(
+                        "kernelExited", "Notebook kernel exited unexpectedly.", terminal=True
+                    ) from None
+                continue
+            if msg.get("parent_header", {}).get("msg_id") != msg_id:
+                continue
+            msg_type = msg.get("msg_type", "")
+            content = msg.get("content") or {}
+            if not isinstance(content, dict):
+                continue
+            if channel == "shell" and msg_type == "execute_reply":
+                reply = content
+            elif (
+                channel == "iopub"
+                and msg_type == "status"
+                and content.get("execution_state") == "idle"
+            ):
+                idle_seen = True
+        if reply is None or reply.get("status") != "ok":
+            raise InspectVariablesError(
+                "unsupported", "Variable inspection is not supported by this kernel."
+            )
+        expressions = reply.get("user_expressions")
+        summary = expressions.get("summary") if isinstance(expressions, dict) else None
+        if not isinstance(summary, dict) or summary.get("status") != "ok":
+            raise InspectVariablesError(
+                "unsupported", "Variable inspection is not supported by this kernel."
+            )
+        data = summary.get("data")
+        text = data.get("text/plain") if isinstance(data, dict) else None
+        if not isinstance(text, str):
+            raise InspectVariablesError(
+                "unsupported", "Variable inspection is not supported by this kernel."
+            )
+        return parse_variable_summary_literal(text)
+
     async def interrupt(self) -> None:
         self.interrupt_requested = True
         if self.km is not None and self.km.has_kernel:
@@ -1528,6 +1761,7 @@ class HelperServer:
         self.runtime_root = runtime_root
         self.runner: KernelRunner | None = None
         self.current_generation = 1
+        self.inspect_sequence = 0
 
     def send(self, frame: dict[str, Any]) -> bool:
         try:
@@ -1592,6 +1826,67 @@ class HelperServer:
             )
             return
         self.runner.start_batch(frame)
+
+    async def inspect_variables(self, frame: dict[str, Any]) -> None:
+        request_id = frame.get("requestId")
+        schema_version = frame.get("schemaVersion")
+        result: dict[str, Any] = {
+            "type": "result",
+            "command": "inspectVariables",
+            "requestId": request_id,
+            "schemaVersion": schema_version,
+            "generation": self.current_generation,
+            "ok": False,
+        }
+        try:
+            if schema_version != 1:
+                raise InspectVariablesError(
+                    "unsupported", "Unsupported variable inspection protocol version."
+                )
+            if not isinstance(request_id, str) or not request_id or len(request_id) > 200:
+                raise InspectVariablesError(
+                    "unsupported", "Notebook variable inspection request is invalid."
+                )
+            if self.runner is None:
+                raise InspectVariablesError(
+                    "kernelExited", "Notebook kernel is not running.", terminal=True
+                )
+            variables, total, truncated = await self.runner.inspect_variables()
+            self.inspect_sequence += 1
+            payload: dict[str, Any] = {
+                "type": "result",
+                "command": "inspectVariables",
+                "requestId": request_id,
+                "schemaVersion": 1,
+                "generation": self.current_generation,
+                "ok": True,
+                "variables": variables,
+                "totalCount": total,
+                "truncated": truncated,
+                "snapshotSequence": self.inspect_sequence,
+            }
+            encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            if len(encoded.encode("utf-8")) > VARIABLE_INSPECT_MAX_RESPONSE_BYTES:
+                raise InspectVariablesError(
+                    "outputLimited",
+                    "Variable summary exceeded the size limit.",
+                    retryable=True,
+                    terminal=False,
+                )
+            result = payload
+        except InspectVariablesError as exc:
+            result["schemaVersion"] = 1 if schema_version == 1 else schema_version
+            result["error"] = _notebook_error(
+                exc.code, exc.message, retryable=exc.retryable, terminal=exc.terminal
+            )
+        except Exception:
+            result["error"] = _notebook_error(
+                "transportLost",
+                "Variable inspection failed.",
+                retryable=True,
+                terminal=True,
+            )
+        self.send(result)
 
     async def interrupt(self, frame: dict[str, Any]) -> None:
         request_id = frame.get("requestId")
@@ -1829,6 +2124,8 @@ async def amain(cwd: str, runtime_root: str) -> int:
                 return 1
             if frame_type == "executeBatch":
                 server.execute_batch(frame)
+            elif frame_type == "inspectVariables":
+                await server.inspect_variables(frame)
             elif frame_type == "interrupt":
                 await server.interrupt(frame)
             elif frame_type == "restart":

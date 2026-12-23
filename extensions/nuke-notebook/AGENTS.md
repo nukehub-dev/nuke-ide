@@ -52,9 +52,19 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   outside-workspace notebooks, missing/changed/unsupported destinations and other-root lookalikes fail closed.
 - Workbench outline/inspector panes are editor-local: the outline reuses existing heading/section models and never executes
   on navigation, keeps scroll-spy in-view rows distinct from selected-section Run Section targets (markers + footer note),
-  shows only reviewed provenance-declared inputs, and the inspector shows genuine session/result facts,
-  shares the in-memory pin store/comparison with Results, and omits Variables/parameter controls unless real safe sources
-  exist. Show Output in Results and comparison routes revalidate current output identity before focusing.
+  shows only reviewed provenance-declared inputs, and the inspector shows genuine session/result facts and shares the
+  in-memory pin store/comparison with Results. Show Output in Results and comparison routes revalidate current output
+  identity before focusing.
+- Declared numeric parameters live in `common/notebook-parameters.ts` as optional versioned metadata; validate exact schema,
+  unique non-keyword Python name/stable cell id, one simple finite numeric literal (reject reserved names and unsafe integer
+  precision), source digest, safe min<max/step>0/current range, integer-target bounds/step/drafts, step-grid alignment,
+  reachable keyboard/End bounds and preserve float literal type on edits. Draft controls initialize/reset from and preview
+  the exact source literal, and apply one undoable source edit without executing; never scan plain notebooks or store
+  mutable values. See `docs/dev/notebook-ux.md`.
+- Kernel variables are an explicit fixed request only on trusted live idle sessions (never on tab open). Disclose the empty
+  silent non-history execute request and possible kernel execute hooks; read only bounded names/coarse types without
+  repr/attributes, skip unsupported names with truncation, enforce 64 KiB before parsing, and invalidate in-memory snapshots
+  on any run/edit/session/target/trust/transport change. See `docs/dev/runtime.md`, `docs/dev/notebook-ux.md`.
 - Workbench runtime status derives only established state (suggested kernel never connected), sanitizes saved error
   summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, hides healthy
   startup/idle strips already represented in the selector, and ignores delayed events after model/session/target

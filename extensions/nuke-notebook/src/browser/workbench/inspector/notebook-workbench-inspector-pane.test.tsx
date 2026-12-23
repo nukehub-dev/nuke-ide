@@ -33,8 +33,11 @@ vi.mock('nuke-essentials/lib/theme/browser/components', () => ({
     Tooltip: (props: { children?: unknown }) => props.children
 }));
 
+import { NUKE_NOTEBOOK_METADATA_NAMESPACE } from '../../../common/notebook-file-contract';
+import { NUKE_NOTEBOOK_PARAMETERS_VERSION, computeParameterSourceVersion } from '../../../common/notebook-parameters';
 import type { PinnedResult } from '../../results/notebook-results-pins';
 import type { NotebookOutputRecord, ResultOutputProjection } from '../../results/notebook-results-service';
+import type { VariableSnapshotView } from '../../notebook-session-service';
 import type { NotebookWorkbenchContext } from '../notebook-workbench-context';
 import { NotebookWorkbenchInspectorPane } from './notebook-workbench-inspector-pane';
 
@@ -97,7 +100,7 @@ function makePin(overrides: Partial<PinnedResult> = {}): PinnedResult {
 }
 
 interface ContextOptions {
-    readonly activeTab?: 'session' | 'pins';
+    readonly activeTab?: 'session' | 'pins' | 'variables';
     readonly outputs?: readonly NotebookOutputRecord[];
     readonly selectedOutput?: { readonly documentKey: string; readonly cellHandle: number; readonly outputId: string };
     readonly selectedHandle?: number;
@@ -105,6 +108,11 @@ interface ContextOptions {
     readonly sessionState?: Record<string, unknown>;
     readonly selectedKernelLabel?: string;
     readonly trusted?: boolean;
+    readonly metadata?: Record<string, unknown>;
+    readonly cells?: readonly Record<string, unknown>[];
+    readonly readOnly?: boolean;
+    readonly variableSnapshot?: VariableSnapshotView;
+    readonly inspectingVariables?: boolean;
 }
 
 function makeContext(options: ContextOptions = {}): NotebookWorkbenchContext {
@@ -112,10 +120,10 @@ function makeContext(options: ContextOptions = {}): NotebookWorkbenchContext {
     const pins = options.pins ?? [];
     const selectedCell = { handle: options.selectedHandle ?? 5, cellKind: 2 };
     const model = {
-        uri: { toString: () => 'file:///workspace/study.ipynb' },
-        cells: [{ handle: 5, cellKind: 2, source: 'plot()', outputs: [], internalMetadata: {} }],
-        metadata: {},
-        readOnly: false,
+        uri: { path: { base: 'study.ipynb' }, toString: () => 'file:///workspace/study.ipynb' },
+        cells: options.cells ?? [{ handle: 5, cellKind: 2, source: 'plot()', outputs: [], internalMetadata: {} }],
+        metadata: options.metadata ?? {},
+        readOnly: options.readOnly ?? false,
         onDidDispose: () => ({ dispose: () => undefined }),
         onDidChangeContent: () => ({ dispose: () => undefined })
     };
@@ -137,7 +145,11 @@ function makeContext(options: ContextOptions = {}): NotebookWorkbenchContext {
         },
         sessionService: {
             getSessionState: () => options.sessionState,
-            onDidChangeSessions: () => ({ dispose: () => undefined })
+            getVariableSnapshot: () => options.variableSnapshot,
+            isInspectingVariables: () => options.inspectingVariables === true,
+            inspectVariables: vi.fn(async () => ({ ok: true })),
+            onDidChangeSessions: () => ({ dispose: () => undefined }),
+            onDidChangeVariables: () => ({ dispose: () => undefined })
         },
         executionStateService: {
             getCellExecution: () => undefined,
@@ -170,6 +182,7 @@ function makeContext(options: ContextOptions = {}): NotebookWorkbenchContext {
         onDidChangeSelection: () => ({ dispose: () => undefined }),
         selectOutput: vi.fn(),
         revealCell: () => true,
+        focusNotebook: vi.fn(() => true),
         pinOutput: vi.fn(),
         unpinOutput: vi.fn(() => true),
         notify: vi.fn(),
@@ -205,7 +218,7 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(html).toContain('role="tablist"');
         expect(html).toContain('Session');
         expect(html).toContain('Pins · 0');
-        expect(html).not.toContain('Variables');
+        expect(html).toContain('Variables');
         expect(html).not.toContain('CELL PARAMETERS');
         expect(html).not.toContain('Max thickness');
         expect(html).toContain('nuke');
@@ -296,5 +309,218 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(html).toContain('never modify the notebook');
         expect(html).not.toContain('COMPARE');
         expect(html).toContain('Pins · 0');
+    });
+
+    it('renders declared numeric parameter controls only when validated metadata and source agree', () => {
+        const source = '# Maximum shield thickness\nmax_thickness = 20  # cm\n';
+        const metadata = {
+            [NUKE_NOTEBOOK_METADATA_NAMESPACE]: {
+                version: NUKE_NOTEBOOK_PARAMETERS_VERSION,
+                parameters: {
+                    schemaVersion: 1,
+                    recipeId: 'gamma-shielding-parameterized',
+                    recipeVersion: '1',
+                    declarations: [
+                        {
+                            cellId: 'parameter-cell',
+                            name: 'max_thickness',
+                            label: 'Max thickness',
+                            unit: 'cm',
+                            type: 'number',
+                            sourceVersion: computeParameterSourceVersion(source),
+                            min: 5,
+                            max: 50,
+                            step: 1
+                        }
+                    ]
+                }
+            }
+        };
+        const cells = [
+            {
+                handle: 11,
+                cellKind: 2,
+                language: 'python',
+                source,
+                metadata: { id: 'parameter-cell' },
+                outputs: [],
+                internalMetadata: {}
+            }
+        ];
+        const html = renderPane(makeContext({ metadata, cells, selectedHandle: 11 }));
+        expect(html).toContain('PARAMETERS');
+        expect(html).toContain('Max thickness');
+        expect(html).toContain('Cell 1 · max_thickness');
+        expect(html).toContain('role="spinbutton"');
+        expect(html).toContain('aria-label="Max thickness (cm)"');
+        expect(html).toContain('aria-valuemin="5"');
+        expect(html).toContain('aria-valuemax="50"');
+        expect(html).toContain('aria-valuenow="20"');
+        expect(html).toContain('type="range"');
+        expect(html).toContain('aria-label="Max thickness slider (cm)"');
+        expect(html).toContain('Min 5 cm');
+        expect(html).toContain('Max 50 cm');
+        expect(html).toContain('aria-label="Apply Max thickness"');
+        expect(html).toContain('aria-label="Reset Max thickness"');
+        expect(html).not.toContain('title=');
+
+        const editedSource = source.replace('# Maximum shield thickness', '# Edited comment');
+        const editedHtml = renderPane(
+            makeContext({
+                metadata,
+                cells: [{ ...cells[0], source: editedSource }],
+                selectedHandle: 11
+            })
+        );
+        expect(editedHtml).toContain('Some declared parameters could not be verified');
+        expect(editedHtml).not.toContain('role="spinbutton"');
+        expect(editedHtml).not.toContain('Max thickness');
+        expect(editedHtml).not.toContain('title=');
+
+        const floatSource = 'ratio = 1e-3\n';
+        const floatMetadata = {
+            [NUKE_NOTEBOOK_METADATA_NAMESPACE]: {
+                version: NUKE_NOTEBOOK_PARAMETERS_VERSION,
+                parameters: {
+                    schemaVersion: 1,
+                    recipeId: 'float-recipe',
+                    recipeVersion: '1',
+                    declarations: [
+                        {
+                            cellId: 'float-cell',
+                            name: 'ratio',
+                            label: 'Ratio',
+                            unit: 'x',
+                            type: 'number',
+                            sourceVersion: computeParameterSourceVersion(floatSource),
+                            min: 0,
+                            max: 1,
+                            step: 0.001
+                        }
+                    ]
+                }
+            }
+        };
+        const floatHtml = renderPane(
+            makeContext({
+                metadata: floatMetadata,
+                cells: [
+                    {
+                        handle: 12,
+                        cellKind: 2,
+                        language: 'python',
+                        source: floatSource,
+                        metadata: { id: 'float-cell' },
+                        outputs: [],
+                        internalMetadata: {}
+                    }
+                ],
+                selectedHandle: 12
+            })
+        );
+        expect(floatHtml).toContain('Ratio');
+        expect(floatHtml).toContain('value="1e-3"');
+    });
+
+    it('renders the Variables tab as an explicit snapshot with availability, stale and bounded-row notes', () => {
+        const noSessionContext = makeContext({ activeTab: 'variables' });
+        const noSessionHtml = renderPane(noSessionContext);
+        expect(noSessionHtml).toContain('aria-selected="true"');
+        expect(noSessionHtml).toContain('Variables');
+        expect(noSessionHtml).toContain('aria-label="Inspect variables"');
+        expect(noSessionHtml).toContain('aria-disabled="true"');
+        expect(noSessionHtml).toContain('No live kernel session.');
+        expect(noSessionHtml).toContain('values are never inspected');
+        expect(noSessionHtml).toContain('one fixed silent kernel request');
+        expect(noSessionHtml).toContain('does not run notebook cells, add history or emit notebook outputs');
+        expect(noSessionHtml).toContain('post_execute may run');
+        expect(noSessionHtml).not.toMatch(/read-only|read only/i);
+        expect(noSessionHtml).not.toMatch(/side-effect[- ]free|unmodified/i);
+        expect(noSessionHtml).not.toContain('Kernel variable snapshot');
+        expect(
+            (noSessionContext.sessionService as unknown as { inspectVariables: ReturnType<typeof vi.fn> }).inspectVariables
+        ).not.toHaveBeenCalled();
+
+        const snapshot: VariableSnapshotView = {
+            variables: [
+                { name: 'alpha', type: 'int' },
+                { name: 'items', type: 'list' }
+            ],
+            totalCount: 5,
+            truncated: true,
+            snapshotSequence: 2,
+            sessionId: 'sess-1',
+            generation: 1,
+            targetDisplayName: 'nuke',
+            inspectedAt: Date.UTC(2026, 11, 23, 10, 30),
+            stale: true,
+            staleReason: 'Code ran after this snapshot; refresh to see current variables.'
+        };
+        const context = makeContext({
+            activeTab: 'variables',
+            sessionState: {
+                status: 'ready',
+                target: { displayName: 'nuke', pythonVersion: '3.13', kind: 'conda' },
+                session: { sessionId: 'sess-1', generation: 1 },
+                activeCellHandles: [],
+                queuedCellHandles: []
+            },
+            variableSnapshot: snapshot
+        });
+        const html = renderPane(context);
+        expect(html).toContain('aria-label="Refresh"');
+        expect(html).not.toContain('aria-label="Refresh" aria-disabled');
+        expect(html).toContain('Showing 2 of 5 variable names.');
+        expect(html).toContain('study.ipynb · Snapshot #2 · nuke · 2026-12-23 10:30 UTC');
+        expect(html).toContain('Code ran after this snapshot; refresh to see current variables.');
+        expect(html).toContain('one fixed silent kernel request');
+        expect(html).toContain('post_execute may run');
+        expect(html).toContain('values are never inspected');
+        expect(html).not.toMatch(/read-only|read only/i);
+        expect(html).toContain('Kernel variable snapshot');
+        expect(html).toContain('alpha');
+        expect(html).toContain('int');
+        expect(html).toContain('items');
+        expect(html).toContain('list');
+        expect(html).toContain('stale snapshots are never reused automatically');
+        expect(html).toContain('aria-label="Return to Notebook"');
+        expect(html).not.toContain('title=');
+        expect(
+            (context.sessionService as unknown as { inspectVariables: ReturnType<typeof vi.fn> }).inspectVariables
+        ).not.toHaveBeenCalled();
+
+        const busyHtml = renderPane(
+            makeContext({
+                activeTab: 'variables',
+                sessionState: {
+                    status: 'ready',
+                    target: { displayName: 'nuke', pythonVersion: '3.13', kind: 'conda' },
+                    session: { sessionId: 'sess-1', generation: 1 },
+                    activeCellHandles: [5],
+                    queuedCellHandles: []
+                },
+                variableSnapshot: snapshot
+            })
+        );
+        expect(busyHtml).toContain('The kernel is busy.');
+        expect(busyHtml).toContain('aria-label="Refresh"');
+        expect(busyHtml).toContain('aria-disabled="true"');
+
+        const inspectingHtml = renderPane(
+            makeContext({
+                activeTab: 'variables',
+                inspectingVariables: true,
+                sessionState: {
+                    status: 'ready',
+                    target: { displayName: 'nuke', pythonVersion: '3.13', kind: 'conda' },
+                    session: { sessionId: 'sess-1', generation: 1 },
+                    activeCellHandles: [],
+                    queuedCellHandles: []
+                }
+            })
+        );
+        expect(inspectingHtml).toContain('Inspecting…');
+        expect(inspectingHtml).toContain('aria-label="Inspecting…"');
+        expect(inspectingHtml).toContain('aria-disabled="true"');
     });
 });

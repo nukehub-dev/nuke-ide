@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
+import io
 import json
 from pathlib import Path
 
@@ -95,3 +98,56 @@ def test_invalid_json_and_malformed_cells_are_rejected() -> None:
     malformed = nbformat.read(FIXTURES / "malformed-cells.ipynb", as_version=nbformat.NO_CONVERT)
     with pytest.raises(nbformat.ValidationError):
         nbformat.validate(malformed)
+
+
+def test_parameterized_recipe_example_is_standard_and_ordinary_python_when_metadata_is_removed() -> (
+    None
+):
+    nbformat = pytest.importorskip("nbformat")
+    fixture = (
+        Path(__file__).resolve().parents[4]
+        / "tests/ui/fixtures/parameterized-shielding-study.ipynb"
+    )
+    notebook = nbformat.read(fixture, as_version=nbformat.NO_CONVERT)
+    nbformat.validate(notebook)
+    parameters = notebook.metadata["nuke-notebook"]["parameters"]
+    assert parameters["schemaVersion"] == 1
+    assert parameters["recipeId"] == "gamma-shielding-parameterized"
+    assert parameters["recipeVersion"] == "1"
+    declaration = parameters["declarations"][0]
+    assert {
+        "cellId",
+        "name",
+        "label",
+        "unit",
+        "type",
+        "sourceVersion",
+        "min",
+        "max",
+        "step",
+    } <= set(declaration)
+    assert declaration["cellId"] in {cell.id for cell in notebook.cells}
+
+    stripped = copy.deepcopy(notebook)
+    del stripped.metadata["nuke-notebook"]
+    nbformat.validate(stripped)
+    namespace: dict[str, object] = {}
+    executed_stdout = io.StringIO()
+    with contextlib.redirect_stdout(executed_stdout):
+        for cell in stripped.cells:
+            if cell.cell_type == "code":
+                exec("".join(cell.source), namespace)
+    assert namespace["max_thickness"] == 20
+    assert namespace["thickness"] == 20
+    assert "Concrete" in str(namespace["summary"])
+    assert "Steel" in str(namespace["summary"])
+    expected_output = f"At {namespace['thickness']} cm: {namespace['summary']}\n"
+    assert executed_stdout.getvalue() == expected_output
+    saved_stdout = "".join(
+        "".join(output["text"])
+        for cell in stripped.cells
+        if cell.cell_type == "code"
+        for output in cell.outputs
+        if output.get("output_type") == "stream" and output.get("name") == "stdout"
+    )
+    assert saved_stdout == expected_output

@@ -4,7 +4,7 @@
 
 Nuke Notebook uses `.ipynb` (nbformat 4) as its only notebook format. There is no Nuke-specific suffix, sidecar, required kernel or conversion step. A saved Python notebook runs in a matching JupyterLab environment without NukeIDE; document required scientific packages or external datasets beside the notebook when needed.
 
-Nuke-generated analysis inserts standard Markdown and code cells. Optional provenance metadata is namespaced, versioned, non-secret and dispensable; removing it leaves a useful notebook. Third-party output MIME bundles are never rewritten just to add a fallback.
+Nuke-generated analysis inserts standard Markdown and code cells. Optional provenance and declared-parameter metadata is namespaced, versioned, non-secret and dispensable; removing it leaves a useful notebook with ordinary Python source. Third-party output MIME bundles are never rewritten just to add a fallback.
 
 ## Plugin profiles
 

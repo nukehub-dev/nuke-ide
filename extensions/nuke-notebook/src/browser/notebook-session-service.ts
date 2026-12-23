@@ -60,15 +60,25 @@ import type {
 
 import { getNotebookRuntimePackages } from '../common/packages';
 import { createNotebookError } from '../common/notebook-errors';
-import { NukeNotebookBackendService, NOTEBOOK_LIMITS } from '../common/nuke-notebook-protocol';
+import {
+    NukeNotebookBackendService,
+    NOTEBOOK_LIMITS,
+    NOTEBOOK_VARIABLE_LIMITS,
+    NOTEBOOK_VARIABLE_TYPES,
+    NUKE_NOTEBOOK_SCHEMA_VERSION,
+    unicodeCodePointLength
+} from '../common/nuke-notebook-protocol';
 import type {
     CellRef,
     DocumentRef,
     ExecuteBatchRequest,
+    InspectVariablesResult,
+    InspectedVariable,
     NukeNotebookBackendServiceInterface,
     NotebookError,
     NotebookErrorCode,
     NotebookServerEvent,
+    NotebookVariableType,
     SessionRef,
     SessionStatus,
     StartSessionRequest,
@@ -118,6 +128,36 @@ export interface NotebookTargetReadinessRow {
 
 export interface SelectTargetOptions {
     readonly confirmSwitch?: boolean;
+}
+
+/** In-memory, explicit snapshot of visible kernel variable names and coarse types. */
+export interface VariableSnapshotView {
+    readonly variables: readonly InspectedVariable[];
+    readonly totalCount: number;
+    readonly truncated: boolean;
+    readonly snapshotSequence: number;
+    readonly sessionId: string;
+    readonly generation: number;
+    readonly targetDisplayName?: string;
+    readonly inspectedAt: number;
+    readonly stale: boolean;
+    readonly staleReason?: string;
+}
+
+export interface InspectVariablesOutcome {
+    readonly ok: boolean;
+    readonly dropped?: boolean;
+    readonly error?: NotebookError;
+}
+
+interface PendingVariableInspection {
+    readonly contextVersion: number;
+    readonly sessionId: string;
+    readonly generation: number;
+    readonly targetId?: string;
+    readonly targetRevision?: string;
+    readonly model: NotebookModel;
+    droppedReason?: string;
 }
 
 interface BatchItem {
@@ -176,6 +216,9 @@ interface NotebookEntry {
     readonly activeByHandle: Map<number, ActiveCell>;
     readonly queuedBatches: QueuedBatch[];
     readonly modelDisposables: DisposableCollection;
+    variableContextVersion: number;
+    variableSnapshot?: VariableSnapshotView;
+    pendingVariableInspection?: PendingVariableInspection;
 }
 
 interface EnsureSessionOutcome {
@@ -290,7 +333,9 @@ export class NotebookSessionService implements Disposable {
     protected readonly readinessKeysByTarget = new Map<string, Set<string>>();
     protected readonly listenerDisposables = new DisposableCollection();
     protected readonly sessionsChangedEmitter = new Emitter<void>();
+    protected readonly variablesChangedEmitter = new Emitter<void>();
     readonly onDidChangeSessions: Event<void> = this.sessionsChangedEmitter.event;
+    readonly onDidChangeVariables: Event<void> = this.variablesChangedEmitter.event;
 
     protected batchCounter = 0;
     protected noticeCounter = 0;
@@ -314,6 +359,19 @@ export class NotebookSessionService implements Disposable {
             this.listenerDisposables.push(
                 this.notebookService.onDidRemoveNotebookDocument((model) => {
                     void this.handleNotebookDocumentRemoved(model);
+                })
+            );
+        }
+        if (this.workspaceTrustService?.onDidChangeWorkspaceTrust) {
+            this.listenerDisposables.push(
+                this.workspaceTrustService.onDidChangeWorkspaceTrust(() => {
+                    for (const entry of this.entries.values()) {
+                        this.invalidateVariableSnapshot(
+                            entry,
+                            'Workspace trust changed; variable summaries may be stale.',
+                            'Workspace trust changed while inspecting variables.'
+                        );
+                    }
                 })
             );
         }
@@ -376,7 +434,8 @@ export class NotebookSessionService implements Disposable {
             activeCells: new Map(),
             activeByHandle: new Map(),
             queuedBatches: [],
-            modelDisposables: new DisposableCollection()
+            modelDisposables: new DisposableCollection(),
+            variableContextVersion: 0
         };
         this.entries.set(key, entry);
         this.pendingKernelSelections.delete(key);
@@ -392,6 +451,11 @@ export class NotebookSessionService implements Disposable {
         const contentSubscription = model.onDidChangeContent?.((events) => {
             this.identity.applyModelContentEvents(identityModel, events as unknown as readonly NotebookContentChangeLike[]);
             this.refreshActiveStale(entry);
+            this.invalidateVariableSnapshot(
+                entry,
+                'Notebook content changed since this snapshot; refresh to confirm current variables.',
+                'Notebook content changed while inspecting variables.'
+            );
         });
         if (contentSubscription) {
             entry.modelDisposables.push(contentSubscription);
@@ -399,6 +463,11 @@ export class NotebookSessionService implements Disposable {
         const changedSubscription = model.onContentChanged?.(() => {
             this.identity.syncModelSources(identityModel);
             this.refreshActiveStale(entry);
+            this.invalidateVariableSnapshot(
+                entry,
+                'Notebook content changed since this snapshot; refresh to confirm current variables.',
+                'Notebook content changed while inspecting variables.'
+            );
         });
         if (changedSubscription) {
             entry.modelDisposables.push(changedSubscription);
@@ -513,6 +582,33 @@ export class NotebookSessionService implements Disposable {
             return byHandle.call(model, handle);
         }
         return model.cells.find((cell) => cell.handle === handle);
+    }
+
+    protected emitVariablesChanged(): void {
+        if (!this.disposed) {
+            this.variablesChangedEmitter.fire();
+        }
+    }
+
+    protected invalidateVariableSnapshot(entry: NotebookEntry, staleReason: string, pendingReason: string = staleReason): void {
+        entry.variableContextVersion += 1;
+        let changed = false;
+        if (entry.variableSnapshot && !entry.variableSnapshot.stale) {
+            entry.variableSnapshot = { ...entry.variableSnapshot, stale: true, staleReason };
+            changed = true;
+        }
+        if (entry.pendingVariableInspection) {
+            entry.pendingVariableInspection.droppedReason = pendingReason;
+            entry.pendingVariableInspection = undefined;
+            changed = true;
+        }
+        if (changed) {
+            this.emitVariablesChanged();
+        }
+    }
+
+    protected isEntryCurrent(entry: NotebookEntry, model: NotebookModel): boolean {
+        return !this.disposed && entry.model === model && this.entries.get(entry.key) === entry;
     }
 
     // -------------------------------------------------------------------------
@@ -713,6 +809,11 @@ export class NotebookSessionService implements Disposable {
         if (context.workspaceRoot) {
             request.workspaceRoot = context.workspaceRoot;
         }
+        this.invalidateVariableSnapshot(
+            entry,
+            'A new kernel session started; refresh to inspect current variables.',
+            'Kernel session changed while inspecting variables.'
+        );
         entry.status = 'starting';
         entry.error = undefined;
         entry.session = undefined;
@@ -824,6 +925,11 @@ export class NotebookSessionService implements Disposable {
 
     protected async stopSessionInternal(entry: NotebookEntry, reason: string): Promise<{ ok: boolean; error?: NotebookError }> {
         const session = entry.session;
+        this.invalidateVariableSnapshot(
+            entry,
+            'The kernel session changed; refresh to inspect current variables.',
+            'Kernel session stopped while inspecting variables.'
+        );
         this.cancelWorkLocally(entry, reason, 'interrupted');
         if (!session) {
             entry.session = undefined;
@@ -864,6 +970,11 @@ export class NotebookSessionService implements Disposable {
         if (!entry || !entry.session) {
             return { ok: false, error: createNotebookError('unavailableTarget', 'No active notebook session to interrupt.') };
         }
+        this.invalidateVariableSnapshot(
+            entry,
+            'Kernel execution was interrupted; refresh to inspect current variables.',
+            'Kernel execution was interrupted while inspecting variables.'
+        );
         let document: DocumentRef;
         const live = this.buildDocumentRef(entry);
         if (live) {
@@ -897,6 +1008,11 @@ export class NotebookSessionService implements Disposable {
         if (!entry) {
             return { ok: false, error: createNotebookError('unavailableTarget', 'No active notebook session to restart.') };
         }
+        this.invalidateVariableSnapshot(
+            entry,
+            'The kernel was restarted; refresh to inspect current variables.',
+            'Kernel restarted while inspecting variables.'
+        );
         if (!entry.session) {
             // Explicit Restart after a kernel/helper exit starts a fresh session
             // on the same confirmed target; it never replays previous cells.
@@ -968,6 +1084,11 @@ export class NotebookSessionService implements Disposable {
         if (!entry) {
             return { ok: true };
         }
+        this.invalidateVariableSnapshot(
+            entry,
+            'The kernel session was shut down; refresh after starting a kernel.',
+            'Kernel session shut down while inspecting variables.'
+        );
         if (!entry.session) {
             entry.status = 'stopped';
             entry.error = undefined;
@@ -1044,6 +1165,180 @@ export class NotebookSessionService implements Disposable {
         }
     }
 
+    /** Snapshot of the last explicit variable summary for a notebook (in memory only). */
+    getVariableSnapshot(uri: URI): VariableSnapshotView | undefined {
+        const snapshot = this.entries.get(uri.toString())?.variableSnapshot;
+        if (!snapshot) {
+            return undefined;
+        }
+        return {
+            ...snapshot,
+            variables: snapshot.variables.map((variable) => ({ ...variable }))
+        };
+    }
+
+    isInspectingVariables(uri: URI): boolean {
+        return !!this.entries.get(uri.toString())?.pendingVariableInspection;
+    }
+
+    /**
+     * Explicitly request one bounded variable summary from an already-running,
+     * trusted, idle native session. Never starts a session or adds notebook
+     * history/events, and drops late replies after any context change. The
+     * fixed silent kernel execute request may still run registered kernel
+     * execute hooks such as post_execute.
+     */
+    async inspectVariables(uri: URI): Promise<InspectVariablesOutcome> {
+        const model = this.getModel(uri);
+        if (!model) {
+            return { ok: false, error: createNotebookError('staleDocument', 'The notebook is no longer open.') };
+        }
+        const entry = this.ensureEntry(uri, model);
+        if (!(await this.isWorkspaceTrusted())) {
+            return {
+                ok: false,
+                error: createNotebookError('denied', 'Workspace trust is required to inspect kernel variables.')
+            };
+        }
+        if (entry.pendingVariableInspection) {
+            return {
+                ok: false,
+                error: createNotebookError('busy', 'Variable inspection is already in progress.', {
+                    retryable: true,
+                    terminal: false
+                })
+            };
+        }
+        if (!entry.session) {
+            return {
+                ok: false,
+                error: createNotebookError('unavailableTarget', 'No live kernel session. Start or select a kernel first.')
+            };
+        }
+        const state = this.getSessionState(uri);
+        if (
+            entry.status !== 'ready' ||
+            !state ||
+            state.status !== 'ready' ||
+            state.activeCellHandles.length > 0 ||
+            state.queuedCellHandles.length > 0 ||
+            entry.queuedBatches.length > 0 ||
+            entry.activeCells.size > 0
+        ) {
+            return {
+                ok: false,
+                error: createNotebookError('busy', 'The kernel is busy. Wait for it to become idle before refreshing variables.', {
+                    retryable: true,
+                    terminal: false
+                })
+            };
+        }
+        const liveModel = this.liveModel(entry);
+        if (!liveModel || !this.isEntryCurrent(entry, liveModel)) {
+            return { ok: false, error: createNotebookError('staleDocument', 'The notebook is no longer open.') };
+        }
+        const document = this.buildDocumentRef(entry);
+        if (!document) {
+            return { ok: false, error: createNotebookError('staleDocument', 'The notebook document is not available.') };
+        }
+        const session = cloneSession(entry.session);
+        const target = entry.target ? cloneTarget(entry.target) : undefined;
+        const contextVersion = entry.variableContextVersion;
+        const pending: PendingVariableInspection = {
+            contextVersion,
+            sessionId: session.sessionId,
+            generation: session.generation,
+            ...(target ? { targetId: target.id, targetRevision: target.revision } : {}),
+            model: liveModel
+        };
+        entry.pendingVariableInspection = pending;
+        this.emitVariablesChanged();
+        try {
+            const result = await this.backend.inspectVariables({
+                schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION,
+                session,
+                document
+            });
+            const currentTrust = await this.isWorkspaceTrusted();
+            const stillCurrent =
+                entry.pendingVariableInspection === pending &&
+                entry.variableContextVersion === contextVersion &&
+                this.isEntryCurrent(entry, liveModel) &&
+                entry.session?.sessionId === session.sessionId &&
+                entry.session?.generation === session.generation &&
+                entry.target?.id === target?.id &&
+                entry.target?.revision === target?.revision &&
+                currentTrust === true &&
+                entry.status === 'ready' &&
+                entry.activeCells.size === 0 &&
+                entry.queuedBatches.length === 0;
+            if (!stillCurrent) {
+                if (entry.pendingVariableInspection === pending) {
+                    entry.pendingVariableInspection = undefined;
+                    this.emitVariablesChanged();
+                }
+                return {
+                    ok: false,
+                    dropped: true,
+                    error: createNotebookError(
+                        'interrupted',
+                        pending.droppedReason ?? 'The notebook or kernel context changed while inspecting variables.'
+                    )
+                };
+            }
+            entry.pendingVariableInspection = undefined;
+            if (!result || result.schemaVersion !== NUKE_NOTEBOOK_SCHEMA_VERSION || typeof result.ok !== 'boolean') {
+                this.emitVariablesChanged();
+                return {
+                    ok: false,
+                    error: createNotebookError('unsupported', 'Unsupported variable inspection response.')
+                };
+            }
+            if (!result.ok) {
+                this.emitVariablesChanged();
+                return {
+                    ok: false,
+                    error: normalizeNotebookError(result.error ?? createNotebookError('unsupported', 'Variable inspection failed.'))
+                };
+            }
+            if (result.generation !== undefined && result.generation !== session.generation) {
+                this.emitVariablesChanged();
+                return {
+                    ok: false,
+                    dropped: true,
+                    error: createNotebookError('staleDocument', 'Variable inspection reply was for a stale kernel generation.')
+                };
+            }
+            const validated = validateVariableInspectResult(result);
+            if (!validated) {
+                this.emitVariablesChanged();
+                return {
+                    ok: false,
+                    error: createNotebookError('unsupported', 'Notebook kernel returned an invalid variable summary.')
+                };
+            }
+            entry.variableSnapshot = {
+                variables: validated.variables,
+                totalCount: validated.totalCount,
+                truncated: validated.truncated,
+                snapshotSequence: validated.snapshotSequence,
+                sessionId: session.sessionId,
+                generation: session.generation,
+                ...(target?.displayName ? { targetDisplayName: target.displayName } : {}),
+                inspectedAt: this.now(),
+                stale: false
+            };
+            this.emitVariablesChanged();
+            return { ok: true };
+        } catch (error) {
+            if (entry.pendingVariableInspection === pending) {
+                entry.pendingVariableInspection = undefined;
+                this.emitVariablesChanged();
+            }
+            return { ok: false, error: toNotebookError(error, 'transportLost') };
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Kernel execution entry points
     // -------------------------------------------------------------------------
@@ -1067,6 +1362,11 @@ export class NotebookSessionService implements Disposable {
             );
         }
         const entry = this.ensureEntry(uri, model);
+        this.invalidateVariableSnapshot(
+            entry,
+            'Code ran after this snapshot; refresh to see current variables.',
+            'Code execution started while inspecting variables.'
+        );
         const identityModel = model as unknown as NotebookModelIdentityLike;
         this.identity.syncModelSources(identityModel);
         const items: BatchItem[] = uniqueHandles.map((handle) => this.snapshotCell(entry, model, handle));
@@ -1137,6 +1437,11 @@ export class NotebookSessionService implements Disposable {
         if (!entry) {
             return;
         }
+        this.invalidateVariableSnapshot(
+            entry,
+            'Kernel execution was cancelled; refresh to inspect current variables.',
+            'Kernel execution was cancelled while inspecting variables.'
+        );
         const handleSet = new Set(handles);
         for (const batch of entry.queuedBatches) {
             for (const item of batch.items) {
@@ -1551,6 +1856,13 @@ export class NotebookSessionService implements Disposable {
             entry.session = { sessionId: entry.session.sessionId, generation: event.generation };
             this.emitSessionsChanged();
         }
+        if (event.kind !== 'sessionStatus') {
+            this.invalidateVariableSnapshot(
+                entry,
+                'Kernel activity may have changed variables; refresh to see current variables.',
+                'Kernel activity started while inspecting variables.'
+            );
+        }
         switch (event.kind) {
             case 'sessionStatus':
                 this.handleSessionStatus(entry, event);
@@ -1569,6 +1881,11 @@ export class NotebookSessionService implements Disposable {
     }
 
     protected handleSessionStatus(entry: NotebookEntry, event: Extract<NotebookServerEvent, { kind: 'sessionStatus' }>): void {
+        const variableReason =
+            event.status === 'busy' || event.status === 'interrupting'
+                ? 'Kernel activity may have changed variables; refresh to see current variables.'
+                : 'Kernel session changed; refresh to inspect current variables.';
+        this.invalidateVariableSnapshot(entry, variableReason, 'Kernel session changed while inspecting variables.');
         entry.status = event.status;
         if (event.target) {
             entry.target = cloneTarget(event.target);
@@ -1806,6 +2123,11 @@ export class NotebookSessionService implements Disposable {
         for (const entry of this.entries.values()) {
             const hadSession = !!entry.session;
             const error = createNotebookError('transportLost', 'The connection to the notebook session was lost.');
+            this.invalidateVariableSnapshot(
+                entry,
+                'The connection to the notebook session was lost; refresh after reconnecting.',
+                'Connection lost while inspecting variables.'
+            );
             this.cancelWorkLocally(entry, error.message, 'transportLost');
             entry.session = undefined;
             if (hadSession || entry.status !== 'stopped') {
@@ -1826,6 +2148,11 @@ export class NotebookSessionService implements Disposable {
     }
 
     protected removeEntry(entry: NotebookEntry, reason: string): void {
+        this.invalidateVariableSnapshot(
+            entry,
+            'The notebook was closed; its variable summary is no longer current.',
+            'Notebook closed while inspecting variables.'
+        );
         if (this.entries.get(entry.key) === entry) {
             this.entries.delete(entry.key);
         }
@@ -1878,7 +2205,53 @@ export class NotebookSessionService implements Disposable {
         this.entries.clear();
         this.invalidateReadinessCache();
         this.sessionsChangedEmitter.dispose();
+        this.variablesChangedEmitter.dispose();
     }
+}
+
+const VARIABLE_TYPE_SET = new Set<string>(NOTEBOOK_VARIABLE_TYPES);
+const VARIABLE_NAME_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function validateVariableInspectResult(
+    result: InspectVariablesResult
+): { variables: InspectedVariable[]; totalCount: number; truncated: boolean; snapshotSequence: number } | undefined {
+    if (
+        !Array.isArray(result.variables) ||
+        result.variables.length > NOTEBOOK_VARIABLE_LIMITS.maxRows ||
+        typeof result.totalCount !== 'number' ||
+        !Number.isSafeInteger(result.totalCount) ||
+        result.totalCount < result.variables.length ||
+        typeof result.truncated !== 'boolean' ||
+        typeof result.snapshotSequence !== 'number' ||
+        !Number.isSafeInteger(result.snapshotSequence) ||
+        result.snapshotSequence < 1 ||
+        (result.truncated !== true && result.totalCount !== result.variables.length)
+    ) {
+        return undefined;
+    }
+    const variables: InspectedVariable[] = [];
+    for (const entry of result.variables) {
+        const name = entry?.name;
+        const type = entry?.type;
+        if (
+            typeof name !== 'string' ||
+            name.length === 0 ||
+            unicodeCodePointLength(name) > NOTEBOOK_VARIABLE_LIMITS.maxNameLength ||
+            VARIABLE_NAME_CONTROL_PATTERN.test(name) ||
+            typeof type !== 'string' ||
+            type.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeLength ||
+            !VARIABLE_TYPE_SET.has(type)
+        ) {
+            return undefined;
+        }
+        variables.push({ name, type: type as NotebookVariableType });
+    }
+    return {
+        variables,
+        totalCount: result.totalCount,
+        truncated: result.truncated,
+        snapshotSequence: result.snapshotSequence
+    };
 }
 
 function uniqueNumbers(values: readonly number[]): number[] {

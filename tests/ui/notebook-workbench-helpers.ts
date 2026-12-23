@@ -262,6 +262,37 @@ export function writeWorkbenchProvenanceNotebook(workspace: string, relativePath
     );
 }
 
+/**
+ * Copy the reviewed parameterized shielding recipe example into the workspace.
+ * Its optional declared metadata is separate from the plain study example,
+ * whose plain `limit = 20` must never become a control.
+ */
+export function writeWorkbenchParameterizedNotebook(workspace: string, relativePath = 'parameterized-shielding.ipynb'): string {
+    const source = path.resolve('tests/ui/fixtures/parameterized-shielding-study.ipynb');
+    const destination = path.join(workspace, relativePath);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(source, destination);
+    return destination;
+}
+
+/** Copy the float parameter probe with a min/step grid for control consistency checks. */
+export function writeWorkbenchFloatParameterizedNotebook(workspace: string, relativePath = 'float-parameterized.ipynb'): string {
+    const source = path.resolve('tests/ui/fixtures/float-parameterized-study.ipynb');
+    const destination = path.join(workspace, relativePath);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(source, destination);
+    return destination;
+}
+
+/** Copy the boundary/legacy integer parameter probe for keyboard and slider steps. */
+export function writeWorkbenchBoundaryParameterizedNotebook(workspace: string, relativePath = 'boundary-parameterized.ipynb'): string {
+    const source = path.resolve('tests/ui/fixtures/boundary-parameterized-study.ipynb');
+    const destination = path.join(workspace, relativePath);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(source, destination);
+    return destination;
+}
+
 const TRANSPARENT_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+X5f5WQAAAABJRU5ErkJggg==';
 
 /**

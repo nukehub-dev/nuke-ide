@@ -39,6 +39,14 @@ function createFakeBackend() {
         getReadiness: vi.fn(async () => ({ ready: true })),
         startSession: vi.fn(async (_request: StartSessionRequest) => ({ ok: true, session: { sessionId: 'session-1', generation: 1 } })),
         executeBatch: vi.fn(async (request: ExecuteBatchRequest) => ({ ok: true, runId: request.runId })),
+        inspectVariables: vi.fn(async () => ({
+            schemaVersion: 1,
+            ok: true,
+            variables: [],
+            totalCount: 0,
+            truncated: false,
+            snapshotSequence: 1
+        })),
         interrupt: vi.fn(async (_request: SessionActionRequest) => ({ ok: true })),
         restart: vi.fn(async (_request: SessionActionRequest) => ({ ok: true, generation: 2 })),
         shutdown: vi.fn(async (_request: SessionActionRequest) => ({ ok: true })),

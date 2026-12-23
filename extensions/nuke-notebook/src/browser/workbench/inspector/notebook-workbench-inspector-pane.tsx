@@ -28,11 +28,13 @@
 /**
  * Embedded Workbench inspector pane.
  *
- * Shows real kernel/session state, contextual run/failure navigation, the
+ * Shows real kernel/session state, contextual run/failure navigation, declared
+ * numeric parameter controls when reviewed metadata resolves safely, the
  * selected (or explicitly last viewed) result with an explicit endpoint
- * summary from canonical chart data, and an in-memory pin list with inspect,
- * unpin and baseline/latest comparison routing. It never renders a Variables
- * tab, decorative parameter sliders or fake kernel activity.
+ * summary from canonical chart data, an explicit in-memory Variables snapshot
+ * of an already-idle kernel, and an in-memory pin list with inspect, unpin and
+ * baseline/latest comparison routing. It never shows fake kernel activity,
+ * invents controls for plain notebooks or starts a kernel to populate a tab.
  *
  * @module nuke-notebook/browser/workbench/inspector
  */
@@ -40,7 +42,16 @@
 import * as React from '@theia/core/shared/react';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NotebookWorkbenchContext } from '../notebook-workbench-context';
+import type { VariableSnapshotView } from '../../notebook-session-service';
+import type { WorkbenchInspectorTab } from '../layout/notebook-workbench-layout-model';
 import type { NavigationCellLike } from '../../ux/notebook-outline-navigation';
+import { NotebookWorkbenchParameterControls } from './notebook-workbench-parameter-controls';
+import {
+    VARIABLE_INSPECTION_NOTE,
+    formatVariableSnapshotMeta,
+    resolveVariableInspectionAvailability,
+    variableCountLabel
+} from './notebook-workbench-variables-model';
 import type { PinResult } from '../../results/notebook-results-pins';
 import type { PinnedResult } from '../../results/notebook-results-pins';
 import { describeOutputForNotice } from '../../results/notebook-results-widget-model';
@@ -141,8 +152,10 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
     const baseId = React.useId().replace(/[^A-Za-z0-9_-]/g, '');
     const sessionTabId = `${baseId}-tab-session`;
     const pinsTabId = `${baseId}-tab-pins`;
+    const variablesTabId = `${baseId}-tab-variables`;
     const sessionPanelId = `${baseId}-panel-session`;
     const pinsPanelId = `${baseId}-panel-pins`;
+    const variablesPanelId = `${baseId}-panel-variables`;
     const lifecycleMenuId = `${baseId}-kernel-menu`;
 
     const [menuOpen, setMenuOpen] = React.useState(false);
@@ -150,6 +163,8 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
     const [baselineKey, setBaselineKey] = React.useState('');
     const [latestKey, setLatestKey] = React.useState('');
     const [feedback, setFeedback] = React.useState<string | undefined>(undefined);
+    const [variableFeedback, setVariableFeedback] = React.useState<string | undefined>(undefined);
+    const [variableRequestPending, setVariableRequestPending] = React.useState(false);
     const [now, setNow] = React.useState(() => Date.now());
 
     const tabListRef = React.useRef<HTMLDivElement>(null);
@@ -220,6 +235,7 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         tryKeep(() => context.onDidChangeSelection?.(bump));
         tryKeep(() => context.resultsService?.onDidChange?.(bump));
         tryKeep(() => context.sessionService?.onDidChangeSessions?.(bump));
+        tryKeep(() => context.sessionService?.onDidChangeVariables?.(bump));
         tryKeep(() => context.executionStateService?.onDidChangeExecution?.(bump));
         tryKeep(() => context.kernelService?.onDidChangeSelectedKernel?.(bump));
         tryKeep(() => context.trustService?.onDidChangeWorkspaceTrust?.(() => bump()));
@@ -279,12 +295,15 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
             setBaselineKey('');
             setLatestKey('');
             setFeedback(undefined);
+            setVariableFeedback(undefined);
+            setVariableRequestPending(false);
             setMenuOpen(false);
         }
     }, [context, model]);
 
     React.useEffect(() => {
         setFeedback(undefined);
+        setVariableFeedback(undefined);
         setMenuOpen(false);
     }, [tab]);
 
@@ -633,16 +652,23 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         }
     };
 
-    const focusTab = (nextTab: 'session' | 'pins'): void => {
+    const focusTab = (nextTab: WorkbenchInspectorTab): void => {
         context.setActiveInspectorTab(nextTab);
-        const targetId = nextTab === 'session' ? sessionTabId : pinsTabId;
+        const targetId = nextTab === 'session' ? sessionTabId : nextTab === 'pins' ? pinsTabId : variablesTabId;
         tabListRef.current?.querySelector<HTMLButtonElement>(`#${targetId}`)?.focus();
     };
 
     const handleTabListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home' || event.key === 'End') {
             event.preventDefault();
-            const next = event.key === 'Home' ? 'session' : event.key === 'End' ? 'pins' : tab === 'session' ? 'pins' : 'session';
+            const order: readonly WorkbenchInspectorTab[] = ['session', 'pins', 'variables'];
+            const currentIndex = Math.max(0, order.indexOf(tab));
+            const next =
+                event.key === 'Home'
+                    ? order[0]
+                    : event.key === 'End'
+                      ? order[order.length - 1]
+                      : order[(currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + order.length) % order.length];
             focusTab(next);
         }
     };
@@ -858,6 +884,8 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                 </div>
             </div>
 
+            {model && <NotebookWorkbenchParameterControls model={model} context={context} />}
+
             {runPresentation && (
                 <section className="nuke-notebook-workbench-inspector-section" aria-label="Run status">
                     <h3 className="nuke-notebook-workbench-inspector-label">RUN</h3>
@@ -999,6 +1027,168 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
             )}
         </div>
     );
+
+    const renderVariablesTab = (): React.ReactNode => {
+        const uri = model?.uri;
+        let snapshot: VariableSnapshotView | undefined;
+        let serviceInspecting = false;
+        if (model && uri && context.sessionService) {
+            try {
+                snapshot = context.sessionService.getVariableSnapshot?.(uri);
+                serviceInspecting = context.sessionService.isInspectingVariables?.(uri) === true;
+            } catch {
+                snapshot = undefined;
+                serviceInspecting = false;
+            }
+        }
+        const inspecting = serviceInspecting || variableRequestPending;
+        const sessionPresent = !!sessionStateRaw?.session;
+        const idle =
+            sessionPresent &&
+            sessionStateRaw?.status === 'ready' &&
+            (sessionStateRaw.activeCellHandles?.length ?? 0) === 0 &&
+            (sessionStateRaw.queuedCellHandles?.length ?? 0) === 0 &&
+            executingHandles.length === 0;
+        const availability = resolveVariableInspectionAvailability({
+            sessionServiceAvailable: !!context.sessionService,
+            trusted: context.isWorkspaceTrusted(),
+            sessionPresent,
+            idle,
+            inspecting,
+            snapshotExists: !!snapshot
+        });
+        const handleInspectVariables = async (): Promise<void> => {
+            const liveModel = context.model;
+            const service = context.sessionService;
+            if (!availability.enabled || !liveModel || !service) {
+                return;
+            }
+            setVariableRequestPending(true);
+            setVariableFeedback(undefined);
+            try {
+                const result = await service.inspectVariables(liveModel.uri);
+                if (!mountedRef.current) {
+                    return;
+                }
+                if (!result.ok) {
+                    setVariableFeedback(result.error?.message ?? 'Variable inspection failed.');
+                }
+            } catch {
+                if (mountedRef.current) {
+                    setVariableFeedback('Variable inspection failed; notebook content was not changed.');
+                }
+            } finally {
+                if (mountedRef.current) {
+                    setVariableRequestPending(false);
+                }
+            }
+        };
+        return (
+            <div
+                className="nuke-notebook-workbench-inspector-tab-panel"
+                role="tabpanel"
+                id={variablesPanelId}
+                aria-labelledby={variablesTabId}
+            >
+                <p className="nuke-notebook-workbench-inspector-note">{VARIABLE_INSPECTION_NOTE}</p>
+                <section className="nuke-notebook-workbench-inspector-section" aria-label="Kernel variables">
+                    <h3 className="nuke-notebook-workbench-inspector-label">VARIABLES</h3>
+                    <div className="nuke-notebook-workbench-inspector-variable-actions">
+                        <Tooltip content={availability.reason ?? availability.label} position="top">
+                            <button
+                                type="button"
+                                className={`nuke-notebook-workbench-inspector-button${availability.enabled ? '' : ' nuke-notebook-workbench-inspector-disabled'}`}
+                                aria-label={availability.label}
+                                aria-disabled={availability.enabled ? undefined : 'true'}
+                                onClick={() => {
+                                    if (availability.enabled) {
+                                        void handleInspectVariables();
+                                    }
+                                }}
+                            >
+                                {availability.label}
+                            </button>
+                        </Tooltip>
+                        {snapshot && (
+                            <span className="nuke-notebook-workbench-inspector-variable-count">{variableCountLabel(snapshot)}</span>
+                        )}
+                    </div>
+                    {!availability.enabled && availability.reason && (
+                        <p className="nuke-notebook-workbench-inspector-note" role="note">
+                            {availability.reason}
+                        </p>
+                    )}
+                    {variableFeedback && (
+                        <p className="nuke-notebook-workbench-inspector-stale" role="alert">
+                            {variableFeedback}
+                        </p>
+                    )}
+                    {snapshot ? (
+                        <>
+                            <p className="nuke-notebook-workbench-inspector-variable-meta">
+                                {formatVariableSnapshotMeta(snapshot, model?.uri.path.base)}
+                            </p>
+                            <div className="nuke-notebook-workbench-inspector-variable-actions">
+                                <button
+                                    type="button"
+                                    className="nuke-notebook-workbench-inspector-action"
+                                    aria-label="Return to Notebook"
+                                    onClick={() => {
+                                        try {
+                                            context.focusNotebook?.();
+                                        } catch {
+                                            // Focus return is best effort.
+                                        }
+                                    }}
+                                >
+                                    Return to Notebook
+                                </button>
+                            </div>
+                            {snapshot.stale && (
+                                <p className="nuke-notebook-workbench-inspector-stale" role="note">
+                                    {snapshot.staleReason ?? 'This variable snapshot is stale.'} Refresh to inspect current variables.
+                                </p>
+                            )}
+                            {snapshot.variables.length === 0 ? (
+                                <p className="nuke-notebook-workbench-inspector-empty">No user variables are defined in this snapshot.</p>
+                            ) : (
+                                <div className="nuke-notebook-workbench-inspector-variable-table-wrap">
+                                    <table
+                                        className="nuke-notebook-workbench-inspector-variable-table"
+                                        aria-label="Kernel variable snapshot"
+                                    >
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">Name</th>
+                                                <th scope="col">Type</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {snapshot.variables.map((variable) => (
+                                                <tr key={variable.name}>
+                                                    <td>
+                                                        <code>{variable.name}</code>
+                                                    </td>
+                                                    <td>{variable.type}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                            <p className="nuke-notebook-workbench-inspector-note">
+                                Snapshot only. Refresh explicitly after code runs; stale snapshots are never reused automatically.
+                            </p>
+                        </>
+                    ) : (
+                        <p className="nuke-notebook-workbench-inspector-empty">
+                            No variable snapshot yet. The kernel is not started or inspected until you choose the button above.
+                        </p>
+                    )}
+                </section>
+            </div>
+        );
+    };
 
     const renderCompareOption = (choice: CompareChoice): React.ReactNode => (
         <option key={choice.key} value={choice.key}>
@@ -1203,6 +1393,18 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                     >
                         Pins · {pins.length}
                     </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        id={variablesTabId}
+                        className={`nuke-notebook-workbench-inspector-tab${tab === 'variables' ? ' nuke-notebook-workbench-inspector-tab-active' : ''}`}
+                        aria-selected={tab === 'variables'}
+                        aria-controls={variablesPanelId}
+                        tabIndex={tab === 'variables' ? 0 : -1}
+                        onClick={() => context.setActiveInspectorTab('variables')}
+                    >
+                        Variables
+                    </button>
                 </div>
                 <Tooltip content="Close inspector" position="bottom">
                     <button
@@ -1220,6 +1422,8 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                     <p className="nuke-notebook-workbench-inspector-empty">This notebook is no longer open.</p>
                 ) : tab === 'pins' ? (
                     renderPinsTab()
+                ) : tab === 'variables' ? (
+                    renderVariablesTab()
                 ) : (
                     renderSessionTab()
                 )}

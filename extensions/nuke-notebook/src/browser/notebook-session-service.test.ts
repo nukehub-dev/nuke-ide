@@ -25,6 +25,8 @@ import { NUKE_NOTEBOOK_SCHEMA_VERSION } from '../common/nuke-notebook-protocol';
 import type {
     ExecuteBatchRequest,
     ExecuteBatchResult,
+    InspectVariablesRequest,
+    InspectVariablesResult,
     NukeNotebookBackendServiceInterface,
     NotebookError,
     NotebookEventPayload,
@@ -252,6 +254,14 @@ class FakeBackend implements NukeNotebookBackendServiceInterface, BackendEvents 
     readonly executeBatch = vi.fn(async (request: ExecuteBatchRequest): Promise<ExecuteBatchResult> => ({
         ok: true,
         runId: request.runId
+    }));
+    readonly inspectVariables = vi.fn(async (_request: InspectVariablesRequest): Promise<InspectVariablesResult> => ({
+        schemaVersion: 1,
+        ok: true,
+        variables: [],
+        totalCount: 0,
+        truncated: false,
+        snapshotSequence: 1
     }));
     readonly interrupt = vi.fn(async (_request: SessionActionRequest): Promise<{ ok: boolean; error?: NotebookError }> => ({ ok: true }));
     readonly restart = vi.fn(async (_request: SessionActionRequest) => ({ ok: true, generation: 2 }));
@@ -1109,6 +1119,266 @@ describe('NotebookSessionService', () => {
         await run;
         expect(second.completeCount).toBe(1);
         expect(backend.startSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('inspects variables only on an existing trusted idle session and stores an in-memory snapshot', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri, trustService } = harness;
+        const noSession = await service.inspectVariables(uri);
+        expect(noSession).toMatchObject({ ok: false, error: { code: 'unavailableTarget' } });
+        expect(backend.inspectVariables).not.toHaveBeenCalled();
+        expect(backend.startSession).not.toHaveBeenCalled();
+        expect(service.getVariableSnapshot(uri)).toBeUndefined();
+
+        trustService.getWorkspaceTrust.mockResolvedValueOnce(false);
+        const untrusted = await service.inspectVariables(uri);
+        expect(untrusted).toMatchObject({ ok: false, error: { code: 'denied' } });
+        expect(backend.inspectVariables).not.toHaveBeenCalled();
+        trustService.getWorkspaceTrust.mockResolvedValue(true);
+
+        await service.startSessionForNotebook(uri, TARGET_A);
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [
+                { name: 'alpha', type: 'int' },
+                { name: 'items', type: 'list' }
+            ],
+            totalCount: 2,
+            truncated: false,
+            snapshotSequence: 4,
+            generation: 1
+        });
+        let variableEvents = 0;
+        service.onDidChangeVariables(() => {
+            variableEvents += 1;
+        });
+        const outcome = await service.inspectVariables(uri);
+        expect(outcome).toEqual({ ok: true });
+        expect(backend.inspectVariables).toHaveBeenCalledTimes(1);
+        const request = backend.inspectVariables.mock.calls[0][0];
+        expect(request).toMatchObject({
+            schemaVersion: 1,
+            session: { sessionId: 'sess-1', generation: 1 },
+            document: { uri: uri.toString(), modelId: expect.any(String) }
+        });
+        const snapshot = service.getVariableSnapshot(uri);
+        expect(snapshot).toMatchObject({
+            variables: [
+                { name: 'alpha', type: 'int' },
+                { name: 'items', type: 'list' }
+            ],
+            totalCount: 2,
+            truncated: false,
+            snapshotSequence: 4,
+            sessionId: 'sess-1',
+            generation: 1,
+            targetDisplayName: TARGET_A.displayName,
+            stale: false
+        });
+        expect(snapshot?.inspectedAt).toEqual(expect.any(Number));
+        expect(variableEvents).toBeGreaterThanOrEqual(2);
+        // Views are isolated copies.
+        (snapshot!.variables[0] as { name: string }).name = 'mutated';
+        expect(service.getVariableSnapshot(uri)?.variables[0].name).toBe('alpha');
+    });
+
+    it('marks snapshots stale after runs, edits, restarts and trust changes and rejects busy or malformed inspection', async () => {
+        const harness = makeHarness([new FakeCell(1, 'x = 1')]);
+        const { backend, service, uri, model, trustService, emit } = harness;
+        await service.startSessionForNotebook(uri, TARGET_A);
+        backend.inspectVariables.mockResolvedValue({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: 'x', type: 'int' }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 1,
+            generation: 1
+        });
+        await expect(service.inspectVariables(uri)).resolves.toEqual({ ok: true });
+        expect(service.getVariableSnapshot(uri)?.stale).toBe(false);
+
+        model.setSource(1, 'x = 2');
+        expect(service.getVariableSnapshot(uri)).toMatchObject({
+            stale: true,
+            staleReason: expect.stringContaining('Notebook content changed')
+        });
+
+        await expect(service.inspectVariables(uri)).resolves.toEqual({ ok: true });
+        let release: (() => void) | undefined;
+        backend.executeBatch.mockImplementationOnce(async (request) => {
+            await new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            return { ok: true, runId: request.runId };
+        });
+        const run = service.executeCellsFromKernel(uri, [1], { id: 'kernel-a', target: TARGET_A });
+        await vi.waitFor(() => expect(backend.executeBatch).toHaveBeenCalledTimes(1));
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'busy' }
+        });
+        expect(service.getVariableSnapshot(uri)).toMatchObject({
+            stale: true,
+            staleReason: expect.stringContaining('Code ran')
+        });
+        const request = backend.executeBatch.mock.calls[0][0];
+        emit({ kind: 'cellFinished', runId: request.runId, cellHandle: 1, status: 'ok', executionCount: 1 }, request.session);
+        emit({ kind: 'batchFinished', runId: request.runId, status: 'ok' }, request.session);
+        release!();
+        await run;
+        await expect(service.inspectVariables(uri)).resolves.toEqual({ ok: true });
+
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: 'bad', type: 'not-a-type' as never }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 2,
+            generation: 1
+        });
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+        expect(service.getVariableSnapshot(uri)?.variables[0].name).toBe('x');
+
+        trustService.getWorkspaceTrust.mockResolvedValueOnce(false);
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'denied' }
+        });
+        trustService.getWorkspaceTrust.mockResolvedValue(true);
+        await service.restartNotebook(uri, true);
+        expect(service.getVariableSnapshot(uri)?.stale).toBe(true);
+    });
+
+    it('drops in-flight variable inspection replies after edits, run context changes, trust revocation or restart', async () => {
+        const harness = makeHarness([new FakeCell(1, 'x = 1')]);
+        const { backend, service, uri, model, trustService } = harness;
+        await service.startSessionForNotebook(uri, TARGET_A);
+        let resolveInspect: ((value: InspectVariablesResult) => void) | undefined;
+        backend.inspectVariables.mockImplementationOnce(
+            () =>
+                new Promise<InspectVariablesResult>((resolve) => {
+                    resolveInspect = resolve;
+                })
+        );
+        const pending = service.inspectVariables(uri);
+        await vi.waitFor(() => expect(backend.inspectVariables).toHaveBeenCalledTimes(1));
+        expect(service.isInspectingVariables(uri)).toBe(true);
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'busy' }
+        });
+        model.setSource(1, 'x = 2');
+        expect(service.isInspectingVariables(uri)).toBe(false);
+        resolveInspect!({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: 'x', type: 'int' }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 1,
+            generation: 1
+        });
+        await expect(pending).resolves.toMatchObject({
+            ok: false,
+            dropped: true,
+            error: { code: 'interrupted' }
+        });
+        expect(service.getVariableSnapshot(uri)).toBeUndefined();
+
+        backend.inspectVariables.mockImplementationOnce(
+            () =>
+                new Promise<InspectVariablesResult>((resolve) => {
+                    resolveInspect = resolve;
+                })
+        );
+        const revoked = service.inspectVariables(uri);
+        await vi.waitFor(() => expect(backend.inspectVariables).toHaveBeenCalledTimes(2));
+        trustService.getWorkspaceTrust.mockResolvedValue(false);
+        resolveInspect!({
+            schemaVersion: 1,
+            ok: false,
+            error: { code: 'denied', message: 'denied', retryable: false, terminal: true }
+        });
+        await expect(revoked).resolves.toMatchObject({ ok: false, dropped: true });
+        expect(service.getVariableSnapshot(uri)).toBeUndefined();
+        trustService.getWorkspaceTrust.mockResolvedValue(true);
+
+        backend.inspectVariables.mockImplementationOnce(
+            () =>
+                new Promise<InspectVariablesResult>((resolve) => {
+                    resolveInspect = resolve;
+                })
+        );
+        const restarted = service.inspectVariables(uri);
+        await vi.waitFor(() => expect(backend.inspectVariables).toHaveBeenCalledTimes(3));
+        await expect(service.restartNotebook(uri, true)).resolves.toMatchObject({ ok: true });
+        resolveInspect!({ schemaVersion: 1, ok: true, variables: [], totalCount: 0, truncated: false, snapshotSequence: 1 });
+        await expect(restarted).resolves.toMatchObject({ ok: false, dropped: true, error: { code: 'interrupted' } });
+        expect(service.getVariableSnapshot(uri)).toBeUndefined();
+    });
+
+    it('drops blank inspection variables metadata into fail-closed errors', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri } = harness;
+        await service.startSessionForNotebook(uri, TARGET_A);
+        backend.inspectVariables.mockResolvedValueOnce({ schemaVersion: 2, ok: true, variables: [] });
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 1
+        });
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: false,
+            error: { code: 'timeout', message: 'Variable inspection timed out.', retryable: true, terminal: false }
+        });
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'timeout' }
+        });
+
+        const unicodeName = '\u{20000}'.repeat(41);
+        expect(unicodeName.length).toBe(82);
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: unicodeName, type: 'int' }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 2
+        });
+        await expect(service.inspectVariables(uri)).resolves.toEqual({ ok: true });
+        expect(service.getVariableSnapshot(uri)?.variables).toEqual([{ name: unicodeName, type: 'int' }]);
+
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: '\u{20000}'.repeat(81), type: 'int' }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 3
+        });
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
     });
 });
 

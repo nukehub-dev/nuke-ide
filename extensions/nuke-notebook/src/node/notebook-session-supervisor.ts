@@ -55,13 +55,20 @@ import {
     ExecuteBatchRequest,
     ExecuteBatchResult,
     ExecuteCellRequest,
+    InspectVariablesRequest,
+    InspectVariablesResult,
+    InspectedVariable,
     NOTEBOOK_LIMITS,
+    NOTEBOOK_VARIABLE_LIMITS,
+    NOTEBOOK_VARIABLE_TYPES,
     NUKE_NOTEBOOK_SCHEMA_VERSION,
+    unicodeCodePointLength,
     NotebookError,
     NotebookErrorCode,
     NotebookEventPayload,
     NotebookOutputItem,
     NotebookServerEvent,
+    NotebookVariableType,
     PythonTargetRef,
     RestartSessionResult,
     SessionActionRequest,
@@ -93,6 +100,7 @@ export interface NotebookSessionSupervisorOptions {
     startupTimeoutMs: number;
     interruptAckMs: number;
     shutdownGraceMs: number;
+    variableInspectTimeoutMs: number;
     runtimeRoot?: string;
     env: NodeJS.ProcessEnv;
 }
@@ -224,16 +232,92 @@ function outputItemBytes(item: NotebookOutputItem): number {
     return Buffer.byteLength(item.data, 'utf8');
 }
 
+const VARIABLE_TYPE_SET = new Set<string>(NOTEBOOK_VARIABLE_TYPES);
+const VARIABLE_NAME_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function parseInspectVariablesHelperResult(
+    raw: Record<string, unknown>
+): { ok: true; data: Omit<PendingCommandResult, 'ok'> } | { ok: false; error: NotebookError } {
+    const invalid = (): { ok: false; error: NotebookError } => ({
+        ok: false,
+        error: createNotebookError('unsupported', 'Notebook kernel returned an invalid variable summary.')
+    });
+    if (raw.schemaVersion !== NUKE_NOTEBOOK_SCHEMA_VERSION) {
+        return {
+            ok: false,
+            error: createNotebookError('unsupported', 'Unsupported variable inspection protocol version.')
+        };
+    }
+    if (!Array.isArray(raw.variables) || raw.variables.length > NOTEBOOK_VARIABLE_LIMITS.maxRows) {
+        return invalid();
+    }
+    const variables: InspectedVariable[] = [];
+    for (const entry of raw.variables) {
+        if (!isRecord(entry)) {
+            return invalid();
+        }
+        const name = entry.name;
+        const type = entry.type;
+        if (
+            typeof name !== 'string' ||
+            name.length === 0 ||
+            unicodeCodePointLength(name) > NOTEBOOK_VARIABLE_LIMITS.maxNameLength ||
+            VARIABLE_NAME_CONTROL_PATTERN.test(name) ||
+            typeof type !== 'string' ||
+            type.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeLength ||
+            !VARIABLE_TYPE_SET.has(type)
+        ) {
+            return invalid();
+        }
+        variables.push({ name, type: type as NotebookVariableType });
+    }
+    if (
+        typeof raw.totalCount !== 'number' ||
+        !Number.isSafeInteger(raw.totalCount) ||
+        raw.totalCount < variables.length ||
+        typeof raw.truncated !== 'boolean' ||
+        typeof raw.snapshotSequence !== 'number' ||
+        !Number.isSafeInteger(raw.snapshotSequence) ||
+        raw.snapshotSequence < 1
+    ) {
+        return invalid();
+    }
+    if (raw.truncated !== true && raw.totalCount !== variables.length) {
+        return invalid();
+    }
+    if (Buffer.byteLength(JSON.stringify(variables), 'utf8') > NOTEBOOK_VARIABLE_LIMITS.maxResponseBytes) {
+        return invalid();
+    }
+    return {
+        ok: true,
+        data: {
+            variables,
+            totalCount: raw.totalCount,
+            truncated: raw.truncated,
+            snapshotSequence: raw.snapshotSequence
+        }
+    };
+}
+
 interface PendingStart {
     resolve: (outcome: { ok: true } | { ok: false; error: NotebookError }) => void;
     timer: NodeJS.Timeout;
 }
 
+interface PendingCommandResult {
+    ok: boolean;
+    error?: NotebookError;
+    variables?: InspectedVariable[];
+    totalCount?: number;
+    truncated?: boolean;
+    snapshotSequence?: number;
+}
+
 interface PendingCommand {
-    command: 'interrupt' | 'restart' | 'shutdown';
+    command: 'interrupt' | 'restart' | 'shutdown' | 'inspectVariables';
     expectedGeneration: number;
     timer: NodeJS.Timeout;
-    resolve: (result: { ok: boolean; error?: NotebookError }) => void;
+    resolve: (result: PendingCommandResult) => void;
 }
 
 interface ActiveBatch {
@@ -308,6 +392,7 @@ export class NotebookSessionSupervisor {
             startupTimeoutMs: NOTEBOOK_LIMITS.startupTimeoutMs,
             interruptAckMs: NOTEBOOK_LIMITS.interruptAckMs,
             shutdownGraceMs: NOTEBOOK_LIMITS.shutdownGraceMs,
+            variableInspectTimeoutMs: NOTEBOOK_VARIABLE_LIMITS.inspectTimeoutMs + 500,
             env: {}
         };
     }
@@ -592,6 +677,16 @@ export class NotebookSessionSupervisor {
         if (validation.error) {
             return { ok: false, runId, error: validation.error };
         }
+        if (this.pendingInspection(record)) {
+            return {
+                ok: false,
+                runId,
+                error: createNotebookError('busy', 'Notebook kernel is inspecting variables.', {
+                    retryable: true,
+                    terminal: false
+                })
+            };
+        }
         const stopOnError = request.stopOnError !== false;
         const expectedGeneration = record.generation;
         const sanitizedRequest: ExecuteBatchRequest = {
@@ -608,6 +703,74 @@ export class NotebookSessionSupervisor {
             () => undefined
         );
         return task;
+    }
+
+    async inspectVariables(ownerId: string, request: InspectVariablesRequest): Promise<InspectVariablesResult> {
+        const schemaVersion = request && typeof request.schemaVersion === 'number' ? request.schemaVersion : NUKE_NOTEBOOK_SCHEMA_VERSION;
+        const failure = (error: NotebookError, generation?: number): InspectVariablesResult => ({
+            schemaVersion,
+            ok: false,
+            ...(generation !== undefined ? { generation } : {}),
+            error
+        });
+        if (!request || request.schemaVersion !== NUKE_NOTEBOOK_SCHEMA_VERSION) {
+            return failure(createNotebookError('unsupported', 'Unsupported variable inspection protocol version.'));
+        }
+        const record = request.session ? this.sessions.get(request.session.sessionId) : undefined;
+        if (!record) {
+            return failure(createNotebookError('staleDocument', 'Notebook session is no longer active.'));
+        }
+        if (record.ownerId !== ownerId) {
+            return failure(createNotebookError('denied', 'Notebook session is not owned by this client.'), record.generation);
+        }
+        if (
+            !isRecord(request.document) ||
+            !request.session ||
+            request.session.generation !== record.generation ||
+            !this.acceptDocumentRevision(record, request.document)
+        ) {
+            return failure(createNotebookError('staleDocument', 'Notebook document or session generation is stale.'), record.generation);
+        }
+        if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
+            return failure(createNotebookError('staleDocument', 'Notebook session is no longer active.'), record.generation);
+        }
+        if (!record.ready || record.status !== 'ready' || record.activeBatch || record.queuedBatches > 0) {
+            return failure(
+                createNotebookError('busy', 'Notebook kernel is not idle.', { retryable: true, terminal: false }),
+                record.generation
+            );
+        }
+        if (this.pendingInspection(record)) {
+            return failure(
+                createNotebookError('busy', 'Variable inspection is already in progress.', {
+                    retryable: true,
+                    terminal: false
+                }),
+                record.generation
+            );
+        }
+        const expectedGeneration = record.generation;
+        const outcome = await this.awaitCommand(record, 'inspectVariables', expectedGeneration, this.options.variableInspectTimeoutMs);
+        if (!outcome.ok) {
+            return failure(outcome.error ?? createNotebookError('timeout', 'Variable inspection failed.'), expectedGeneration);
+        }
+        if (
+            outcome.variables === undefined ||
+            outcome.totalCount === undefined ||
+            outcome.truncated === undefined ||
+            outcome.snapshotSequence === undefined
+        ) {
+            return failure(createNotebookError('unsupported', 'Notebook kernel returned an invalid variable summary.'), expectedGeneration);
+        }
+        return {
+            schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION,
+            ok: true,
+            variables: outcome.variables,
+            totalCount: outcome.totalCount,
+            truncated: outcome.truncated,
+            snapshotSequence: outcome.snapshotSequence,
+            generation: expectedGeneration
+        };
     }
 
     async interrupt(ownerId: string, request: SessionActionRequest): Promise<SessionActionResult> {
@@ -664,6 +827,10 @@ export class NotebookSessionSupervisor {
             retryable: true,
             terminal: false
         });
+        const pendingInspection = this.pendingInspection(record);
+        if (pendingInspection) {
+            this.resolvePendingCommand(record, pendingInspection, { ok: false, error: cancelError }, record.generation);
+        }
         this.failActiveBatch(record, cancelError, { cellStatus: 'interrupted', batchStatus: 'cancelled' });
         const nextGeneration = record.generation + 1;
         const requestId = randomUUID();
@@ -1318,13 +1485,22 @@ export class NotebookSessionSupervisor {
         }
     }
 
+    private pendingInspection(record: SessionRecord): string | undefined {
+        for (const [requestId, pending] of record.pendingCommands) {
+            if (pending.command === 'inspectVariables') {
+                return requestId;
+            }
+        }
+        return undefined;
+    }
+
     private awaitCommand(
         record: SessionRecord,
         command: PendingCommand['command'],
         expectedGeneration: number,
         timeoutMs: number,
         requestId: string = randomUUID()
-    ): Promise<{ ok: boolean; error?: NotebookError }> {
+    ): Promise<PendingCommandResult> {
         return new Promise((resolve) => {
             const timer = setTimeout(
                 () => {
@@ -1338,7 +1514,9 @@ export class NotebookSessionSupervisor {
                             ? 'Notebook kernel restart timed out.'
                             : command === 'interrupt'
                               ? 'Notebook kernel interrupt was not acknowledged in time.'
-                              : 'Notebook helper command timed out.';
+                              : command === 'inspectVariables'
+                                ? 'Notebook variable inspection timed out.'
+                                : 'Notebook helper command timed out.';
                     resolve({ ok: false, error: createNotebookError('timeout', message, { retryable: true, terminal: false }) });
                 },
                 Math.max(1, timeoutMs)
@@ -1349,7 +1527,12 @@ export class NotebookSessionSupervisor {
                 timer,
                 resolve
             });
-            const sent = this.sendFrame(record, { type: command, requestId, generation: expectedGeneration });
+            const sent = this.sendFrame(record, {
+                type: command,
+                requestId,
+                generation: expectedGeneration,
+                ...(command === 'inspectVariables' ? { schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION } : {})
+            });
             if (!sent) {
                 const pending = record.pendingCommands.get(requestId);
                 if (pending) {
@@ -1414,6 +1597,16 @@ export class NotebookSessionSupervisor {
             }
             const pending = record.pendingCommands.get(requestId);
             const ok = raw.ok === true;
+            if (ok && pending?.command === 'inspectVariables') {
+                const parsed = parseInspectVariablesHelperResult(raw);
+                this.resolvePendingCommand(
+                    record,
+                    requestId,
+                    parsed.ok ? { ok: true, ...parsed.data } : { ok: false, error: parsed.error },
+                    generation
+                );
+                return;
+            }
             const error = ok ? undefined : this.parseHelperError(raw.error, pending?.command === 'restart' ? 'setupRequired' : 'timeout');
             this.resolvePendingCommand(record, requestId, { ok, error }, generation);
             return;
@@ -1474,7 +1667,7 @@ export class NotebookSessionSupervisor {
     private resolvePendingCommand(
         record: SessionRecord,
         requestId: string,
-        result: { ok: boolean; error?: NotebookError },
+        result: PendingCommandResult,
         generation: number | undefined
     ): void {
         const pending = record.pendingCommands.get(requestId);

@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   title and series legend.
 - nuke-notebook: Verified Notebook inputs open in Nuke Visualizer only from the workspace root containing the open
   notebook through single-use fingerprint authorization, so another root's identically named file is never substituted.
+- nuke-notebook: Workbench inspector adds validated declared numeric parameter controls that preview and apply
+  literal-only undoable source edits from optional removable metadata while preserving precision, integer targets, step alignment and Python types.
+- nuke-notebook: Workbench inspector adds an explicit in-memory Variables snapshot tab for a trusted idle native kernel,
+  bounded to names and coarse types with disclosed silent-request hook semantics, timeout and stale-context invalidation.
 - nuke-notebook: Standard `.ipynb` files run in explicit local Python environments through a native kernel controller with
   interrupt, restart, shutdown, safe saves, passive output policy, outline navigation, frozen pins and explicit comparisons.
 - nuke-notebook: Analyze in Notebook recipes preview and insert editable Markdown and Python cells for OpenMC statepoints,

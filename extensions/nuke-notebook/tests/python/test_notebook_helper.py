@@ -78,6 +78,138 @@ def test_encode_frame_rejects_non_objects():
         helper.encode_frame(None)  # type: ignore[arg-type]
 
 
+def test_variable_summary_parser_bounds_malformed_rows_and_protocol_values():
+    text = repr(
+        [
+            "nuke-variables-v1",
+            101,
+            True,
+            [(f"value_{index}", "int" if index % 2 == 0 else "list") for index in range(101)],
+        ]
+    )
+    variables, total, truncated = helper.parse_variable_summary_literal(text)
+    assert len(variables) == helper.VARIABLE_INSPECT_MAX_ROWS
+    assert total == 101
+    assert truncated is True
+    assert variables[0] == {"name": "value_0", "type": "int"}
+    assert variables[-1] == {"name": "value_99", "type": "list"}
+
+    for bad in (
+        "not a literal",
+        "['wrong-tag', 1, False, []]",
+        "['nuke-variables-v1', -1, False, []]",
+        "['nuke-variables-v1', 1, 'no', []]",
+        "['nuke-variables-v1', 1, False, [('x', 'unsupported')]]",
+        "['nuke-variables-v1', 1, False, [(123, 'int')]]",
+        "['nuke-variables-v1', 1, False, [('x', 'int', 'extra')]]",
+        "['nuke-variables-v1', 0, False, [('x', 'int')]]",
+    ):
+        with pytest.raises(helper.InspectVariablesError):
+            helper.parse_variable_summary_literal(bad)
+
+
+def test_variable_summary_parser_skips_unsupported_names_and_reports_truncation():
+    long_name = "x" * (helper.VARIABLE_INSPECT_MAX_NAME_LENGTH + 1)
+    supplementary_name = "\U00020000" * 41
+    assert len(supplementary_name) == 41
+    assert len(supplementary_name.encode("utf-16-le")) // 2 == 82
+    unicode_literal = repr(["nuke-variables-v1", 1, False, [(supplementary_name, "int")]])
+    variables, total, truncated = helper.parse_variable_summary_literal(unicode_literal)
+    assert variables == [{"name": supplementary_name, "type": "int"}]
+    assert total == 1
+    assert truncated is False
+
+    bounded = repr(["nuke-variables-v1", 2, False, [("ok", "float"), ("items", "list")]])
+    variables, total, truncated = helper.parse_variable_summary_literal(bounded)
+    assert variables == [{"name": "ok", "type": "float"}, {"name": "items", "type": "list"}]
+    assert total == 2
+    assert truncated is False
+
+    with_long = repr(
+        [
+            "nuke-variables-v1",
+            2,
+            False,
+            [(long_name, "int"), ("normal", "float")],
+        ]
+    )
+    variables, total, truncated = helper.parse_variable_summary_literal(with_long)
+    assert variables == [{"name": "normal", "type": "float"}]
+    assert total == 2
+    assert truncated is True
+
+    for unsupported in ("", "bad\nname", "bad\x7fname"):
+        text = repr(
+            [
+                "nuke-variables-v1",
+                2,
+                False,
+                [(unsupported, "int"), ("kept", "dict")],
+            ]
+        )
+        variables, total, truncated = helper.parse_variable_summary_literal(text)
+        assert variables == [{"name": "kept", "type": "dict"}]
+        assert total == 2
+        assert truncated is True
+
+
+def test_variable_summary_parser_enforces_byte_limit_before_literal_eval(monkeypatch):
+    valid = repr(["nuke-variables-v1", 1, False, [("alpha", "int")]])
+    assert helper.parse_variable_summary_literal(valid) == (
+        [{"name": "alpha", "type": "int"}],
+        1,
+        False,
+    )
+
+    literal_eval_called = False
+
+    def fail_literal_eval(_text: str) -> Any:
+        nonlocal literal_eval_called
+        literal_eval_called = True
+        raise AssertionError("ast.literal_eval must not run for oversized summaries")
+
+    monkeypatch.setattr(helper.ast, "literal_eval", fail_literal_eval)
+    oversized_secret = "secret-value-do-not-echo"
+    oversized = repr(
+        [
+            "nuke-variables-v1",
+            1,
+            False,
+            [(f"{oversized_secret}-" + "x" * helper.VARIABLE_INSPECT_MAX_RESPONSE_BYTES, "int")],
+        ]
+    )
+    assert len(oversized.encode("utf-8")) > helper.VARIABLE_INSPECT_MAX_RESPONSE_BYTES
+    with pytest.raises(helper.InspectVariablesError) as caught:
+        helper.parse_variable_summary_literal(oversized)
+    error = caught.value
+    assert error.code == "outputLimited"
+    assert error.message == "Variable summary exceeded the size limit."
+    assert error.retryable is True
+    assert error.terminal is False
+    assert oversized_secret not in error.message
+    assert literal_eval_called is False
+
+    multibyte = "é" * (helper.VARIABLE_INSPECT_MAX_RESPONSE_BYTES // 2 + 1)
+    assert len(multibyte) <= helper.VARIABLE_INSPECT_MAX_RESPONSE_BYTES
+    assert len(multibyte.encode("utf-8")) > helper.VARIABLE_INSPECT_MAX_RESPONSE_BYTES
+    with pytest.raises(helper.InspectVariablesError) as multibyte_caught:
+        helper.parse_variable_summary_literal(multibyte)
+    assert multibyte_caught.value.code == "outputLimited"
+    assert multibyte_caught.value.retryable is True
+    assert multibyte_caught.value.terminal is False
+    assert literal_eval_called is False
+
+
+def test_variable_inspection_expression_is_a_fixed_compilable_expression():
+    compile(helper.VARIABLE_INSPECTION_EXPRESSION, "<variable-inspection>", "eval")
+    assert "nuke-variables-v1" in helper.VARIABLE_INSPECTION_EXPRESSION
+    assert "eval(" not in helper.VARIABLE_INSPECTION_EXPRESSION
+    assert "exec(" not in helper.VARIABLE_INSPECTION_EXPRESSION
+    assert "open(" not in helper.VARIABLE_INSPECTION_EXPRESSION
+    assert "b.len(name) <= 80" in helper.VARIABLE_INSPECTION_EXPRESSION
+    assert "b.ord(c)" in helper.VARIABLE_INSPECTION_EXPRESSION
+
+
 # ---------------------------------------------------------------------------
 # MIME normalization and item limits
 # ---------------------------------------------------------------------------
@@ -603,6 +735,168 @@ def test_real_helper_kernel_flow(tmp_path: Path):
         ]
         assert "5" in result_values
 
+        # Explicit variable inspection: names/coarse types only. The fixed
+        # expression never calls repr/str/len/attribute access on values, but its
+        # silent execute request can fire registered IPython execute hooks. It
+        # adds no notebook history/output events or execution counts; names over
+        # 80 Unicode code points are skipped with truncation reported.
+        long_variable_name = "long_" + "v" * (
+            helper.VARIABLE_INSPECT_MAX_NAME_LENGTH - len("long_") + 1
+        )
+        assert len(long_variable_name) == helper.VARIABLE_INSPECT_MAX_NAME_LENGTH + 1
+        supplementary_variable_name = "\U00020000" * 41
+        assert len(supplementary_variable_name) == 41
+        client.send(
+            {
+                "type": "executeBatch",
+                "runId": "run-vars",
+                "generation": 1,
+                "stopOnError": True,
+                "cells": [
+                    {
+                        "cellHandle": 9,
+                        "sourceVersion": 1,
+                        "source": (
+                            "in_before = len(In)\n"
+                            "out_before = len(Out)\n"
+                            "post_execute_calls = 0\n"
+                            "def _post_execute_hook():\n"
+                            "    global post_execute_calls\n"
+                            "    post_execute_calls += 1\n"
+                            "get_ipython().events.register('post_execute', _post_execute_hook)\n"
+                            "post_execute_at_cell_end = post_execute_calls\n"
+                            "class Hostile:\n"
+                            '    def __repr__(self): raise RuntimeError("repr called")\n'
+                            '    def __str__(self): raise RuntimeError("str called")\n'
+                            '    def __getattr__(self, name): raise RuntimeError("attr called")\n'
+                            '    def __len__(self): raise RuntimeError("len called")\n'
+                            "    @property\n"
+                            '    def __class__(self): raise RuntimeError("class hook called")\n'
+                            "hostile = Hostile()\n"
+                            "big_list = list(range(10000))\n"
+                            "secret_named = 1\n"
+                            "_hidden = 42\n"
+                            f"{long_variable_name} = 1\n"
+                            f"{supplementary_variable_name} = 1\n"
+                            "print('vars-ready')\n"
+                        ),
+                        "language": "python",
+                    }
+                ],
+            }
+        )
+        frames = client.collect_until(lambda frame: frame.get("type") == "batchFinished")
+        assert frames[-1]["status"] == "ok"
+        vars_finished = [frame for frame in frames if frame.get("type") == "cellFinished"]
+        assert vars_finished[-1]["executionCount"] == 4
+
+        client.send(
+            {
+                "type": "inspectVariables",
+                "requestId": "inspect-1",
+                "generation": 1,
+                "schemaVersion": 1,
+            }
+        )
+        inspect_frames = client.collect_until(
+            lambda frame: (
+                frame.get("type") == "result" and frame.get("command") == "inspectVariables"
+            ),
+            timeout=10,
+        )
+        inspect = inspect_frames[-1]
+        assert inspect["ok"] is True
+        assert inspect["schemaVersion"] == 1
+        assert inspect["generation"] == 1
+        assert inspect["snapshotSequence"] == 1
+        assert inspect["truncated"] is True
+        variables = {entry["name"]: entry["type"] for entry in inspect["variables"]}
+        assert variables["x"] == "int"
+        assert variables["big_list"] == "list"
+        assert variables["hostile"] == "object"
+        assert variables["secret_named"] == "int"
+        assert variables[supplementary_variable_name] == "int"
+        assert long_variable_name not in variables
+        assert "_hidden" not in variables
+        assert "_post_execute_hook" not in variables
+        assert "In" not in variables and "Out" not in variables
+        assert "get_ipython" not in variables
+        assert inspect["totalCount"] == len(inspect["variables"]) + 1
+        assert not any(
+            frame.get("type") in ("executionInput", "output", "cellFinished")
+            for frame in inspect_frames
+        )
+
+        client.send(
+            {
+                "type": "executeBatch",
+                "runId": "run-vars-after",
+                "generation": 1,
+                "stopOnError": True,
+                "cells": [
+                    {
+                        "cellHandle": 10,
+                        "sourceVersion": 1,
+                        "source": (
+                            "print('INVARIANT', len(In) - in_before, len(Out) - out_before)\n"
+                            "print('HOOKS', post_execute_calls - post_execute_at_cell_end)\n"
+                        ),
+                        "language": "python",
+                    }
+                ],
+            }
+        )
+        frames = client.collect_until(lambda frame: frame.get("type") == "batchFinished")
+        assert frames[-1]["status"] == "ok"
+        after_finished = [frame for frame in frames if frame.get("type") == "cellFinished"]
+        assert after_finished[-1]["executionCount"] == 5
+        after_text = "".join(
+            item["data"]
+            for frame in frames
+            if frame.get("type") == "output"
+            for item in frame["output"]["items"]
+            if item["mime"] == helper.STDOUT_MIME
+        )
+        assert "INVARIANT 1 0" in after_text
+        assert "HOOKS 2" in after_text
+
+        client.send(
+            {
+                "type": "inspectVariables",
+                "requestId": "inspect-2",
+                "generation": 1,
+                "schemaVersion": 1,
+            }
+        )
+        inspect_again = client.collect_until(
+            lambda frame: (
+                frame.get("type") == "result" and frame.get("command") == "inspectVariables"
+            ),
+            timeout=10,
+        )[-1]
+        assert inspect_again["ok"] is True
+        assert inspect_again["snapshotSequence"] == 2
+        assert {entry["name"]: entry["type"] for entry in inspect_again["variables"]} == {
+            **variables,
+        }
+
+        client.send(
+            {
+                "type": "inspectVariables",
+                "requestId": "inspect-bad-schema",
+                "generation": 1,
+                "schemaVersion": 2,
+            }
+        )
+        bad_schema = client.collect_until(
+            lambda frame: (
+                frame.get("type") == "result" and frame.get("command") == "inspectVariables"
+            ),
+            timeout=10,
+        )[-1]
+        assert bad_schema["ok"] is False
+        assert bad_schema["error"]["code"] == "unsupported"
+
         # Batch 3: error output, stopOnError skipping, and batch status error.
         client.send(
             {
@@ -660,6 +954,22 @@ def test_real_helper_kernel_flow(tmp_path: Path):
             }
         )
         client.collect_until(lambda frame: frame.get("type") == "executionInput", timeout=15)
+        client.send(
+            {
+                "type": "inspectVariables",
+                "requestId": "inspect-busy",
+                "generation": 1,
+                "schemaVersion": 1,
+            }
+        )
+        busy = client.collect_until(
+            lambda frame: (
+                frame.get("type") == "result" and frame.get("command") == "inspectVariables"
+            ),
+            timeout=10,
+        )[-1]
+        assert busy["ok"] is False
+        assert busy["error"]["code"] == "busy"
         client.send({"type": "interrupt", "requestId": "int-1", "generation": 1})
         interrupt_result = client.collect_until(
             lambda frame: frame.get("type") == "result" and frame.get("command") == "interrupt",

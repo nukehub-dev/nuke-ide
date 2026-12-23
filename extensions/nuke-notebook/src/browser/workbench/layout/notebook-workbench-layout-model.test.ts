@@ -247,6 +247,9 @@ describe('workbench layout persistence and controller', () => {
         });
         expect(JSON.stringify(persisted)).not.toContain('cellHandle');
         expect(JSON.stringify(persisted)).not.toContain('file://');
+        const variablesState = apply(state, { type: 'set-active-inspector-tab', tab: 'variables' });
+        expect(toPersistedWorkbenchLayout(variablesState).activeInspectorTab).toBe('variables');
+        expect(resolvePersistedWorkbenchLayout(toPersistedWorkbenchLayout(variablesState)).activeInspectorTab).toBe('variables');
     });
 
     it('rejects malformed persisted payloads and clamps out-of-range widths', () => {

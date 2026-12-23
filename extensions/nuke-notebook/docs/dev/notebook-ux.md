@@ -141,7 +141,8 @@ the notebook pinned to its live target.
   `3s`/`1m 5s`/`2h 3m`), interpreter display, and a workspace-relative or full disambiguating path when
   multiple notebooks share a basename. `Show Notebook Sessions` shows a picker; choosing a session
   shows a second picker with `Focus` (opens the notebook via `NotebookOpenHandler.open`) and `Shutdown`
-  (calls `shutdownNotebook`). Cancel leaves the session untouched. There is no variable inspector.
+  (calls `shutdownNotebook`). Cancel leaves the session untouched. The Workbench inspector's explicit **Variables**
+  tab is separate from this picker (see `Workbench interface` below); Classic keeps the stock editor.
 
 ## Outline and navigation
 
@@ -346,18 +347,73 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   unsaved/out-of-workspace notebooks, missing/changed/symlinked/unsupported files and absent commands
   fail closed with bounded feedback and no notebook mutation, without falling back to identically named
   files in another root.
-- `workbench/inspector/` implements the embedded inspector with underlined **Session** and **Pins**
-  tabs. Session shows genuine target/Python/state, Select Kernel/lifecycle actions, run/failure context
-  and the selected/current result's factual summary; the pure summary helper computes endpoint values
-  only for aligned numeric charts with a common explicit last x-value, derives units from titles
-  without double-scaling percentages, exposes full precision accessibly, and falls back to series/
-  sample facts when ambiguous. Pins lists the shared in-memory pin store with time/target/detached
-  scope, inspect/unpin, baseline/latest selection and Compare, and opens the larger Results dock on
+- `workbench/inspector/` implements the embedded inspector with underlined **Session**, **Pins** and
+  **Variables** tabs. Session shows genuine target/Python/state, Select Kernel/lifecycle actions,
+  run/failure context, declared parameter controls when validated recipe metadata resolves, and the
+  selected/current result's factual summary; the pure summary helper computes endpoint values only for
+  aligned numeric charts with a common explicit last x-value, derives units from titles without
+  double-scaling percentages, exposes full precision accessibly, and falls back to series/sample facts
+  when ambiguous. Pins lists the shared in-memory pin store with time/target/detached scope,
+  inspect/unpin, baseline/latest selection and Compare, and opens the larger Results dock on
   comparison. It reports capacity errors without eviction and explains that pins are in-memory.
-  Inspector typography uses 12.5–14 px body/title text with clear hierarchy and spacing. **Variables**
-  and declared parameter controls are omitted because no bounded non-destructive inspection RPC or
-  reviewed parameter declaration schema exists in this cycle; no placeholder tab or decorative control
-  is shown.
+  Inspector typography uses 12.5–14 px body/title text with clear hierarchy and spacing.
+- Declared numeric parameters are owned by `common/notebook-parameters.ts`: optional
+  `metadata["nuke-notebook"].parameters` schema version 1 carries bounded recipe id/version and up to
+  eight unique declarations `{cellId,name,label,unit,type:'number',sourceVersion,min,max,step}` with
+  exact keys only. `sourceVersion` is a stable digest of the assignment template with only the numeric
+  literal normalized (line endings normalized), not a mutable stored value. Validation resolves exact
+  cell ids, rejects non-code/non-Python/duplicate/missing cells, parses one dedicated simple finite
+  numeric assignment plus comments/blank lines only (no expressions, calls, annotations, semicolons or
+  multiple assignments), rejects hard Python keywords and `__debug__`, checks name/sourceVersion/value
+  range, and treats metadata/wrapper input as untrusted. Integer literals and integer-valued
+  min/max/step bounds must be JS safe integers so validation never silently rounds large Python ints;
+  integer-literal targets additionally require integer min/max/step bounds and whole-number drafts and
+  edits, rejected consistently by the field, slider fallback and Apply preparation. Integer-target
+  drafts are parsed from their decimal text without JS rounding first, so values such as
+  `24.999999999999999` cannot collapse to `25`. Float literals (`.`/exponent) retain Python float
+  syntax when an integer-valued draft is applied (e.g. `2` -> `2.0`). When the current source value
+  lies on the declared min/step grid, drafts/edits are validated against that grid too: off-grid
+  values (for example 20.5 with step 1) show an error, keep the slider on the current valid value and
+  are rejected by Apply, so field, slider and Apply agree. Arrow stepping and End clamp to the highest
+  reachable min/step grid value (never an off-grid max such as 25 with min 0/step 10). An off-grid
+  legacy current literal keeps its exact value representable: legacy integer sliders use `step="1"` so
+  they emit whole numbers, while legacy float sliders retain `step="any"`. Draft validation rejects
+  unsafe integer drafts. `notebook-workbench-parameter-controls.tsx` renders linked labelled text
+  spinbutton and range slider with unit, min/max/step, local drafts initialized/reset from the exact
+  source literal (intermediate typing preserved, ArrowUp/Down with decimal and scientific-notation
+  rounding that does not flatten small steps to zero, Home/End, Escape, Reset, invalid state, shared
+  Tooltip), a one-line exact before/after literal preview (`ratio = 1e-3` is previewed as written, not
+  reformatted) and named cell/recipe scope. Apply rechecks the live
+  model/cell/declaration/sourceVersion/current value/read-only state, replaces only the literal token
+  preserving comments/formatting/metadata and numeric type, and uses one undoable
+  `applyEdits(..., true)` cell replacement; it never runs code and reports old results may be stale.
+  Invalid declarations produce a generic note instead of controls; plain notebooks are never scanned;
+  optional metadata injection/stripping preserves ordinary Python.
+- Kernel variables use the explicit `InspectVariablesRequest` (`schemaVersion`, session, document)
+  RPC added to `nuke-notebook-protocol.ts`, supervisor and backend service. Frontend
+  `NotebookSessionService.inspectVariables` requires workspace trust and an already-running idle
+  session, is single-flight per notebook and stores an in-memory `VariableSnapshotView` only (never
+  notebook metadata, logs, exports or AI context). Snapshots are marked stale and emitted through
+  `onDidChangeVariables` after runs, edits, interrupts, target/session/restart/shutdown, transport loss
+  or trust changes; in-flight replies are dropped by a context version + session/generation/target/
+  model check. `inspectVariables` sends one fixed `inspectVariables` schema-versioned frame with no
+  caller-supplied code; the supervisor requires owner/document/generation/ready/idle state, rejects
+  concurrent inspection or batch dispatch during inspection, and validates helper responses (100 rows,
+  80-Unicode-code-point names counted like Python `len` on both runtimes, 24-char types, 64 KiB,
+  sequence/generation). `python/notebook_helper.py` evaluates a
+  fixed `user_expressions` expression through an empty silent execute request (`silent=True`,
+  `store_history=False`) while the runner is idle: it reads only the namespace mapping, checks exact
+  built-in types without repr/str/len/attribute/property access on values, excludes private names and
+  IPython internals, and never emits notebook events or changes execution counts/history. This is not a
+  read-only guarantee: because it uses a kernel execute request, registered IPython execute hooks such
+  as `post_execute` may run; the Variables tab copy and user docs disclose this execution semantics.
+  The 64 KiB summary byte limit is enforced before literal parsing, and unsupported names (over 80
+  chars or control characters) are skipped individually with `truncated` reported and `totalCount`
+  retaining all eligible user names rather than failing the whole namespace. Helper and supervisor timeouts are bounded (2 s / 2.5 s), and
+  malformed/unsupported responses fail closed. `notebook-workbench-variables-model.ts` owns
+  availability/status copy; the tab never inspects or starts a kernel on open, shows explicit
+  Inspect/Refresh, busy/trust/no-session reasons, stale explanations, bounded names/types table and
+  Return to Notebook focus.
 
 Workbench mode is independent of plugin profiles and execution ownership. The stock built-in pack,
 `vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are never disabled for it.

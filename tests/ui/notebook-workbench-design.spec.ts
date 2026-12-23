@@ -16,8 +16,11 @@ import {
     recordWorkbenchEvidence,
     visibleNotebookContainer,
     workbenchToolbarIn,
+    writeWorkbenchBoundaryParameterizedNotebook,
+    writeWorkbenchFloatParameterizedNotebook,
     writeWorkbenchLongNotebook,
     writeWorkbenchMaterialsCsv,
+    writeWorkbenchParameterizedNotebook,
     writeWorkbenchProvenanceNotebook,
     writeWorkbenchShieldingStudyNotebook,
     writeWorkbenchSixCellNotebook,
@@ -274,7 +277,10 @@ test.describe('notebook workbench integrated redesign', () => {
             await expect(outline).not.toContainText('Notebook inputs');
             await expect(inspector).toContainText(/latest result/i, { timeout: 15_000 });
             await expect(inspector).not.toContainText(/cell parameters/i);
-            await expect(inspector.getByRole('tab', { name: /variables/i })).toHaveCount(0);
+            await expect(inspector).not.toContainText('Max thickness');
+            await expect(inspector.locator('.nuke-notebook-workbench-parameter-section')).toHaveCount(0);
+            await expect(inspector.getByRole('tab', { name: /variables/i })).toBeVisible();
+            await expect(inspector.locator('.nuke-notebook-workbench-inspector-variable-table')).toHaveCount(0);
 
             // Embedded outline filtering and navigation.
             const outlineFilterButton = outline.getByRole('button', { name: /filter/i }).first();
@@ -337,6 +343,24 @@ test.describe('notebook workbench integrated redesign', () => {
             await expect(chartTooltip).toContainText(/Thickness \(cm\):/);
             await expect(chartTooltip).toContainText(/Concrete/);
             await expect(chartTooltip).toContainText(/Steel/);
+            await chartSvg.click({ position: { x: 30, y: 30 } });
+            const selectedOutputStyle = await chart.evaluate((root) => {
+                const output = root.closest('.nuke-notebook-workbench-output') as HTMLElement | null;
+                const outputs = root.closest('.nuke-notebook-workbench-cell-outputs') as HTMLElement | null;
+                if (!output || !outputs) {
+                    return null;
+                }
+                return {
+                    selected: output.classList.contains('nuke-notebook-workbench-output-selected'),
+                    overflow: getComputedStyle(outputs).overflow,
+                    boxShadow: getComputedStyle(output).boxShadow
+                };
+            });
+            expect(selectedOutputStyle).not.toBeNull();
+            expect(selectedOutputStyle!.selected).toBe(true);
+            expect(selectedOutputStyle!.overflow).toBe('hidden');
+            expect(selectedOutputStyle!.boxShadow).toContain('0px 2px 0px 0px inset');
+            expect(selectedOutputStyle!.boxShadow).not.toContain('2px 0px 0px 0px inset');
             const chartViewport = chart.locator('.nuke-notebook-chart-viewport');
             const chartLine = chart.locator('.nuke-notebook-chart-plot polyline').first();
             const initialPoints = await chartLine.getAttribute('points');
@@ -893,6 +917,217 @@ test.describe('notebook workbench integrated redesign', () => {
                 filename: 'statepoint.h5',
                 relativePath: 'run/statepoint.h5',
                 origin: 'OpenMC',
+                bytesUnchanged: true
+            });
+            const clean = assertCleanWorkbenchErrors(pageErrors, [app]);
+            annotateBaselineNoise(testInfo, clean);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            const failed = !completed && !skipped;
+            await finalizeWorkbenchResources(testInfo, pageErrors, [launcher], [], failed);
+        }
+    });
+
+    test('declared parameters validate drafts, preview and apply only the literal with one undoable source edit', async ({
+        page
+    }, testInfo) => {
+        test.setTimeout(300_000);
+        let launcher: NotebookProfileLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+        try {
+            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const app = await launchNotebookProfile({
+                profile: preflight.profile,
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeWorkbenchParameterizedNotebook(workspace);
+                    writeWorkbenchFloatParameterizedNotebook(workspace);
+                    writeWorkbenchBoundaryParameterizedNotebook(workspace);
+                }
+            });
+            launcher = app;
+            const notebookPath = path.join(app.workspace, 'parameterized-shielding.ipynb');
+            const originalBytes = fs.readFileSync(notebookPath);
+            const container = await preparePage(page, app, 'parameterized-shielding.ipynb');
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(5, { timeout: 60_000 });
+            const inspector = container.locator('.nuke-notebook-workbench-inspector-pane');
+            await expect(inspector).toBeVisible({ timeout: 20_000 });
+            const section = inspector.locator('.nuke-notebook-workbench-parameter-section');
+            await expect(section).toBeVisible({ timeout: 20_000 });
+            await expect(section).toContainText('PARAMETERS');
+            await expect(section).toContainText('Max thickness');
+            await expect(section).toContainText('Cell 3 · max_thickness');
+            const numberInput = section.getByRole('spinbutton', { name: 'Max thickness (cm)' });
+            const slider = section.getByRole('slider', { name: 'Max thickness slider (cm)' });
+            const apply = section.getByRole('button', { name: 'Apply Max thickness' });
+            const reset = section.getByRole('button', { name: 'Reset Max thickness' });
+            await expect(numberInput).toHaveValue('20');
+            await expect(slider).toHaveValue('20');
+            await expect(section).toContainText('Min 5 cm');
+            await expect(section).toContainText('Step 1 cm');
+            await expect(section).toContainText('Max 50 cm');
+            await expect(section.locator('button[title]')).toHaveCount(0);
+
+            // Intermediate invalid drafts stay visible with an honest error.
+            await numberInput.fill('');
+            await expect(section.getByRole('alert')).toHaveText('Enter a number.');
+            await expect(apply).toHaveAttribute('aria-disabled', 'true');
+            await numberInput.fill('42.');
+            await expect(numberInput).toHaveValue('42.');
+            await numberInput.fill('2');
+            await expect(section.getByRole('alert')).toContainText('between 5 and 50 cm');
+            await expect(apply).toHaveAttribute('aria-disabled', 'true');
+
+            // Integer assignments reject fractional drafts in the field, slider and Apply.
+            await numberInput.fill('20.5');
+            await expect(section.getByRole('alert')).toHaveText('Enter a whole number for this integer parameter.');
+            await expect(apply).toHaveAttribute('aria-disabled', 'true');
+            await expect(slider).toHaveValue('20');
+            await expect(section.locator('.nuke-notebook-workbench-parameter-preview')).toHaveCount(0);
+            await numberInput.fill('24.999999999999999');
+            await expect(section.getByRole('alert')).toHaveText('Enter a whole number for this integer parameter.');
+            await expect(apply).toHaveAttribute('aria-disabled', 'true');
+            await expect(slider).toHaveValue('20');
+
+            // Valid draft shows the exact one-line before/after and named scope.
+            await numberInput.fill('25');
+            const preview = section.locator('.nuke-notebook-workbench-parameter-preview');
+            await expect(preview).toContainText('max_thickness = 20 → max_thickness = 25 cm');
+            await expect(preview).toContainText('Cell 3');
+            await expect(preview).toContainText('gamma-shielding-parameterized v1');
+            await expect(apply).not.toHaveAttribute('aria-disabled', 'true');
+
+            // Arrow stepping, Home/End and Escape reset drafts only.
+            await numberInput.focus();
+            await numberInput.press('ArrowUp');
+            await expect(numberInput).toHaveValue('26');
+            await numberInput.press('Home');
+            await expect(numberInput).toHaveValue('5');
+            await numberInput.press('End');
+            await expect(numberInput).toHaveValue('50');
+            await numberInput.press('Escape');
+            await expect(numberInput).toHaveValue('20');
+            await expect(preview).toHaveCount(0);
+
+            // Slider/drag stepping changes only the draft; source stays untouched.
+            const sourceCard = container.locator('.nuke-notebook-workbench-code-card').first();
+            await expect(sourceCard).toContainText('max_thickness = 20');
+            await slider.focus();
+            await slider.press('ArrowRight');
+            await expect(numberInput).toHaveValue('21');
+            await expect(preview).toContainText('max_thickness = 20 → max_thickness = 21 cm');
+            await expect(sourceCard).toContainText('max_thickness = 20');
+            await expect(reset).not.toHaveAttribute('aria-disabled', 'true');
+            await reset.click();
+            await expect(numberInput).toHaveValue('20');
+            await expect(preview).toHaveCount(0);
+
+            // Apply edits only the literal and keeps comments/formatting/metadata.
+            await numberInput.fill('25');
+            await apply.click();
+            const feedback = section.locator('.nuke-notebook-workbench-inspector-feedback');
+            await expect(feedback).toContainText('Applied max_thickness = 25 cm.');
+            await expect(feedback).toContainText(/Existing results may be stale/);
+            await expect(sourceCard).toContainText('max_thickness = 25');
+            await expect(sourceCard).toContainText('# Maximum shield thickness');
+            await expect(sourceCard).toContainText('# cm');
+            await expect(numberInput).toHaveValue('25');
+            await expect(slider).toHaveValue('25');
+            await expect(preview).toHaveCount(0);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-design-declared-parameters');
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+
+            // One Undo restores the original source.
+            await runCommand(page, 'Undo');
+            await expect(sourceCard).toContainText('max_thickness = 20', { timeout: 10_000 });
+            await expect(numberInput).toHaveValue('20');
+            await expect(sourceCard).toContainText('# Maximum shield thickness');
+            await expect(sourceCard).toContainText('# cm');
+
+            // Float parameter step grid: 20.5 is off-grid, so field/slider/Apply agree.
+            await openFileByQuickFindOrQuickOpen(page, 'float-parameterized.ipynb');
+            const floatContainer = visibleNotebookContainer(page);
+            await expect(floatContainer.locator('.theia-notebook-cell')).toHaveCount(2, { timeout: 60_000 });
+            const floatInspector = floatContainer.locator('.nuke-notebook-workbench-inspector-pane');
+            await expect(floatInspector).toBeVisible({ timeout: 20_000 });
+            const floatSection = floatInspector.locator('.nuke-notebook-workbench-parameter-section');
+            await expect(floatSection).toBeVisible({ timeout: 20_000 });
+            const floatInput = floatSection.getByRole('spinbutton', { name: 'Gain (x)' });
+            const floatSlider = floatSection.getByRole('slider', { name: 'Gain slider (x)' });
+            const floatApply = floatSection.getByRole('button', { name: 'Apply Gain' });
+            await expect(floatInput).toHaveValue('1.0');
+            await expect(floatSlider).toHaveValue('1');
+            await floatInput.fill('20.5');
+            await expect(floatSection.getByRole('alert')).toHaveText('Value must align to step 1 x.');
+            await expect(floatApply).toHaveAttribute('aria-disabled', 'true');
+            await expect(floatSlider).toHaveValue('1');
+            await expect(floatSection.locator('.nuke-notebook-workbench-parameter-preview')).toHaveCount(0);
+            await floatInput.fill('20');
+            await expect(floatSection.locator('.nuke-notebook-workbench-parameter-preview')).toContainText('gain = 1.0 → gain = 20.0 x');
+            await expect(floatApply).not.toHaveAttribute('aria-disabled', 'true');
+
+            // Keyboard stepping clamps to the highest reachable grid value and
+            // legacy off-grid integer sliders step by whole numbers.
+            await openFileByQuickFindOrQuickOpen(page, 'boundary-parameterized.ipynb');
+            const boundaryContainer = visibleNotebookContainer(page);
+            await expect(boundaryContainer.locator('.theia-notebook-cell')).toHaveCount(3, { timeout: 60_000 });
+            const boundaryInspector = boundaryContainer.locator('.nuke-notebook-workbench-inspector-pane');
+            await expect(boundaryInspector).toBeVisible({ timeout: 20_000 });
+            const boundarySection = boundaryInspector.locator('.nuke-notebook-workbench-parameter-section');
+            await expect(boundarySection).toBeVisible({ timeout: 20_000 });
+            const boundedParameter = boundarySection.locator('.nuke-notebook-workbench-parameter[data-parameter-name="bounded"]');
+            const boundedInput = boundedParameter.getByRole('spinbutton', { name: 'Bounded step (u)' });
+            const boundedSlider = boundedParameter.getByRole('slider', { name: 'Bounded step slider (u)' });
+            await expect(boundedInput).toHaveValue('20');
+            await expect(boundedSlider).toHaveValue('20');
+            await expect(boundedSlider).toHaveAttribute('step', '10');
+            await boundedInput.focus();
+            await boundedInput.press('ArrowUp');
+            await expect(boundedInput).toHaveValue('20');
+            await expect(boundedParameter.getByRole('alert')).toHaveCount(0);
+            await boundedInput.press('Home');
+            await expect(boundedInput).toHaveValue('0');
+            await boundedInput.press('ArrowUp');
+            await expect(boundedInput).toHaveValue('10');
+            await boundedInput.press('End');
+            await expect(boundedInput).toHaveValue('20');
+            await expect(boundedParameter.getByRole('alert')).toHaveCount(0);
+
+            const legacyParameter = boundarySection.locator('.nuke-notebook-workbench-parameter[data-parameter-name="legacy"]');
+            const legacyInput = legacyParameter.getByRole('spinbutton', { name: 'Legacy slider (u)' });
+            const legacySlider = legacyParameter.getByRole('slider', { name: 'Legacy slider slider (u)' });
+            await expect(legacyInput).toHaveValue('20');
+            await expect(legacySlider).toHaveValue('20');
+            await expect(legacySlider).toHaveAttribute('step', '1');
+            await legacySlider.focus();
+            await legacySlider.press('ArrowRight');
+            await expect(legacyInput).toHaveValue('21');
+            await expect(legacySlider).toHaveValue('21');
+            await expect(legacyParameter.getByRole('alert')).toHaveCount(0);
+            await expect(legacyParameter.locator('.nuke-notebook-workbench-parameter-preview')).toContainText(
+                'legacy = 20 → legacy = 21 u'
+            );
+            await recordWorkbenchEvidence(testInfo, 'workbench-design-declared-parameters', {
+                parameter: 'max_thickness',
+                unit: 'cm',
+                min: 5,
+                max: 50,
+                step: 1,
+                draftOnlyBeforeApply: true,
+                literalOnlyEdit: true,
+                undoRestored: true,
                 bytesUnchanged: true
             });
             const clean = assertCleanWorkbenchErrors(pageErrors, [app]);

@@ -71,6 +71,42 @@ export const NOTEBOOK_LIMITS = {
     shutdownGraceMs: 5_000
 } as const;
 
+/** Bounded contract for explicit fixed-request kernel variable summaries; no notebook history, though kernel execute hooks may run. */
+export const NOTEBOOK_VARIABLE_LIMITS = {
+    maxRows: 100,
+    maxNameLength: 80,
+    maxTypeLength: 24,
+    maxResponseBytes: 64 * 1024,
+    inspectTimeoutMs: 2_000
+} as const;
+
+export const NOTEBOOK_VARIABLE_TYPES = [
+    'bool',
+    'int',
+    'float',
+    'complex',
+    'str',
+    'bytes',
+    'list',
+    'tuple',
+    'dict',
+    'set',
+    'frozenset',
+    'NoneType',
+    'object'
+] as const;
+
+export type NotebookVariableType = (typeof NOTEBOOK_VARIABLE_TYPES)[number];
+
+/** Count Unicode code points (matching Python len) rather than UTF-16 code units. */
+export function unicodeCodePointLength(text: string): number {
+    let count = 0;
+    for (const _character of text) {
+        count += 1;
+    }
+    return count;
+}
+
 /** Bounded error vocabulary shared by notebook operations. */
 export type NotebookErrorCode =
     | 'unavailableTarget'
@@ -308,11 +344,36 @@ export interface NotebookFileOverwriteResult {
     recoveryPath?: string;
 }
 
+/** One name and coarse built-in type from a bounded kernel variable snapshot. */
+export interface InspectedVariable {
+    name: string;
+    type: NotebookVariableType;
+}
+
+/** Explicit, fixed-purpose request to summarize an idle native kernel namespace. */
+export interface InspectVariablesRequest {
+    schemaVersion: number;
+    session: SessionRef;
+    document: DocumentRef;
+}
+
+export interface InspectVariablesResult {
+    schemaVersion: number;
+    ok: boolean;
+    variables?: InspectedVariable[];
+    totalCount?: number;
+    truncated?: boolean;
+    snapshotSequence?: number;
+    generation?: number;
+    error?: NotebookError;
+}
+
 /** Backend RPC methods exposed to the browser. */
 export interface NukeNotebookBackendServiceInterface {
     getReadiness(): Promise<NotebookRuntimeInfo>;
     startSession(request: StartSessionRequest): Promise<StartSessionResult>;
     executeBatch(request: ExecuteBatchRequest): Promise<ExecuteBatchResult>;
+    inspectVariables(request: InspectVariablesRequest): Promise<InspectVariablesResult>;
     interrupt(request: SessionActionRequest): Promise<SessionActionResult>;
     restart(request: SessionActionRequest): Promise<RestartSessionResult>;
     shutdown(request: SessionActionRequest): Promise<SessionActionResult>;
