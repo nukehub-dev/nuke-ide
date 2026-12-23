@@ -22,6 +22,13 @@ The backend `NukeAISkillService` exposes only the root directory over JSON-RPC a
 `nuke-ai` package root if a packaging layout changes the relative depth; the resolved path is logged once. Skill
 content is read by Theia's own `DefaultSkillService` through `FileService`, never by the backend service.
 
+In packaged Electron builds, `electron-builder.yml` unpacks `node_modules/nuke-ai/skills/**/*` to
+`app.asar.unpacked` and `resolveNukeAISkillRoots()` prefers that physical sibling over the `app.asar` path. Theia's
+skill service watches every non-configured contributed root; watching inside `app.asar` fails with `EBADF` and shows
+the misleading large-workspace warning. Both skill discovery/resources and the watcher use the unpacked directory,
+while user and workspace skill directories remain higher-precedence and continue to update live. If the unpacked
+sibling is missing, resolution falls back to the archive path and genuine watcher failures stay visible.
+
 ## Frontmatter rules
 
 Every `SKILL.md` starts with YAML frontmatter:

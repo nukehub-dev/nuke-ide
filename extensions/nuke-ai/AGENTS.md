@@ -178,7 +178,9 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   allowlist additions; their applies are never MCP. `MCP_MAX_TOOLS` is 50 (44 allowlisted + 6 headroom) and must stay
   at or above the allowlist length. Per-session tool rate limits, 30-minute idle eviction, and the redacted 200-row audit ring live beside the
   contribution. See `docs/dev/mcp.md`.
-- `src/node/skills/nuke-skill-service.ts` exposes the packaged skill root over RPC; `src/browser/skills/`,
+- `src/node/skills/nuke-skill-service.ts` exposes the packaged skill root over RPC and prefers the physical
+  `app.asar.unpacked` sibling of packaged ASAR paths; keep `node_modules/nuke-ai/skills/**/*` in Electron
+  `asarUnpack` so Theia's skill watcher uses a physical directory. `src/browser/skills/`,
   `src/browser/context/`, and `src/browser/resources/` own the Theia skill directory, `#nukeContext`, and read-only
   resources. See `docs/dev/skills.md` and `docs/dev/context-and-resources.md`.
 - Tool confirmation follows risk: a plain `read` follows the IDE preference and may inherit always-allow; any capability with `requiresConfirmation: true`, plus every `write`/`execute`, needs an explicit per-tool allow; `destructive` adds an overwrite/delete warning.

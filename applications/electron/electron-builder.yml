@@ -73,6 +73,9 @@ asarUnpack:
   - 'node_modules/nuke-visualizer/python/**/*'
   - 'node_modules/openmc-studio/python/**/*'
   - 'extensions/*/python/**/*'
+  # NukeAI skills are watched and read by the renderer file service; watch
+  # requires a physical directory outside the ASAR archive
+  - 'node_modules/nuke-ai/skills/**/*'
 
 # Linux targets
 linux:

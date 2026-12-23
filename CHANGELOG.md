@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- nuke-ai: Packaged desktop app loads bundled skills from an unpacked physical directory without triggering a misleading large-workspace watcher warning.
 - nuke-cad: Creating a feature on an existing body keeps that body's saved label instead of renaming it to the feature default.
 - nuke-cad: Refused new-body feature creation leaves no temporary body in the document or undo history.
 - nuke-cad: You can switch recent models while one opens. Only the latest selection loads into the viewport.
