@@ -50,6 +50,11 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
 
+      - name: Apply Theia dependency patches
+        # Scriptless installs skip the root postinstall hook; apply the tracked
+        # patch-package patches before compiling or testing.
+        run: yarn patch-package --error-on-fail
+
       - name: Prettier
         run: yarn format:check
 
@@ -101,6 +106,11 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
+
+      - name: Apply Theia dependency patches
+        # Scriptless installs skip the root postinstall hook; apply the tracked
+        # patch-package patches before compiling or testing.
+        run: yarn patch-package --error-on-fail
 
       - name: Compile all extensions
         run: npx lerna run build
@@ -240,6 +250,11 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
+
+      - name: Apply Theia dependency patches
+        # Scriptless installs skip the root postinstall hook; apply the tracked
+        # patch-package patches before compiling or testing.
+        run: yarn patch-package --error-on-fail
 
       # vitest imports compiled sibling packages (nuke-core/lib/...); --ignore-scripts skips the
       # lerna prepare build, so extensions must be compiled explicitly before running tests.

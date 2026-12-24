@@ -51,7 +51,14 @@ import {
 import type { ChartTraceView, ChartViewData } from './notebook-results-widget-model';
 import { NotebookTableView } from './notebook-table-view';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import { findChartHover, formatChartHoverValue, isChartDomainZoomed, panChartDomain, zoomChartDomain } from './notebook-chart-interaction';
+import {
+    findChartHover,
+    formatChartHoverValue,
+    isChartDomainZoomed,
+    nextChartToolbarIndex,
+    panChartDomain,
+    zoomChartDomain
+} from './notebook-chart-interaction';
 import type { ChartDomain, ChartHoverPoint } from './notebook-chart-interaction';
 import { exportChartSvgAsPng } from './notebook-chart-export';
 
@@ -142,8 +149,13 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
         undefined
     );
     const [dragging, setDragging] = React.useState(false);
+    const [activeControlIndex, setActiveControlIndex] = React.useState(0);
     const wrapperRef = React.useRef<HTMLDivElement | null>(null);
     const svgRef = React.useRef<SVGSVGElement | null>(null);
+    const zoomInRef = React.useRef<HTMLButtonElement | null>(null);
+    const zoomOutRef = React.useRef<HTMLButtonElement | null>(null);
+    const resetRef = React.useRef<HTMLButtonElement | null>(null);
+    const exportRef = React.useRef<HTMLButtonElement | null>(null);
     const dragRef = React.useRef<
         { readonly pointerId: number; readonly startX: number; readonly startY: number; readonly domain: ChartDomain } | undefined
     >(undefined);
@@ -566,6 +578,19 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
         }
     };
 
+    const handleToolbarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+        const controls = [zoomInRef.current, zoomOutRef.current, resetRef.current, exportRef.current];
+        const targetIndex = controls.findIndex((control) => control === event.target);
+        const currentIndex = targetIndex >= 0 ? targetIndex : activeControlIndex;
+        const nextIndex = nextChartToolbarIndex(currentIndex, event.key, controls.length);
+        if (nextIndex === undefined) {
+            return;
+        }
+        event.preventDefault();
+        setActiveControlIndex(nextIndex);
+        controls[nextIndex]?.focus();
+    };
+
     const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
         if (samples.length === 0) {
             return;
@@ -596,7 +621,13 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
 
     return (
         <figure className="nuke-notebook-chart">
-            <div className="nuke-notebook-chart-toolbar" role="toolbar" aria-label="Chart controls">
+            <div
+                className="nuke-notebook-chart-toolbar"
+                role="toolbar"
+                aria-label="Chart controls"
+                aria-orientation="horizontal"
+                onKeyDown={handleToolbarKeyDown}
+            >
                 <span className="nuke-notebook-chart-toolbar-note">
                     {hasHeatmapOnly
                         ? 'Hover cells for values'
@@ -607,42 +638,66 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
                 <div className="nuke-notebook-chart-toolbar-actions">
                     <Tooltip content="Zoom in" position="top">
                         <button
+                            ref={zoomInRef}
                             type="button"
                             className="nuke-notebook-chart-control"
                             aria-label="Zoom in"
-                            disabled={hasHeatmapOnly}
-                            onClick={() => zoomBy(1.5)}
+                            aria-disabled={hasHeatmapOnly ? 'true' : undefined}
+                            tabIndex={activeControlIndex === 0 ? 0 : -1}
+                            onFocus={() => setActiveControlIndex(0)}
+                            onClick={() => {
+                                if (!hasHeatmapOnly) {
+                                    zoomBy(1.5);
+                                }
+                            }}
                         >
                             <span className="codicon codicon-zoom-in" aria-hidden="true" />
                         </button>
                     </Tooltip>
                     <Tooltip content="Zoom out" position="top">
                         <button
+                            ref={zoomOutRef}
                             type="button"
                             className="nuke-notebook-chart-control"
                             aria-label="Zoom out"
-                            disabled={hasHeatmapOnly}
-                            onClick={() => zoomBy(1 / 1.5)}
+                            aria-disabled={hasHeatmapOnly ? 'true' : undefined}
+                            tabIndex={activeControlIndex === 1 ? 0 : -1}
+                            onFocus={() => setActiveControlIndex(1)}
+                            onClick={() => {
+                                if (!hasHeatmapOnly) {
+                                    zoomBy(1 / 1.5);
+                                }
+                            }}
                         >
                             <span className="codicon codicon-zoom-out" aria-hidden="true" />
                         </button>
                     </Tooltip>
                     <Tooltip content="Reset zoom" position="top">
                         <button
+                            ref={resetRef}
                             type="button"
                             className="nuke-notebook-chart-control"
                             aria-label="Reset zoom"
-                            disabled={!zoomed}
-                            onClick={resetView}
+                            aria-disabled={!zoomed ? 'true' : undefined}
+                            tabIndex={activeControlIndex === 2 ? 0 : -1}
+                            onFocus={() => setActiveControlIndex(2)}
+                            onClick={() => {
+                                if (zoomed) {
+                                    resetView();
+                                }
+                            }}
                         >
                             <span className="codicon codicon-screen-full" aria-hidden="true" />
                         </button>
                     </Tooltip>
                     <Tooltip content="Export chart as PNG" position="top">
                         <button
+                            ref={exportRef}
                             type="button"
                             className="nuke-notebook-chart-control nuke-notebook-chart-control-export"
                             aria-label="Export PNG"
+                            tabIndex={activeControlIndex === 3 ? 0 : -1}
+                            onFocus={() => setActiveControlIndex(3)}
                             onClick={handleExport}
                         >
                             <span className="codicon codicon-save" aria-hidden="true" />

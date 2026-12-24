@@ -12,7 +12,7 @@
     "**/ssh2": "1.17.0"
   },
   "scripts": {
-    "download:plugins": "theia download:plugins --rate-limit=15 --parallel=false --ignore-errors",
+    "download:plugins": "node scripts/download-plugins.js",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "format:python": "ruff check --fix extensions && ruff format extensions",
@@ -39,7 +39,7 @@
     "docker:up": "docker compose -f applications/docker/compose.yml up",
     "build:electron:prod": "yarn download:plugins && node scripts/with-extension-set.js applications/electron \"yarn generate:preload && yarn --cwd applications/electron bundle:prod\"",
     "prepare": "lerna run prepare",
-    "postinstall": "theia check:theia-version",
+    "postinstall": "theia check:theia-version && patch-package",
     "start:browser": "yarn --cwd applications/browser start",
     "start:browser:native": "NUKE_PLUGIN_PROFILE=native yarn --cwd applications/browser start",
     "start:electron": "yarn --cwd applications/electron start",
@@ -56,6 +56,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.4",
     "lerna": "10.1.3",
+    "patch-package": "^8.0.1",
     "pngjs": "7.0.0",
     "prettier": "^3.10.3",
     "react": "^19.2.8",
@@ -66,8 +67,6 @@
   "theiaPluginsDir": "plugins",
   "theiaPlugins": {
     "eclipse-theia.builtin-extension-pack": "https://open-vsx.org/api/eclipse-theia/builtin-extension-pack/1.104.0/file/eclipse-theia.builtin-extension-pack-1.104.0.vsix",
-    "ms-python.python": "https://open-vsx.org/api/ms-python/python/2026.2.0/file/ms-python.python-2026.2.0.vsix",
-    "ms-toolsai.jupyter": "https://open-vsx.org/api/ms-toolsai/jupyter/2025.9.1/file/ms-toolsai.jupyter-2025.9.1.vsix",
     "pkief.material-icon-theme": "https://open-vsx.org/api/PKief/material-icon-theme/5.32.0/file/PKief.material-icon-theme-5.32.0.vsix"
   },
   "theiaPluginsExcludeIds": [

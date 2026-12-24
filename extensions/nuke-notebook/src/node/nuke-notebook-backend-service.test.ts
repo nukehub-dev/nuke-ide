@@ -97,8 +97,7 @@ describe('NotebookConnectionService', () => {
                 ['bridge', 'bridge', false],
                 ['native', 'native', true],
                 ['native-with-python', 'native-with-python', true],
-                ['minimal', 'minimal', false],
-                ['unknown', 'legacy', false]
+                ['minimal', 'minimal', false]
             ];
             for (const [envValue, expectedProfile, nativeExecution] of profiles) {
                 if (envValue === undefined) {
@@ -140,6 +139,24 @@ describe('NotebookConnectionService', () => {
             }
         }
         expect(lastService?.ownerId).toBe('owner-fixed');
+        process.env.NUKE_PLUGIN_PROFILE = 'unknown';
+        try {
+            expect(
+                () =>
+                    new NotebookConnectionService(
+                        supervisor as unknown as NotebookSessionSupervisor,
+                        lookup,
+                        { onEvent: vi.fn() },
+                        'owner-fixed'
+                    )
+            ).toThrow(/Unknown plugin profile/);
+        } finally {
+            if (previousProfile === undefined) {
+                delete process.env.NUKE_PLUGIN_PROFILE;
+            } else {
+                process.env.NUKE_PLUGIN_PROFILE = previousProfile;
+            }
+        }
         const unavailableService = new NotebookConnectionService(
             supervisor as unknown as NotebookSessionSupervisor,
             lookup,

@@ -68,6 +68,7 @@ interface FakeModel {
     applyEditsCalls: number;
     onDidDispose: (listener: () => void) => { dispose(): void };
     fireDispose(): void;
+    listenerCount(): number;
     getCellByHandle(handle: number): FakeCell | undefined;
 }
 
@@ -93,7 +94,7 @@ function makeCell(handle: number, outputs: FakeOutput[], overrides: Partial<Fake
 }
 
 function makeModel(cells: FakeCell[]): FakeModel {
-    const listeners: Array<() => void> = [];
+    const listeners = new Set<() => void>();
     const model: FakeModel = {
         uri: { toString: () => 'file:///workspace/demo.ipynb' },
         cells,
@@ -101,10 +102,19 @@ function makeModel(cells: FakeCell[]): FakeModel {
         dirty: false,
         applyEditsCalls: 0,
         onDidDispose: (listener) => {
-            listeners.push(listener);
-            return { dispose: () => undefined };
+            listeners.add(listener);
+            return {
+                dispose: () => {
+                    listeners.delete(listener);
+                }
+            };
         },
-        fireDispose: () => listeners.forEach((listener) => listener()),
+        fireDispose: () => {
+            for (const listener of Array.from(listeners)) {
+                listener();
+            }
+        },
+        listenerCount: () => listeners.size,
         getCellByHandle: (handle) => cells.find((cell) => cell.handle === handle)
     };
     return model;
@@ -273,6 +283,7 @@ describe('NotebookResultsService projections and pins', () => {
         }
         expect(service.listPins()).toHaveLength(1);
         notebookService.remove(model);
+        expect(model.listenerCount()).toBe(0);
         expect(service.getPin(first.ok ? first.pin.pinId : '')?.detached).toBe(true);
         expect(service.isIdentityCurrent(outputs[0].identity)).toBe(false);
         expect(service.getProjectionForIdentity(outputs[0].identity)).toBeUndefined();
@@ -515,5 +526,38 @@ describe('NotebookResultsService model lifecycle', () => {
         expect(outputs[0].identity.revision).toBeGreaterThan(0);
         // NotebookCellsChangeType is exported from common and the identity tracker handles it.
         expect(NotebookCellsChangeType.Output).toBeGreaterThan(0);
+    });
+
+    it('releases per-model dispose subscriptions and retained outputs on close and service dispose', () => {
+        const model = makeModel([makeCell(1, [plotlyOutput('out-1', [1, 2, 3])])]);
+        const { service } = makeService();
+        const outputs = service.setActiveNotebook(model as any);
+        expect(outputs).toHaveLength(1);
+        const key = outputs[0].documentKey;
+        expect(model.listenerCount()).toBe(1);
+        expect(service.getActiveNotebookModel()).toBe(model);
+
+        service.listOutputs(model as any);
+        service.getActiveOutputs();
+        expect(model.listenerCount()).toBe(1);
+
+        model.fireDispose();
+        expect(model.listenerCount()).toBe(0);
+        expect(service.getActiveNotebookModel()).toBeUndefined();
+        expect(service.getOutputsForDocument(key)).toEqual([]);
+        expect((service as unknown as { modelDisposeSubscriptions: Map<object, unknown> }).modelDisposeSubscriptions.size).toBe(0);
+
+        // Gone models stay ignored if an external change notification re-lists them mid-teardown.
+        expect(service.listOutputs(model as any)).toEqual([]);
+        expect(service.setActiveNotebook(model as any)).toEqual([]);
+        expect(model.listenerCount()).toBe(0);
+
+        const secondModel = makeModel([makeCell(1, [plotlyOutput('out-2', [4, 5, 6])])]);
+        service.listOutputs(secondModel as any);
+        expect(secondModel.listenerCount()).toBe(1);
+        service.dispose();
+        expect(secondModel.listenerCount()).toBe(0);
+        expect(service.getActiveNotebookModel()).toBeUndefined();
+        expect(service.getActiveOutputs()).toEqual([]);
     });
 });

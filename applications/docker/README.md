@@ -24,15 +24,30 @@ yarn docker:up
 The image stages and verifies one plugin profile at build time. The default is
 `legacy`; select another verified profile with the forwarded build arg, for
 example `NUKE_PLUGIN_PROFILE=native docker compose -f applications/docker/compose.yml up --build`.
-The staged profile and its extension-set are baked into the image, and startup
-checks the runtime `NUKE_PLUGIN_PROFILE` against that manifest (a mismatch fails
-closed instead of silently loading the wrong providers). A prebuilt image cannot
-switch profiles through a runtime environment variable alone.
+`yarn download:plugins` inside the build follows that profile: `legacy`/`bridge`/
+`native-with-python` use the pinned compatibility manifest for their retained
+Microsoft suites, while `native`/`minimal` fetch only the built-in Theia pack
+and icon theme. Stage validation rejects a plugin tree outside the pinned
+inventory or missing a required provider.
+
+The staged profile and the browser `lib/extension-set.json` are baked into the
+image. Container startup runs `node ../../scripts/plugin-profiles.js check-runtime
+--dir ../../plugins --extension-set ./lib/extension-set.json` from
+`applications/browser` before Theia starts, checking the runtime `NUKE_PLUGIN_PROFILE` against both the
+baked plugin manifest and the extension-set manifest. A mismatch or unknown
+profile fails closed instead of silently loading the wrong providers or native
+extensions, and stale/mismatched extension sets are rejected. A prebuilt image
+cannot switch profiles through a runtime environment variable alone.
+
+Build args `NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS` still control optional
+extension pruning (forwarded by `compose.yml`); incompatible profile/extension
+combinations fail at build time.
 
 ## What's inside
 
 - **Stage 1 (build)** — `node:24-bookworm`: `yarn install`, `yarn build:browser`,
-  `yarn download:plugins`, then profile staging/verification.
+  profile-aware `yarn download:plugins`, then profile staging/verification and
+  runtime validation wiring.
 - **Stage 2 (runtime)** — `condaforge/miniforge3` with the `ide` conda env
   (`environment.yml`): Python 3.13, Node 24, OpenMC, VTK,
   gmsh, OCP, `pythonocc-core` (`OCC`), pydagmc/moab, and

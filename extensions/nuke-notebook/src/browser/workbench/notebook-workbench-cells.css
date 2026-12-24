@@ -33,7 +33,23 @@
  * Classic mode keeps the stock notebook geometry and appearance untouched.
  */
 
+@property --nuke-wb-outline-track {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+/*
+ * The main Workbench container owns the named size container for the narrow
+ * card queries. Its width stays stable while inline panes resize, so resizing
+ * a pane or toggling a pane does not invalidate style on every rendered cell.
+ * The outline track variable is non-inherited; the inherited inspector track
+ * (still read by the sibling overlay) is pinned to a constant inside the
+ * viewport so changing a pane width does not invalidate the cell subtree.
+ */
 .theia-notebook-main-container.nuke-notebook-workbench-layout {
+    container-type: inline-size;
+    container-name: nuke-workbench-cell;
     --theia-notebook-markdown-size: 14px;
     --nuke-wb-card-border: var(--nuke-workbench-card-border, var(--theia-editorWidget-border, var(--theia-panel-border)));
     --nuke-wb-card-source: color-mix(
@@ -59,6 +75,11 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 
 /* Document frame, centering and rhythm */
 
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-viewport {
+    --nuke-wb-outline-track: 0px;
+    --nuke-wb-inspector-track: 0px;
+}
+
 .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-list {
     box-sizing: border-box;
     margin: 0;
@@ -78,8 +99,18 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     margin: 0 auto;
     padding: 0;
     overflow: visible;
-    container-type: inline-size;
-    container-name: nuke-workbench-cell;
+    /* Keep offscreen cells out of style/layout invalidation and scrolling
+     * paint work; the intrinsic size tracks the mixed notebook average until
+     * a cell has been rendered once. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 132px;
+}
+
+/* Focused cells and mounted Monaco editors stay visibly contained so editor
+ * overflow widgets and focus affordances are never clipped or repositioned. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.theia-notebook-cell-has-editor {
+    content-visibility: visible;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .theia-notebook-cell-marker,
@@ -102,9 +133,7 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 
 /* Section headings get a little air from the preceding block while staying
  * aligned with the shared left edge. The first title keeps list padding only. */
-.theia-notebook-main-container.nuke-notebook-workbench-layout
-    .theia-notebook-cell-list
-    > .theia-notebook-cell:has(> .theia-notebook-cell-content .theia-notebook-markdown-content > :is(h2, h3):first-child) {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content.nuke-notebook-workbench-section-start {
     margin-top: 13px;
 }
 
@@ -216,9 +245,7 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 /* Keep the selected Markdown cell's action group clear of the first line.
  * A floated spacer lets only the lines beside the group wrap earlier without
  * reserving horizontal space or adding vertical padding to every heading. */
-.theia-notebook-main-container.nuke-notebook-workbench-layout
-    .theia-notebook-cell:has(> .theia-notebook-cell-toolbar)
-    .theia-notebook-markdown-content::before {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-content::before {
     content: '';
     float: right;
     width: 96px;
@@ -389,7 +416,7 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 }
 
 /* Markdown edit mode reuses the stock editor card surface. */
-.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-content:has(.theia-notebook-markdown-editor-container) {
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-markdown .theia-notebook-cell-content {
     margin-right: 0;
     outline: none;
 }
@@ -470,9 +497,6 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     font-family: var(--theia-ui-font-family, sans-serif);
     pointer-events: all;
     overflow: visible;
-    transition:
-        border-color 120ms ease,
-        box-shadow 120ms ease;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .nuke-notebook-workbench-code-card {
@@ -508,7 +532,7 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout
-    .nuke-notebook-workbench-code-card:not(:has(.nuke-notebook-workbench-cell-outputs, .nuke-notebook-workbench-collapsed-outputs))
+    .nuke-notebook-workbench-code-card[data-has-outputs='false']
     .nuke-notebook-workbench-code-source {
     border-radius: 8px;
 }
@@ -540,10 +564,6 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     background: var(--theia-editor-background, #fff);
     color: var(--theia-editor-foreground, var(--theia-foreground));
     cursor: pointer;
-    transition:
-        background-color 120ms ease,
-        border-color 120ms ease,
-        color 120ms ease;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-icon {
@@ -737,10 +757,6 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     font: inherit;
     cursor: pointer;
     opacity: 0.65;
-    transition:
-        opacity 120ms ease,
-        background-color 120ms ease,
-        color 120ms ease;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .nuke-notebook-workbench-cell-actions-trigger,
@@ -868,7 +884,7 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout
-    .theia-notebook-cell:not(:has(> .theia-notebook-cell-content .nuke-notebook-workbench-code-card))
+    .theia-notebook-cell:not(.theia-notebook-cell-code)
     .theia-notebook-cell-toolbar {
     top: 0;
     right: var(--nuke-wb-page-gutter);
@@ -920,9 +936,6 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    transition:
-        background-color 120ms ease,
-        color 120ms ease;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout
@@ -1168,21 +1181,17 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 
     /* Narrow code cards collapse the three-button contextual group into the
      * persistent Cell actions menu in the rail, preserving code width. */
-    .theia-notebook-main-container.nuke-notebook-workbench-layout
-        .theia-notebook-cell:has(.nuke-notebook-workbench-code-card)
-        .theia-notebook-cell-toolbar {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-code .theia-notebook-cell-toolbar {
         display: none;
     }
 
     .theia-notebook-main-container.nuke-notebook-workbench-layout
-        .theia-notebook-cell:has(.nuke-notebook-workbench-code-card):is(.focused, :hover, :focus-within)
+        .theia-notebook-cell-code:is(.focused, :hover, :focus-within)
         .nuke-notebook-workbench-code-actions-slot {
         display: flex;
     }
 
-    .theia-notebook-main-container.nuke-notebook-workbench-layout
-        .theia-notebook-cell:has(> .theia-notebook-cell-toolbar)
-        .theia-notebook-markdown-content::before {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-content::before {
         width: 88px;
     }
 
@@ -1196,7 +1205,7 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     }
 
     .theia-notebook-main-container.nuke-notebook-workbench-layout
-        .theia-notebook-cell:not(:has(> .theia-notebook-cell-content .nuke-notebook-workbench-code-card))
+        .theia-notebook-cell:not(.theia-notebook-cell-code)
         .theia-notebook-cell-toolbar {
         top: 0;
         right: 14px;

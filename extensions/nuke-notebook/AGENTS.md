@@ -36,7 +36,15 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   `docs/dev/notebook-ux.md#workbench-interface`.
 - Plugin profile staging tools must refuse overlapping source/destination trees, symlinked or unmarked non-empty outputs,
   symlinked plugin directories and plugins outside the pinned extension-pack inventory instead of deleting or copying them.
-  Keep `legacy` as the default until host gates pass.
+  Compatibility providers come from the pinned manifest (`scripts/compatibility-plugins.json`) and every retained provider must
+  match its exact pinned version/complete closure across download, staging, launch and packaged runtime; keep `legacy` as
+  the default until host gates pass, reject unknown profiles, and validate profile/extension-set parity at launch and packaging.
+- User migration and compatibility docs live under `docs/user/` (`compatibility.md`, `migration.md`); keep their profile
+  matrix, download manifest, launch validation, recovery copies and unsupported-workflow boundaries in sync.
+- `@theia/notebook` and `@theia/plugin-ext` lifecycle, dirty-discard, cell-list performance, output-webview and cell-document disposal fixes
+  are carried by `patches/@theia+notebook+1.78.0.patch` and `patches/@theia+plugin-ext+1.78.0.patch` (applied by
+  `postinstall` via `patch-package`); keep `src/**`/`lib/**` changes consistent with shipped-lib regression tests and
+  rebase both patches on Theia upgrades.
 - Workbench cell/code renderer replacement keeps stock menu visibility/args/contributions and real accessible buttons, uses
   one grouped undoable edit per cell operation, scopes CSS to Workbench containers only, and renders unified code/output
   cards host-side from passive results projections (the shared output webview is hidden only in Workbench; Classic is

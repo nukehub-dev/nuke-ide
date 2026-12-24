@@ -31,10 +31,10 @@ Optional native scientific notebook extension for standard Jupyter `.ipynb` file
 - Safe passive output policy for text, traceback, images, JSON, tables and Plotly charts with bounded display and inert unknown MIME; standard MIME bundles stay unchanged
 - Outline navigation, execution state badges, jump to running/failure, run section, output copy/clear, bounded pins and compatible-explicit comparisons, validated declared parameter controls with literal-only undoable source edits, explicit bounded idle-kernel variable snapshots, and **Open in Visualizer** for verified workspace artifacts resolved in the notebook's own workspace root
 - Domain analysis handoffs through reviewed recipes such as **Analyze in Notebook** (OpenMC statepoint, CAD properties, FESTIM CSV, OpenFOAM monitored series) with preview, stale-artifact refusal and one undoable insertion
-- Plugin profiles (`legacy`, `bridge`, `native`, `native-with-python`, `minimal`) stage and verify build-owned plugin trees with required-provider checks and refuse overlapping, symlinked or unmarked staging destinations; default plugin removal stays gated on JupyterLab/Python parity, host, performance and accessibility checks
+- Plugin profiles (`legacy`, `bridge`, `native`, `native-with-python`, `minimal`) stage and verify build-owned plugin trees with required-provider checks, a pinned compatibility download manifest, extension-set validation at browser/Docker/Electron launch and packaging, and refuse overlapping, symlinked or unmarked staging destinations; default plugin removal stays gated on JupyterLab/Python parity (including the dedicated fail-on-skip interoperability CI job), host, performance and accessibility checks
 - Core environment deletion warns about active notebook sessions using that environment before deletion proceeds
 
-[Documentation](../extensions/nuke-notebook/docs/README.md) · [User Guide](../extensions/nuke-notebook/docs/user/notebooks.md) · [Results](../extensions/nuke-notebook/docs/user/results.md) · [Analysis Recipes](../extensions/nuke-notebook/docs/user/analysis-recipes.md) · [Compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) · [Native Controller](../extensions/nuke-notebook/docs/dev/native-controller.md) · [Runtime](../extensions/nuke-notebook/docs/dev/runtime.md)
+[Documentation](../extensions/nuke-notebook/docs/README.md) · [User Guide](../extensions/nuke-notebook/docs/user/notebooks.md) · [Results](../extensions/nuke-notebook/docs/user/results.md) · [Analysis Recipes](../extensions/nuke-notebook/docs/user/analysis-recipes.md) · [Compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) · [Migration Guide](../extensions/nuke-notebook/docs/user/migration.md) · [Native Controller](../extensions/nuke-notebook/docs/dev/native-controller.md) · [Runtime](../extensions/nuke-notebook/docs/dev/runtime.md)
 
 ---
 
@@ -48,7 +48,7 @@ Optional target-aware Python development workflows independent of notebooks.
 - Pytest **Discover Tests** and **Run Tests** plus a **Nuke Python (pytest)** Test Explorer controller with explicit interpreter, project root, controlled event plugin and bounded node IDs/tracebacks
 - Target-aware completion, hover and **Go to Definition** through the selected interpreter (Jedi when present, keyword fallback otherwise); an opt-in BasedPyright language server adds type diagnostics, hover, definition and references with target-bound sessions, backend-authorized trust and server paths, startup race revalidation, workspace config guards and preview-only rename
 - **Debug Python File** through the Nuke-owned `nuke-python` debugpy launch configuration with breakpoints, stepping, variables and stack in the debug UI
-- Nuke Python owns visible editor actions only in `bridge` and `native` profiles so Microsoft Python is not duplicated in `legacy`/`native-with-python`; Python editing and execution remain available when Notebook is excluded
+- Nuke Python owns visible editor actions only in `bridge` and `native` profiles so Microsoft Python is not duplicated in `legacy`/`native-with-python`; Python editing and execution remain available when Notebook is excluded. See the [migration guide](../extensions/nuke-notebook/docs/user/migration.md) for profile rollback, personal plugin conflicts and `launch.json` conversion
 
 [Documentation](../extensions/nuke-python/docs/README.md) · [User Guide](../extensions/nuke-python/docs/user/python-tools.md) · [Developer Guide](../extensions/nuke-python/docs/dev/index.md)
 
@@ -201,6 +201,6 @@ Parametric CAD / meshing / FEM extension with two authoring modes.
 3. Implement frontend and/or backend contributions.
 4. Add a `docs/` folder with user and developer guides; the docs widget discovers it on restart.
 5. Register the extension in `applications/browser/package.json` and `applications/electron/package.json`.
-6. Register it as `REQUIRED` or `OPTIONAL` in `scripts/with-extension-set.js` so builds and Docker images include it.
+6. Register it as `REQUIRED` or `OPTIONAL` in `scripts/extension-catalog.js` (re-exported by `scripts/with-extension-set.js`) so builds and Docker images include it.
 
 For more details, see the developer guides for [Nuke Visualizer](../extensions/nuke-visualizer/docs/dev/adding-a-plugin.md) and [OpenMC Studio](../extensions/openmc-studio/docs/dev/adding-a-widget.md).

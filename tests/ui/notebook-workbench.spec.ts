@@ -1375,6 +1375,8 @@ test.describe('notebook workbench interface', () => {
             await expect(variableTable).toContainText('float');
             await expect(variableTable).not.toContainText('Concrete');
             await expect(variablesPanel).toContainText(/Snapshot #1/);
+            const variablesLiveRegion = inspector.locator('.nuke-notebook-workbench-inspector-sr-only[role="status"][aria-live="polite"]');
+            await expect(variablesLiveRegion).toContainText(/Variable snapshot #1 ready/i);
             await expect(variablesPanel.getByRole('button', { name: 'Refresh' })).toBeVisible();
             await captureEvidenceScreenshot(page, testInfo, 'workbench-variables-snapshot');
             await inspector.getByRole('tab', { name: 'Session' }).click();
@@ -1417,6 +1419,7 @@ test.describe('notebook workbench interface', () => {
             await refreshVariablesButton.click();
             await expect(staleVariableNote).toHaveCount(0, { timeout: 20_000 });
             await expect(variablesPanel).toContainText(/Snapshot #2/);
+            await expect(variablesLiveRegion).toContainText(/Variable snapshot #2 ready/i);
             await expect(variableTable).toContainText('material');
             await captureEvidenceScreenshot(page, testInfo, 'workbench-variables-refreshed');
 

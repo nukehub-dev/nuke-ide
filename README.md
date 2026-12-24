@@ -45,10 +45,12 @@ optional/build-time-selectable extensions.
 git clone https://github.com/nukehub-dev/nuke-ide.git
 cd nuke-ide
 yarn                      # install dependencies and build all extensions
-yarn download:plugins     # download the pinned Theia plugin bundle
+yarn download:plugins     # download the selected profile's pinned plugins (default: legacy)
 yarn build:browser        # bundle the browser frontend
 yarn start:browser        # serve on http://localhost:3000
 ```
+
+`yarn download:plugins` and the build/start wrappers read `NUKE_PLUGIN_PROFILE` (`legacy` default; `bridge`, `native`, `native-with-python` and `minimal` are opt-in). See the [migration guide](extensions/nuke-notebook/docs/user/migration.md) for profile compatibility, personal plugin conflicts and rollback.
 
 ### Electron desktop application
 

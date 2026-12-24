@@ -25,50 +25,27 @@
  *   node scripts/with-extension-set.js <app-dir> <command>
  *   node scripts/with-extension-set.js --dry-run [app-dir]
  *
- * Adding a new extension: register it in REQUIRED or OPTIONAL below (with its
- * local extension dependencies) and in the apps' package.json dependencies.
+ * Adding a new extension: register it in `scripts/extension-catalog.js`
+ * (REQUIRED/OPTIONAL with local extension dependencies) and in the apps'
+ * package.json dependencies.
  */
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-
-/** Extensions every app needs; never pruned. */
-const REQUIRED = ['nuke-core', 'nuke-essentials'];
-
-/** Optional extensions mapped to their local extension dependencies. */
-const OPTIONAL = {
-    'nuke-ai': [],
-    'nuke-docs': [],
-    'nuke-fileinfo': [],
-    'nuke-notebook': [],
-    'nuke-python': [],
-    'nuke-sysmon': [],
-    'nuke-visualizer': [],
-    'openmc-studio': ['nuke-visualizer'],
-    'nuke-cad': [],
-    'festim-studio': ['nuke-visualizer'],
-    'openfoam-studio': ['nuke-visualizer'],
-    'nukelab-integration': []
-};
-
-/** Optional extensions excluded unless explicitly selected (NUKE_EXTENSIONS). */
-const DEFAULT_EXCLUDED = ['nukelab-integration'];
-
-/** Allow-list token selecting every optional extension. */
-const ALL = 'all';
+const { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL } = require('./extension-catalog.js');
+const { PROFILES, normalizeProfileName, resolveProfileName } = require('./plugin-profiles.js');
 
 /**
- * Plugin profiles can constrain native extension selection. The plugin profile
- * itself is owned by scripts/plugin-profiles.js; keeping the native-side
- * requirements here lets incompatible requests fail before a build starts.
+ * Plugin profiles constrain native extension selection. The profile specs are
+ * owned by scripts/plugin-profiles.js; this projection keeps the existing
+ * import surface for scripts and tests.
  */
-const PLUGIN_PROFILES = {
-    legacy: { requiredExtensions: [], minimal: false },
-    bridge: { requiredExtensions: ['nuke-python'], minimal: false },
-    native: { requiredExtensions: ['nuke-notebook', 'nuke-python'], minimal: false },
-    'native-with-python': { requiredExtensions: ['nuke-notebook', 'nuke-python'], minimal: false },
-    minimal: { requiredExtensions: [], minimal: true }
-};
+const PLUGIN_PROFILES = Object.fromEntries(
+    Object.entries(PROFILES).map(([name, profile]) => [
+        name,
+        { requiredExtensions: [...(profile.requiredExtensions || [])], minimal: profile.minimal === true }
+    ])
+);
 
 const APP_DIRS = ['applications/browser', 'applications/electron'];
 
@@ -96,13 +73,9 @@ function computeExclusion(availableOptional, env) {
     const allowList = parseList(env.NUKE_EXTENSIONS);
     const denyList = parseList(env.NUKE_EXCLUDE_EXTENSIONS);
     const rawPluginProfileName = env.NUKE_PLUGIN_PROFILE || '';
-    const pluginProfileName = rawPluginProfileName.trim().toLowerCase();
+    const normalizedProfileName = normalizeProfileName(rawPluginProfileName);
+    const pluginProfileName = normalizedProfileName ? resolveProfileName(rawPluginProfileName, { allowUnset: false }) : undefined;
     const pluginProfile = pluginProfileName ? PLUGIN_PROFILES[pluginProfileName] : undefined;
-    if (pluginProfileName && !pluginProfile) {
-        throw new Error(
-            `Unknown NUKE_PLUGIN_PROFILE "${rawPluginProfileName}". Known profiles: ${Object.keys(PLUGIN_PROFILES).join(', ')}`
-        );
-    }
 
     for (const name of [...allowList, ...denyList]) {
         if (name === ALL) {

@@ -67,7 +67,7 @@ describe('computeExclusion', () => {
             /nuke-notebook/
         );
         expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'native', NUKE_EXTENSIONS: 'nuke-cad' })).toThrow(/nuke-notebook/);
-        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bogus' })).toThrow(/Unknown NUKE_PLUGIN_PROFILE/);
+        expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'bogus' })).toThrow(/Unknown plugin profile/);
     });
 
     it('normalizes profile names consistently with Core and enforces bridge Python ownership', () => {

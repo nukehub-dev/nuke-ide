@@ -51,6 +51,11 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
 
+      - name: Apply Theia dependency patches
+        # Scriptless installs skip the root postinstall hook; apply the tracked
+        # patch-package patches before compiling or testing.
+        run: yarn patch-package --error-on-fail
+
       - name: Compile extensions
         # --ignore-scripts skips the lerna prepare build, so extensions must
         # be compiled explicitly: the bundle resolves sibling packages via

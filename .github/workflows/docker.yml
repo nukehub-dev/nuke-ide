@@ -7,6 +7,10 @@ on:
       - 'applications/docker/**'
       - 'package.json'
       - 'yarn.lock'
+      - 'scripts/compatibility-plugins.json'
+      - 'scripts/download-plugins.js'
+      - 'scripts/plugin-profiles.js'
+      - 'scripts/with-extension-set.js'
       - '.github/workflows/docker.yml'
   pull_request:
     branches: [main, master]
@@ -14,6 +18,10 @@ on:
       - 'applications/docker/**'
       - 'package.json'
       - 'yarn.lock'
+      - 'scripts/compatibility-plugins.json'
+      - 'scripts/download-plugins.js'
+      - 'scripts/plugin-profiles.js'
+      - 'scripts/with-extension-set.js'
       - '.github/workflows/docker.yml'
   schedule:
     # Weekly smoke build (Sundays 06:00 UTC) to catch base-image / open-vsx bitrot.

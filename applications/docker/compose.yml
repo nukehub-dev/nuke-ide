@@ -20,8 +20,9 @@ services:
     ports:
       - '3000:3000'
     environment:
-      # Must match the verified plugin profile baked into the image; container
-      # startup fails closed when this runtime value disagrees with the image.
+      # Must match the verified plugin profile and browser extension-set
+      # manifest baked into the image; container startup fails closed when this
+      # runtime value disagrees with the image.
       NUKE_PLUGIN_PROFILE: ${NUKE_PLUGIN_PROFILE:-legacy}
       # Headless VTK for the Python converter backends
       QT_QPA_PLATFORM: offscreen

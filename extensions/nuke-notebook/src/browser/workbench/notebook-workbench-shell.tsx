@@ -90,7 +90,7 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? React.useLayou
 export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (props) => {
     const { context } = props;
     const headerRef = React.useRef<HTMLDivElement>(null);
-    const frameRef = React.useRef<number | undefined>(undefined);
+    const focusFrameRef = React.useRef<number | undefined>(undefined);
     const instanceId = React.useId().replace(/[^A-Za-z0-9_-]/g, '');
     const paneIds = React.useMemo<WorkbenchPaneIds>(
         () => ({
@@ -100,6 +100,7 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
         [instanceId]
     );
     const [layout, setLayout] = React.useState<DerivedWorkbenchLayout>(() => context.layout.getLayout());
+    const initialOutlineDeferRef = React.useRef(true);
     const layoutRef = React.useRef(layout);
     layoutRef.current = layout;
 
@@ -114,6 +115,41 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
             setLayout(context.layout.getLayout());
         });
     }, [context, props.notebookModel, props.editorNode]);
+
+    React.useEffect(() => {
+        let cancelled = false;
+        let firstFrame: number | undefined;
+        let secondFrame: number | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const enable = (): void => {
+            if (!cancelled) {
+                initialOutlineDeferRef.current = false;
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            firstFrame = requestAnimationFrame(() => {
+                firstFrame = undefined;
+                secondFrame = requestAnimationFrame(() => {
+                    secondFrame = undefined;
+                    enable();
+                });
+            });
+        } else {
+            timer = setTimeout(enable, 0);
+        }
+        return () => {
+            cancelled = true;
+            if (firstFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(firstFrame);
+            }
+            if (secondFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(secondFrame);
+            }
+            if (timer !== undefined) {
+                clearTimeout(timer);
+            }
+        };
+    }, []);
 
     const focusToggle = React.useCallback((pane: WorkbenchPaneId): void => {
         const key = pane === 'outline' ? 'nuke:outline' : 'nuke:inspect';
@@ -137,11 +173,34 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
             const wasSheet = context.layout.getLayout().outlineMode === 'sheet' || context.layout.getLayout().inspectorMode === 'sheet';
             context.layout.closePane(pane);
             if (wasSheet) {
-                requestAnimationFrame(() => focusToggle(pane));
+                if (typeof requestAnimationFrame === 'function') {
+                    if (focusFrameRef.current !== undefined && typeof cancelAnimationFrame === 'function') {
+                        cancelAnimationFrame(focusFrameRef.current);
+                    }
+                    focusFrameRef.current = requestAnimationFrame(() => {
+                        focusFrameRef.current = undefined;
+                        focusToggle(pane);
+                    });
+                } else {
+                    focusToggle(pane);
+                }
             }
         },
         [context, focusToggle]
     );
+
+    React.useEffect(
+        () => () => {
+            if (focusFrameRef.current !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(focusFrameRef.current);
+                focusFrameRef.current = undefined;
+            }
+        },
+        []
+    );
+
+    const closeOutlinePane = React.useCallback((): void => closePane('outline'), [closePane]);
+    const closeInspectorPane = React.useCallback((): void => closePane('inspector'), [closePane]);
 
     useIsomorphicLayoutEffect(() => {
         const header = headerRef.current;
@@ -150,42 +209,85 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
             return undefined;
         }
         let disposed = false;
-        const applyWidth = (): void => {
+        let frame: number | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const applyWidth = (width: number | undefined): void => {
+            if (disposed || typeof width !== 'number' || !Number.isFinite(width) || width <= 0) {
+                return;
+            }
+            context.layout.setEditorWidth(Math.round(width * 100) / 100);
+        };
+        const measure = (): void => {
             if (disposed) {
                 return;
             }
-            const width = container.getBoundingClientRect().width;
-            if (Number.isFinite(width) && width > 0) {
-                context.layout.setEditorWidth(Math.round(width * 100) / 100);
+            let width = 0;
+            try {
+                width = container.getBoundingClientRect().width;
+            } catch {
+                width = 0;
+            }
+            if (width > 0) {
+                applyWidth(width);
+            } else if (typeof container.clientWidth === 'number') {
+                applyWidth(container.clientWidth);
             }
         };
-        applyWidth();
+        const scheduleMeasure = (): void => {
+            if (disposed || frame !== undefined || timer !== undefined) {
+                return;
+            }
+            if (typeof requestAnimationFrame === 'function') {
+                frame = requestAnimationFrame(() => {
+                    frame = undefined;
+                    measure();
+                });
+            } else {
+                timer = setTimeout(() => {
+                    timer = undefined;
+                    measure();
+                }, 0);
+            }
+        };
         let observer: ResizeObserver | undefined;
         if (typeof ResizeObserver !== 'undefined') {
-            observer = new ResizeObserver(() => {
-                if (frameRef.current !== undefined) {
+            const onResize = (entries: ResizeObserverEntry[]): void => {
+                if (disposed || frame !== undefined || timer !== undefined) {
                     return;
                 }
-                const run = (): void => {
-                    frameRef.current = undefined;
-                    applyWidth();
-                };
-                if (typeof requestAnimationFrame === 'function') {
-                    frameRef.current = requestAnimationFrame(run);
+                const entry =
+                    Array.isArray(entries) && entries.length > 0
+                        ? (entries.find((candidate) => candidate.target === container) ?? entries[0])
+                        : undefined;
+                const borderBoxSize = entry
+                    ? (entry as unknown as { borderBoxSize?: ResizeObserverSize | readonly ResizeObserverSize[] }).borderBoxSize
+                    : undefined;
+                const size = Array.isArray(borderBoxSize) ? borderBoxSize[0] : borderBoxSize;
+                const width = size && typeof size.inlineSize === 'number' ? size.inlineSize : entry?.contentRect?.width;
+                if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
+                    applyWidth(width);
                 } else {
-                    run();
+                    scheduleMeasure();
                 }
-            });
+            };
+            observer = new ResizeObserver(onResize);
             observer.observe(container);
+        } else {
+            scheduleMeasure();
         }
-        window.addEventListener('resize', applyWidth);
+        const onWindowResize = (): void => scheduleMeasure();
+        window.addEventListener('resize', onWindowResize);
         return () => {
             disposed = true;
             observer?.disconnect();
-            window.removeEventListener('resize', applyWidth);
-            if (frameRef.current !== undefined && typeof cancelAnimationFrame === 'function') {
-                cancelAnimationFrame(frameRef.current);
-                frameRef.current = undefined;
+            window.removeEventListener('resize', onWindowResize);
+            if (frame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(frame);
+                frame = undefined;
+            }
+            if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
             }
         };
     }, [context]);
@@ -354,8 +456,9 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
                     <PaneErrorBoundary label="Notebook outline">
                         <NotebookWorkbenchOutlinePane
                             context={context}
-                            onClose={() => closePane('outline')}
+                            onClose={closeOutlinePane}
                             layoutMode={layout.outlineMode}
+                            deferRows={initialOutlineDeferRef.current}
                         />
                     </PaneErrorBoundary>
                     {outlineInline && (
@@ -383,11 +486,7 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
                     }}
                 >
                     <PaneErrorBoundary label="Notebook inspector">
-                        <NotebookWorkbenchInspectorPane
-                            context={context}
-                            onClose={() => closePane('inspector')}
-                            layoutMode={layout.inspectorMode}
-                        />
+                        <NotebookWorkbenchInspectorPane context={context} onClose={closeInspectorPane} layoutMode={layout.inspectorMode} />
                     </PaneErrorBoundary>
                     {inspectorInline && (
                         <WorkbenchPaneSeparator

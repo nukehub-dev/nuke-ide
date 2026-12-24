@@ -12,16 +12,10 @@
 const fs = require('fs');
 const path = require('path');
 
-const SUPPORTED_PROFILES = ['legacy', 'bridge', 'native', 'native-with-python', 'minimal'];
-
-function normalizeProfileName(value) {
+function normalizePluginId(value) {
     return String(value ?? '')
         .trim()
         .toLowerCase();
-}
-
-function normalizePluginId(value) {
-    return normalizeProfileName(value);
 }
 
 let cachedPluginProfiles;
@@ -68,16 +62,23 @@ function resolvePackagedPluginRuntime(options) {
             `Packaged plugin profile manifest is invalid at ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`
         );
     }
-    const profile = normalizeProfileName(manifest && manifest.profile);
-    if (!SUPPORTED_PROFILES.includes(profile)) {
-        throw new Error(`Packaged plugin profile "${String(manifest && manifest.profile)}" is not supported.`);
-    }
-    const explicit = normalizeProfileName(options.envProfile);
-    if (explicit && explicit !== profile) {
+    const pluginProfiles = loadPluginProfiles(options.resourcesPath);
+    let profile;
+    try {
+        profile = pluginProfiles.resolveProfileName(manifest && manifest.profile, { allowUnset: false });
+    } catch (error) {
         throw new Error(
-            `Explicit NUKE_PLUGIN_PROFILE="${String(options.envProfile)}" does not match the packaged plugin profile "${profile}". ` +
-                'Use a package built for that profile or unset NUKE_PLUGIN_PROFILE.'
+            `Packaged plugin profile "${String(manifest && manifest.profile)}" is not supported: ${error instanceof Error ? error.message : String(error)}`
         );
+    }
+    if (pluginProfiles.normalizeProfileName(options.envProfile)) {
+        const explicit = pluginProfiles.resolveProfileName(options.envProfile, { allowUnset: false });
+        if (explicit !== profile) {
+            throw new Error(
+                `Explicit NUKE_PLUGIN_PROFILE="${String(options.envProfile)}" does not match the packaged plugin profile "${profile}". ` +
+                    'Use a package built for that profile or unset NUKE_PLUGIN_PROFILE.'
+            );
+        }
     }
     if (manifest.schema !== 1) {
         throw new Error(`Packaged plugin profile manifest is invalid at ${manifestPath}: schema must be 1.`);
@@ -85,7 +86,6 @@ function resolvePackagedPluginRuntime(options) {
     if (!Array.isArray(manifest.plugins) || manifest.plugins.some((/** @type {unknown} */ entry) => typeof entry !== 'string')) {
         throw new Error(`Packaged plugin profile manifest is invalid at ${manifestPath}: plugins must be an array of plugin ids.`);
     }
-    const pluginProfiles = loadPluginProfiles(options.resourcesPath);
     let verification;
     try {
         verification = pluginProfiles.verifyPluginDirectory(profile, pluginsDir);
@@ -145,18 +145,23 @@ function configureElectronPluginEnvironment(options) {
         return { mode: 'packaged', pluginsDir: packaged.pluginsDir, profile: packaged.profile };
     }
 
+    const pluginProfiles = loadPluginProfiles(options.resourcesPath);
+    const normalizeProfileName = (/** @type {string | undefined} */ value) => pluginProfiles.normalizeProfileName(value);
     if (typeof env.THEIA_DEFAULT_PLUGINS === 'string' && env.THEIA_DEFAULT_PLUGINS.trim()) {
+        if (normalizeProfileName(env.NUKE_PLUGIN_PROFILE)) {
+            env.NUKE_PLUGIN_PROFILE = pluginProfiles.resolveProfileName(env.NUKE_PLUGIN_PROFILE, { allowUnset: false });
+        }
         return { mode: 'existing-default', profile: normalizeProfileName(env.NUKE_PLUGIN_PROFILE) || undefined };
     }
     if (argv.some((arg) => arg === '--plugins' || String(arg).startsWith('--plugins='))) {
+        if (normalizeProfileName(env.NUKE_PLUGIN_PROFILE)) {
+            env.NUKE_PLUGIN_PROFILE = pluginProfiles.resolveProfileName(env.NUKE_PLUGIN_PROFILE, { allowUnset: false });
+        }
         return { mode: 'cli-plugins', profile: normalizeProfileName(env.NUKE_PLUGIN_PROFILE) || undefined };
     }
     const rawProfile = env.NUKE_PLUGIN_PROFILE;
-    const profile = normalizeProfileName(rawProfile);
-    if (profile) {
-        if (!SUPPORTED_PROFILES.includes(profile)) {
-            throw new Error(`Unknown NUKE_PLUGIN_PROFILE "${String(rawProfile)}". Known profiles: ${SUPPORTED_PROFILES.join(', ')}`);
-        }
+    if (normalizeProfileName(rawProfile)) {
+        const profile = pluginProfiles.resolveProfileName(rawProfile, { allowUnset: false });
         env.NUKE_PLUGIN_PROFILE = profile;
         return { mode: 'dev-staged', profile };
     }
@@ -170,8 +175,13 @@ function configureElectronPluginEnvironment(options) {
 }
 
 module.exports = {
-    SUPPORTED_PROFILES,
-    normalizeProfileName,
+    normalizeProfileName: (/** @type {string | undefined} */ value) => loadPluginProfiles().normalizeProfileName(value),
     resolvePackagedPluginRuntime,
     configureElectronPluginEnvironment
 };
+Object.defineProperty(module.exports, 'SUPPORTED_PROFILES', {
+    enumerable: true,
+    get() {
+        return loadPluginProfiles().SUPPORTED_PROFILES;
+    }
+});

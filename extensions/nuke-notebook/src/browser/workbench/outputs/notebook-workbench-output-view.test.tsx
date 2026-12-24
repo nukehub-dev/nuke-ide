@@ -345,4 +345,36 @@ describe('Workbench inline outputs', () => {
         const empty = renderOutputs([], { hasRawOutputs: false }).html;
         expect(empty).toBe('');
     });
+
+    it('reads records from the context cache when no preloaded records are provided', () => {
+        const record = makeRecord({
+            kind: 'text',
+            mime: 'text/plain',
+            text: 'context cached output',
+            byteLength: 21,
+            previewByteLength: 21,
+            displayTruncated: false,
+            outputLimited: false
+        });
+        const harness = makeContext();
+        const context = {
+            ...harness.raw,
+            getOutputsForCell: (handle: number) => (handle === 3 ? [record] : [])
+        } as unknown as NotebookWorkbenchContext;
+        const cell = {
+            handle: 3,
+            outputs: [{ outputId: 'out-1', outputs: [] }],
+            outputVisible: true
+        } as unknown as NotebookCellModel;
+        const html = renderToStaticMarkup(
+            React.createElement(WorkbenchCellOutputs, {
+                context,
+                cell,
+                outputVisible: true,
+                onShowOutputs: () => undefined
+            })
+        );
+        expect(html).toContain('context cached output');
+        expect(html).toContain('data-output-id="out-1"');
+    });
 });

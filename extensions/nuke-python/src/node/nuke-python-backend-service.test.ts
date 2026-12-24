@@ -143,7 +143,7 @@ describe('NukePythonConnectionService', () => {
         delete process.env.NUKE_PLUGIN_PROFILE;
         expect(await fixed.getProfileInfo()).toEqual({ profile: 'legacy', nukeToolsActive: false });
         process.env.NUKE_PLUGIN_PROFILE = 'unexpected';
-        expect(await fixed.getProfileInfo()).toEqual({ profile: 'legacy', nukeToolsActive: false });
+        await expect(fixed.getProfileInfo()).rejects.toThrow(/Unknown plugin profile/);
     });
 
     it('delegates run, REPL, Ruff and pytest methods with owner scoping and client event routing', async () => {

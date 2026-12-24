@@ -40,7 +40,7 @@
  */
 
 import { sanitizeOptionalProvenance } from '../../../common/notebook-file-contract';
-import { buildNotebookOutline, resolveOutlineSection } from '../../results/notebook-outline-model';
+import { buildNotebookOutline } from '../../results/notebook-outline-model';
 import type { CellExecutionVisualState, OutlineCellState, OutlineModel, OutlineNode } from '../../results/notebook-outline-model';
 import { deriveCellStates, findCellWithState, resolveRunSectionHandles, toOutlineCells } from '../../ux/notebook-outline-navigation';
 import type { NavigationCellLike, NavigationSessionStateLike } from '../../ux/notebook-outline-navigation';
@@ -272,46 +272,54 @@ function badgeToneForState(state: CellExecutionVisualState): OutlineBadgeTone | 
     return undefined;
 }
 
-function aggregateHeadingBadge(
-    outline: OutlineModel,
-    outlineCells: ReturnType<typeof toOutlineCells>,
+interface SectionBadgeFlags {
+    running: boolean;
+    failed: boolean;
+    queued: boolean;
+}
+
+function aggregateHeadingBadges(
+    entries: readonly TreeEntry[],
     states: ReadonlyMap<number, OutlineCellState>,
-    headingKey: string
-): OutlineBadgeTone | undefined {
-    const section = resolveOutlineSection(outline, headingKey, outlineCells);
-    if (!section) {
-        return undefined;
-    }
-    let running = false;
-    let failed = false;
-    let queued = false;
-    for (const handle of section.cellHandles) {
-        const state = states.get(handle)?.state;
-        if (state === 'running') {
-            running = true;
-        } else if (state === 'failed') {
-            failed = true;
-        } else if (state === 'queued') {
-            queued = true;
+    badges: Map<string, OutlineBadgeTone>
+): SectionBadgeFlags {
+    const totals: SectionBadgeFlags = { running: false, failed: false, queued: false };
+    for (const entry of entries) {
+        if (entry.node.kind === 'cell') {
+            const state = states.get(entry.node.cellHandle)?.state;
+            if (state === 'running') {
+                totals.running = true;
+            } else if (state === 'failed') {
+                totals.failed = true;
+            } else if (state === 'queued') {
+                totals.queued = true;
+            }
+            continue;
+        }
+        const children = aggregateHeadingBadges(entry.children, states, badges);
+        if (children.running || children.failed || children.queued) {
+            totals.running = totals.running || children.running;
+            totals.failed = totals.failed || children.failed;
+            totals.queued = totals.queued || children.queued;
+        }
+        const tone: OutlineBadgeTone | undefined = children.running
+            ? 'running'
+            : children.failed
+              ? 'failed'
+              : children.queued
+                ? 'queued'
+                : undefined;
+        if (tone) {
+            badges.set(entry.node.key, tone);
         }
     }
-    if (running) {
-        return 'running';
-    }
-    if (failed) {
-        return 'failed';
-    }
-    if (queued) {
-        return 'queued';
-    }
-    return undefined;
+    return totals;
 }
 
 function flattenRows(
     entries: readonly TreeEntry[],
     options: {
-        readonly outline: OutlineModel;
-        readonly outlineCells: ReturnType<typeof toOutlineCells>;
+        readonly headingBadges: ReadonlyMap<string, OutlineBadgeTone>;
         readonly states: ReadonlyMap<number, OutlineCellState>;
         readonly codeVisible: boolean;
         readonly filterActive: boolean;
@@ -348,7 +356,7 @@ function flattenRows(
         const visibleChildren = entry.children.filter((child) => child.node.kind === 'heading' || options.codeVisible);
         const hasChildren = visibleChildren.length > 0;
         const collapsed = !options.filterActive && hasChildren && options.collapsedKeys.has(node.key);
-        const tone = aggregateHeadingBadge(options.outline, options.outlineCells, options.states, node.key);
+        const tone = options.headingBadges.get(node.key);
         rows.push({
             key: node.key,
             kind: 'heading',
@@ -525,14 +533,15 @@ export function buildEmbeddedOutlineModel(input: BuildEmbeddedOutlineInput): Emb
     const hasHeadings = headingCount > 0;
     const effectiveShowCode = showCode || filterActive || !hasHeadings;
     const states = deriveCellStates(cells, input.sessionState);
+    const headingBadges = new Map<string, OutlineBadgeTone>();
+    aggregateHeadingBadges(tree, states, headingBadges);
     const matchCount = filterActive ? countMatchingEntries(tree, normalizedFilter) : 0;
     const filteredTree = filterEntries(tree, normalizedFilter);
     const rows: EmbeddedOutlineRow[] = [];
     flattenRows(
         filteredTree,
         {
-            outline,
-            outlineCells,
+            headingBadges,
             states,
             codeVisible: effectiveShowCode,
             filterActive,

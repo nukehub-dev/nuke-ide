@@ -48,6 +48,7 @@ import type { NavigationCellLike } from '../../ux/notebook-outline-navigation';
 import { NotebookWorkbenchParameterControls } from './notebook-workbench-parameter-controls';
 import {
     VARIABLE_INSPECTION_NOTE,
+    formatVariableSnapshotAnnouncement,
     formatVariableSnapshotMeta,
     resolveVariableInspectionAvailability,
     variableCountLabel
@@ -145,7 +146,7 @@ function safeModelDisposed(model: unknown): boolean {
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
-export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspectorPaneProps> = ({ context, onClose, layoutMode }) => {
+const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPaneProps> = ({ context, onClose, layoutMode }) => {
     const [version, force] = React.useReducer((value: number) => value + 1, 0);
     const model = context.model;
     const tab = context.layout.getState().activeInspectorTab;
@@ -183,11 +184,13 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         };
     }, []);
 
-    // Subscribe to model, selection, outputs, layout, session, execution, kernel, results and trust changes.
+    // Subscribe to model, selection, outputs, session, execution, kernel, results and trust changes.
     React.useEffect(() => {
         let disposed = false;
         let frame: number | undefined;
-        const bump = (): void => {
+        let deferredFrame: number | undefined;
+        let deferredTimer: ReturnType<typeof setTimeout> | undefined;
+        const scheduleImmediate = (): void => {
             if (disposed || frame !== undefined) {
                 return;
             }
@@ -200,6 +203,36 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                 });
             } else {
                 force();
+            }
+        };
+        const runDeferred = (): void => {
+            deferredFrame = undefined;
+            deferredTimer = undefined;
+            if (!disposed) {
+                force();
+            }
+        };
+        const scheduleDeferred = (): void => {
+            if (disposed || deferredFrame !== undefined || deferredTimer !== undefined) {
+                return;
+            }
+            const arm = (): void => {
+                if (disposed) {
+                    return;
+                }
+                if (typeof setTimeout === 'function') {
+                    deferredTimer = setTimeout(runDeferred, 60);
+                } else {
+                    runDeferred();
+                }
+            };
+            if (typeof requestAnimationFrame === 'function') {
+                deferredFrame = requestAnimationFrame(() => {
+                    deferredFrame = undefined;
+                    arm();
+                });
+            } else {
+                arm();
             }
         };
         const disposers: Array<() => void> = [];
@@ -225,25 +258,53 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         };
         const liveModel = context.model;
         if (liveModel) {
-            tryKeep(() => liveModel.onDidChangeContent?.(bump));
-            tryKeep(() => liveModel.onContentChanged?.(bump));
-            tryKeep(() => liveModel.onDidDispose?.(bump));
+            tryKeep(() => liveModel.onDidChangeContent?.(scheduleDeferred));
+            tryKeep(() => liveModel.onContentChanged?.(scheduleDeferred));
+            tryKeep(() => liveModel.onDidDispose?.(scheduleDeferred));
         }
-        tryKeep(() => context.viewModel?.onDidChangeSelectedCell?.(bump));
-        tryKeep(() => context.layout?.subscribe?.(bump));
-        tryKeep(() => context.onDidChangeOutputs?.(bump));
-        tryKeep(() => context.onDidChangeSelection?.(bump));
-        tryKeep(() => context.resultsService?.onDidChange?.(bump));
-        tryKeep(() => context.sessionService?.onDidChangeSessions?.(bump));
-        tryKeep(() => context.sessionService?.onDidChangeVariables?.(bump));
-        tryKeep(() => context.executionStateService?.onDidChangeExecution?.(bump));
-        tryKeep(() => context.kernelService?.onDidChangeSelectedKernel?.(bump));
-        tryKeep(() => context.trustService?.onDidChangeWorkspaceTrust?.(() => bump()));
+        tryKeep(() => context.viewModel?.onDidChangeSelectedCell?.(scheduleImmediate));
+        tryKeep(() => context.onDidChangeOutputs?.(scheduleDeferred));
+        tryKeep(() => context.onDidChangeSelection?.(scheduleImmediate));
+        tryKeep(() => context.resultsService?.onDidChange?.(scheduleImmediate));
+        tryKeep(() => context.sessionService?.onDidChangeSessions?.(scheduleDeferred));
+        tryKeep(() => context.sessionService?.onDidChangeVariables?.(scheduleImmediate));
+        tryKeep(() =>
+            context.executionStateService?.onDidChangeExecution?.((event: unknown) => {
+                const candidate = event as {
+                    affectsNotebook?: (uri: unknown) => boolean;
+                    notebook?: { toString?: () => string };
+                };
+                try {
+                    if (typeof candidate?.affectsNotebook === 'function') {
+                        if (!candidate.affectsNotebook(model?.uri)) {
+                            return;
+                        }
+                    } else if (candidate?.notebook?.toString && model?.uri) {
+                        if (candidate.notebook.toString() !== model.uri.toString()) {
+                            return;
+                        }
+                    }
+                } catch {
+                    // Ignore malformed events from disposed services.
+                }
+                scheduleDeferred();
+            })
+        );
+        tryKeep(() => context.kernelService?.onDidChangeSelectedKernel?.(scheduleImmediate));
+        tryKeep(() => context.trustService?.onDidChangeWorkspaceTrust?.(() => scheduleImmediate()));
         return () => {
             disposed = true;
             if (frame !== undefined && typeof cancelAnimationFrame === 'function') {
                 cancelAnimationFrame(frame);
                 frame = undefined;
+            }
+            if (deferredFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(deferredFrame);
+                deferredFrame = undefined;
+            }
+            if (deferredTimer !== undefined) {
+                clearTimeout(deferredTimer);
+                deferredTimer = undefined;
             }
             for (const dispose of disposers) {
                 try {
@@ -254,6 +315,22 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
             }
         };
     }, [context, model]);
+
+    // Layout changes are normally driven by the shell, but the memoized pane
+    // must still re-render when only the active inspector tab changes.
+    React.useEffect(() => {
+        if (typeof context.layout?.subscribe !== 'function') {
+            return undefined;
+        }
+        let activeTab = context.layout.getState().activeInspectorTab;
+        return context.layout.subscribe(() => {
+            const nextTab = context.layout.getState().activeInspectorTab;
+            if (nextTab !== activeTab) {
+                activeTab = nextTab;
+                force();
+            }
+        });
+    }, [context]);
 
     // Close the kernel lifecycle menu on outside pointer interaction.
     React.useEffect(() => {
@@ -312,6 +389,18 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         [model, version]
     );
     const outputs = React.useMemo(() => safeOutputs(context, model), [context, model, version]);
+
+    let variableSnapshot: VariableSnapshotView | undefined;
+    let variableServiceInspecting = false;
+    if (model && model.uri && context.sessionService) {
+        try {
+            variableSnapshot = context.sessionService.getVariableSnapshot?.(model.uri);
+            variableServiceInspecting = context.sessionService.isInspectingVariables?.(model.uri) === true;
+        } catch {
+            variableSnapshot = undefined;
+            variableServiceInspecting = false;
+        }
+    }
 
     const sessionStateRaw = React.useMemo(() => {
         if (!model || !context.sessionService) {
@@ -716,13 +805,11 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
                                         <th scope="row">{row.name}</th>
                                         <td>
                                             <Tooltip content={row.fullValue} position="left">
-                                                <span
-                                                    className="nuke-notebook-workbench-inspector-endpoint-value"
-                                                    aria-label={`${row.name}: ${row.fullValue}`}
-                                                >
-                                                    {row.displayValue}
-                                                </span>
-                                            </Tooltip>
+                                                <span className="nuke-notebook-workbench-inspector-endpoint-value">{row.displayValue}</span>
+                                            </Tooltip>{' '}
+                                            <span className="nuke-notebook-workbench-inspector-sr-only">
+                                                Full precision: {row.fullValue}
+                                            </span>
                                         </td>
                                     </tr>
                                 ))}
@@ -1043,19 +1130,8 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
     );
 
     const renderVariablesTab = (): React.ReactNode => {
-        const uri = model?.uri;
-        let snapshot: VariableSnapshotView | undefined;
-        let serviceInspecting = false;
-        if (model && uri && context.sessionService) {
-            try {
-                snapshot = context.sessionService.getVariableSnapshot?.(uri);
-                serviceInspecting = context.sessionService.isInspectingVariables?.(uri) === true;
-            } catch {
-                snapshot = undefined;
-                serviceInspecting = false;
-            }
-        }
-        const inspecting = serviceInspecting || variableRequestPending;
+        const snapshot = variableSnapshot;
+        const inspecting = variableServiceInspecting || variableRequestPending;
         const sessionPresent = !!sessionStateRaw?.session;
         const idle =
             sessionPresent &&
@@ -1373,8 +1449,13 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         </div>
     );
 
+    const variableSnapshotAnnouncement = variableSnapshot ? formatVariableSnapshotAnnouncement(variableSnapshot) : '';
+
     return (
         <div className={`nuke-notebook-workbench-inspector-content nuke-notebook-workbench-inspector-mode-${layoutMode}`}>
+            <div className="nuke-notebook-workbench-inspector-sr-only" role="status" aria-live="polite" aria-atomic="true">
+                {variableSnapshotAnnouncement}
+            </div>
             <header className="nuke-notebook-workbench-pane-header nuke-notebook-workbench-inspector-header">
                 <div
                     ref={tabListRef}
@@ -1445,6 +1526,8 @@ export const NotebookWorkbenchInspectorPane: React.FC<NotebookWorkbenchInspector
         </div>
     );
 };
+
+export const NotebookWorkbenchInspectorPane = React.memo(NotebookWorkbenchInspectorPaneView);
 
 function resultKindIcon(projection: ResultOutputProjection): string {
     switch (projection.kind) {

@@ -1185,10 +1185,16 @@ export class NotebookResultsWidget extends ReactWidget {
             this.toDispose.push(
                 this.shell.onDidChangeCurrentWidget(() => {
                     const widget = this.shell.currentWidget;
-                    if (widget instanceof NotebookEditorWidget) {
+                    if (widget instanceof NotebookEditorWidget && this.isUsableEditor(widget)) {
                         this.lastNotebookEditor = widget;
                         this.refreshFromActiveNotebook();
                         this.update();
+                    } else {
+                        this.pruneStaleEditorReferences();
+                        if (this.activeEditor === undefined && this.activeModel === undefined) {
+                            this.refreshFromActiveNotebook();
+                            this.update();
+                        }
                     }
                 })
             );
@@ -1215,14 +1221,31 @@ export class NotebookResultsWidget extends ReactWidget {
         }
     }
 
+    protected isUsableEditor(editor: NotebookEditorWidget | undefined): editor is NotebookEditorWidget {
+        return !!editor && !editor.isDisposed && !!editor.model;
+    }
+
+    protected pruneStaleEditorReferences(): void {
+        if (this.lastNotebookEditor && !this.isUsableEditor(this.lastNotebookEditor)) {
+            this.lastNotebookEditor = undefined;
+        }
+        if (this.activeEditor && !this.isUsableEditor(this.activeEditor)) {
+            this.activeEditor = undefined;
+        }
+    }
+
     protected handleExternalChange(): void {
+        if (this.isDisposed) {
+            return;
+        }
         this.refreshFromActiveNotebook();
         this.update();
     }
 
     protected resolveActiveNotebook(): { model?: NotebookEditorWidget['model']; editor?: NotebookEditorWidget } {
+        this.pruneStaleEditorReferences();
         const current = this.shell?.currentWidget;
-        if (current instanceof NotebookEditorWidget && current.model) {
+        if (current instanceof NotebookEditorWidget && this.isUsableEditor(current)) {
             this.lastNotebookEditor = current;
             return { model: current.model, editor: current };
         }
@@ -1230,13 +1253,16 @@ export class NotebookResultsWidget extends ReactWidget {
         if (serviceModel) {
             return { model: serviceModel, editor: this.lastNotebookEditor };
         }
-        if (this.lastNotebookEditor?.model) {
+        if (this.isUsableEditor(this.lastNotebookEditor)) {
             return { model: this.lastNotebookEditor.model, editor: this.lastNotebookEditor };
         }
         return {};
     }
 
     protected refreshFromActiveNotebook(): void {
+        if (this.isDisposed) {
+            return;
+        }
         const { model, editor } = this.resolveActiveNotebook();
         if (model !== this.activeModel) {
             this.modelDisposables.dispose();
@@ -1274,9 +1300,21 @@ export class NotebookResultsWidget extends ReactWidget {
                     model.onDidDispose(() => {
                         this.modelDisposables.dispose();
                         this.cellDisposables.dispose();
-                        this.activeModel = undefined;
+                        this.cellHandlesSignature = '';
+                        if (this.activeModel === model) {
+                            this.activeModel = undefined;
+                        }
+                        if (this.activeEditor && (this.activeEditor.model === model || this.activeEditor.isDisposed)) {
+                            this.activeEditor = undefined;
+                        }
+                        if (this.lastNotebookEditor && (this.lastNotebookEditor.model === model || this.lastNotebookEditor.isDisposed)) {
+                            this.lastNotebookEditor = undefined;
+                        }
                         this.outputs = [];
-                        this.update();
+                        this.focusedOutputKey = undefined;
+                        if (!this.isDisposed) {
+                            this.update();
+                        }
                     })
                 );
             }
@@ -1314,6 +1352,13 @@ export class NotebookResultsWidget extends ReactWidget {
     override dispose(): void {
         this.modelDisposables.dispose();
         this.cellDisposables.dispose();
+        this.cellHandlesSignature = '';
+        this.activeModel = undefined;
+        this.activeEditor = undefined;
+        this.lastNotebookEditor = undefined;
+        this.outputs = [];
+        this.focusedOutputKey = undefined;
+        this.pinProjectionCache.clear();
         super.dispose();
     }
 

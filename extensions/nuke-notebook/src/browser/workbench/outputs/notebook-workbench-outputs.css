@@ -49,9 +49,6 @@
     font-family: var(--theia-ui-font-family, sans-serif);
     font-size: 13px;
     line-height: 1.5;
-    transition:
-        background-color 120ms ease,
-        box-shadow 120ms ease;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output + .nuke-notebook-workbench-output {
@@ -267,9 +264,6 @@
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    transition:
-        background-color 120ms ease,
-        color 120ms ease;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-action:hover {

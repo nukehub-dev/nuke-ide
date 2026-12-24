@@ -55,6 +55,8 @@ export interface NotebookWorkbenchOutlinePaneProps {
     readonly context: NotebookWorkbenchContext;
     readonly onClose: () => void;
     readonly layoutMode: 'hidden' | 'inline' | 'sheet';
+    /** Defer rendering the full row list until after the first shell paint. */
+    readonly deferRows?: boolean;
 }
 
 function safeDocumentKey(context: NotebookWorkbenchContext, model: { readonly uri?: { toString(): string } } | undefined): string {
@@ -124,10 +126,205 @@ function readCellHandle(cell: CellElementLike): number {
     return cell.handle;
 }
 
-export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePaneProps> = ({ context, onClose, layoutMode }) => {
-    const [version, force] = React.useReducer((value: number) => value + 1, 0);
+interface OutlineRowItemProps {
+    readonly row: EmbeddedOutlineRow;
+    readonly roving: boolean;
+    readonly onSelectRow: (row: EmbeddedOutlineRow) => void;
+    readonly onToggleCollapse: (key: string) => void;
+    readonly onFocusRow: (key: string) => void;
+    readonly registerRow: (key: string, element: HTMLButtonElement | null) => void;
+}
+
+function areOutlineRowItemsEqual(prev: OutlineRowItemProps, next: OutlineRowItemProps): boolean {
+    if (prev === next) {
+        return true;
+    }
+    if (
+        prev.roving !== next.roving ||
+        prev.onSelectRow !== next.onSelectRow ||
+        prev.onToggleCollapse !== next.onToggleCollapse ||
+        prev.onFocusRow !== next.onFocusRow ||
+        prev.registerRow !== next.registerRow
+    ) {
+        return false;
+    }
+    const a = prev.row;
+    const b = next.row;
+    return (
+        a === b ||
+        (a.key === b.key &&
+            a.kind === b.kind &&
+            a.level === b.level &&
+            a.depth === b.depth &&
+            a.title === b.title &&
+            a.cellHandle === b.cellHandle &&
+            a.cellIndex === b.cellIndex &&
+            a.indexLabel === b.indexLabel &&
+            a.hasChildren === b.hasChildren &&
+            a.collapsed === b.collapsed &&
+            a.state === b.state &&
+            a.badgeTone === b.badgeTone &&
+            a.badgeLabel === b.badgeLabel &&
+            a.isCurrent === b.isCurrent &&
+            a.isRunTarget === b.isRunTarget &&
+            a.matching === b.matching)
+    );
+}
+
+interface CachedOutlineRowElement {
+    readonly signature: readonly unknown[];
+    readonly element: React.ReactElement;
+}
+
+function sameOutlineRowSignature(previous: readonly unknown[], next: readonly unknown[]): boolean {
+    if (previous.length !== next.length) {
+        return false;
+    }
+    for (let index = 0; index < previous.length; index++) {
+        if (!Object.is(previous[index], next[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const OutlineRowItem = React.memo(function OutlineRowItem({
+    row,
+    roving,
+    onSelectRow,
+    onToggleCollapse,
+    onFocusRow,
+    registerRow
+}: OutlineRowItemProps) {
+    const current = row.isCurrent;
+    const runTarget = row.isRunTarget;
+    const roleDescription =
+        current && runTarget
+            ? 'Section in view; Run Section target'
+            : runTarget
+              ? 'Run Section target'
+              : current
+                ? 'Section in view'
+                : undefined;
+    const roleMarker =
+        runTarget && !current ? (
+            <Tooltip content="Run Section target" position="left">
+                <span className="nuke-notebook-workbench-outline-run-target-marker" role="img" aria-label="Run Section target">
+                    <span className="codicon codicon-run" aria-hidden="true" />
+                </span>
+            </Tooltip>
+        ) : current && !runTarget ? (
+            <Tooltip content="Section in view" position="left">
+                <span className="nuke-notebook-workbench-outline-viewing-marker" role="img" aria-label="Section in view">
+                    <span className="codicon codicon-eye" aria-hidden="true" />
+                </span>
+            </Tooltip>
+        ) : null;
+    const markerInLeadingSlot = !!roleMarker && row.kind === 'heading' && !row.hasChildren;
+    return (
+        <li key={row.key} className="nuke-notebook-workbench-outline-item" data-outline-key={row.key}>
+            <div
+                className={`nuke-notebook-workbench-outline-row-wrap${current ? ' nuke-notebook-workbench-outline-current' : ''}${runTarget ? ' nuke-notebook-workbench-outline-run-target' : ''}${row.depth > 0 ? ' nuke-notebook-workbench-outline-nested' : ''}`}
+                style={{ paddingLeft: `${12 + row.depth * 14}px` }}
+            >
+                {row.kind === 'heading' && row.hasChildren ? (
+                    <button
+                        type="button"
+                        className="nuke-notebook-workbench-outline-disclosure"
+                        aria-expanded={!row.collapsed}
+                        aria-label={`${row.collapsed ? 'Expand' : 'Collapse'} section ${row.title}`}
+                        onClick={() => onToggleCollapse(row.key)}
+                    >
+                        <span
+                            className={`codicon ${row.collapsed ? 'codicon-chevron-right' : 'codicon-chevron-down'}`}
+                            aria-hidden="true"
+                        />
+                    </button>
+                ) : markerInLeadingSlot ? (
+                    <span className="nuke-notebook-workbench-outline-leading-marker">{roleMarker}</span>
+                ) : row.kind === 'heading' ? (
+                    <span className="nuke-notebook-workbench-outline-disclosure-spacer" aria-hidden="true" />
+                ) : null}
+                <button
+                    type="button"
+                    ref={(element) => registerRow(row.key, element)}
+                    className="nuke-notebook-workbench-outline-row"
+                    aria-current={current ? 'true' : undefined}
+                    aria-description={roleDescription}
+                    tabIndex={roving ? 0 : -1}
+                    onFocus={() => onFocusRow(row.key)}
+                    onClick={() => onSelectRow(row)}
+                >
+                    {row.kind === 'heading' ? (
+                        <span className="nuke-notebook-workbench-outline-index">{row.indexLabel}</span>
+                    ) : (
+                        <span className="codicon codicon-code nuke-notebook-workbench-outline-kind-icon" aria-hidden="true" />
+                    )}
+                    <span className="nuke-notebook-workbench-outline-row-title">{row.title}</span>
+                    {!markerInLeadingSlot && roleMarker}
+                    {row.badgeTone && row.badgeLabel && (
+                        <Tooltip content={row.badgeLabel} position="left">
+                            <span
+                                className={`nuke-notebook-workbench-outline-badge nuke-notebook-workbench-outline-badge-${row.badgeTone}`}
+                                role="img"
+                                aria-label={row.badgeLabel}
+                            />
+                        </Tooltip>
+                    )}
+                </button>
+            </div>
+        </li>
+    );
+}, areOutlineRowItemsEqual);
+
+const NotebookWorkbenchOutlinePaneView: React.FC<NotebookWorkbenchOutlinePaneProps> = ({
+    context,
+    onClose,
+    layoutMode,
+    deferRows = false
+}) => {
+    const [contentVersion, bumpContent] = React.useReducer((value: number) => value + 1, 0);
+    const [, bumpSelection] = React.useReducer((value: number) => value + 1, 0);
     const model = context.model;
     const editorNode = context.editorNode;
+    const [rowsReady, setRowsReady] = React.useState<boolean>(() => !deferRows);
+    React.useEffect(() => {
+        if (rowsReady) {
+            return undefined;
+        }
+        let cancelled = false;
+        let firstFrame: number | undefined;
+        let secondFrame: number | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const enable = (): void => {
+            if (!cancelled) {
+                setRowsReady(true);
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            firstFrame = requestAnimationFrame(() => {
+                firstFrame = undefined;
+                secondFrame = requestAnimationFrame(() => {
+                    secondFrame = undefined;
+                    enable();
+                });
+            });
+        } else {
+            timer = setTimeout(enable, 0);
+        }
+        return () => {
+            cancelled = true;
+            if (firstFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(firstFrame);
+            }
+            if (secondFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(secondFrame);
+            }
+            if (timer !== undefined) {
+                clearTimeout(timer);
+            }
+        };
+    }, [rowsReady]);
     const [filterOpen, setFilterOpen] = React.useState(false);
     const [filter, setFilter] = React.useState('');
     const [collapsedKeys, setCollapsedKeys] = React.useState<Set<string>>(() => new Set());
@@ -135,11 +332,13 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
     const [scrollSpyActive, setScrollSpyActive] = React.useState(false);
     const [editorFocused, setEditorFocused] = React.useState(false);
     const [preferredKey, setPreferredKey] = React.useState<string | undefined>(undefined);
+    const [activeRowKey, setActiveRowKey] = React.useState<string | undefined>(undefined);
     const [copyFeedback, setCopyFeedback] = React.useState<string | undefined>(undefined);
 
     const filterInputRef = React.useRef<HTMLInputElement>(null);
     const navRef = React.useRef<HTMLElement>(null);
     const rowRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+    const outlineRowElements = React.useRef<Map<string, CachedOutlineRowElement>>(new Map());
     const preferredRef = React.useRef<{ readonly key: string; readonly handle: number } | undefined>(undefined);
     const selectedHandleRef = React.useRef<number | undefined>(undefined);
     const editorFocusedRef = React.useRef(false);
@@ -150,24 +349,54 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
     const selectedHandle = typeof context.viewModel?.selectedCell?.handle === 'number' ? context.viewModel.selectedCell.handle : undefined;
     selectedHandleRef.current = selectedHandle;
     editorFocusedRef.current = editorFocused;
+    const renderedSelectedHandleRef = React.useRef<number | undefined>(selectedHandle);
+    renderedSelectedHandleRef.current = selectedHandle;
 
     // Subscribe to live model, selection, output, session, execution and trust changes.
     React.useEffect(() => {
         let disposed = false;
-        let frame: number | undefined;
-        const bump = (): void => {
-            if (disposed || frame !== undefined) {
+        let contentFrame: number | undefined;
+        let selectionFrame: number | undefined;
+        const scheduleContent = (): void => {
+            if (disposed || contentFrame !== undefined) {
                 return;
             }
             if (typeof requestAnimationFrame === 'function') {
-                frame = requestAnimationFrame(() => {
-                    frame = undefined;
+                contentFrame = requestAnimationFrame(() => {
+                    contentFrame = undefined;
                     if (!disposed) {
-                        force();
+                        bumpContent();
                     }
                 });
             } else {
-                force();
+                bumpContent();
+            }
+        };
+        const scheduleSelection = (): void => {
+            if (disposed || selectionFrame !== undefined) {
+                return;
+            }
+            if (typeof requestAnimationFrame === 'function') {
+                selectionFrame = requestAnimationFrame(() => {
+                    selectionFrame = undefined;
+                    if (disposed) {
+                        return;
+                    }
+                    const nextHandle =
+                        typeof context.viewModel?.selectedCell?.handle === 'number' ? context.viewModel.selectedCell.handle : undefined;
+                    if (nextHandle !== renderedSelectedHandleRef.current) {
+                        bumpSelection();
+                    }
+                });
+            } else {
+                bumpSelection();
+            }
+        };
+        const onSelectionChanged = (): void => {
+            const nextHandle =
+                typeof context.viewModel?.selectedCell?.handle === 'number' ? context.viewModel.selectedCell.handle : undefined;
+            if (nextHandle !== renderedSelectedHandleRef.current) {
+                scheduleSelection();
             }
         };
         const disposers: Array<() => void> = [];
@@ -193,23 +422,26 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         };
         const liveModel = context.model;
         if (liveModel) {
-            tryKeep(() => liveModel.onDidChangeContent?.(bump));
-            tryKeep(() => liveModel.onContentChanged?.(bump));
-            tryKeep(() => liveModel.onDidDispose?.(bump));
+            tryKeep(() => liveModel.onDidChangeContent?.(scheduleContent));
+            tryKeep(() => liveModel.onContentChanged?.(scheduleContent));
+            tryKeep(() => liveModel.onDidDispose?.(scheduleContent));
         }
-        tryKeep(() => context.viewModel?.onDidChangeSelectedCell?.(bump));
-        tryKeep(() => context.layout?.subscribe?.(bump));
-        tryKeep(() => context.onDidChangeOutputs?.(bump));
-        tryKeep(() => context.resultsService?.onDidChange?.(bump));
-        tryKeep(() => context.sessionService?.onDidChangeSessions?.(bump));
-        tryKeep(() => context.executionStateService?.onDidChangeExecution?.(bump));
-        tryKeep(() => context.kernelService?.onDidChangeSelectedKernel?.(bump));
-        tryKeep(() => context.trustService?.onDidChangeWorkspaceTrust?.(() => bump()));
+        tryKeep(() => context.viewModel?.onDidChangeSelectedCell?.(onSelectionChanged));
+        tryKeep(() => context.onDidChangeOutputs?.(scheduleContent));
+        tryKeep(() => context.resultsService?.onDidChange?.(scheduleContent));
+        tryKeep(() => context.sessionService?.onDidChangeSessions?.(scheduleContent));
+        tryKeep(() => context.executionStateService?.onDidChangeExecution?.(scheduleContent));
+        tryKeep(() => context.kernelService?.onDidChangeSelectedKernel?.(scheduleContent));
+        tryKeep(() => context.trustService?.onDidChangeWorkspaceTrust?.(() => scheduleContent()));
         return () => {
             disposed = true;
-            if (frame !== undefined && typeof cancelAnimationFrame === 'function') {
-                cancelAnimationFrame(frame);
-                frame = undefined;
+            if (contentFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(contentFrame);
+                contentFrame = undefined;
+            }
+            if (selectionFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(selectionFrame);
+                selectionFrame = undefined;
             }
             for (const dispose of disposers) {
                 try {
@@ -232,6 +464,7 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
             lastModelRef.current = model;
             preferredRef.current = undefined;
             setPreferredKey(undefined);
+            setActiveRowKey(undefined);
             setScrollSpyActive(false);
             setScrollSpyHandle(undefined);
         }
@@ -282,20 +515,36 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         };
         const computeVisible = (): void => {
             spyFrame = undefined;
-            if (disposed) {
+            if (disposed || editorFocusedRef.current) {
                 return;
             }
             const container = editorNode.querySelector('.theia-notebook-scroll-container') as HTMLElement | null;
             const viewportRect = container?.getBoundingClientRect();
             const top = viewportRect ? viewportRect.top : 0;
             const height = viewportRect && viewportRect.height > 0 ? viewportRect.height : 1;
+            const bottomLimit = top + height;
             const referenceY = top + Math.min(56, Math.max(8, height * 0.2));
             const cellNodes = Array.from(editorNode.querySelectorAll<HTMLElement>('.theia-notebook-cell[data-cell-handle]'));
+            let low = 0;
+            let high = cellNodes.length;
+            while (low < high) {
+                const mid = (low + high) >>> 1;
+                const rect = cellNodes[mid].getBoundingClientRect();
+                if (rect.bottom <= top) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
             let chosen: number | undefined;
             let chosenTop = Number.NEGATIVE_INFINITY;
             let firstVisible: number | undefined;
-            for (const cellNode of cellNodes) {
+            for (let index = low; index < cellNodes.length; index++) {
+                const cellNode = cellNodes[index];
                 const rect = cellNode.getBoundingClientRect();
+                if (rect.top > bottomLimit) {
+                    break;
+                }
                 if (rect.height <= 0) {
                     continue;
                 }
@@ -305,9 +554,6 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
                 }
                 if (rect.bottom <= top) {
                     continue;
-                }
-                if (rect.top > top + height) {
-                    break;
                 }
                 if (firstVisible === undefined) {
                     firstVisible = handle;
@@ -367,7 +613,7 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
 
     const cells = React.useMemo(
         () => (model && Array.isArray(model.cells) ? (model.cells as unknown as NavigationCellLike[]) : []),
-        [model, version]
+        [model]
     );
 
     const sessionState = React.useMemo(() => {
@@ -386,7 +632,7 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         } catch {
             return undefined;
         }
-    }, [context, model, version]);
+    }, [context, model, contentVersion]);
 
     const inputs = React.useMemo<NotebookInputItem[]>(() => {
         if (!model) {
@@ -397,7 +643,7 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         } catch {
             return [];
         }
-    }, [model, version]);
+    }, [model, contentVersion]);
 
     const documentKey = safeDocumentKey(context, model);
     const sectionUnavailableReason = !context.sessionService
@@ -405,22 +651,42 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         : model?.readOnly
           ? 'This notebook is read-only.'
           : undefined;
-    const outline = buildEmbeddedOutlineModel({
-        documentKey,
-        cells,
-        ...(sessionState ? { sessionState } : {}),
-        ...(selectedHandle !== undefined ? { selectedHandle } : {}),
-        ...(scrollSpyHandle !== undefined ? { visibleHandle: scrollSpyHandle } : {}),
-        preferSelected: !scrollSpyActive || editorFocused,
-        ...(preferredKey ? { preferredKey } : {}),
-        filter,
-        showCode: false,
-        collapsedKeys,
-        inputs,
-        ...(sectionUnavailableReason ? { sectionUnavailableReason } : {})
-    });
+    const outline = React.useMemo(
+        () =>
+            buildEmbeddedOutlineModel({
+                documentKey,
+                cells,
+                ...(sessionState ? { sessionState } : {}),
+                ...(selectedHandle !== undefined ? { selectedHandle } : {}),
+                ...(scrollSpyHandle !== undefined ? { visibleHandle: scrollSpyHandle } : {}),
+                preferSelected: !scrollSpyActive || editorFocused,
+                ...(preferredKey ? { preferredKey } : {}),
+                filter,
+                showCode: false,
+                collapsedKeys,
+                inputs,
+                ...(sectionUnavailableReason ? { sectionUnavailableReason } : {})
+            }),
+        [
+            documentKey,
+            cells,
+            sessionState,
+            selectedHandle,
+            scrollSpyHandle,
+            scrollSpyActive,
+            editorFocused,
+            preferredKey,
+            filter,
+            collapsedKeys,
+            inputs,
+            sectionUnavailableReason,
+            contentVersion
+        ]
+    );
     const announcement = outlineAnnouncement(outline);
     const currentKey = outline.currentKey;
+    const rovingRowKey =
+        activeRowKey && outline.rows.some((row) => row.key === activeRowKey) ? activeRowKey : (outline.currentKey ?? outline.rows[0]?.key);
     const currentRow = outline.rows.find((row) => row.key === outline.currentKey);
     const viewingTitle = currentRow?.title;
     const runTargetDiffers =
@@ -442,23 +708,46 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
             : undefined;
 
     React.useEffect(() => {
-        if (!currentKey) {
-            return;
+        if (!currentKey || !rowsReady) {
+            return undefined;
         }
-        const nav = navRef.current;
-        const row = rowRefs.current.get(currentKey);
-        if (!nav || !row || typeof nav.getBoundingClientRect !== 'function' || typeof row.getBoundingClientRect !== 'function') {
-            return;
+        let firstFrame: number | undefined;
+        let secondFrame: number | undefined;
+        const run = (): void => {
+            const nav = navRef.current;
+            const row = rowRefs.current.get(currentKey);
+            if (!nav || !row || typeof nav.getBoundingClientRect !== 'function' || typeof row.getBoundingClientRect !== 'function') {
+                return;
+            }
+            const navRect = nav.getBoundingClientRect();
+            const rowRect = row.getBoundingClientRect();
+            const margin = 6;
+            if (rowRect.top < navRect.top + margin) {
+                nav.scrollTop -= navRect.top + margin - rowRect.top;
+            } else if (rowRect.bottom > navRect.bottom - margin) {
+                nav.scrollTop += rowRect.bottom - navRect.bottom + margin;
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            firstFrame = requestAnimationFrame(() => {
+                firstFrame = undefined;
+                secondFrame = requestAnimationFrame(() => {
+                    secondFrame = undefined;
+                    run();
+                });
+            });
+        } else {
+            run();
         }
-        const navRect = nav.getBoundingClientRect();
-        const rowRect = row.getBoundingClientRect();
-        const margin = 6;
-        if (rowRect.top < navRect.top + margin) {
-            nav.scrollTop -= navRect.top + margin - rowRect.top;
-        } else if (rowRect.bottom > navRect.bottom - margin) {
-            nav.scrollTop += rowRect.bottom - navRect.bottom + margin;
-        }
-    }, [currentKey, filterOpen, filter]);
+        return () => {
+            if (firstFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(firstFrame);
+            }
+            if (secondFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(secondFrame);
+            }
+        };
+    }, [currentKey, filterOpen, filter, rowsReady]);
 
     const toggleFilter = (): void => {
         setFilterOpen((open) => {
@@ -469,7 +758,7 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         });
     };
 
-    const toggleCollapse = (key: string): void => {
+    const toggleCollapse = React.useCallback((key: string): void => {
         setCollapsedKeys((previous) => {
             const next = new Set(previous);
             if (next.has(key)) {
@@ -479,34 +768,53 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
             }
             return next;
         });
-    };
+    }, []);
 
-    const notify = (message: string, kind: 'info' | 'warning' = 'info'): void => {
-        try {
-            context.notify(message, kind);
-        } catch {
-            // Message service may be absent in tests or after disposal.
-        }
-    };
+    const notify = React.useCallback(
+        (message: string, kind: 'info' | 'warning' = 'info'): void => {
+            try {
+                context.notify(message, kind);
+            } catch {
+                // Message service may be absent in tests or after disposal.
+            }
+        },
+        [context]
+    );
 
-    const handleRowClick = (row: EmbeddedOutlineRow): void => {
-        if (!model) {
-            return;
+    const handleRowClick = React.useCallback(
+        (row: EmbeddedOutlineRow): void => {
+            if (!model) {
+                return;
+            }
+            setActiveRowKey(row.key);
+            let revealed = false;
+            try {
+                revealed = context.revealCell(row.cellHandle);
+            } catch {
+                revealed = false;
+            }
+            if (!revealed) {
+                notify('The selected outline item is no longer available.', 'info');
+                return;
+            }
+            preferredRef.current = { key: row.key, handle: row.cellHandle };
+            setPreferredKey(row.key);
+            setScrollSpyActive(false);
+        },
+        [context, model, notify]
+    );
+
+    const handleRowFocus = React.useCallback((key: string): void => {
+        setActiveRowKey(key);
+    }, []);
+
+    const registerRow = React.useCallback((key: string, element: HTMLButtonElement | null): void => {
+        if (element) {
+            rowRefs.current.set(key, element);
+        } else {
+            rowRefs.current.delete(key);
         }
-        let revealed = false;
-        try {
-            revealed = context.revealCell(row.cellHandle);
-        } catch {
-            revealed = false;
-        }
-        if (!revealed) {
-            notify('The selected outline item is no longer available.', 'info');
-            return;
-        }
-        preferredRef.current = { key: row.key, handle: row.cellHandle };
-        setPreferredKey(row.key);
-        setScrollSpyActive(false);
-    };
+    }, []);
 
     const jumpToCell = (handle: number | undefined): void => {
         if (handle === undefined) {
@@ -522,6 +830,66 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
             notify('The cell is no longer available.', 'info');
         }
     };
+
+    const rowElements = React.useMemo<readonly React.ReactElement[]>(() => {
+        if (!rowsReady || outline.rows.length === 0) {
+            return [];
+        }
+        const cache = outlineRowElements.current;
+        const activeKeys = new Set<string>();
+        const elements = outline.rows.map((row) => {
+            activeKeys.add(row.key);
+            const roving = row.key === rovingRowKey;
+            const signature: readonly unknown[] = [
+                handleRowClick,
+                toggleCollapse,
+                handleRowFocus,
+                registerRow,
+                roving,
+                row.key,
+                row.kind,
+                row.level,
+                row.depth,
+                row.title,
+                row.cellHandle,
+                row.cellIndex,
+                row.indexLabel,
+                row.hasChildren,
+                row.collapsed,
+                row.state,
+                row.badgeTone,
+                row.badgeLabel,
+                row.isCurrent,
+                row.isRunTarget,
+                row.matching
+            ];
+            const cached = cache.get(row.key);
+            if (cached && sameOutlineRowSignature(cached.signature, signature)) {
+                return cached.element;
+            }
+            const element = (
+                <OutlineRowItem
+                    key={row.key}
+                    row={row}
+                    roving={roving}
+                    onSelectRow={handleRowClick}
+                    onToggleCollapse={toggleCollapse}
+                    onFocusRow={handleRowFocus}
+                    registerRow={registerRow}
+                />
+            );
+            cache.set(row.key, { signature, element });
+            return element;
+        });
+        if (cache.size > activeKeys.size) {
+            for (const key of cache.keys()) {
+                if (!activeKeys.has(key)) {
+                    cache.delete(key);
+                }
+            }
+        }
+        return elements;
+    }, [rowsReady, outline.rows, rovingRowKey, handleRowClick, toggleCollapse, handleRowFocus, registerRow]);
 
     const runSection = async (): Promise<void> => {
         const action = outline.sectionAction;
@@ -661,92 +1029,6 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         }
         event.preventDefault();
         buttons[nextIndex]?.focus();
-    };
-
-    const renderRow = (row: EmbeddedOutlineRow): React.ReactNode => {
-        const current = row.isCurrent;
-        const runTarget = row.isRunTarget;
-        const roleDescription =
-            current && runTarget
-                ? 'Section in view; Run Section target'
-                : runTarget
-                  ? 'Run Section target'
-                  : current
-                    ? 'Section in view'
-                    : undefined;
-        const roleMarker =
-            runTarget && !current ? (
-                <Tooltip content="Run Section target" position="left">
-                    <span className="nuke-notebook-workbench-outline-run-target-marker" role="img" aria-label="Run Section target">
-                        <span className="codicon codicon-run" aria-hidden="true" />
-                    </span>
-                </Tooltip>
-            ) : current && !runTarget ? (
-                <Tooltip content="Section in view" position="left">
-                    <span className="nuke-notebook-workbench-outline-viewing-marker" role="img" aria-label="Section in view">
-                        <span className="codicon codicon-eye" aria-hidden="true" />
-                    </span>
-                </Tooltip>
-            ) : null;
-        const markerInLeadingSlot = !!roleMarker && row.kind === 'heading' && !row.hasChildren;
-        return (
-            <li key={row.key} className="nuke-notebook-workbench-outline-item" data-outline-key={row.key}>
-                <div
-                    className={`nuke-notebook-workbench-outline-row-wrap${current ? ' nuke-notebook-workbench-outline-current' : ''}${runTarget ? ' nuke-notebook-workbench-outline-run-target' : ''}${row.depth > 0 ? ' nuke-notebook-workbench-outline-nested' : ''}`}
-                    style={{ paddingLeft: `${12 + row.depth * 14}px` }}
-                >
-                    {row.kind === 'heading' && row.hasChildren ? (
-                        <button
-                            type="button"
-                            className="nuke-notebook-workbench-outline-disclosure"
-                            aria-expanded={!row.collapsed}
-                            aria-label={`${row.collapsed ? 'Expand' : 'Collapse'} section ${row.title}`}
-                            onClick={() => toggleCollapse(row.key)}
-                        >
-                            <span
-                                className={`codicon ${row.collapsed ? 'codicon-chevron-right' : 'codicon-chevron-down'}`}
-                                aria-hidden="true"
-                            />
-                        </button>
-                    ) : markerInLeadingSlot ? (
-                        <span className="nuke-notebook-workbench-outline-leading-marker">{roleMarker}</span>
-                    ) : row.kind === 'heading' ? (
-                        <span className="nuke-notebook-workbench-outline-disclosure-spacer" aria-hidden="true" />
-                    ) : null}
-                    <button
-                        type="button"
-                        ref={(element) => {
-                            if (element) {
-                                rowRefs.current.set(row.key, element);
-                            } else {
-                                rowRefs.current.delete(row.key);
-                            }
-                        }}
-                        className="nuke-notebook-workbench-outline-row"
-                        aria-current={current ? 'true' : undefined}
-                        aria-description={roleDescription}
-                        onClick={() => handleRowClick(row)}
-                    >
-                        {row.kind === 'heading' ? (
-                            <span className="nuke-notebook-workbench-outline-index">{row.indexLabel}</span>
-                        ) : (
-                            <span className="codicon codicon-code nuke-notebook-workbench-outline-kind-icon" aria-hidden="true" />
-                        )}
-                        <span className="nuke-notebook-workbench-outline-row-title">{row.title}</span>
-                        {!markerInLeadingSlot && roleMarker}
-                        {row.badgeTone && row.badgeLabel && (
-                            <Tooltip content={row.badgeLabel} position="left">
-                                <span
-                                    className={`nuke-notebook-workbench-outline-badge nuke-notebook-workbench-outline-badge-${row.badgeTone}`}
-                                    role="img"
-                                    aria-label={row.badgeLabel}
-                                />
-                            </Tooltip>
-                        )}
-                    </button>
-                </div>
-            </li>
-        );
     };
 
     const renderInsertionState = (): React.ReactNode => {
@@ -894,9 +1176,9 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
                     </div>
                 ) : (
                     <>
-                        {outline.rows.length > 0 && (
+                        {outline.rows.length > 0 && rowsReady && (
                             <ul className="nuke-notebook-workbench-outline-list" onKeyDown={handleListKeyDown}>
-                                {outline.rows.map((row) => renderRow(row))}
+                                {rowElements}
                             </ul>
                         )}
                         {outline.hasCells && !outline.hasHeadings && (
@@ -1044,3 +1326,5 @@ export const NotebookWorkbenchOutlinePane: React.FC<NotebookWorkbenchOutlinePane
         </div>
     );
 };
+
+export const NotebookWorkbenchOutlinePane = React.memo(NotebookWorkbenchOutlinePaneView);

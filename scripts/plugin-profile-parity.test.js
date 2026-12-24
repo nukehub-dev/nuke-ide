@@ -1,0 +1,123 @@
+// @ts-check
+import { describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+    NUKE_PLUGIN_PROFILES as CORE_PROFILES,
+    isNativeNotebookExecutionProfile,
+    isNukePythonActionOwnerProfile,
+    normalizePluginProfile
+} from '../extensions/nuke-core/src/common/nuke-plugin-profile.ts';
+import { NUKE_PLUGIN_PROFILES as HARNESS_PROFILES } from '../tests/ui/notebook-profile-launcher.ts';
+import { PROFILES, SUPPORTED_PROFILES, resolveProfileName } from './plugin-profiles.js';
+import { PLUGIN_PROFILES, OPTIONAL, computeExclusion } from './with-extension-set.js';
+import { resolveStartPlan } from './start-with-plugin-profile.js';
+import { configureElectronPluginEnvironment } from '../applications/electron/scripts/electron-plugin-runtime.js';
+import { checkProfileExtensionCompatibility } from './stage-electron-plugins.js';
+
+const VARIANTS = (profile) => [profile, profile.toUpperCase(), ` ${profile} `, ` ${profile.toUpperCase()} `];
+
+function makeTempRepo() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-profile-parity-'));
+    for (const app of ['browser', 'electron']) {
+        const dir = path.join(root, 'applications', app);
+        fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    }
+    fs.mkdirSync(path.join(root, 'plugins'), { recursive: true });
+    const repoPkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8'));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ theiaPlugins: repoPkg.theiaPlugins }));
+    return root;
+}
+
+function writeAppManifest(root, profile) {
+    const included =
+        profile === 'minimal' ? ['nuke-core', 'nuke-essentials'] : ['nuke-core', 'nuke-essentials', 'nuke-notebook', 'nuke-python'];
+    for (const app of ['browser', 'electron']) {
+        fs.writeFileSync(
+            path.join(root, 'applications', app, 'lib', 'extension-set.json'),
+            JSON.stringify({ version: 1, included, excluded: [] })
+        );
+    }
+}
+
+describe('plugin profile contract parity', () => {
+    it('keeps every registry aligned on all five profiles', () => {
+        expect([...SUPPORTED_PROFILES]).toEqual([...CORE_PROFILES]);
+        expect(Object.keys(PROFILES)).toEqual([...CORE_PROFILES]);
+        expect(Object.keys(PLUGIN_PROFILES)).toEqual([...CORE_PROFILES]);
+        expect([...HARNESS_PROFILES]).toEqual([...CORE_PROFILES]);
+        for (const profile of CORE_PROFILES) {
+            expect(PLUGIN_PROFILES[profile]).toEqual({
+                requiredExtensions: [...PROFILES[profile].requiredExtensions],
+                minimal: PROFILES[profile].minimal === true
+            });
+            expect(isNativeNotebookExecutionProfile(profile)).toBe(PROFILES[profile].notebookExecution);
+        }
+    });
+
+    it('accepts every profile and case/whitespace variant across Core and script validators', () => {
+        for (const profile of CORE_PROFILES) {
+            for (const variant of VARIANTS(profile)) {
+                expect(normalizePluginProfile(variant), `Core ${variant}`).toBe(profile);
+                expect(resolveProfileName(variant), `resolveProfileName ${variant}`).toBe(profile);
+                expect(
+                    computeExclusion(Object.keys(OPTIONAL), { NUKE_PLUGIN_PROFILE: variant }).excluded,
+                    `with-extension-set ${variant}`
+                ).toEqual(expect.any(Array));
+            }
+        }
+    });
+
+    it('rejects unknown profiles with the same actionable error in Core and scripts', () => {
+        const expected =
+            'Unknown plugin profile "mystery". Known profiles: legacy, bridge, native, native-with-python, minimal. ' +
+            'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use legacy.';
+        expect(() => normalizePluginProfile('mystery')).toThrow(expected);
+        expect(() => resolveProfileName('mystery')).toThrow(expected);
+        expect(() => computeExclusion(Object.keys(OPTIONAL), { NUKE_PLUGIN_PROFILE: 'mystery' })).toThrow(expected);
+        const env = { NUKE_PLUGIN_PROFILE: 'mystery' };
+        expect(() => configureElectronPluginEnvironment({ isPackaged: false, env, argv: [] })).toThrow(expected);
+        expect(() => isNativeNotebookExecutionProfile('mystery')).toThrow(expected);
+        expect(() => isNukePythonActionOwnerProfile('mystery')).toThrow(expected);
+    });
+
+    it('defaults unset/empty/whitespace profiles to legacy everywhere', () => {
+        for (const value of [undefined, '', '   ']) {
+            expect(normalizePluginProfile(value)).toBe('legacy');
+            expect(resolveProfileName(value)).toBe('legacy');
+        }
+        expect(computeExclusion(Object.keys(OPTIONAL), {}).excluded).toEqual(['nukelab-integration']);
+        const sharedEnv = {};
+        expect(
+            configureElectronPluginEnvironment({
+                isPackaged: false,
+                env: sharedEnv,
+                argv: [],
+                devPluginsDir: os.tmpdir()
+            }).mode
+        ).toBe('dev-shared');
+    });
+
+    it('validates launch and Electron packaging extension sets identically for all profiles and variants', () => {
+        const root = makeTempRepo();
+        try {
+            for (const profile of CORE_PROFILES) {
+                writeAppManifest(root, profile);
+                for (const variant of VARIANTS(profile)) {
+                    const browser = resolveStartPlan({
+                        repoRoot: root,
+                        appDirName: 'browser',
+                        env: { NUKE_PLUGIN_PROFILE: variant }
+                    });
+                    expect(browser.profile, `start browser ${variant}`).toBe(profile);
+                    expect(browser.effectiveProfile, `start effective ${variant}`).toBe(profile);
+                    expect(() => checkProfileExtensionCompatibility(variant, path.join(root, 'applications', 'electron'))).not.toThrow();
+                }
+            }
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+});

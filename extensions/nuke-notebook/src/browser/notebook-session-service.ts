@@ -201,7 +201,7 @@ interface NotebookEntry {
     readonly key: string;
     readonly uri: URI;
     readonly workspaceId: string;
-    model: NotebookModel;
+    model?: NotebookModel;
     status: SessionStatus;
     target?: PythonTargetRef;
     targetConfirmed: boolean;
@@ -397,7 +397,7 @@ export class NotebookSessionService implements Disposable {
                             if (entry.target) {
                                 entry.targetConfirmed = true;
                             }
-                        } else {
+                        } else if (this.getModel(event.notebook)) {
                             this.pendingKernelSelections.set(key, event.newKernel);
                         }
                     });
@@ -503,11 +503,12 @@ export class NotebookSessionService implements Disposable {
     }
 
     protected liveModel(entry: NotebookEntry): NotebookModel | undefined {
-        if (!entry.model) {
+        const model = entry.model;
+        if (!model) {
             return undefined;
         }
         try {
-            return this.notebookService.getNotebookEditorModel(entry.uri) === entry.model ? entry.model : undefined;
+            return this.notebookService.getNotebookEditorModel(entry.uri) === model ? model : undefined;
         } catch {
             return undefined;
         }
@@ -2156,18 +2157,29 @@ export class NotebookSessionService implements Disposable {
         if (this.entries.get(entry.key) === entry) {
             this.entries.delete(entry.key);
         }
-        entry.modelDisposables.dispose();
+        this.pendingKernelSelections.delete(entry.key);
         const session = entry.session ? cloneSession(entry.session) : undefined;
+        const document = entry.document ?? {
+            workspaceId: entry.workspaceId,
+            uri: entry.uri.toString(),
+            modelId: `disposed-${entry.key}`,
+            revision: 0
+        };
+        entry.modelDisposables.dispose();
+        entry.model = undefined;
         this.cancelWorkLocally(entry, reason, 'staleDocument');
         entry.session = undefined;
         entry.status = 'stopped';
+        entry.error = undefined;
+        entry.startedAt = undefined;
+        entry.document = undefined;
+        entry.variableSnapshot = undefined;
+        entry.pendingVariableInspection = undefined;
+        entry.queuedBatches.length = 0;
+        entry.activeCells.clear();
+        entry.activeByHandle.clear();
+        entry.queue = Promise.resolve();
         if (session && this.backend && typeof this.backend.shutdown === 'function') {
-            const document = entry.document ?? {
-                workspaceId: entry.workspaceId,
-                uri: entry.uri.toString(),
-                modelId: `disposed-${entry.key}`,
-                revision: 0
-            };
             void this.backend.shutdown({ session, document }).catch((error) => {
                 console.warn('[NukeNotebook] Failed to shut down disposed notebook session:', errorDetail(error));
             });
@@ -2189,20 +2201,30 @@ export class NotebookSessionService implements Disposable {
         this.listenerDisposables.dispose();
         for (const entry of Array.from(this.entries.values())) {
             const session = entry.session ? cloneSession(entry.session) : undefined;
+            const document = entry.document ?? {
+                workspaceId: entry.workspaceId,
+                uri: entry.uri.toString(),
+                modelId: `disposed-${entry.key}`,
+                revision: 0
+            };
             entry.modelDisposables.dispose();
+            entry.model = undefined;
             this.cancelWorkLocally(entry, 'Notebook service disposed.', 'staleDocument');
             entry.session = undefined;
+            entry.document = undefined;
+            entry.variableSnapshot = undefined;
+            entry.pendingVariableInspection = undefined;
+            entry.queuedBatches.length = 0;
+            entry.activeCells.clear();
+            entry.activeByHandle.clear();
+            entry.queue = Promise.resolve();
             if (session && this.backend && typeof this.backend.shutdown === 'function') {
-                const document = entry.document ?? {
-                    workspaceId: entry.workspaceId,
-                    uri: entry.uri.toString(),
-                    modelId: `disposed-${entry.key}`,
-                    revision: 0
-                };
                 void this.backend.shutdown({ session, document }).catch(() => undefined);
             }
         }
         this.entries.clear();
+        this.pendingKernelSelections.clear();
+        this.pendingExecutionUris.clear();
         this.invalidateReadinessCache();
         this.sessionsChangedEmitter.dispose();
         this.variablesChangedEmitter.dispose();

@@ -391,6 +391,9 @@ export class NotebookOutlineWidget extends ReactWidget {
             if (typeof model.onDidDispose === 'function') {
                 this.modelDisposables.push(
                     model.onDidDispose(() => {
+                        if (this.lastNotebookEditor === editor) {
+                            this.lastNotebookEditor = undefined;
+                        }
                         if (this.activeModel === model) {
                             this.activeEditor = undefined;
                             this.activeModel = undefined;
@@ -582,6 +585,10 @@ export class NotebookOutlineWidget extends ReactWidget {
     override dispose(): void {
         this.modelDisposables.dispose();
         this.sessionDisposables.dispose();
+        this.activeEditor = undefined;
+        this.activeModel = undefined;
+        this.preferredModel = undefined;
+        this.lastNotebookEditor = undefined;
         super.dispose();
     }
 

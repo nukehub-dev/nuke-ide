@@ -132,6 +132,10 @@ describe('NotebookWorkbenchOutlinePane markup', () => {
         expect(html).toContain('Compare shields');
         expect(html).toContain('Observations');
         expect(html).toContain('aria-current="true"');
+        const outlineRows = html.match(/<button[^>]*class="nuke-notebook-workbench-outline-row"[^>]*>/g) ?? [];
+        expect(outlineRows.length).toBeGreaterThan(1);
+        expect(outlineRows.filter((tag) => tag.includes('tabindex="0"'))).toHaveLength(1);
+        expect(outlineRows.filter((tag) => tag.includes('tabindex="-1"'))).toHaveLength(outlineRows.length - 1);
         expect(html).not.toContain('limit = 20');
         expect(html).not.toContain('title=');
 
@@ -159,6 +163,31 @@ describe('NotebookWorkbenchOutlinePane markup', () => {
         expect(withVisualizer).toContain('Open in Visualizer');
         expect(withVisualizer).toContain('aria-label="Open in Visualizer: run/statepoint.h5"');
         expect(withVisualizer).not.toMatch(/\btitle=/);
+    });
+
+    it('defers row rendering when requested while preserving default row markup', () => {
+        const cells = [cell(10, 1, '# Study'), cell(11, 1, '## Section'), cell(12, 2, 'x = 1')];
+        const context = makeContext({ cells });
+        const deferred = renderToStaticMarkup(
+            React.createElement(NotebookWorkbenchOutlinePane, {
+                context,
+                onClose: vi.fn(),
+                layoutMode: 'inline',
+                deferRows: true
+            })
+        );
+        expect(deferred).toContain('Notebook outline');
+        expect(deferred).not.toContain('nuke-notebook-workbench-outline-row"');
+        const ready = renderToStaticMarkup(
+            React.createElement(NotebookWorkbenchOutlinePane, {
+                context,
+                onClose: vi.fn(),
+                layoutMode: 'inline',
+                deferRows: false
+            })
+        );
+        expect(ready).toContain('nuke-notebook-workbench-outline-row"');
+        expect(ready).toContain('Section');
     });
 
     it('hides the inputs block for plain notebooks with no provenance metadata', () => {

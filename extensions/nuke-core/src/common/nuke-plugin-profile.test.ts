@@ -34,11 +34,17 @@ import {
 } from './nuke-plugin-profile';
 
 describe('plugin profile helpers', () => {
-    it('defaults unset or unknown values to legacy', () => {
+    it('defaults unset/empty values to legacy and rejects unknown values with guidance', () => {
         expect(normalizePluginProfile(undefined)).toBe('legacy');
         expect(normalizePluginProfile('')).toBe('legacy');
-        expect(normalizePluginProfile('unknown')).toBe('legacy');
+        expect(normalizePluginProfile('   ')).toBe('legacy');
         expect(normalizePluginProfile(' NATIVE ')).toBe('native');
+        for (const variant of ['native', ' NATIVE ', 'bridge', ' Bridge', 'minimal', 'native-with-python']) {
+            expect(normalizePluginProfile(variant)).toBe(variant.trim().toLowerCase());
+        }
+        expect(() => normalizePluginProfile('unknown')).toThrow(
+            /Unknown plugin profile "unknown"\. Known profiles: legacy, bridge, native, native-with-python, minimal/
+        );
     });
 
     it('keeps native execution and Nuke Python action ownership independent', () => {
@@ -56,10 +62,12 @@ describe('plugin profile helpers', () => {
         }
     });
 
-    it('returns false for unset, unknown, and non-owning profiles', () => {
-        for (const value of [undefined, '', 'unknown', 'minimal']) {
+    it('returns false for unset and non-owning profiles and rejects unknown values', () => {
+        for (const value of [undefined, '', 'minimal']) {
             expect(isNativeNotebookExecutionProfile(value)).toBe(false);
             expect(isNukePythonActionOwnerProfile(value)).toBe(false);
         }
+        expect(() => isNativeNotebookExecutionProfile('unknown')).toThrow(/Unknown plugin profile/);
+        expect(() => isNukePythonActionOwnerProfile('unknown')).toThrow(/Unknown plugin profile/);
     });
 });

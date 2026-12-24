@@ -7,10 +7,16 @@ import {
     PROFILES,
     REQUIRED_PLUGINS,
     SUPPORTED_PROFILES,
+    checkExistingCompatibilityPluginVersions,
     checkRuntimePluginProfile,
+    loadCompatibilityPluginManifest,
+    resolveDownloadPlan,
     resolvePluginProfile,
+    resolvePluginProfileFromRootPackage,
     stagePluginDirectory,
     validateDeployedPlugins,
+    validateProfileExtensionSet,
+    verifyDownloadedCompatibilityPlugins,
     verifyPluginDirectory
 } from './plugin-profiles.js';
 
@@ -59,20 +65,24 @@ function deployedPlugins(providerIds = []) {
     return [...base, ...providers];
 }
 
+const COMPATIBILITY_PINS = loadCompatibilityPluginManifest().plugins;
+
 function writePlugin(source, id, extra = {}) {
     const pluginDir = path.join(source, id);
     fs.mkdirSync(pluginDir, { recursive: true });
     const [publisher, ...rest] = id.split('.');
-    fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ publisher, name: rest.join('.'), version: '1.0.0', ...extra }));
+    const version = extra.version ?? COMPATIBILITY_PINS[id]?.version ?? '1.0.0';
+    fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ publisher, name: rest.join('.'), version, ...extra }));
 }
 
-function createPluginSource(root, providerIds = PROVIDER_IDS) {
+function createPluginSource(root, providerIds) {
     const source = path.join(root, 'source');
     fs.mkdirSync(source, { recursive: true });
     for (const id of REQUIRED_PLUGINS) {
         writePlugin(source, id);
     }
-    for (const id of providerIds) {
+    const compatibilityIds = providerIds ?? Object.keys(COMPATIBILITY_PINS);
+    for (const id of compatibilityIds) {
         writePlugin(source, id);
     }
     return source;
@@ -408,9 +418,7 @@ describe('plugin profiles', () => {
                 /does not match the deployed plugin profile "legacy"/
             );
             expect(checkRuntimePluginProfile(out, { envProfile: '   ', rootPackagePath: root }).profile).toBe('legacy');
-            expect(() => checkRuntimePluginProfile(out, { envProfile: 'bogus', rootPackagePath: root })).toThrow(
-                /Unknown NUKE_PLUGIN_PROFILE/
-            );
+            expect(() => checkRuntimePluginProfile(out, { envProfile: 'bogus', rootPackagePath: root })).toThrow(/Unknown plugin profile/);
 
             const nativeOut = path.join(dir, 'staged-native');
             stagePluginDirectory('native', root, source, nativeOut);
@@ -649,6 +657,270 @@ describe('plugin profiles', () => {
             expect(() => stagePluginDirectory('native', root, otherSource, appDir)).toThrow(/Refusing unsafe staging directory/);
             expect(fs.existsSync(root)).toBe(true);
             expect(fs.existsSync(path.join(appDir, '.nuke-plugin-profile.json'))).toBe(false);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+const COMPATIBILITY_PROVIDER_IDS = [
+    'ms-python.debugpy',
+    'ms-python.python',
+    'ms-python.vscode-python-envs',
+    'ms-toolsai.jupyter',
+    'ms-toolsai.jupyter-keymap',
+    'ms-toolsai.jupyter-renderers',
+    'ms-toolsai.vscode-jupyter-cell-tags',
+    'ms-toolsai.vscode-jupyter-slideshow'
+];
+
+const COMPATIBILITY_VERSIONS = {
+    'ms-python.python': '2026.2.0',
+    'ms-python.debugpy': '2026.6.0',
+    'ms-python.vscode-python-envs': '1.46.0',
+    'ms-toolsai.jupyter': '2025.9.1',
+    'ms-toolsai.jupyter-keymap': '1.1.2',
+    'ms-toolsai.jupyter-renderers': '1.3.0',
+    'ms-toolsai.vscode-jupyter-cell-tags': '0.1.9',
+    'ms-toolsai.vscode-jupyter-slideshow': '0.1.6'
+};
+
+function writeManifestVersion(dir, id, version) {
+    const pluginDir = path.join(dir, id);
+    fs.mkdirSync(pluginDir, { recursive: true });
+    const [publisher, ...rest] = id.split('.');
+    fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ publisher, name: rest.join('.'), version, contributes: {} }));
+}
+
+describe('pinned compatibility plugin manifest', () => {
+    it('pins all eight Microsoft provider IDs with exact versions and URLs', () => {
+        const manifest = loadCompatibilityPluginManifest();
+        expect(Object.keys(manifest.plugins).sort()).toEqual([...COMPATIBILITY_PROVIDER_IDS].sort());
+        for (const [id, pin] of Object.entries(manifest.plugins)) {
+            expect(pin.version).toBe(COMPATIBILITY_VERSIONS[id]);
+            expect(pin.url).toMatch(/^https:\/\/open-vsx\.org\/api\//);
+            expect(pin.url).toContain(pin.version);
+            expect(pin.url.endsWith('.vsix')).toBe(true);
+        }
+        expect(manifest.excludedExtensionIds).toEqual(expect.arrayContaining(['ms-python.vscode-pylance']));
+    });
+
+    it('resolves profile-scoped download plans without fetching Microsoft plugins for native/minimal', () => {
+        const rootPackagePath = path.resolve(process.cwd(), 'package.json');
+        const legacy = resolveDownloadPlan({ profileName: 'legacy', rootPackagePath });
+        const bridgePlan = resolveDownloadPlan({ profileName: ' bridge ', rootPackagePath });
+        const nativeWithPython = resolveDownloadPlan({ profileName: 'NATIVE-WITH-PYTHON', rootPackagePath });
+        const native = resolveDownloadPlan({ profileName: 'native', rootPackagePath });
+        const minimal = resolveDownloadPlan({ profileName: 'minimal', rootPackagePath });
+
+        for (const plan of [legacy, bridgePlan, nativeWithPython, native, minimal]) {
+            expect(Object.keys(plan.plugins)).toEqual(
+                expect.arrayContaining(['eclipse-theia.builtin-extension-pack', 'pkief.material-icon-theme'])
+            );
+            for (const id of COMPATIBILITY_PROVIDER_IDS) {
+                expect(plan.excludeIds).toContain(id);
+            }
+            expect(plan.excludeIds).toEqual(
+                expect.arrayContaining(['ms-python.vscode-pylance', 'vscode.prompt', 'vscode.terminal-suggest'])
+            );
+        }
+
+        expect(Object.keys(legacy.plugins)).toEqual(expect.arrayContaining(COMPATIBILITY_PROVIDER_IDS));
+        expect(Object.keys(legacy.compatibilityPins).sort()).toEqual([...COMPATIBILITY_PROVIDER_IDS].sort());
+        expect(Object.keys(bridgePlan.plugins).filter((id) => id.startsWith('ms-python.'))).toEqual([]);
+        expect(Object.keys(bridgePlan.plugins).filter((id) => id.startsWith('ms-toolsai.'))).toEqual(
+            COMPATIBILITY_PROVIDER_IDS.filter((id) => id.startsWith('ms-toolsai.'))
+        );
+        expect(
+            Object.keys(nativeWithPython.plugins)
+                .filter((id) => id.startsWith('ms-python.'))
+                .sort()
+        ).toEqual(COMPATIBILITY_PROVIDER_IDS.filter((id) => id.startsWith('ms-python.')).sort());
+        expect(Object.keys(nativeWithPython.plugins).filter((id) => id.startsWith('ms-toolsai.'))).toEqual([]);
+        for (const plan of [native, minimal]) {
+            expect(Object.keys(plan.plugins).some((id) => id.startsWith('ms-python.') || id.startsWith('ms-toolsai.'))).toBe(false);
+            expect(plan.compatibilityPins).toEqual({});
+        }
+        expect(resolveDownloadPlan({ profileName: undefined, rootPackagePath }).profile).toBe('legacy');
+        expect(() => resolveDownloadPlan({ profileName: 'mystery', rootPackagePath })).toThrow(
+            /Unknown plugin profile "mystery"\. Known profiles: legacy, bridge, native, native-with-python, minimal/
+        );
+    });
+
+    it('fails closed when existing or downloaded compatibility versions disagree with the pins', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-compat-versions-'));
+        try {
+            const rootPackagePath = path.resolve(process.cwd(), 'package.json');
+            const plan = resolveDownloadPlan({ profileName: 'legacy', rootPackagePath, repoRoot: dir });
+            expect(plan.pluginsDir).toBe(path.join(dir, 'plugins'));
+            writeManifestVersion(plan.pluginsDir, 'ms-python.python', '2026.2.0');
+            writeManifestVersion(plan.pluginsDir, 'ms-python.debugpy', '2025.1.0');
+            expect(() => checkExistingCompatibilityPluginVersions(plan)).toThrow(/ms-python\.debugpy.*2025\.1\.0.*expected "2026\.6\.0"/);
+            writeManifestVersion(plan.pluginsDir, 'ms-python.debugpy', '2026.6.0');
+            expect(() => checkExistingCompatibilityPluginVersions(plan)).not.toThrow();
+            expect(() => verifyDownloadedCompatibilityPlugins(plan)).toThrow(/Pinned compatibility plugin .* is missing/);
+            for (const id of COMPATIBILITY_PROVIDER_IDS) {
+                writeManifestVersion(plan.pluginsDir, id, COMPATIBILITY_VERSIONS[id]);
+            }
+            expect(verifyDownloadedCompatibilityPlugins(plan).sort()).toEqual([...COMPATIBILITY_PROVIDER_IDS].sort());
+            writeManifestVersion(plan.pluginsDir, 'ms-toolsai.jupyter', '2024.1.0');
+            expect(() => verifyDownloadedCompatibilityPlugins(plan)).toThrow(/ms-toolsai\.jupyter.*2024\.1\.0.*expected "2025\.9\.1"/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('resolves profiles from root package + compatibility manifest without floating providers', () => {
+        const rootPackagePath = path.resolve(process.cwd(), 'package.json');
+        const legacy = resolvePluginProfileFromRootPackage('legacy', rootPackagePath);
+        expect(Object.keys(legacy.plugins)).toEqual(expect.arrayContaining(COMPATIBILITY_PROVIDER_IDS));
+        const native = resolvePluginProfileFromRootPackage('native', rootPackagePath);
+        expect(Object.keys(native.plugins).some((id) => id.startsWith('ms-python.') || id.startsWith('ms-toolsai.'))).toBe(false);
+        expect(native.requiredExtensions).toEqual(['nuke-notebook', 'nuke-python']);
+        expect(resolvePluginProfileFromRootPackage('minimal', rootPackagePath).minimal).toBe(true);
+    });
+
+    it('enforces pinned compatibility versions and completeness across verify, stage and runtime', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-compat-enforce-'));
+        try {
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            const source = createPluginSource(dir);
+            const out = path.join(dir, 'staged-legacy');
+            expect(stagePluginDirectory('legacy', root, source, out).profile).toBe('legacy');
+            expect(verifyPluginDirectory('legacy', out, root).valid).toBe(true);
+            expect(checkRuntimePluginProfile(out, { envProfile: 'legacy', rootPackagePath: root }).profile).toBe('legacy');
+
+            // Wrong compatibility provider version: launch/verify, staging and runtime must all reject.
+            writePlugin(source, 'ms-python.python', { version: '2025.1.0' });
+            expect(verifyPluginDirectory('legacy', source, root).errors).toEqual(
+                expect.arrayContaining([expect.stringMatching(/ms-python\.python.*version "2025\.1\.0".*expected "2026\.2\.0"/)])
+            );
+            expect(() => stagePluginDirectory('legacy', root, source, path.join(dir, 'staged-stale'))).toThrow(
+                /ms-python\.python.*version "2025\.1\.0".*expected "2026\.2\.0"/
+            );
+            const staleStaged = path.join(dir, 'staged-legacy');
+            writePlugin(staleStaged, 'ms-python.python', { version: '2025.1.0' });
+            expect(() => checkRuntimePluginProfile(staleStaged, { envProfile: 'legacy', rootPackagePath: root })).toThrow(
+                /ms-python\.python.*version "2025\.1\.0".*expected "2026\.2\.0"/
+            );
+            writePlugin(staleStaged, 'ms-python.python', { version: COMPATIBILITY_VERSIONS['ms-python.python'] });
+            expect(checkRuntimePluginProfile(staleStaged, { envProfile: 'legacy', rootPackagePath: root }).profile).toBe('legacy');
+
+            // Missing transitive compatibility provider: launch/verify, staging and runtime must all reject.
+            writePlugin(source, 'ms-python.python', { version: COMPATIBILITY_VERSIONS['ms-python.python'] });
+            fs.rmSync(path.join(source, 'ms-python.debugpy'), { recursive: true, force: true });
+            expect(verifyPluginDirectory('legacy', source, root).errors).toEqual(
+                expect.arrayContaining([expect.stringMatching(/ms-python\.debugpy.*is missing for profile "legacy"/)])
+            );
+            expect(() => stagePluginDirectory('legacy', root, source, path.join(dir, 'staged-missing'))).toThrow(
+                /ms-python\.debugpy.*is missing for profile "legacy"/
+            );
+            fs.rmSync(path.join(staleStaged, 'ms-python.debugpy'), { recursive: true, force: true });
+            expect(() => checkRuntimePluginProfile(staleStaged, { envProfile: 'legacy', rootPackagePath: root })).toThrow(
+                /ms-python\.debugpy.*is missing for profile "legacy"/
+            );
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects malformed compatibility manifests', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-compat-manifest-'));
+        try {
+            const bad = path.join(dir, 'bad.json');
+            fs.writeFileSync(bad, JSON.stringify({ schema: 1, plugins: { 'ms-python.python': { version: '1', url: 'not-a-url' } } }));
+            expect(() => loadCompatibilityPluginManifest(bad)).toThrow(/no pinned \.vsix/);
+            fs.writeFileSync(
+                bad,
+                JSON.stringify({ schema: 1, plugins: { 'ms-python.python': { version: '1', url: 'https://x/y/2.vsix' } } })
+            );
+            expect(() => loadCompatibilityPluginManifest(bad)).toThrow(/does not include the pinned version/);
+            fs.writeFileSync(bad, JSON.stringify({ schema: 2, plugins: {} }));
+            expect(() => loadCompatibilityPluginManifest(bad)).toThrow(/schema must be 1/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('profile extension-set manifest validation', () => {
+    function manifest(included, excluded = []) {
+        return { version: 1, included, excluded };
+    }
+
+    it('accepts each profile with its required extension set and rejects mismatches', () => {
+        expect(validateProfileExtensionSet('legacy', manifest(['nuke-core', 'nuke-essentials'])).profile).toBe('legacy');
+        expect(validateProfileExtensionSet('legacy', manifest(['nuke-core', 'nuke-essentials', 'nuke-ai'])).profile).toBe('legacy');
+        for (const profile of ['bridge', 'native', 'native-with-python']) {
+            expect(
+                validateProfileExtensionSet(profile, manifest(['nuke-core', 'nuke-essentials', 'nuke-notebook', 'nuke-python'])).profile
+            ).toBe(profile);
+        }
+        expect(() => validateProfileExtensionSet('bridge', manifest(['nuke-core', 'nuke-essentials']))).toThrow(/requires nuke-python/);
+        expect(() => validateProfileExtensionSet('native', manifest(['nuke-core', 'nuke-essentials', 'nuke-python']))).toThrow(
+            /requires nuke-notebook/
+        );
+        expect(() =>
+            validateProfileExtensionSet('native-with-python', manifest(['nuke-core', 'nuke-essentials', 'nuke-notebook']))
+        ).toThrow(/requires nuke-python/);
+        expect(validateProfileExtensionSet('minimal', manifest(['nuke-core', 'nuke-essentials'])).profile).toBe('minimal');
+        expect(() => validateProfileExtensionSet('minimal', manifest(['nuke-core', 'nuke-essentials', 'nuke-notebook']))).toThrow(
+            /pruned extension set/
+        );
+        expect(() => validateProfileExtensionSet('mystery', manifest(['nuke-core', 'nuke-essentials']))).toThrow(/Unknown plugin profile/);
+    });
+
+    it('fails closed on missing, malformed, incomplete and overlapping manifests', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-extension-set-'));
+        try {
+            const file = path.join(dir, 'extension-set.json');
+            expect(() => validateProfileExtensionSet('legacy', file)).toThrow(/Extension-set manifest is missing/);
+            fs.writeFileSync(file, '{ bad json');
+            expect(() => validateProfileExtensionSet('legacy', file)).toThrow(/Invalid extension-set manifest/);
+            fs.writeFileSync(file, JSON.stringify({ included: ['nuke-core', 'nuke-essentials'] }));
+            expect(() => validateProfileExtensionSet('legacy', file)).toThrow(/Unsupported extension-set manifest version/);
+            fs.writeFileSync(file, JSON.stringify(manifest(['nuke-core'])));
+            expect(() => validateProfileExtensionSet('legacy', file)).toThrow(/missing required extension "nuke-essentials"/);
+            fs.writeFileSync(file, JSON.stringify(manifest(['nuke-core', 'nuke-essentials', 'nuke-ai'], ['nuke-ai'])));
+            expect(() => validateProfileExtensionSet('legacy', file)).toThrow(/both included and excluded/);
+            fs.writeFileSync(file, JSON.stringify(manifest(['nuke-core', 'nuke-essentials', 'nuke-ai', 'nuke-ai'])));
+            expect(() => validateProfileExtensionSet('legacy', file)).toThrow(/duplicate extensions/);
+            fs.writeFileSync(file, JSON.stringify(manifest(['nuke-core', 'nuke-essentials', 'unknown-extension'])));
+            expect(() => validateProfileExtensionSet('legacy', file)).toThrow(/unknown extension "unknown-extension"/);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('checks extension-set compatibility from check-runtime when supplied', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-check-runtime-extension-set-'));
+        try {
+            const { source, root } = (() => {
+                const source = createPluginSource(dir);
+                const root = path.join(dir, 'package.json');
+                fs.writeFileSync(root, JSON.stringify(rootPackage));
+                return { source, root };
+            })();
+            const out = path.join(dir, 'staged-native');
+            stagePluginDirectory('native', root, source, out);
+            const extensionSet = path.join(dir, 'extension-set.json');
+            fs.writeFileSync(extensionSet, JSON.stringify(manifest(['nuke-core', 'nuke-essentials', 'nuke-notebook', 'nuke-python'])));
+            const result = checkRuntimePluginProfile(out, {
+                envProfile: 'native',
+                rootPackagePath: root,
+                extensionSetPath: extensionSet
+            });
+            expect(result.profile).toBe('native');
+            expect(result.extensionSet.included).toContain('nuke-notebook');
+            fs.writeFileSync(extensionSet, JSON.stringify(manifest(['nuke-core', 'nuke-essentials'])));
+            expect(() =>
+                checkRuntimePluginProfile(out, { envProfile: 'native', rootPackagePath: root, extensionSetPath: extensionSet })
+            ).toThrow(/requires nuke-notebook/);
+            fs.rmSync(extensionSet);
+            expect(() =>
+                checkRuntimePluginProfile(out, { envProfile: 'native', rootPackagePath: root, extensionSetPath: extensionSet })
+            ).toThrow(/Extension-set manifest is missing/);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }

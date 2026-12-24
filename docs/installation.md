@@ -71,8 +71,9 @@ package.
 ### Notebook and Python tooling runtime
 
 Nuke Notebook and Nuke Python follow the interpreter selected in Nuke Core. The
-full Docker/CI environment installs the supported runtime lines; a selected
-target can preview and install missing notebook support explicitly.
+full Docker/CI environment installs the supported runtime lines, including the
+optional per-target `debugpy` debugger and `jedi` completion helper below; a
+selected target can preview and install missing notebook support explicitly.
 
 | Package                             | Supported line  | Purpose                                                     |
 | ----------------------------------- | --------------- | ----------------------------------------------------------- |
@@ -207,9 +208,11 @@ cd nuke-ide
 # Install dependencies and build all workspaces
 yarn
 
-# Download the pinned Theia plugin bundle for the selected profile (providers and icons)
+# Download the profile's pinned compatibility/built-in plugin bundle (default: legacy)
 yarn download:plugins
 ```
+
+`yarn download:plugins` follows `NUKE_PLUGIN_PROFILE` (`legacy` default). The compatibility manifest pins all eight Microsoft Python/Jupyter provider IDs to exact versions and Open VSX URLs; `native` and `minimal` download only the built-in Theia pack and icon theme, while `bridge`/`native-with-python` fetch only their retained compatibility suite. See the [Notebook migration guide](../extensions/nuke-notebook/docs/user/migration.md) and [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md).
 
 The `yarn` command will:
 
@@ -265,7 +268,7 @@ Output goes to `applications/browser/lib/`.
 yarn build:electron
 ```
 
-Output goes to `applications/electron/lib/`. `yarn build:electron:prod` additionally downloads the Theia plugins first and builds in production mode. Packaged installers are a separate step: `yarn dist` (or `yarn package:electron`, which runs the production build first) writes them to `applications/electron/dist/`.
+Output goes to `applications/electron/lib/`. `yarn build:electron:prod` additionally downloads the selected profile's pinned plugins first and builds in production mode. Packaged installers are a separate step: `yarn dist` (or `yarn package:electron`, which runs the production build first) writes them to `applications/electron/dist/`; Electron packaging validates that the generated extension-set manifest matches the selected profile (including `legacy`) before staging plugins.
 
 ### All Extensions
 
@@ -303,7 +306,7 @@ The same variables are exposed as Docker build args (also passed through by `com
 NUKE_EXTENSIONS=all yarn docker:build
 ```
 
-The selection only affects the bundled IDE; it does not change the Docker Python environment. `NUKE_PLUGIN_PROFILE` is baked into the image together with its verified plugin tree; starting a container with a different runtime value fails immediately instead of loading mismatched plugins.
+The selection only affects the bundled IDE; it does not change the Docker Python environment. `NUKE_PLUGIN_PROFILE` is baked into the image together with its verified plugin tree and extension-set manifest; starting a container with a different runtime value fails immediately instead of loading mismatched plugins or extension sets. Browser launch, Docker startup and Electron packaging all reject unknown profile names instead of silently falling back to `legacy`. The default remains `legacy` until the compatibility gates pass.
 
 ## Troubleshooting
 
@@ -313,7 +316,7 @@ The selection only affects the bundled IDE; it does not change the Docker Python
 
 **Plugins fail to download**
 
-> Run `yarn download:plugins` again with a stable internet connection. Some Open VSX requests may time out.
+> Run `yarn download:plugins` again with a stable internet connection. The wrapper retries/streams the pinned profile manifest and fails hard rather than ignoring errors; if a pinned compatibility plugin has a stale version in `plugins/`, remove that plugin directory and rerun `yarn download:plugins`. Some Open VSX requests may time out.
 
 **Python backends not found**
 

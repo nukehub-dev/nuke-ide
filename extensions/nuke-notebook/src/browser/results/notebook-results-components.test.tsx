@@ -86,12 +86,24 @@ describe('NotebookChartSvg', () => {
         expect(html).toContain('2 series');
         expect(html).toContain('Chart legend');
         expect(html).toContain('aria-label="Chart controls"');
+        expect(html).toContain('aria-orientation="horizontal"');
         expect(html).toContain('aria-label="Zoom in"');
         expect(html).toContain('aria-label="Zoom out"');
         expect(html).toContain('aria-label="Reset zoom"');
         expect(html).toContain('aria-label="Export PNG"');
         expect(html).toContain('data-chart-zoomed="false"');
         expect(html).not.toContain('<script');
+
+        const controls = html.match(/<button[^>]*class="nuke-notebook-chart-control[^"]*"[^>]*>/g) ?? [];
+        expect(controls).toHaveLength(4);
+        expect(controls.filter((tag) => tag.includes('tabindex="0"'))).toHaveLength(1);
+        expect(controls.filter((tag) => tag.includes('tabindex="-1"'))).toHaveLength(3);
+        expect(controls[0]).toContain('tabindex="0"');
+        const resetControl = controls.find((tag) => tag.includes('aria-label="Reset zoom"')) ?? '';
+        expect(resetControl).toContain('aria-disabled="true"');
+        expect(resetControl).not.toContain('disabled=""');
+        const zoomInControl = controls.find((tag) => tag.includes('aria-label="Zoom in"')) ?? '';
+        expect(zoomInControl).not.toContain('aria-disabled');
     });
 
     it('keeps every numeric grouped bar inside the plot area', () => {
@@ -157,6 +169,10 @@ describe('NotebookChartSvg', () => {
         expect(heatmapHtml).toContain('nuke-notebook-chart-heatmap');
         expect(heatmapHtml).toContain('Heatmap scale: 1 to 4');
         expect(heatmapHtml).toContain('Heatmap');
+        const heatmapControls = heatmapHtml.match(/<button[^>]*class="nuke-notebook-chart-control[^"]*"[^>]*>/g) ?? [];
+        expect(heatmapControls).toHaveLength(4);
+        expect(heatmapControls.filter((tag) => tag.includes('aria-disabled="true"'))).toHaveLength(3);
+        expect(heatmapControls.find((tag) => tag.includes('aria-label="Export PNG"'))).not.toContain('aria-disabled');
 
         const numeric = chart();
         const chartHtml = renderToStaticMarkup(

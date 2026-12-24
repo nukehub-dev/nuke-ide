@@ -290,6 +290,25 @@ describe('embedded Workbench outline model', () => {
         expect(model.rows.find((row) => row.title === 'Fail')?.badgeTone).toBe('failed');
         expect(model.rows.find((row) => row.title === 'Queue')?.badgeTone).toBe('queued');
         expect(model.rows.find((row) => row.title === 'Run')?.badgeLabel).toBe('Running');
+        expect(model.rows.find((row) => row.title === 'Study')).toBeUndefined();
+    });
+
+    it('aggregates nested section badges from descendant cells without scanning all cells per heading', () => {
+        const cells = [
+            markdown(1, '## Parent'),
+            markdown(2, '### Child'),
+            code(3, 'x = 1'),
+            markdown(4, '## Sibling'),
+            code(5, 'y = 2', { internalMetadata: { lastRunSuccess: false } })
+        ];
+        const model = buildEmbeddedOutlineModel({
+            documentKey: 'doc-nested',
+            cells,
+            sessionState: { activeCellHandles: [3], queuedCellHandles: [] }
+        });
+        expect(model.rows.find((row) => row.title === 'Parent')?.badgeTone).toBe('running');
+        expect(model.rows.find((row) => row.title === 'Child')?.badgeTone).toBe('running');
+        expect(model.rows.find((row) => row.title === 'Sibling')?.badgeTone).toBe('failed');
     });
 
     it('snapshots section handles and revalidates them against live cells', () => {

@@ -1,0 +1,72 @@
+name: JupyterLab interoperability
+
+# Runs the real two-way JupyterLab interoperability tests in a dedicated
+# environment and fails if any required package makes a test skip. This keeps
+# the Microsoft Jupyter plugin removal gate measured instead of silently
+# shortened by missing verification dependencies.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'extensions/nuke-notebook/tests/python/test_jupyterlab_interoperability.py'
+      - 'extensions/nuke-notebook/python/**'
+      - 'scripts/jupyterlab_interop_gate.py'
+      - '.github/workflows/jupyterlab-interop.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'extensions/nuke-notebook/tests/python/test_jupyterlab_interoperability.py'
+      - 'extensions/nuke-notebook/python/**'
+      - 'scripts/jupyterlab_interop_gate.py'
+      - '.github/workflows/jupyterlab-interop.yml'
+  schedule:
+    # Weekly (Wednesdays ~05:23 UTC), staggered from the other weekly jobs.
+    - cron: '23 5 * * 3'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  jupyterlab-interop:
+    name: JupyterLab interoperability gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install verification environment
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt \
+            'nbformat>=5.9,<6' \
+            'nbclient>=0.10,<1' \
+            'jupyterlab>=4.2,<5' \
+            'jupyter_server>=2.14,<3' \
+            'jupyter_client>=8,<9' \
+            'ipykernel>=6.29,<8'
+
+      - name: Verify required packages import
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import sys
+
+          required = ("nbformat", "nbclient", "jupyter_client", "ipykernel", "jupyterlab", "jupyter_server")
+          missing = [name for name in required if importlib.util.find_spec(name) is None]
+          if missing:
+              sys.exit("JupyterLab interoperability env is missing: " + ", ".join(missing))
+          PY
+
+      - name: Run interoperability gate (fail on skip)
+        run: python scripts/jupyterlab_interop_gate.py

@@ -147,8 +147,8 @@ describe('optionality static checks', () => {
     });
 
     it('keeps nuke-ai registered as an optional extension in both apps', () => {
-        const selector = readFileSync(join(REPO_ROOT, 'scripts', 'with-extension-set.js'), 'utf8');
-        expect(selector).toMatch(/'nuke-ai':\s*\[\]/);
+        const catalog = readFileSync(join(REPO_ROOT, 'scripts', 'extension-catalog.js'), 'utf8');
+        expect(catalog).toMatch(/'nuke-ai':\s*\[\]/);
 
         for (const app of ['browser', 'electron']) {
             const manifest = JSON.parse(readFileSync(join(REPO_ROOT, 'applications', app, 'package.json'), 'utf8')) as {

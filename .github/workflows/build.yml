@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v2-${{ hashFiles('package.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v3-${{ env.NUKE_PLUGIN_PROFILE || 'legacy' }}-${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -144,7 +144,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v2-${{ hashFiles('package.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v3-${{ env.NUKE_PLUGIN_PROFILE || 'legacy' }}-${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v2-${{ hashFiles('package.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v3-${{ env.NUKE_PLUGIN_PROFILE || 'legacy' }}-${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile

@@ -234,6 +234,9 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(html).toContain('0.010%');
         expect(html).toContain('4.978706836786395%');
         expect(html).toContain('Full precision');
+        expect(html).toContain('Full precision: 4.978706836786395%');
+        expect(html).not.toContain('aria-label="Concrete: ');
+        expect(html).not.toMatch(/class="nuke-notebook-workbench-inspector-endpoint-value"[^>]*aria-label/);
         expect(html).toContain('Pin');
         expect(html).toContain('Open in Results');
         expect(html).toContain('Jump to Cell');
@@ -437,6 +440,7 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(noSessionHtml).toContain('Variables');
         expect(noSessionHtml).toContain('aria-label="Inspect variables"');
         expect(noSessionHtml).toContain('aria-disabled="true"');
+        expect(noSessionHtml).toContain('role="status"');
         expect(noSessionHtml).toContain('No live kernel session.');
         expect(noSessionHtml).toContain('values are never inspected');
         expect(noSessionHtml).toContain('one fixed silent kernel request');
@@ -492,6 +496,9 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(html).toContain('list');
         expect(html).toContain('stale snapshots are never reused automatically');
         expect(html).toContain('aria-label="Return to Notebook"');
+        expect(html).toContain('Variable snapshot #2 ready: showing 2 of 5 variable names.');
+        expect(html.match(/role="status"/g)).toHaveLength(1);
+        expect(html).toContain('nuke-notebook-workbench-inspector-sr-only');
         expect(html).not.toContain('title=');
         expect(
             (context.sessionService as unknown as { inspectVariables: ReturnType<typeof vi.fn> }).inspectVariables

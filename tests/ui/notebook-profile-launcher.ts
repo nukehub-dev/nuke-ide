@@ -107,7 +107,9 @@ export interface PluginDirectoryVerification {
 interface PluginProfilesModule {
     readonly SUPPORTED_PROFILES: string[];
     readonly REQUIRED_PLUGINS: string[];
+    resolveProfileName(value: string | undefined, options?: { allowUnset?: boolean }): string;
     resolvePluginProfile(profileName: string, rootPackage: Record<string, unknown>): PluginProfilePlan;
+    resolvePluginProfileFromRootPackage(profileName: string, rootPackagePath: string): PluginProfilePlan;
     verifyPluginDirectory(profileName: string, dir: string, rootPackagePath?: string): PluginDirectoryVerification;
     stagePluginDirectory(profileName: string, rootPackagePath: string, sourceDir: string, outDir: string): StagedPluginProfileManifest;
 }
@@ -133,15 +135,10 @@ export function findRepoRoot(startDir = process.cwd()): string {
     }
 }
 
-/** Validate/normalize a profile name against the build-owned profile registry. */
-export function assertNotebookProfileName(value: string | undefined): NotebookProfileName {
-    const normalized = String(value ?? '')
-        .trim()
-        .toLowerCase();
-    if ((NUKE_PLUGIN_PROFILES as readonly string[]).includes(normalized)) {
-        return normalized as NotebookProfileName;
-    }
-    throw new Error(`Unknown notebook plugin profile "${value ?? ''}". Known profiles: ${NUKE_PLUGIN_PROFILES.join(', ')}`);
+/** Validate/normalize a profile name against the shared build-owned profile registry. */
+export function assertNotebookProfileName(value: string | undefined, repoRoot = findRepoRoot()): NotebookProfileName {
+    const pluginProfiles = loadPluginProfiles(repoRoot);
+    return pluginProfiles.resolveProfileName(value, { allowUnset: false }) as NotebookProfileName;
 }
 
 function loadPluginProfiles(repoRoot: string): PluginProfilesModule {
@@ -285,8 +282,7 @@ export function assertProfilePlugins(stagedDir: string, profile: string, repoRoo
     if (JSON.stringify(listed) !== JSON.stringify(installed)) {
         errors.push(`staged manifest plugin list [${listed.join(', ')}] does not match staged directory [${installed.join(', ')}]`);
     }
-    const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, 'utf-8')) as Record<string, unknown>;
-    const plan = pluginProfiles.resolvePluginProfile(profileName, rootPackage);
+    const plan = pluginProfiles.resolvePluginProfileFromRootPackage(profileName, rootPackagePath);
     const forbidden = new Set(plan.forbiddenIds.map(normalizePluginId));
     const forbiddenPrefixes = Array.isArray(plan.forbiddenPrefixes) ? plan.forbiddenPrefixes.map(normalizePluginId) : [];
     for (const id of installed) {

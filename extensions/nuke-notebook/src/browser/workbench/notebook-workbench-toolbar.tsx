@@ -719,7 +719,7 @@ function buildRowKey(control: ToolbarControlDescriptor): string {
 }
 
 /** Presentational Nuke Notebook Workbench main toolbar. */
-export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbarProps> = (props) => {
+const WorkbenchNotebookMainToolbarView: React.FC<WorkbenchNotebookMainToolbarProps> = (props) => {
     const rootRef = React.useRef<HTMLDivElement>(null);
     const [width, setWidth] = React.useState<number | undefined>(undefined);
     const [, setRevision] = React.useState(0);
@@ -758,6 +758,8 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
             return undefined;
         }
         let disposed = false;
+        let frame: number | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         const apply = (value: number | undefined): void => {
             if (disposed || typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
                 return;
@@ -765,22 +767,74 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
             setWidth((previous) => (previous !== undefined && Math.abs(previous - value) < 0.5 ? previous : Math.round(value * 100) / 100));
         };
         const measure = (): void => {
-            const rect = root.getBoundingClientRect();
-            apply(rect.width > 0 ? rect.width : root.clientWidth);
+            if (disposed) {
+                return;
+            }
+            try {
+                const rect = root.getBoundingClientRect();
+                apply(rect.width > 0 ? rect.width : root.clientWidth);
+            } catch {
+                // Measurement can fail while detaching.
+            }
         };
-        measure();
+        const scheduleMeasure = (): void => {
+            if (disposed || frame !== undefined || timer !== undefined) {
+                return;
+            }
+            if (typeof requestAnimationFrame === 'function') {
+                frame = requestAnimationFrame(() => {
+                    frame = undefined;
+                    measure();
+                });
+            } else {
+                timer = setTimeout(() => {
+                    timer = undefined;
+                    measure();
+                }, 0);
+            }
+        };
         if (typeof ResizeObserver === 'undefined') {
+            scheduleMeasure();
             return () => {
                 disposed = true;
+                if (frame !== undefined && typeof cancelAnimationFrame === 'function') {
+                    cancelAnimationFrame(frame);
+                }
+                if (timer !== undefined) {
+                    clearTimeout(timer);
+                }
             };
         }
-        const observer = new ResizeObserver(() => {
-            measure();
-        });
+        const onResize = (entries: ResizeObserverEntry[]): void => {
+            if (disposed) {
+                return;
+            }
+            const entry =
+                Array.isArray(entries) && entries.length > 0
+                    ? (entries.find((candidate) => candidate.target === root) ?? entries[0])
+                    : undefined;
+            const borderBoxSize = entry
+                ? (entry as unknown as { borderBoxSize?: ResizeObserverSize | readonly ResizeObserverSize[] }).borderBoxSize
+                : undefined;
+            const size = Array.isArray(borderBoxSize) ? borderBoxSize[0] : borderBoxSize;
+            const width = size && typeof size.inlineSize === 'number' ? size.inlineSize : entry?.contentRect?.width;
+            if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
+                apply(width);
+            } else {
+                scheduleMeasure();
+            }
+        };
+        const observer = new ResizeObserver(onResize);
         observer.observe(root);
         return () => {
             disposed = true;
             observer.disconnect();
+            if (frame !== undefined && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(frame);
+            }
+            if (timer !== undefined) {
+                clearTimeout(timer);
+            }
         };
     }, []);
 
@@ -1226,6 +1280,8 @@ export const WorkbenchNotebookMainToolbar: React.FC<WorkbenchNotebookMainToolbar
         </div>
     );
 };
+
+export const WorkbenchNotebookMainToolbar = React.memo(WorkbenchNotebookMainToolbarView);
 
 /**
  * Workbench replacement for `NotebookMainToolbarRenderer`. Bound in the

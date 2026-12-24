@@ -29,6 +29,7 @@ import {
     formatParameterBoundaryDraft,
     formatParameterChangePreview,
     formatParameterDraft,
+    parameterSpinbuttonDraftForKey,
     stepParameterDraft,
     validateParameterDraft
 } from './notebook-workbench-parameter-controls-model';
@@ -114,6 +115,29 @@ describe('declared parameter draft controls', () => {
     it('formats before/after previews from the exact source literal', () => {
         expect(formatParameterChangePreview('ratio', '1e-3', 0.002, true, 'x')).toBe('ratio = 1e-3 → ratio = 0.002 x');
         expect(formatParameterChangePreview('max_thickness', '20', 25, false, 'cm')).toBe('max_thickness = 20 → max_thickness = 25 cm');
+    });
+
+    it('resets a spinbutton draft to the exact source literal on the first Escape after End', () => {
+        const context = {
+            draft: '20',
+            currentText: '20',
+            value: 20,
+            min: 5,
+            max: 50,
+            step: 1,
+            floatLiteral: false,
+            integerTarget: true,
+            enforceStep: true
+        };
+        const afterEnd = parameterSpinbuttonDraftForKey('End', context);
+        expect(afterEnd).toBe('50');
+        expect(parameterSpinbuttonDraftForKey('Escape', { ...context, draft: afterEnd ?? '' })).toBe('20');
+        expect(parameterSpinbuttonDraftForKey('End', { ...context, draft: '20.0', currentText: '20.0', floatLiteral: true })).toBe('50.0');
+        expect(parameterSpinbuttonDraftForKey('Escape', { ...context, draft: '50.0', currentText: '20.0' })).toBe('20.0');
+        expect(parameterSpinbuttonDraftForKey('ArrowUp', context)).toBe('21');
+        expect(parameterSpinbuttonDraftForKey('ArrowDown', context)).toBe('19');
+        expect(parameterSpinbuttonDraftForKey('Home', context)).toBe('5');
+        expect(parameterSpinbuttonDraftForKey('Tab', context)).toBeUndefined();
     });
 
     it('steps with stable decimal rounding, clamps boundaries, and falls back to current value for invalid drafts', () => {

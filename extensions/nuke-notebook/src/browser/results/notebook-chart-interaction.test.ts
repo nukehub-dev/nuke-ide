@@ -30,6 +30,7 @@ import {
     findChartHover,
     formatChartHoverValue,
     isChartDomainZoomed,
+    nextChartToolbarIndex,
     panChartDomain,
     zoomChartDomain
 } from './notebook-chart-interaction';
@@ -101,6 +102,17 @@ describe('chart hover and export helpers', () => {
         expect(hover?.entries[1]).toMatchObject({ traceName: 'Steel', yValue: 1, sampleIndex: 1 });
         expect(findChartHover(points, 1000, 20)).toBeUndefined();
         expect(findChartHover([], 10)).toBeUndefined();
+    });
+
+    it('moves the chart toolbar roving tab stop with wrap-around and Home/End', () => {
+        expect(nextChartToolbarIndex(0, 'ArrowRight', 4)).toBe(1);
+        expect(nextChartToolbarIndex(3, 'ArrowRight', 4)).toBe(0);
+        expect(nextChartToolbarIndex(0, 'ArrowLeft', 4)).toBe(3);
+        expect(nextChartToolbarIndex(2, 'ArrowLeft', 4)).toBe(1);
+        expect(nextChartToolbarIndex(2, 'Home', 4)).toBe(0);
+        expect(nextChartToolbarIndex(1, 'End', 4)).toBe(3);
+        expect(nextChartToolbarIndex(1, 'Enter', 4)).toBeUndefined();
+        expect(nextChartToolbarIndex(1, 'ArrowRight', 0)).toBeUndefined();
     });
 
     it('formats values and filenames safely', () => {

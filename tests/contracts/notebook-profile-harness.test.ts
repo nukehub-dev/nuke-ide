@@ -59,9 +59,9 @@ const requireFromRoot = createRequire(path.join(repoRoot, 'package.json'));
 const pluginProfiles = requireFromRoot(path.join(repoRoot, 'scripts/plugin-profiles.js')) as {
     SUPPORTED_PROFILES: string[];
     REQUIRED_PLUGINS: string[];
-    resolvePluginProfile(
+    resolvePluginProfileFromRootPackage(
         profileName: string,
-        rootPackage: Record<string, unknown>
+        rootPackagePath: string
     ): {
         name: string;
         description: string;
@@ -73,6 +73,8 @@ const pluginProfiles = requireFromRoot(path.join(repoRoot, 'scripts/plugin-profi
         forbiddenPrefixes: string[];
         requiredIds: string[];
         requiredProviderIds: string[];
+        requiredExtensions: string[];
+        minimal: boolean;
     };
 };
 const extensionSelection = requireFromRoot(path.join(repoRoot, 'scripts/with-extension-set.js')) as {
@@ -81,10 +83,6 @@ const extensionSelection = requireFromRoot(path.join(repoRoot, 'scripts/with-ext
     DEFAULT_EXCLUDED: string[];
     computeExclusion(availableOptional: string[], env: NodeJS.ProcessEnv): { excluded: string[]; notes: string[] };
 };
-const repoPackage = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf-8')) as {
-    theiaPlugins: Record<string, string>;
-};
-
 const EXPECTED_PROVIDER_CONTRACT: Record<string, string[]> = {
     legacy: ['ms-python.python', 'ms-toolsai.jupyter'],
     bridge: ['ms-toolsai.jupyter'],
@@ -181,8 +179,15 @@ function createPluginSource(root: string): string {
         files: { 'out/renderer.js': '// renderer\n' }
     });
     writePlugin(source, 'pkief.material-icon-theme');
-    writePlugin(source, 'ms-python.python', { files: { 'extension.js': '// microsoft python\n' } });
-    writePlugin(source, 'ms-toolsai.jupyter', { files: { 'extension.js': '// microsoft jupyter\n' } });
+    const compatibility = JSON.parse(fs.readFileSync(path.join(repoRoot, 'scripts', 'compatibility-plugins.json'), 'utf-8')) as {
+        plugins: Record<string, { version: string }>;
+    };
+    for (const [id, pin] of Object.entries(compatibility.plugins)) {
+        writePlugin(source, id, {
+            version: pin.version,
+            files: { 'extension.js': id === 'ms-python.python' ? '// microsoft python\n' : '// microsoft compatibility provider\n' }
+        });
+    }
     return source;
 }
 
@@ -309,7 +314,7 @@ describe('notebook profile plugin staging', () => {
         // Missing manifest and unknown profile fail.
         fs.rmSync(manifestPath);
         expect(() => assertProfilePlugins(out, 'native', repoRoot)).toThrow(/\.nuke-plugin-profile\.json/);
-        expect(() => assertProfilePlugins(out, 'mystery', repoRoot)).toThrow(/Unknown notebook plugin profile/);
+        expect(() => assertProfilePlugins(out, 'mystery', repoRoot)).toThrow(/Unknown plugin profile/);
         expect(assertNotebookProfileName(' NATIVE ')).toBe('native');
     });
 
@@ -359,7 +364,7 @@ describe('profile ownership and extension-selection contracts', () => {
         expect([...HARNESS_PLUGIN_PROFILES]).toEqual([...CORE_PLUGIN_PROFILES]);
         expect([...pluginProfiles.SUPPORTED_PROFILES]).toEqual([...CORE_PLUGIN_PROFILES]);
         for (const profile of CORE_PLUGIN_PROFILES) {
-            const plan = pluginProfiles.resolvePluginProfile(profile, repoPackage);
+            const plan = pluginProfiles.resolvePluginProfileFromRootPackage(profile, path.join(repoRoot, 'package.json'));
             expect(plan.name).toBe(profile);
             expect(plan.requiredProviderIds).toEqual(EXPECTED_PROVIDER_CONTRACT[profile]);
             expect(plan.notebookExecution).toBe(EXPECTED_NATIVE_EXECUTION[profile]);
@@ -373,7 +378,7 @@ describe('profile ownership and extension-selection contracts', () => {
         const root = makeTempDir();
         const source = createPluginSource(root);
         for (const profile of CORE_PLUGIN_PROFILES) {
-            const plan = pluginProfiles.resolvePluginProfile(profile, repoPackage);
+            const plan = pluginProfiles.resolvePluginProfileFromRootPackage(profile, path.join(repoRoot, 'package.json'));
             const out = path.join(root, `staged-${profile}`);
             const manifest = stageProfilePlugins({ profile, sourceDir: source, outDir: out, repoRoot });
             const persisted = readJson(path.join(out, '.nuke-plugin-profile.json')) as Record<string, unknown>;

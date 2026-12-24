@@ -11,7 +11,13 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { SUPPORTED_PROFILES, normalizeProfileName, stagePluginDirectory, verifyPluginDirectory } = require('./plugin-profiles.js');
+const {
+    normalizeProfileName,
+    resolveProfileName,
+    stagePluginDirectory,
+    validateProfileExtensionSet,
+    verifyPluginDirectory
+} = require('./plugin-profiles.js');
 
 const APP_NAMES = ['browser', 'electron'];
 
@@ -39,10 +45,8 @@ function resolveStartPlan(options) {
         throw new Error(`Application directory is missing a package.json: ${appDir}`);
     }
     const rawProfile = env.NUKE_PLUGIN_PROFILE;
-    const profile = normalizeProfileName(rawProfile);
-    if (profile && !SUPPORTED_PROFILES.includes(profile)) {
-        throw new Error(`Unknown NUKE_PLUGIN_PROFILE "${rawProfile}". Known profiles: ${SUPPORTED_PROFILES.join(', ')}`);
-    }
+    const explicitProfile = normalizeProfileName(rawProfile);
+    const effectiveProfile = resolveProfileName(rawProfile, { allowUnset: true });
     if (passthroughArgs.some((arg) => arg === '--plugins' || String(arg).startsWith('--plugins='))) {
         throw new Error('Refusing duplicate plugin source: omit --plugins when using start-with-plugin-profile.js');
     }
@@ -55,9 +59,13 @@ function resolveStartPlan(options) {
     if (!fs.existsSync(sharedPluginsDir) || !fs.statSync(sharedPluginsDir).isDirectory()) {
         throw new Error(`No downloaded plugins at ${sharedPluginsDir}. Run "yarn download:plugins" first.`);
     }
+    const extensionSetPath = path.join(appDir, 'lib', 'extension-set.json');
+    const extensionSet = validateProfileExtensionSet(effectiveProfile, extensionSetPath);
     return {
         appDir,
-        profile: profile || undefined,
+        profile: explicitProfile ? effectiveProfile : undefined,
+        effectiveProfile,
+        extensionSet,
         rawProfile,
         sharedPluginsDir,
         rootPackagePath: path.resolve(repoRoot, 'package.json')
@@ -72,10 +80,10 @@ function resolveStartPlan(options) {
  */
 function stageLaunchPlugins(plan, repoRoot) {
     if (!plan.profile) {
-        const verification = verifyPluginDirectory('legacy', plan.sharedPluginsDir, plan.rootPackagePath);
+        const verification = verifyPluginDirectory(plan.effectiveProfile || 'legacy', plan.sharedPluginsDir, plan.rootPackagePath);
         if (!verification.valid) {
             throw new Error(
-                `Shared plugin directory ${plan.sharedPluginsDir} failed legacy profile verification:\n${verification.errors.join('\n')}\n` +
+                `Shared plugin directory ${plan.sharedPluginsDir} failed ${plan.effectiveProfile || 'legacy'} profile verification:\n${verification.errors.join('\n')}\n` +
                     'Run "yarn download:plugins" to refresh the pinned Open VSX plugin tree.'
             );
         }

@@ -1,0 +1,321 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE. SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@theia/core/lib/browser', () => ({
+    ApplicationShell: class ApplicationShell {},
+    WidgetManager: class WidgetManager {}
+}));
+vi.mock('@theia/core/lib/common/message-service', () => ({ MessageService: class MessageService {} }));
+vi.mock('@theia/workspace/lib/browser/workspace-trust-service', () => ({
+    WorkspaceTrustService: class WorkspaceTrustService {}
+}));
+vi.mock('@theia/workspace/lib/browser', () => ({ WorkspaceService: class WorkspaceService {} }));
+vi.mock('@theia/notebook/lib/browser/notebook-editor-widget', () => ({
+    NotebookEditorWidget: class NotebookEditorWidget {}
+}));
+vi.mock('@theia/notebook/lib/browser/service/notebook-editor-widget-service', () => ({
+    NotebookEditorWidgetService: class NotebookEditorWidgetService {}
+}));
+vi.mock('@theia/notebook/lib/browser/service/notebook-execution-state-service', () => ({
+    NotebookExecutionStateService: class NotebookExecutionStateService {}
+}));
+vi.mock('@theia/notebook/lib/browser/service/notebook-kernel-service', () => ({
+    NotebookKernelService: class NotebookKernelService {}
+}));
+vi.mock('@theia/notebook/lib/browser/view-model/notebook-view-model', () => ({
+    NotebookViewModel: class NotebookViewModel {}
+}));
+vi.mock('../notebook-session-service', () => ({ NotebookSessionService: class NotebookSessionService {} }));
+vi.mock('../results/notebook-results-service', () => ({ NotebookResultsService: class NotebookResultsService {} }));
+vi.mock('../results/notebook-artifact-service', () => ({ NotebookArtifactService: class NotebookArtifactService {} }));
+vi.mock('../results/notebook-results-widget-model', () => ({ NOTEBOOK_RESULTS_WIDGET_ID: 'nuke-notebook-results' }));
+vi.mock('../../common/notebook-commands', () => ({
+    NOTEBOOK_COMMANDS: { TOGGLE_RESULTS: { id: 'nuke.notebook.toggleResults' } }
+}));
+vi.mock('./layout/notebook-workbench-layout-controller', () => ({
+    WorkbenchLayoutController: class WorkbenchLayoutController {
+        dispose(): void {
+            // no-op
+        }
+        notifyNotebookChanged(): void {
+            // no-op
+        }
+    }
+}));
+vi.mock('./notebook-workbench-registry', () => ({ NotebookWorkbenchRegistry: class NotebookWorkbenchRegistry {} }));
+
+import { NotebookWorkbenchContext } from './notebook-workbench-context';
+
+type Listener<T> = (value: T) => void;
+
+function makeEvent<T = void>() {
+    const listeners = new Set<Listener<T>>();
+    return {
+        event(listener: Listener<T>) {
+            listeners.add(listener);
+            return {
+                dispose: () => {
+                    listeners.delete(listener);
+                }
+            };
+        },
+        fire(value?: T) {
+            for (const listener of [...listeners]) {
+                listener(value as T);
+            }
+        }
+    };
+}
+
+function makeFakeCell(handle: number) {
+    const outputsEvent = makeEvent<void>();
+    const outputItemsEvent = makeEvent<void>();
+    const internalMetadataEvent = makeEvent<void>();
+    const outputVisibilityEvent = makeEvent<boolean>();
+    const cell = {
+        handle,
+        uri: { toString: () => `file:///notebook.ipynb#cell-${handle}` },
+        cellKind: 0,
+        outputs: [],
+        internalMetadata: {},
+        onDidChangeOutputs: outputsEvent.event,
+        onDidChangeOutputItems: outputItemsEvent.event,
+        onDidChangeInternalMetadata: internalMetadataEvent.event,
+        onDidChangeOutputVisibility: outputVisibilityEvent.event
+    };
+    return { cell, outputsEvent, outputItemsEvent, internalMetadataEvent, outputVisibilityEvent };
+}
+
+function makeHarness(handles: readonly number[]) {
+    const cells = handles.map(makeFakeCell);
+    const contentEvent = makeEvent<readonly { kind?: number; index?: number }[]>();
+    const disposeEvent = makeEvent<void>();
+    const readOnlyEvent = makeEvent<void>();
+    const selectedCellEvent = makeEvent<void>();
+    const resultsChangedEvent = makeEvent<void>();
+
+    const model = {
+        uri: { toString: () => 'file:///notebook.ipynb' },
+        cells: cells.map((entry) => entry.cell),
+        readOnly: false,
+        onDidChangeContent: contentEvent.event,
+        onDidDispose: disposeEvent.event,
+        onDidChangeReadOnly: readOnlyEvent.event
+    };
+    const viewModel = {
+        selectedCell: undefined as unknown,
+        cellViewModels: new Map(),
+        onDidChangeSelectedCell: selectedCellEvent.event
+    };
+
+    let outputRecords: Array<{
+        documentKey: string;
+        cellHandle: number;
+        outputId: string;
+        primaryMime: string;
+        identity: { documentKey: string; cellHandle: number; outputId: string; revision: number };
+    }> = [];
+    let listOutputsCalls = 0;
+    const rebuildRecords = (): void => {
+        outputRecords = cells.map(({ cell }) => ({
+            documentKey: 'doc-1',
+            cellHandle: cell.handle,
+            outputId: `out-${cell.handle}`,
+            primaryMime: 'text/plain',
+            identity: {
+                documentKey: 'doc-1',
+                cellHandle: cell.handle,
+                outputId: `out-${cell.handle}`,
+                revision: 1
+            }
+        }));
+    };
+    rebuildRecords();
+
+    const resultsService = {
+        listOutputs: () => {
+            listOutputsCalls += 1;
+            return outputRecords;
+        },
+        getDocumentKey: () => 'doc-1',
+        listPins: () => [],
+        onDidChange: resultsChangedEvent.event,
+        pinOutput: () => ({ ok: true as const, pin: {} }),
+        unpinOutput: () => true
+    };
+
+    const context = new NotebookWorkbenchContext();
+    const internals = context as unknown as {
+        viewModel: typeof viewModel;
+        resultsService: typeof resultsService;
+    };
+    internals.viewModel = viewModel;
+    internals.resultsService = resultsService;
+    context.attach(model as never, {} as HTMLElement);
+
+    return {
+        context,
+        model,
+        viewModel,
+        cells,
+        contentEvent,
+        disposeEvent,
+        selectedCellEvent,
+        resultsChangedEvent,
+        resultsService,
+        listOutputsCalls: () => listOutputsCalls,
+        bumpRevision: (cellHandle: number) => {
+            outputRecords = outputRecords.map((record) =>
+                record.cellHandle === cellHandle
+                    ? {
+                          ...record,
+                          identity: { ...record.identity, revision: record.identity.revision + 1 }
+                      }
+                    : record
+            );
+        }
+    };
+}
+
+describe('NotebookWorkbenchContext handle-scoped events', () => {
+    it('notifies only the affected cell for output streaming while preserving the legacy global event and clean cell cache', () => {
+        const harness = makeHarness([1, 2, 3]);
+        const { context, cells } = harness;
+        const globalListener = { calls: 0 };
+        const cell1 = { calls: 0 };
+        const cell2 = { calls: 0 };
+        context.onDidChangeOutputs(() => {
+            globalListener.calls += 1;
+        });
+        context.onDidChangeOutputsForCell(1, () => {
+            cell1.calls += 1;
+        });
+        context.onDidChangeOutputsForCell(2, () => {
+            cell2.calls += 1;
+        });
+
+        const initial1 = context.getOutputsForCell(1);
+        const initial2 = context.getOutputsForCell(2);
+        expect(initial1.map((record) => record.outputId)).toEqual(['out-1']);
+        expect(initial2.map((record) => record.outputId)).toEqual(['out-2']);
+        expect(harness.listOutputsCalls()).toBe(1);
+
+        harness.bumpRevision(1);
+        cells[0].outputItemsEvent.fire();
+
+        expect(globalListener.calls).toBe(1);
+        expect(cell1.calls).toBe(1);
+        expect(cell2.calls).toBe(0);
+
+        const updated1 = context.getOutputsForCell(1);
+        expect(updated1.map((record) => record.identity.revision)).toEqual([2]);
+        expect(harness.listOutputsCalls()).toBe(2);
+        const unchanged2 = context.getOutputsForCell(2);
+        expect(unchanged2).toBe(initial2);
+        expect(harness.listOutputsCalls()).toBe(2);
+    });
+
+    it('scopes cell and output selection to the old and new cells only', () => {
+        const harness = makeHarness([1, 2, 3]);
+        const { context, viewModel, cells } = harness;
+        const global = { calls: 0 };
+        const cellSelection = new Map<number, number>([
+            [1, 0],
+            [2, 0],
+            [3, 0]
+        ]);
+        context.onDidChangeSelection(() => {
+            global.calls += 1;
+        });
+        for (const handle of [1, 2, 3]) {
+            context.onDidChangeSelectionForCell(handle, () => {
+                cellSelection.set(handle, (cellSelection.get(handle) ?? 0) + 1);
+            });
+        }
+
+        viewModel.selectedCell = cells[0].cell;
+        harness.selectedCellEvent.fire();
+        expect(global.calls).toBe(1);
+        expect(cellSelection.get(1)).toBe(1);
+        expect(cellSelection.get(2)).toBe(0);
+        expect(cellSelection.get(3)).toBe(0);
+
+        viewModel.selectedCell = cells[1].cell;
+        harness.selectedCellEvent.fire();
+        expect(global.calls).toBe(2);
+        expect(cellSelection.get(1)).toBe(2);
+        expect(cellSelection.get(2)).toBe(1);
+        expect(cellSelection.get(3)).toBe(0);
+
+        context.selectOutput(1, 'out-1');
+        expect(global.calls).toBe(3);
+        expect(cellSelection.get(1)).toBe(3);
+        expect(cellSelection.get(2)).toBe(1);
+        expect(cellSelection.get(3)).toBe(0);
+
+        context.selectOutput(2, 'out-2');
+        expect(global.calls).toBe(4);
+        expect(cellSelection.get(1)).toBe(4);
+        expect(cellSelection.get(2)).toBe(2);
+        expect(cellSelection.get(3)).toBe(0);
+    });
+
+    it('scopes view-state changes and releases subscriptions on dispose', () => {
+        const harness = makeHarness([1, 2]);
+        const { context } = harness;
+        let global = 0;
+        let first = 0;
+        let second = 0;
+        context.onDidChangeViewState(() => {
+            global += 1;
+        });
+        const firstDisposable = context.onDidChangeViewStateForCell(1, () => {
+            first += 1;
+        });
+        context.onDidChangeViewStateForCell(2, () => {
+            second += 1;
+        });
+
+        expect(context.toggleCodeWrapping()).toBe(true);
+        expect(global).toBe(1);
+        expect(first).toBe(1);
+        expect(second).toBe(1);
+        firstDisposable.dispose();
+        context.setCodeWrapping(false);
+        expect(global).toBe(2);
+        expect(first).toBe(1);
+        expect(second).toBe(2);
+
+        expect(context.editorNode).toBeDefined();
+        context.dispose();
+        expect(context.editorNode).toBeUndefined();
+        context.setCodeWrapping(true);
+        expect(global).toBe(2);
+        expect(second).toBe(2);
+    });
+});

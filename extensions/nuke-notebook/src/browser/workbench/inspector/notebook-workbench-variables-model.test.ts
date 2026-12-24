@@ -28,6 +28,7 @@ import { describe, expect, it } from 'vitest';
 import {
     VARIABLE_INSPECTION_DISCLOSURE,
     VARIABLE_INSPECTION_NOTE,
+    formatVariableSnapshotAnnouncement,
     formatVariableSnapshotMeta,
     resolveVariableInspectionAvailability,
     variableCountLabel
@@ -101,6 +102,14 @@ describe('variable inspection availability and presentation', () => {
             'No user variables are defined in this snapshot.'
         );
         expect(JSON.stringify(snapshot)).not.toContain('value');
+        expect(formatVariableSnapshotAnnouncement(snapshot)).toBe('Variable snapshot #3 ready: showing 2 of 4 variable names.');
+        expect(formatVariableSnapshotAnnouncement({ ...snapshot, truncated: false })).toBe('Variable snapshot #3 ready: 4 variables.');
+        expect(formatVariableSnapshotAnnouncement({ ...snapshot, truncated: false, totalCount: 1 })).toBe(
+            'Variable snapshot #3 ready: 1 variable.'
+        );
+        expect(formatVariableSnapshotAnnouncement({ ...snapshot, truncated: false, totalCount: 0 })).toBe(
+            'Variable snapshot #3 ready: no user variables.'
+        );
     });
 
     it('discloses the fixed silent kernel request and possible execute hooks without claiming read-only behavior', () => {

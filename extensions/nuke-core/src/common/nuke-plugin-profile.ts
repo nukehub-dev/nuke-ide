@@ -43,10 +43,23 @@ export const NUKE_PLUGIN_PROFILES = ['legacy', 'bridge', 'native', 'native-with-
 
 export type NukePluginProfile = (typeof NUKE_PLUGIN_PROFILES)[number];
 
-/** Normalize an environment value; unknown/unset falls back to the safe legacy baseline. */
+/**
+ * Normalize an environment value consistently with the build and launch
+ * scripts. Unset/empty/whitespace resolves to the legacy default; unknown
+ * values fail with an actionable error instead of silently falling back.
+ */
 export function normalizePluginProfile(value: string | undefined): NukePluginProfile {
     const normalized = (value || '').trim().toLowerCase();
-    return (NUKE_PLUGIN_PROFILES as readonly string[]).includes(normalized) ? (normalized as NukePluginProfile) : 'legacy';
+    if (!normalized) {
+        return 'legacy';
+    }
+    if (!(NUKE_PLUGIN_PROFILES as readonly string[]).includes(normalized)) {
+        throw new Error(
+            `Unknown plugin profile "${String(value ?? '')}". Known profiles: ${NUKE_PLUGIN_PROFILES.join(', ')}. ` +
+                'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use legacy.'
+        );
+    }
+    return normalized as NukePluginProfile;
 }
 
 /** True when the profile replaces the Jupyter plugin route with native notebook execution. */

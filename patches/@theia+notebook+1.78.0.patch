@@ -1,0 +1,3782 @@
+diff --git a/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.d.ts b/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.d.ts
+index 1e0e786..6309089 100644
+--- a/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.d.ts
++++ b/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.d.ts
+@@ -19,9 +19,11 @@ export declare class NotebookOutlineContribution implements FrontendApplicationC
+     protected readonly labelProvider: LabelProvider;
+     protected readonly notebookService: NotebookService;
+     protected currentEditor?: NotebookEditorWidget;
++    protected updateVersion: number;
+     protected editorListeners: DisposableCollection;
+     protected editorModelListeners: DisposableCollection;
+     onStart(): void;
++    protected clearCurrentEditor(): void;
+     protected updateOutline(editor: NotebookEditorWidget | undefined): Promise<void>;
+     protected createRoots(model: NotebookModel, viewModel: NotebookViewModel): Promise<OutlineSymbolInformationNode[] | undefined>;
+     protected selectCell(node: object): void;
+diff --git a/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.js b/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.js
+index 075ff76..f1f0c03 100644
+--- a/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.js
++++ b/node_modules/@theia/notebook/lib/browser/contributions/notebook-outline-contribution.js
+@@ -35,6 +35,7 @@ export var NotebookCellOutlineNode;
+ })(NotebookCellOutlineNode || (NotebookCellOutlineNode = {}));
+ let NotebookOutlineContribution = class NotebookOutlineContribution {
+     constructor() {
++        this.updateVersion = 0;
+         this.editorListeners = new DisposableCollection();
+         this.editorModelListeners = new DisposableCollection();
+     }
+@@ -43,26 +44,46 @@ let NotebookOutlineContribution = class NotebookOutlineContribution {
+         this.outlineViewService.onDidSelect(node => this.selectCell(node));
+         this.outlineViewService.onDidTapNode(node => this.selectCell(node));
+     }
++    clearCurrentEditor() {
++        this.editorListeners.dispose();
++        this.editorModelListeners.dispose();
++        this.currentEditor = undefined;
++        this.outlineViewService.publish([]);
++    }
+     async updateOutline(editor) {
+-        if (editor && !editor.isDisposed) {
+-            await editor.ready;
+-            this.currentEditor = editor;
+-            this.editorListeners.dispose();
+-            this.editorListeners.push(editor.onDidChangeVisibility(() => {
+-                if (this.currentEditor === editor && !editor.isVisible) {
+-                    this.outlineViewService.publish([]);
++        const version = ++this.updateVersion;
++        if (!editor || editor.isDisposed) {
++            this.clearCurrentEditor();
++            return;
++        }
++        await editor.ready;
++        if (version !== this.updateVersion || editor.isDisposed) {
++            return;
++        }
++        this.editorListeners.dispose();
++        this.editorModelListeners.dispose();
++        this.currentEditor = editor;
++        this.editorListeners.push(editor.onDidChangeVisibility(() => {
++            if (this.currentEditor === editor && !editor.isVisible) {
++                this.outlineViewService.publish([]);
++            }
++        }));
++        this.editorListeners.push(editor.onDidDispose(() => {
++            if (this.currentEditor === editor) {
++                this.clearCurrentEditor();
++            }
++        }));
++        if (editor.model) {
++            this.editorModelListeners.push(editor.viewModel.onDidChangeSelectedCell(() => {
++                if (editor === this.currentEditor) {
++                    void this.updateOutline(editor);
+                 }
+             }));
+-            if (editor.model) {
+-                this.editorModelListeners.dispose();
+-                this.editorModelListeners.push(editor.viewModel.onDidChangeSelectedCell(() => {
+-                    if (editor === this.currentEditor) {
+-                        this.updateOutline(editor);
+-                    }
+-                }));
+-                const roots = editor && editor.model && await this.createRoots(editor.model, editor.viewModel);
+-                this.outlineViewService.publish(roots || []);
++            const roots = await this.createRoots(editor.model, editor.viewModel);
++            if (version !== this.updateVersion || this.currentEditor !== editor || editor.isDisposed) {
++                return;
+             }
++            this.outlineViewService.publish(roots || []);
+         }
+     }
+     async createRoots(model, viewModel) {
+diff --git a/node_modules/@theia/notebook/lib/browser/notebook-editor-widget.js b/node_modules/@theia/notebook/lib/browser/notebook-editor-widget.js
+index 6c1e056..cffe702 100644
+--- a/node_modules/@theia/notebook/lib/browser/notebook-editor-widget.js
++++ b/node_modules/@theia/notebook/lib/browser/notebook-editor-widget.js
+@@ -117,39 +117,52 @@ let NotebookEditorWidget = class NotebookEditorWidget extends ReactWidget {
+         this.renderers.set(CellKind.Code, this.codeCellRenderer);
+         this._ready.resolve(this.waitForData());
+         this.ready.then(model => {
++            if (this.isDisposed) {
++                return;
++            }
+             if (model.cells.length === 1 && model.cells[0].source === '') {
+                 this.commandRegistry.executeCommand(NotebookCellCommands.EDIT_COMMAND.id, model, model.cells[0]);
+                 this.viewModel.setSelectedCell(model.cells[0]);
+             }
+-            model.onDidChangeContent(changeEvents => {
++            this.toDispose.push(model.onDidChangeContent(changeEvents => {
++                if (this.isDisposed) {
++                    return;
++                }
+                 const cellEvent = changeEvents.filter(event => event.kind === NotebookCellsChangeType.Move || event.kind === NotebookCellsChangeType.ModelChange);
+                 if (cellEvent.length > 0) {
+                     this.cellOutputWebview.cellsChanged(cellEvent);
+                 }
+-            });
++            }));
+         });
+         this.props.error?.then(error => {
++            if (this.isDisposed) {
++                return;
++            }
+             this.error = error;
+             this.update();
+         });
+     }
+     async waitForData() {
+-        this._model = await this.props.notebookData;
+-        this.viewModel.initDataModel(this._model);
+-        this.cellOutputWebview.init(this._model, this);
+-        this.saveable.delegate = this._model;
+-        this.toDispose.push(this._model);
+-        this.toDispose.push(this._model.onDidChangeContent(() => {
++        const model = await this.props.notebookData;
++        if (this.isDisposed) {
++            return model;
++        }
++        this._model = model;
++        this.viewModel.initDataModel(model);
++        this.cellOutputWebview.init(model, this);
++        this.saveable.delegate = model;
++        this.toDispose.push(model);
++        this.toDispose.push(model.onDidChangeContent(() => {
+             // Update the scroll bar content after the content has changed
+             // Wait one frame to ensure that the content has been rendered
+             animationFrame().then(() => this.scrollBarRef.current?.updateScroll());
+         }));
+-        this.toDispose.push(this._model.onContentChanged(() => {
++        this.toDispose.push(model.onContentChanged(() => {
+             if (this._findWidgetVisible) {
+                 this.debounceFind();
+             }
+         }));
+-        this.toDispose.push(this._model.onDidChangeReadOnly(readOnly => {
++        this.toDispose.push(model.onDidChangeReadOnly(readOnly => {
+             if (readOnly) {
+                 lock(this.title);
+             }
+@@ -159,15 +172,15 @@ let NotebookEditorWidget = class NotebookEditorWidget extends ReactWidget {
+             this.onDidChangeReadOnlyEmitter.fire(readOnly);
+             this.update();
+         }));
+-        if (this._model.readOnly) {
++        if (model.readOnly) {
+             lock(this.title);
+         }
+         // Ensure that the model is loaded before adding the editor
+         this.notebookEditorService.addNotebookEditor(this);
+-        this.viewModel.selectedCell = this._model.cells[0];
++        this.viewModel.selectedCell = model.cells[0];
+         this.update();
+         this.notebookContextManager.init(this);
+-        return this._model;
++        return model;
+     }
+     onActivateRequest(msg) {
+         super.onActivateRequest(msg);
+diff --git a/node_modules/@theia/notebook/lib/browser/service/notebook-context-manager.js b/node_modules/@theia/notebook/lib/browser/service/notebook-context-manager.js
+index b37882f..a66a43a 100644
+--- a/node_modules/@theia/notebook/lib/browser/service/notebook-context-manager.js
++++ b/node_modules/@theia/notebook/lib/browser/service/notebook-context-manager.js
+@@ -31,9 +31,12 @@ let NotebookContextManager = class NotebookContextManager {
+         return this._context;
+     }
+     init(widget) {
++        this.toDispose.dispose();
++        this.cellDisposables.dispose();
++        this.cellContexts.clear();
+         this._context = widget.node;
+         this.scopedStore = this.contextKeyService.createScoped(widget.node);
+-        this.toDispose.dispose();
++        this.toDispose.push(this.scopedStore);
+         this.scopedStore.setContext(NOTEBOOK_VIEW_TYPE, widget?.notebookType);
+         this.notebookViewModel = widget.viewModel;
+         // Kernel related keys
+@@ -46,28 +49,30 @@ let NotebookContextManager = class NotebookContextManager {
+                 this.scopedStore.setContext(NOTEBOOK_KERNEL, e.newKernel);
+             }
+         }));
+-        widget.model?.onDidChangeContent(events => {
+-            if (events.some(e => e.kind === NotebookCellsChangeType.ModelChange || e.kind === NotebookCellsChangeType.Output)) {
+-                this.scopedStore.setContext(NOTEBOOK_HAS_OUTPUTS, widget.model?.cells.some(cell => cell.outputs.length > 0));
+-            }
+-        });
++        if (widget.model) {
++            this.toDispose.push(widget.model.onDidChangeContent(events => {
++                if (events.some(e => e.kind === NotebookCellsChangeType.ModelChange || e.kind === NotebookCellsChangeType.Output)) {
++                    this.scopedStore.setContext(NOTEBOOK_HAS_OUTPUTS, widget.model?.cells.some(cell => cell.outputs.length > 0));
++                }
++            }));
++        }
+         this.scopedStore.setContext(NOTEBOOK_HAS_OUTPUTS, !!widget.model?.cells.find(cell => cell.outputs.length > 0));
+         // Cell Selection related keys
+         this.scopedStore.setContext(NOTEBOOK_CELL_FOCUSED, !!widget.viewModel.selectedCell);
+         this.selectedCellChanged(widget.viewModel.selectedCell);
+-        widget.viewModel.onDidChangeSelectedCell(e => {
++        this.toDispose.push(widget.viewModel.onDidChangeSelectedCell(e => {
+             this.selectedCellChanged(e.cell);
+             this.scopedStore.setContext(NOTEBOOK_CELL_FOCUSED, !!e);
+-        });
++        }));
+         this.toDispose.push(this.executionStateService.onDidChangeExecution(e => {
+             if (e.notebook.toString() === widget.model?.uri.toString()) {
+                 this.setCellContext(e.cellHandle, NOTEBOOK_CELL_EXECUTING, !!e.changed);
+                 this.setCellContext(e.cellHandle, NOTEBOOK_CELL_EXECUTION_STATE, e.changed?.state ?? 'idle');
+             }
+         }));
+-        widget.onDidChangeOutputInputFocus(focus => {
++        this.toDispose.push(widget.onDidChangeOutputInputFocus(focus => {
+             this.scopedStore.setContext(NOTEBOOK_OUTPUT_INPUT_FOCUSED, focus);
+-        });
++        }));
+     }
+     selectedCellChanged(cell) {
+         this.cellDisposables.dispose();
+@@ -106,6 +111,9 @@ let NotebookContextManager = class NotebookContextManager {
+     }
+     dispose() {
+         this.toDispose.dispose();
++        this.cellDisposables.dispose();
++        this.cellContexts.clear();
++        this._context = undefined;
+     }
+ };
+ __decorate([
+diff --git a/node_modules/@theia/notebook/lib/browser/service/notebook-editor-widget-service.js b/node_modules/@theia/notebook/lib/browser/service/notebook-editor-widget-service.js
+index bc09c93..d556ef0 100644
+--- a/node_modules/@theia/notebook/lib/browser/service/notebook-editor-widget-service.js
++++ b/node_modules/@theia/notebook/lib/browser/service/notebook-editor-widget-service.js
+@@ -62,6 +62,15 @@ let NotebookEditorWidgetService = class NotebookEditorWidgetService {
+     removeNotebookEditor(editor) {
+         if (this.notebookEditors.has(editor.id)) {
+             this.notebookEditors.delete(editor.id);
++            if (this.focusedEditor === editor) {
++                this.focusedEditor = undefined;
++                this.contextKeyService.setContext(NOTEBOOK_EDITOR_FOCUSED, false);
++                this.onDidChangeFocusedEditorEmitter.fire(undefined);
++            }
++            if (this.currentEditor === editor) {
++                this.currentEditor = undefined;
++                this.onDidChangeCurrentEditorEmitter.fire(undefined);
++            }
+             this.onNotebookEditorRemoveEmitter.fire(editor);
+         }
+         else {
+diff --git a/node_modules/@theia/notebook/lib/browser/service/notebook-model-resolver-service.js b/node_modules/@theia/notebook/lib/browser/service/notebook-model-resolver-service.js
+index 2db7a66..bb1f24d 100644
+--- a/node_modules/@theia/notebook/lib/browser/service/notebook-model-resolver-service.js
++++ b/node_modules/@theia/notebook/lib/browser/service/notebook-model-resolver-service.js
+@@ -26,26 +26,62 @@ let NotebookModelResolverService = class NotebookModelResolverService {
+         this.onDidChangeDirty = this.onDidChangeDirtyEmitter.event;
+         this.onDidSaveNotebookEmitter = new Emitter();
+         this.onDidSaveNotebook = this.onDidSaveNotebookEmitter.event;
++        this.pendingResolutions = new Map();
+     }
+     async resolve(resource, viewType) {
+-        const existingModel = this.notebookService.getNotebookEditorModel(resource);
+         if (!viewType) {
++            const existingModel = this.notebookService.getNotebookEditorModel(resource);
+             if (existingModel) {
++                // The model may already be registered while its cell text models
++                // are still initializing under a pending resolution. Do not hand
++                // callers that partial model; await the resolution outcome.
++                const pendingForExisting = this.pendingResolutions.get(`${resource.toString()}\u0000${existingModel.viewType}`);
++                if (pendingForExisting) {
++                    return pendingForExisting;
++                }
+                 return existingModel;
+             }
+-            else {
+-                viewType = this.findViewTypeForResource(resource);
+-            }
+-        }
+-        else if (existingModel?.viewType === viewType) {
+-            return existingModel;
++            viewType = this.findViewTypeForResource(resource);
+         }
+         if (!viewType) {
+             throw new Error(`Missing viewType for '${resource}'`);
+         }
++        // Coalesce concurrent resolutions for the same document and view type
++        // so two callers cannot create competing models for one URI. Pending
++        // initialization must win over an existing model that NotebookService
++        // registered before its text models finished resolving.
++        const key = `${resource.toString()}\u0000${viewType}`;
++        const pending = this.pendingResolutions.get(key);
++        if (pending) {
++            return pending;
++        }
++        const existingModel = this.notebookService.getNotebookEditorModel(resource);
++        if (existingModel?.viewType === viewType) {
++            return existingModel;
++        }
++        const resolution = this.resolveAndCreateModel(resource, viewType);
++        this.pendingResolutions.set(key, resolution);
++        try {
++            return await resolution;
++        }
++        finally {
++            if (this.pendingResolutions.get(key) === resolution) {
++                this.pendingResolutions.delete(key);
++            }
++        }
++    }
++    async resolveAndCreateModel(resource, viewType) {
+         try {
+             const actualResource = await this.resourceProvider(resource);
++            const existingModel = this.notebookService.getNotebookEditorModel(actualResource.uri);
++            if (existingModel?.viewType === viewType) {
++                return existingModel;
++            }
+             const notebookData = await this.resolveExistingNotebookData(actualResource, viewType);
++            const existingAfterRead = this.notebookService.getNotebookEditorModel(actualResource.uri);
++            if (existingAfterRead?.viewType === viewType) {
++                return existingAfterRead;
++            }
+             const notebookModel = await this.notebookService.createNotebookModel(notebookData, viewType, actualResource);
+             notebookModel.onDirtyChanged(() => this.onDidChangeDirtyEmitter.fire(notebookModel));
+             notebookModel.onDidSaveNotebook(() => this.onDidSaveNotebookEmitter.fire(notebookModel.uri.toComponents()));
+diff --git a/node_modules/@theia/notebook/lib/browser/service/notebook-service.js b/node_modules/@theia/notebook/lib/browser/service/notebook-service.js
+index 47829f7..e4033ad 100644
+--- a/node_modules/@theia/notebook/lib/browser/service/notebook-service.js
++++ b/node_modules/@theia/notebook/lib/browser/service/notebook-service.js
+@@ -66,15 +66,44 @@ let NotebookService = class NotebookService {
+         const dataProvider = await this.getNotebookDataProvider(viewType);
+         const serializer = dataProvider.serializer;
+         const model = this.notebookModelFactory({ data, resource, viewType, serializer });
+-        this.notebookModels.set(resource.uri.toString(), model);
+-        // Resolve cell text models right after creating the notebook model
+-        // This ensures that all text models are available in the plugin host
+-        await this.textModelService.createTextModelsForNotebook(model);
+-        this.didAddNotebookDocumentEmitter.fire(model);
+-        model.onDidDispose(() => {
+-            this.notebookModels.delete(resource.uri.toString());
+-            this.didRemoveNotebookDocumentEmitter.fire(model);
++        const uri = resource.uri.toString();
++        let added = false;
++        let disposed = false;
++        const disposeListener = model.onDidDispose(() => {
++            disposed = true;
++            // Only the model that currently owns this URI may remove the
++            // registration or emit a removal event. A closing editor from an
++            // earlier session can dispose after a newer model for the same URI
++            // has already been created.
++            if (this.notebookModels.get(uri) !== model) {
++                return;
++            }
++            this.notebookModels.delete(uri);
++            if (added) {
++                this.didRemoveNotebookDocumentEmitter.fire(model);
++            }
+         });
++        this.notebookModels.set(uri, model);
++        try {
++            // Resolve cell text models right after creating the notebook model
++            // This ensures that all text models are available in the plugin host
++            await this.textModelService.createTextModelsForNotebook(model);
++            if (disposed) {
++                throw new Error(`Notebook model for '${uri}' was disposed while it was being created.`);
++            }
++        }
++        catch (error) {
++            if (this.notebookModels.get(uri) === model) {
++                this.notebookModels.delete(uri);
++            }
++            disposeListener.dispose();
++            if (!disposed) {
++                model.dispose();
++            }
++            throw error;
++        }
++        added = true;
++        this.didAddNotebookDocumentEmitter.fire(model);
+         return model;
+     }
+     async getNotebookDataProvider(viewType) {
+diff --git a/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.d.ts b/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.d.ts
+index a058791..f6c6e5e 100644
+--- a/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.d.ts
++++ b/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.d.ts
+@@ -81,6 +81,7 @@ export declare class NotebookCellModel implements NotebookCell, Disposable {
+     set metadata(newMetadata: NotebookCellMetadata);
+     protected _metadata: NotebookCellMetadata;
+     toDispose: DisposableCollection;
++    protected cellDisposed: boolean;
+     protected _internalMetadata: NotebookCellInternalMetadata;
+     get internalMetadata(): NotebookCellInternalMetadata;
+     set internalMetadata(newInternalMetadata: NotebookCellInternalMetadata);
+diff --git a/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.js b/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.js
+index f10ccac..d95de43 100644
+--- a/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.js
++++ b/node_modules/@theia/notebook/lib/browser/view-model/notebook-cell-model.js
+@@ -61,6 +61,7 @@ let NotebookCellModel = class NotebookCellModel {
+         this.onDidCellHeightChangeEmitter = new Emitter();
+         this.onDidCellHeightChange = this.onDidCellHeightChangeEmitter.event;
+         this.toDispose = new DisposableCollection();
++        this.cellDisposed = false;
+         this._editorOptions = {};
+         this._outputVisible = true;
+         this._selection = undefined;
+@@ -175,13 +176,25 @@ let NotebookCellModel = class NotebookCellModel {
+         }));
+     }
+     dispose() {
++        if (this.cellDisposed) {
++            return;
++        }
++        this.cellDisposed = true;
+         this.onDidChangeOutputsEmitter.dispose();
+         this.onDidChangeOutputItemsEmitter.dispose();
+         this.onDidChangeContentEmitter.dispose();
+         this.onDidChangeMetadataEmitter.dispose();
+         this.onDidChangeInternalMetadataEmitter.dispose();
+         this.onDidChangeLanguageEmitter.dispose();
++        this.onDidChangeEditorOptionsEmitter.dispose();
++        this.outputVisibilityChangeEmitter.dispose();
++        this.onDidFindMatchesEmitter.dispose();
++        this.onDidSelectFindMatchEmitter.dispose();
++        this.onDidRequestCenterEditorEmitter.dispose();
++        this.onDidCellHeightChangeEmitter.dispose();
+         this.toDispose.dispose();
++        this.textModel = undefined;
++        this.onMarkdownFind = undefined;
+     }
+     requestCenterEditor() {
+         this.onDidRequestCenterEditorEmitter.fire();
+@@ -242,6 +255,10 @@ let NotebookCellModel = class NotebookCellModel {
+             return this.textModel;
+         }
+         const ref = await this.textModelService.getOrCreateNotebookCellModelReference(this.uri);
++        if (this.cellDisposed) {
++            ref.dispose();
++            return ref.object;
++        }
+         this.textModel = ref.object;
+         this.toDispose.push(ref);
+         this.toDispose.push(this.textModel.onDidChangeContent(e => {
+diff --git a/node_modules/@theia/notebook/lib/browser/view-model/notebook-model.js b/node_modules/@theia/notebook/lib/browser/view-model/notebook-model.js
+index a4cb3b9..500ead3 100644
+--- a/node_modules/@theia/notebook/lib/browser/view-model/notebook-model.js
++++ b/node_modules/@theia/notebook/lib/browser/view-model/notebook-model.js
+@@ -45,6 +45,7 @@ let NotebookModel = class NotebookModel {
+         this.onDidDisposeEmitter = new Emitter();
+         this.onDidDispose = this.onDidDisposeEmitter.event;
+         this.nextHandle = 0;
++        this.modelDisposed = false;
+         this._dirty = false;
+         this._selectedText = '';
+         this.dirtyCells = [];
+@@ -96,12 +97,18 @@ let NotebookModel = class NotebookModel {
+         this.nextHandle = this.cells.length;
+     }
+     dispose() {
++        if (this.modelDisposed) {
++            return;
++        }
++        this.modelDisposed = true;
+         this.onDirtyChangedEmitter.dispose();
+         this.onDidSaveNotebookEmitter.dispose();
+         this.onDidAddOrRemoveCellEmitter.dispose();
+         this.onDidChangeContentEmitter.dispose();
++        this.onContentChangedEmitter.dispose();
+         this.cells.forEach(cell => cell.dispose());
+         this.onDidDisposeEmitter.fire();
++        this.onDidDisposeEmitter.dispose();
+     }
+     async save(options) {
+         this.dirtyCells = [];
+diff --git a/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.d.ts b/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.d.ts
+index 31771c5..c4cbbce 100644
+--- a/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.d.ts
++++ b/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.d.ts
+@@ -1,5 +1,5 @@
+ import { NotebookCellModel } from './notebook-cell-model.js';
+-import { Disposable, Emitter } from '@theia/core';
++import { Disposable, DisposableCollection, Emitter } from '@theia/core';
+ import { NotebookModel } from './notebook-model.js';
+ export interface SelectedCellChangeEvent {
+     cell: NotebookCellModel | undefined;
+@@ -14,13 +14,15 @@ export declare class NotebookViewModel implements Disposable {
+     readonly onDidChangeSelectedCell: import("@theia/core").Event<SelectedCellChangeEvent>;
+     selectedCell?: NotebookCellModel;
+     get selectedCellViewModel(): CellViewModel | undefined;
++    protected readonly modelDisposables: DisposableCollection;
++    protected model?: NotebookModel;
+     readonly cellViewModels: Map<number, CellViewModel>;
+     initDataModel(model: NotebookModel): void;
+     setSelectedCell(cell: NotebookCellModel, scrollIntoView?: boolean): void;
+     dispose(): void;
+ }
+ export declare class CellViewModel implements Disposable {
+-    protected readonly cell: NotebookCellModel;
++    protected cell: NotebookCellModel | undefined;
+     protected onDispose: () => void;
+     protected readonly onDidRequestCellEditChangeEmitter: Emitter<boolean>;
+     readonly onDidRequestCellEditChange: import("@theia/core").Event<boolean>;
+diff --git a/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.js b/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.js
+index 7841baa..931a2a4 100644
+--- a/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.js
++++ b/node_modules/@theia/notebook/lib/browser/view-model/notebook-view-model.js
+@@ -15,7 +15,7 @@
+ // *****************************************************************************
+ import { __decorate } from "tslib";
+ import { injectable } from '@theia/core/shared/inversify';
+-import { Emitter } from '@theia/core';
++import { DisposableCollection, Emitter } from '@theia/core';
+ /**
+  * Model containing the editor state/view information of a notebook editor. The actual notebook data can be found in the {@link NotebookModel}.
+  */
+@@ -23,6 +23,7 @@ let NotebookViewModel = class NotebookViewModel {
+     constructor() {
+         this.onDidChangeSelectedCellEmitter = new Emitter();
+         this.onDidChangeSelectedCell = this.onDidChangeSelectedCellEmitter.event;
++        this.modelDisposables = new DisposableCollection();
+         // Cell handle to CellViewModel mapping
+         this.cellViewModels = new Map();
+     }
+@@ -32,7 +33,19 @@ let NotebookViewModel = class NotebookViewModel {
+         }
+     }
+     initDataModel(model) {
+-        model.onDidAddOrRemoveCell(e => {
++        this.modelDisposables.dispose();
++        if (this.model) {
++            const previousViewModels = Array.from(this.cellViewModels.values());
++            this.cellViewModels.clear();
++            for (const viewModel of previousViewModels) {
++                viewModel.dispose();
++            }
++            if (this.model !== model) {
++                this.selectedCell = undefined;
++            }
++        }
++        this.model = model;
++        this.modelDisposables.push(model.onDidAddOrRemoveCell(e => {
+             for (const cellId of e.newCellIds || []) {
+                 const cell = model.getCellByHandle(cellId);
+                 if (cell) {
+@@ -52,7 +65,12 @@ let NotebookViewModel = class NotebookViewModel {
+                 const newSelectedCell = model.cells[Math.min(newSelectedIndex, model.cells.length - 1)];
+                 this.setSelectedCell(newSelectedCell, false);
+             }
+-        });
++        }));
++        this.modelDisposables.push(model.onDidDispose(() => {
++            if (this.model === model) {
++                this.dispose();
++            }
++        }));
+         for (const cell of model.cells) {
+             this.cellViewModels.set(cell.handle, new CellViewModel(cell, () => {
+                 this.cellViewModels.delete(cell.handle);
+@@ -66,6 +84,14 @@ let NotebookViewModel = class NotebookViewModel {
+         }
+     }
+     dispose() {
++        this.modelDisposables.dispose();
++        this.model = undefined;
++        const viewModels = Array.from(this.cellViewModels.values());
++        this.cellViewModels.clear();
++        for (const viewModel of viewModels) {
++            viewModel.dispose();
++        }
++        this.selectedCell = undefined;
+         this.onDidChangeSelectedCellEmitter.dispose();
+     }
+ };
+@@ -90,26 +116,43 @@ export class CellViewModel {
+         cell.toDispose.push(this);
+     }
+     requestEdit() {
+-        if (this.cell.isTextModelWritable) {
++        if (this.cell?.isTextModelWritable) {
+             this._editing = true;
+             this.onDidRequestCellEditChangeEmitter.fire(true);
+         }
+     }
+     requestStopEdit() {
++        if (!this.cell) {
++            return;
++        }
+         this._editing = false;
+         this.onDidRequestCellEditChangeEmitter.fire(false);
+     }
+     requestFocusEditor(focusRequest) {
++        if (!this.cell) {
++            return;
++        }
+         this.requestEdit();
+         this.onWillFocusCellEditorEmitter.fire(focusRequest);
+     }
+     requestBlurEditor() {
++        if (!this.cell) {
++            return;
++        }
+         this.requestStopEdit();
+         this.onWillBlurCellEditorEmitter.fire();
+     }
+     dispose() {
++        if (!this.cell) {
++            return;
++        }
++        this.cell = undefined;
++        this._editing = false;
+         this.onDispose();
++        this.onDispose = () => undefined;
+         this.onDidRequestCellEditChangeEmitter.dispose();
++        this.onWillFocusCellEditorEmitter.dispose();
++        this.onWillBlurCellEditorEmitter.dispose();
+     }
+ }
+ //# sourceMappingURL=notebook-view-model.js.map
+\ No newline at end of file
+diff --git a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.d.ts b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.d.ts
+index bc4d5fa..814e452 100644
+--- a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.d.ts
++++ b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.d.ts
+@@ -2,9 +2,9 @@ import * as React from '@theia/core/shared/react';
+ import { NotebookModel } from '../view-model/notebook-model.js';
+ import { NotebookCellModel, NotebookCodeEditorFindMatch } from '../view-model/notebook-cell-model.js';
+ import { SimpleMonacoEditor } from '@theia/monaco/lib/browser/simple-monaco-editor';
+-import { MonacoEditorServices } from '@theia/monaco/lib/browser/monaco-editor';
++import { MonacoEditor, MonacoEditorServices } from '@theia/monaco/lib/browser/monaco-editor';
+ import { NotebookContextManager } from '../service/notebook-context-manager.js';
+-import { DisposableCollection } from '@theia/core';
++import { Disposable, DisposableCollection } from '@theia/core';
+ import { NotebookViewportService } from './notebook-viewport-service.js';
+ import { BareFontInfo } from '@theia/monaco-editor-core/esm/vs/editor/common/config/fontInfo.js';
+ import { ModelDecorationOptions } from '@theia/monaco-editor-core/esm/vs/editor/common/model/textModel.js';
+@@ -19,6 +19,8 @@ interface CellEditorProps {
+     notebookCellEditorService: NotebookCellEditorService;
+     notebookViewportService?: NotebookViewportService;
+     fontInfo?: BareFontInfo;
++    /** View-only Workbench wrapping override, applied without mutating the cell model. */
++    workbenchCodeWrapping?: boolean;
+ }
+ export declare const CURRENT_FIND_MATCH_DECORATION: ModelDecorationOptions;
+ export declare const FIND_MATCH_DECORATION: ModelDecorationOptions;
+@@ -29,15 +31,27 @@ export declare class CellEditor extends React.Component<CellEditorProps, {}> {
+     protected matches: NotebookCodeEditorFindMatch[];
+     protected oldMatchDecorations: string[];
+     protected resizeObserver?: ResizeObserver;
++    protected selectionBlurDisposable?: Disposable;
++    protected visibilityObserver?: IntersectionObserver;
++    protected editorCellElement?: HTMLElement;
++    protected unmounted: boolean;
++    protected readonly containerRef: (component: HTMLDivElement | null) => void;
+     componentDidMount(): void;
++    componentDidUpdate(prevProps: CellEditorProps): void;
+     componentWillUnmount(): void;
++    protected collectEditorOptions(options?: Readonly<MonacoEditor.IOptions>): MonacoEditor.IOptions;
++    protected clearVisibilityObservation(): void;
++    protected observeEditorVisibility(): void;
++    protected markEditorCell(active: boolean): void;
+     protected disposeEditor(): void;
++    protected subscribeSelectionBlur(): void;
+     protected centerEditorInView(): void;
+     protected initEditor(): Promise<void>;
+     protected setMatches(): void;
+     protected setContainer(component: HTMLDivElement | null): void;
+     protected handleResize: () => void;
+     protected estimateHeight(): string;
++    shouldComponentUpdate(nextProps: CellEditorProps): boolean;
+     render(): React.ReactNode;
+     protected blurEditor(): void;
+ }
+diff --git a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.js b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.js
+index 83d3376..e071110 100644
+--- a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.js
++++ b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-editor.js
+@@ -34,6 +34,46 @@ const DEFAULT_EDITOR_OPTIONS = {
+     },
+     lineDecorationsWidth: 10,
+ };
++const deferredEditorInitializers = [];
++let deferredEditorInitializerTimer;
++/**
++ * Mount editors that become visible after a long jump one per task so a single
++ * reveal does not synchronously initialize a batch of Monaco instances.
++ */
++function scheduleDeferredEditorInit(run) {
++    deferredEditorInitializers.push(run);
++    if (deferredEditorInitializerTimer !== undefined) {
++        return;
++    }
++    const runNext = () => {
++        deferredEditorInitializerTimer = undefined;
++        const next = deferredEditorInitializers.shift();
++        if (!next) {
++            return;
++        }
++        const scheduleNext = () => {
++            if (deferredEditorInitializers.length > 0 && deferredEditorInitializerTimer === undefined) {
++                deferredEditorInitializerTimer = setTimeout(runNext, 0);
++            }
++        };
++        let result;
++        try {
++            result = next();
++        }
++        catch {
++            // A disposed cell must not block later visible editors.
++            scheduleNext();
++            return;
++        }
++        if (result && typeof result.then === 'function') {
++            result.then(scheduleNext, scheduleNext);
++        }
++        else {
++            scheduleNext();
++        }
++    };
++    deferredEditorInitializerTimer = setTimeout(runNext, 0);
++}
+ export const CURRENT_FIND_MATCH_DECORATION = ModelDecorationOptions.register({
+     description: 'current-find-match',
+     stickiness: 1 /* TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges */,
+@@ -59,16 +99,21 @@ export const FIND_MATCH_DECORATION = ModelDecorationOptions.register({
+     }
+ });
+ export class CellEditor extends React.Component {
+-    constructor() {
+-        super(...arguments);
+-        this.toDispose = new DisposableCollection();
+-        this.matches = [];
+-        this.oldMatchDecorations = [];
+-        this.handleResize = () => {
+-            this.editor?.refresh();
+-        };
+-    }
++    editor;
++    toDispose = new DisposableCollection();
++    container;
++    matches = [];
++    oldMatchDecorations = [];
++    resizeObserver;
++    selectionBlurDisposable;
++    visibilityObserver;
++    editorCellElement;
++    unmounted = false;
++    containerRef = (component) => {
++        this.setContainer(component);
++    };
+     componentDidMount() {
++        this.unmounted = false;
+         const cellViewModel = this.props.notebookViewModel.cellViewModels.get(this.props.cell.handle);
+         if (!cellViewModel) {
+             throw new Error('CellViewModel not found for cell ' + this.props.cell.handle);
+@@ -88,7 +133,7 @@ export class CellEditor extends React.Component {
+         }));
+         this.toDispose.push(cellViewModel.onWillBlurCellEditor(() => this.blurEditor()));
+         this.toDispose.push(this.props.cell.onDidChangeEditorOptions(options => {
+-            this.editor?.getControl().updateOptions(options);
++            this.editor?.getControl().updateOptions(this.collectEditorOptions(options));
+         }));
+         this.toDispose.push(this.props.cell.onDidChangeLanguage(language => {
+             this.editor?.setLanguage(language);
+@@ -98,28 +143,18 @@ export class CellEditor extends React.Component {
+             animationFrame().then(() => this.setMatches());
+         }));
+         this.toDispose.push(this.props.cell.onDidSelectFindMatch(match => this.centerEditorInView()));
+-        this.toDispose.push(this.props.notebookViewModel.onDidChangeSelectedCell(e => {
+-            if (e.cell !== this.props.cell && this.editor?.getControl().hasTextFocus()) {
+-                this.blurEditor();
+-            }
+-        }));
+-        if (!this.props.notebookViewportService || (this.container && this.props.notebookViewportService.isElementInViewport(this.container))) {
+-            this.initEditor();
+-        }
+-        else {
+-            const disposable = this.props.notebookViewportService?.onDidChangeViewport(() => {
+-                if (!this.editor && this.container && this.props.notebookViewportService.isElementInViewport(this.container)) {
+-                    this.initEditor();
+-                    disposable.dispose();
+-                }
+-            });
+-            this.toDispose.push(disposable);
+-        }
++        this.observeEditorVisibility();
+         this.toDispose.push(this.props.cell.onDidRequestCenterEditor(() => {
+             this.centerEditorInView();
+         }));
+     }
++    componentDidUpdate(prevProps) {
++        if (prevProps.workbenchCodeWrapping !== this.props.workbenchCodeWrapping) {
++            this.editor?.getControl().updateOptions(this.collectEditorOptions(this.props.cell.editorOptions));
++        }
++    }
+     componentWillUnmount() {
++        this.unmounted = true;
+         if (this.resizeObserver) {
+             if (this.container) {
+                 this.resizeObserver.unobserve(this.container);
+@@ -129,13 +164,127 @@ export class CellEditor extends React.Component {
+         }
+         this.disposeEditor();
+     }
++    collectEditorOptions(options) {
++        const base = (options ?? {});
++        const wrapping = this.props.workbenchCodeWrapping;
++        if (wrapping === undefined) {
++            return base;
++        }
++        return {
++            ...base,
++            wordWrap: wrapping ? 'on' : 'off',
++            wrappingIndent: wrapping ? 'indent' : 'none',
++            scrollbar: {
++                ...(base.scrollbar ?? {}),
++                horizontal: 'auto',
++                horizontalScrollbarSize: 8
++            }
++        };
++    }
++    clearVisibilityObservation() {
++        if (this.visibilityObserver) {
++            this.visibilityObserver.disconnect();
++            this.visibilityObserver = undefined;
++        }
++    }
++    observeEditorVisibility() {
++        const viewportService = this.props.notebookViewportService;
++        const container = this.container;
++        if (!viewportService || !container) {
++            this.initEditor();
++            return;
++        }
++        if (viewportService.isElementInViewport(container)) {
++            this.initEditor();
++            return;
++        }
++        if (typeof IntersectionObserver !== 'undefined') {
++            let root = null;
++            try {
++                root = typeof container.closest === 'function' ? container.closest('.theia-notebook-viewport') : null;
++            }
++            catch {
++                root = null;
++            }
++            try {
++                const observer = new IntersectionObserver(entries => {
++                    if (this.unmounted || this.editor) {
++                        return;
++                    }
++                    for (const entry of entries) {
++                        if (!entry.isIntersecting || entry.target !== this.container) {
++                            continue;
++                        }
++                        this.clearVisibilityObservation();
++                        if (!this.editor && this.container) {
++                            scheduleDeferredEditorInit(() => {
++                                if (!this.unmounted && !this.editor && this.container) {
++                                    return this.initEditor();
++                                }
++                                return undefined;
++                            });
++                        }
++                        return;
++                    }
++                }, { root });
++                this.visibilityObserver = observer;
++                observer.observe(container);
++                return;
++            }
++            catch {
++                this.clearVisibilityObservation();
++            }
++        }
++        const disposable = viewportService.onDidChangeViewport(() => {
++            if (!this.editor && this.container && viewportService.isElementInViewport(this.container)) {
++                this.initEditor();
++                disposable.dispose();
++            }
++        });
++        this.toDispose.push(disposable);
++    }
++    markEditorCell(active) {
++        if (active) {
++            if (this.props.workbenchCodeWrapping === undefined) {
++                return;
++            }
++            const cellElement = this.container?.closest?.('.theia-notebook-cell');
++            if (cellElement) {
++                cellElement.classList.add('theia-notebook-cell-has-editor');
++                this.editorCellElement = cellElement;
++            }
++            return;
++        }
++        this.editorCellElement?.classList.remove('theia-notebook-cell-has-editor');
++        this.editorCellElement = undefined;
++    }
+     disposeEditor() {
++        this.clearVisibilityObservation();
++        this.markEditorCell(false);
+         if (this.editor) {
+             this.props.notebookCellEditorService.editorDisposed(this.editor.uri);
+         }
++        this.selectionBlurDisposable?.dispose();
++        this.selectionBlurDisposable = undefined;
+         this.toDispose.dispose();
+         this.toDispose = new DisposableCollection();
+     }
++    subscribeSelectionBlur() {
++        if (this.selectionBlurDisposable) {
++            return;
++        }
++        this.selectionBlurDisposable = this.props.notebookViewModel.onDidChangeSelectedCell(e => {
++            if (e.cell === this.props.cell) {
++                return;
++            }
++            const hadTextFocus = this.editor?.getControl().hasTextFocus() ?? false;
++            this.selectionBlurDisposable?.dispose();
++            this.selectionBlurDisposable = undefined;
++            if (hadTextFocus) {
++                this.blurEditor();
++            }
++        });
++    }
+     centerEditorInView() {
+         const editorDomNode = this.editor?.getControl().getDomNode();
+         if (editorDomNode) {
+@@ -152,14 +301,22 @@ export class CellEditor extends React.Component {
+         }
+     }
+     async initEditor() {
++        this.clearVisibilityObservation();
+         const { cell, notebookModel, monacoServices } = this.props;
+         if (this.container) {
+             const editorNode = this.container;
+             editorNode.style.height = '';
+             const editorModel = await cell.resolveTextModel();
++            // The component may unmount (or its container may change) while the
++            // cell text model resolves. Never construct or register a Monaco
++            // editor after unmount.
++            if (this.unmounted || this.editor || this.container !== editorNode) {
++                return;
++            }
+             const uri = cell.uri;
+-            this.editor = new SimpleMonacoEditor(uri, editorModel, editorNode, monacoServices, { ...DEFAULT_EDITOR_OPTIONS, ...cell.editorOptions }, [[IContextKeyService, this.props.notebookContextManager.scopedStore]], { contributions: EditorExtensionsRegistry.getEditorContributions().filter(c => c.id !== 'editor.contrib.findController') });
++            this.editor = new SimpleMonacoEditor(uri, editorModel, editorNode, monacoServices, { ...DEFAULT_EDITOR_OPTIONS, ...this.collectEditorOptions(cell.editorOptions) }, [[IContextKeyService, this.props.notebookContextManager.scopedStore]], { contributions: EditorExtensionsRegistry.getEditorContributions().filter(c => c.id !== 'editor.contrib.findController') });
+             this.toDispose.push(this.editor);
++            this.markEditorCell(true);
+             // Monaco's EditContext API uses a plain <div> for text input instead of a <textarea>.
+             // PerfectScrollbar's keyboard handler checks isEditable(activeElement) which only recognizes
+             // input/textarea/select/button/[contenteditable] elements. Setting contenteditable on the
+@@ -178,10 +335,13 @@ export class CellEditor extends React.Component {
+                 notebookModel.cellDirtyChanged(cell, true);
+             }));
+             this.toDispose.push(this.editor.getControl().onDidFocusEditorText(() => {
++                this.subscribeSelectionBlur();
+                 this.props.notebookViewModel.setSelectedCell(cell, false);
+                 this.props.notebookCellEditorService.editorFocusChanged(this.editor);
+             }));
+             this.toDispose.push(this.editor.getControl().onDidBlurEditorText(() => {
++                this.selectionBlurDisposable?.dispose();
++                this.selectionBlurDisposable = undefined;
+                 if (this.props.notebookCellEditorService.getActiveCell()?.uri.toString() === this.props.cell.uri.toString()) {
+                     this.props.notebookCellEditorService.editorFocusChanged(undefined);
+                 }
+@@ -233,26 +393,45 @@ export class CellEditor extends React.Component {
+             .changeDecorations(accessor => accessor.deltaDecorations(this.oldMatchDecorations, decorations)) ?? [];
+     }
+     setContainer(component) {
++        const next = component ?? undefined;
++        if (this.container === next) {
++            return;
++        }
+         if (this.resizeObserver && this.container) {
+             this.resizeObserver.unobserve(this.container);
+         }
+-        this.container = component ?? undefined;
++        this.container = next;
+         if (this.container) {
+-            if (!this.resizeObserver) {
++            if (!this.resizeObserver && typeof ResizeObserver !== 'undefined') {
+                 this.resizeObserver = new ResizeObserver(() => {
+                     this.handleResize();
+                 });
+             }
+-            this.resizeObserver.observe(this.container);
++            this.resizeObserver?.observe(this.container);
+         }
+     }
+     ;
++    handleResize = () => {
++        this.editor?.refresh();
++    };
+     estimateHeight() {
+         const lineHeight = this.props.fontInfo?.lineHeight ?? 20;
+         return this.props.cell.text.split(OS.backend.EOL).length * lineHeight + 10 + 7 + 'px';
+     }
++    shouldComponentUpdate(nextProps) {
++        const props = this.props;
++        return nextProps.cell !== props.cell ||
++            nextProps.notebookModel !== props.notebookModel ||
++            nextProps.notebookViewModel !== props.notebookViewModel ||
++            nextProps.monacoServices !== props.monacoServices ||
++            nextProps.notebookContextManager !== props.notebookContextManager ||
++            nextProps.notebookCellEditorService !== props.notebookCellEditorService ||
++            nextProps.notebookViewportService !== props.notebookViewportService ||
++            nextProps.fontInfo !== props.fontInfo ||
++            nextProps.workbenchCodeWrapping !== props.workbenchCodeWrapping;
++    }
+     render() {
+-        return _jsx("div", { className: 'theia-notebook-cell-editor', id: this.props.cell.uri.toString(), ref: container => this.setContainer(container), style: { height: this.editor ? undefined : this.estimateHeight() } });
++        return _jsx("div", { className: 'theia-notebook-cell-editor', id: this.props.cell.uri.toString(), ref: this.containerRef, style: { height: this.editor ? undefined : this.estimateHeight() } });
+     }
+     blurEditor() {
+         let parent = this.container?.parentElement;
+@@ -264,4 +443,5 @@ export class CellEditor extends React.Component {
+         }
+     }
+ }
++
+ //# sourceMappingURL=notebook-cell-editor.js.map
+\ No newline at end of file
+diff --git a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.d.ts b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.d.ts
+index bd7c8be..ee45980 100644
+--- a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.d.ts
++++ b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.d.ts
+@@ -21,6 +21,31 @@ interface CellListProps {
+     commandRegistry: CommandRegistry;
+     menuRegistry: MenuModelRegistry;
+ }
++export interface NotebookCellListCallbacks {
++    onSelectCell(cell: NotebookCellModel): void;
++    onDragEnd(): void;
++    onDragOverCell(event: React.DragEvent<HTMLLIElement>, cell: NotebookCellModel): void;
++    onDropCell(event: React.DragEvent<HTMLLIElement>, index: number): void;
++    onDragOverDivider(event: React.DragEvent<HTMLLIElement>, cell: NotebookCellModel | undefined, position: 'top' | 'bottom'): void;
++    onDropDivider(event: React.DragEvent<HTMLLIElement>, dropIndex: number): void;
++    onAddNewCell(handler: (...args: unknown[]) => void, index: number): void;
++    isEnabled(): boolean;
++}
++export interface NotebookCellRowProps {
++    renderers: Map<CellKind, CellRenderer>;
++    notebookModel: NotebookModel;
++    notebookViewModel: NotebookViewModel;
++    cell: NotebookCellModel;
++    index: number;
++    selected: boolean;
++    scrollIntoView: boolean;
++    enabled: boolean;
++    dropIndicator: 'top' | 'bottom' | undefined;
++    toolbarRenderer: NotebookCellToolbarFactory;
++    callbacks: NotebookCellListCallbacks;
++}
++export declare function areNotebookCellRowPropsEqual(prev: NotebookCellRowProps, next: NotebookCellRowProps): boolean;
++export declare const NotebookCellRow: React.NamedExoticComponent<NotebookCellRowProps>;
+ interface NotebookCellListState {
+     selectedCell?: NotebookCellModel;
+     scrollIntoView: boolean;
+diff --git a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.js b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.js
+index c0c4876..e049fb1 100644
+--- a/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.js
++++ b/node_modules/@theia/notebook/lib/browser/view/notebook-cell-list-view.js
+@@ -1,4 +1,4 @@
+-import { jsx as _jsx, jsxs as _jsxs } from "@theia/core/shared/react/jsx-runtime";
++import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "@theia/core/shared/react/jsx-runtime";
+ // *****************************************************************************
+ // Copyright (C) 2023 TypeFox and others.
+ //
+@@ -20,32 +20,275 @@ import { animationFrame, onDomEvent } from '@theia/core/lib/browser';
+ import { CommandMenu, DisposableCollection, nls } from '@theia/core';
+ import { NotebookCommands, NotebookMenus } from '../contributions/notebook-actions-contribution.js';
+ import { NotebookCellActionContribution } from '../contributions/notebook-cell-actions-contribution.js';
+-export function observeCellHeight(ref, cell) {
+-    if (ref) {
+-        cell.cellHeight = ref?.getBoundingClientRect().height ?? 0;
+-        new ResizeObserver(entries => cell.cellHeight = ref?.getBoundingClientRect().height ?? 0).observe(ref);
++const cellHeightObservations = new WeakMap();
++const cellHeightElements = new WeakMap();
++function setCellHeight(cell, height) {
++    try {
++        cell.cellHeight = height;
++    }
++    catch {
++        // Ignore writes to a cell model that is disposing.
+     }
+ }
++function measureCellHeight(element, cell) {
++    let height = 0;
++    try {
++        height = element.getBoundingClientRect().height ?? 0;
++    }
++    catch {
++        height = 0;
++    }
++    setCellHeight(cell, height);
++}
++function measureCellHeightFromEntry(entry, cell) {
++    const borderBoxSize = entry.borderBoxSize;
++    const size = Array.isArray(borderBoxSize) ? borderBoxSize[0] : borderBoxSize;
++    if (size && typeof size.blockSize === 'number' && Number.isFinite(size.blockSize)) {
++        setCellHeight(cell, size.blockSize);
++        return true;
++    }
++    return false;
++}
++function scheduleCellHeightMeasure(element, cell) {
++    const run = () => {
++        if (cellHeightObservations.get(element)?.cell !== cell || isElementDetached(element)) {
++            return;
++        }
++        measureCellHeight(element, cell);
++    };
++    if (typeof requestAnimationFrame === 'function') {
++        requestAnimationFrame(run);
++    }
++    else if (typeof setTimeout === 'function') {
++        setTimeout(run, 0);
++    }
++    else {
++        run();
++    }
++}
++function isElementDetached(element) {
++    if (typeof element.isConnected === 'boolean') {
++        return !element.isConnected;
++    }
++    if (typeof document !== 'undefined' && typeof document.contains === 'function') {
++        try {
++            return !document.contains(element);
++        }
++        catch {
++            return false;
++        }
++    }
++    return false;
++}
++function scheduleCellHeightCleanup(element, cell, observation) {
++    if (observation.pendingCleanup) {
++        return;
++    }
++    observation.pendingCleanup = true;
++    const run = () => {
++        if (!observation.pendingCleanup) {
++            return;
++        }
++        observation.pendingCleanup = false;
++        if (cellHeightObservations.get(element) !== observation) {
++            return;
++        }
++        if (!isElementDetached(element)) {
++            return;
++        }
++        observation.observer?.disconnect();
++        cellHeightObservations.delete(element);
++        if (cellHeightElements.get(cell) === element) {
++            cellHeightElements.delete(cell);
++        }
++    };
++    if (typeof queueMicrotask === 'function') {
++        queueMicrotask(run);
++    }
++    else {
++        Promise.resolve().then(run);
++    }
++}
++export function observeCellHeight(ref, cell) {
++    if (!ref) {
++        const element = cellHeightElements.get(cell);
++        if (!element) {
++            return;
++        }
++        const observation = cellHeightObservations.get(element);
++        if (observation && observation.cell === cell) {
++            scheduleCellHeightCleanup(element, cell, observation);
++        }
++        return;
++    }
++    const existing = cellHeightObservations.get(ref);
++    if (existing) {
++        existing.pendingCleanup = false;
++        if (existing.cell === cell) {
++            cellHeightElements.set(cell, ref);
++            return;
++        }
++        const previousCell = existing.cell;
++        if (cellHeightElements.get(previousCell) === ref) {
++            cellHeightElements.delete(previousCell);
++        }
++        const otherElement = cellHeightElements.get(cell);
++        if (otherElement && otherElement !== ref) {
++            const otherObservation = cellHeightObservations.get(otherElement);
++            if (otherObservation?.cell === cell) {
++                otherObservation.observer?.disconnect();
++                cellHeightObservations.delete(otherElement);
++            }
++        }
++        existing.cell = cell;
++        cellHeightElements.set(cell, ref);
++        scheduleCellHeightMeasure(ref, cell);
++        return;
++    }
++    const previousElement = cellHeightElements.get(cell);
++    if (previousElement && previousElement !== ref) {
++        const previousObservation = cellHeightObservations.get(previousElement);
++        if (previousObservation?.cell === cell) {
++            previousObservation.observer?.disconnect();
++            cellHeightObservations.delete(previousElement);
++        }
++    }
++    const observation = { cell, pendingCleanup: false };
++    if (typeof ResizeObserver !== 'undefined') {
++        try {
++            const onResize = (entries) => {
++                const entry = Array.isArray(entries) && entries.length > 0
++                    ? (entries.find(candidate => candidate.target === ref) ?? entries[0])
++                    : undefined;
++                if (entry && measureCellHeightFromEntry(entry, observation.cell)) {
++                    return;
++                }
++                measureCellHeight(ref, observation.cell);
++            };
++            const observer = new ResizeObserver(onResize);
++            observation.observer = observer;
++            observer.observe(ref);
++        }
++        catch {
++            observation.observer?.disconnect();
++            observation.observer = undefined;
++        }
++    }
++    cellHeightObservations.set(ref, observation);
++    cellHeightElements.set(cell, ref);
++    if (!observation.observer) {
++        // ResizeObserver delivers the initial measurement after layout; only
++        // fall back to a deferred read when the observer is unavailable.
++        scheduleCellHeightMeasure(ref, cell);
++    }
++}
++const NotebookCellContent = React.memo(function NotebookCellContent({ renderer, notebookModel, cell, index }) {
++    return _jsx(_Fragment, { children: renderer.render(notebookModel, cell, index) });
++});
++const NotebookCellSidebarContent = React.memo(function NotebookCellSidebarContent({ renderer, notebookModel, cell }) {
++    return _jsx(_Fragment, { children: renderer.renderSidebar(notebookModel, cell) });
++});
++const NotebookCellToolbarContent = React.memo(function NotebookCellToolbarContent({ toolbarRenderer, notebookModel, cell }) {
++    return _jsx(_Fragment, { children: toolbarRenderer.renderCellToolbar(NotebookCellActionContribution.ACTION_MENU, cell, {
++            contextMenuArgs: () => [cell],
++            commandArgs: () => [notebookModel, cell]
++        }) });
++});
++function NotebookCellRowComponent(props) {
++    const { renderers, notebookModel, notebookViewModel, cell, index, selected, scrollIntoView, enabled, dropIndicator, toolbarRenderer, callbacks } = props;
++    const rowRef = React.useRef(null);
++    React.useLayoutEffect(() => {
++        if (!selected || !scrollIntoView) {
++            return;
++        }
++        const row = rowRef.current;
++        if (!row) {
++            return;
++        }
++        const initialTopSelection = index === 0 && !!row.closest('.theia-notebook-cell-list')?.hasAttribute('data-nuke-initial-open');
++        if (!initialTopSelection) {
++            row.scrollIntoView({ block: 'nearest' });
++        }
++        const cellViewModel = notebookViewModel.cellViewModels.get(cell.handle);
++        if (cell.cellKind === CellKind.Markup && !cellViewModel?.editing) {
++            row.focus();
++        }
++    }, [selected, scrollIntoView, cell, notebookViewModel]);
++    const renderer = renderers.get(cell.cellKind);
++    if (!renderer) {
++        throw new Error(`No renderer found for cell type ${cell.cellKind}`);
++    }
++    const cellKindClass = cell.cellKind === CellKind.Code
++        ? ' theia-notebook-cell-code'
++        : cell.cellKind === CellKind.Markup
++            ? ' theia-notebook-cell-markdown'
++            : ' theia-notebook-cell-raw';
++    return _jsxs(_Fragment, { children: [_jsx(CellDropIndicator, { visible: dropIndicator === 'top' }), _jsxs("li", { className: 'theia-notebook-cell' + cellKindClass + (selected ? ' focused' : '') + (enabled ? ' draggable' : ''), onDragEnd: () => callbacks.onDragEnd(), onDragOver: e => callbacks.onDragOverCell(e, cell), onDrop: e => callbacks.onDropCell(e, index), draggable: true, tabIndex: -1, "data-cell-handle": cell.handle, ref: rowRef, onClick: () => callbacks.onSelectCell(cell), children: [_jsxs("div", { className: 'theia-notebook-cell-sidebar', children: [_jsx("div", { className: 'theia-notebook-cell-marker' + (selected ? ' theia-notebook-cell-marker-selected' : '') }), _jsx(NotebookCellSidebarContent, { renderer: renderer, notebookModel: notebookModel, cell: cell })] }), _jsx("div", { className: 'theia-notebook-cell-content', children: _jsx(NotebookCellContent, { renderer: renderer, notebookModel: notebookModel, cell: cell, index: index }) }), selected &&
++                        _jsx(NotebookCellToolbarContent, { toolbarRenderer: toolbarRenderer, notebookModel: notebookModel, cell: cell })] }), _jsx(CellDropIndicator, { visible: dropIndicator === 'bottom' })] });
++}
++export function areNotebookCellRowPropsEqual(prev, next) {
++    return prev === next || (prev.cell === next.cell &&
++        prev.index === next.index &&
++        prev.selected === next.selected &&
++        prev.scrollIntoView === next.scrollIntoView &&
++        prev.enabled === next.enabled &&
++        prev.dropIndicator === next.dropIndicator &&
++        prev.renderers === next.renderers &&
++        prev.notebookModel === next.notebookModel &&
++        prev.notebookViewModel === next.notebookViewModel &&
++        prev.toolbarRenderer === next.toolbarRenderer &&
++        prev.callbacks === next.callbacks);
++}
++export const NotebookCellRow = React.memo(NotebookCellRowComponent, areNotebookCellRowPropsEqual);
++const NotebookCellDividerSlot = React.memo(function NotebookCellDividerSlot({ menuRegistry, addIndex, dropIndex, dragCell, position, callbacks }) {
++    return _jsx(NotebookCellDivider, { menuRegistry: menuRegistry, isVisible: callbacks.isEnabled, onAddNewCell: handler => callbacks.onAddNewCell(handler, addIndex), onDrop: e => callbacks.onDropDivider(e, dropIndex), onDragOver: e => callbacks.onDragOverDivider(e, dragCell, position) });
++});
++function elementSignatureMatches(previous, next) {
++    if (previous.length !== next.length) {
++        return false;
++    }
++    for (let index = 0; index < previous.length; index++) {
++        if (previous[index] !== next[index]) {
++            return false;
++        }
++    }
++    return true;
++}
+ export class NotebookCellListView extends React.Component {
++    toDispose = new DisposableCollection();
++    static dragGhost;
++    cellListRef = React.createRef();
++    dividerElementCache = new Map();
++    rowElementCache = new Map();
++    cachedCellCount = -1;
++    initialRender = true;
++    callbacks = {
++        onSelectCell: cell => this.onSelectCell(cell),
++        onDragEnd: () => this.onDragEnd(),
++        onDragOverCell: (event, cell) => this.onDragOver(event, cell),
++        onDropCell: (event, index) => this.onDrop(event, index),
++        onDragOverDivider: (event, cell, position) => this.onDragOver(event, cell, position),
++        onDropDivider: (event, dropIndex) => this.onDrop(event, dropIndex),
++        onAddNewCell: (handler, index) => this.onAddNewCell(handler, index),
++        isEnabled: () => this.isEnabled()
++    };
+     constructor(props) {
+         super(props);
+-        this.toDispose = new DisposableCollection();
+-        this.cellListRef = React.createRef();
+         this.state = { selectedCell: props.notebookViewModel.selectedCell, dragOverIndicator: undefined, scrollIntoView: true };
+         this.toDispose.push(props.notebookModel.onDidAddOrRemoveCell(e => {
+             if (e.newCellIds && e.newCellIds.length > 0) {
+-                this.setState({
+-                    ...this.state,
++                this.setState(prev => ({
++                    ...prev,
+                     selectedCell: props.notebookViewModel.selectedCell,
+                     scrollIntoView: true
+-                });
++                }));
+             }
+             else {
+-                this.setState({
+-                    ...this.state,
++                this.setState(prev => ({
++                    ...prev,
+                     selectedCell: props.notebookViewModel.selectedCell,
+                     scrollIntoView: false
+-                });
++                }));
+             }
+         }));
+         this.toDispose.push(props.notebookModel.onDidChangeContent(events => {
+@@ -55,11 +298,11 @@ export class NotebookCellListView extends React.Component {
+             }
+         }));
+         this.toDispose.push(props.notebookViewModel.onDidChangeSelectedCell(e => {
+-            this.setState({
+-                ...this.state,
++            this.setState(prev => ({
++                ...prev,
+                 selectedCell: e.cell,
+                 scrollIntoView: e.scrollIntoView
+-            });
++            }));
+         }));
+         this.toDispose.push(onDomEvent(document, 'focusin', () => {
+             animationFrame().then(() => {
+@@ -79,31 +322,72 @@ export class NotebookCellListView extends React.Component {
+             });
+         }));
+     }
++    componentDidMount() {
++        this.initialRender = false;
++        const clear = () => {
++            this.cellListRef.current?.removeAttribute('data-nuke-initial-open');
++        };
++        if (typeof queueMicrotask === 'function') {
++            queueMicrotask(clear);
++        }
++        else {
++            Promise.resolve().then(clear);
++        }
++    }
+     componentWillUnmount() {
+         this.toDispose.dispose();
+     }
++    cachedElement(cache, key, signature, create) {
++        const existing = cache.get(key);
++        if (existing && elementSignatureMatches(existing.signature, signature)) {
++            return existing.element;
++        }
++        const element = create();
++        cache.set(key, { signature, element });
++        return element;
++    }
++    pruneElementCaches(cells) {
++        if (this.cachedCellCount === cells.length) {
++            return;
++        }
++        this.cachedCellCount = cells.length;
++        const handles = new Set(cells.map(cell => cell.handle));
++        for (const key of this.dividerElementCache.keys()) {
++            if (key === 'divider-end') {
++                continue;
++            }
++            if (!handles.has(Number(key.slice('divider-'.length)))) {
++                this.dividerElementCache.delete(key);
++            }
++        }
++        for (const key of this.rowElementCache.keys()) {
++            if (!handles.has(Number(key.slice('cell-'.length)))) {
++                this.rowElementCache.delete(key);
++            }
++        }
++    }
+     render() {
+-        return _jsxs("ul", { className: 'theia-notebook-cell-list', ref: this.cellListRef, onDragStart: e => this.onDragStart(e), children: [this.props.notebookModel.getVisibleCells()
+-                    .map((cell, index) => {
+-                    const cellViewModel = this.props.notebookViewModel.cellViewModels.get(cell.handle);
+-                    return _jsxs(React.Fragment, { children: [_jsx(NotebookCellDivider, { menuRegistry: this.props.menuRegistry, isVisible: () => this.isEnabled(), onAddNewCell: handler => this.onAddNewCell(handler, index), onDrop: e => this.onDrop(e, index), onDragOver: e => this.onDragOver(e, cell, 'top') }), _jsx(CellDropIndicator, { visible: this.shouldRenderDragOverIndicator(cell, 'top') }), _jsxs("li", { className: 'theia-notebook-cell' + (this.state.selectedCell === cell ? ' focused' : '') + (this.isEnabled() ? ' draggable' : ''), onDragEnd: e => {
+-                                    NotebookCellListView.dragGhost?.remove();
+-                                    this.setState({ ...this.state, dragOverIndicator: undefined });
+-                                }, onDragOver: e => this.onDragOver(e, cell), onDrop: e => this.onDrop(e, index), draggable: true, tabIndex: -1, "data-cell-handle": cell.handle, ref: ref => {
+-                                    if (ref && cell === this.state.selectedCell && this.state.scrollIntoView) {
+-                                        ref.scrollIntoView({ block: 'nearest' });
+-                                        if (cell.cellKind === CellKind.Markup && !cellViewModel?.editing) {
+-                                            ref.focus();
+-                                        }
+-                                    }
+-                                }, onClick: e => {
+-                                    this.setState({ ...this.state, selectedCell: cell });
+-                                    this.props.notebookViewModel.setSelectedCell(cell, false);
+-                                }, children: [_jsxs("div", { className: 'theia-notebook-cell-sidebar', children: [_jsx("div", { className: 'theia-notebook-cell-marker' + (this.state.selectedCell === cell ? ' theia-notebook-cell-marker-selected' : '') }), this.renderCellSidebar(cell)] }), _jsx("div", { className: 'theia-notebook-cell-content', children: this.renderCellContent(cell, index) }), this.state.selectedCell === cell &&
+-                                        this.props.toolbarRenderer.renderCellToolbar(NotebookCellActionContribution.ACTION_MENU, cell, {
+-                                            contextMenuArgs: () => [cell], commandArgs: () => [this.props.notebookModel, cell]
+-                                        })] }), _jsx(CellDropIndicator, { visible: this.shouldRenderDragOverIndicator(cell, 'bottom') })] }, 'cell-' + cell.handle);
+-                }), _jsx(NotebookCellDivider, { menuRegistry: this.props.menuRegistry, isVisible: () => this.isEnabled(), onAddNewCell: handler => this.onAddNewCell(handler, this.props.notebookModel.cells.length), onDrop: e => this.onDrop(e, this.props.notebookModel.cells.length - 1), onDragOver: e => this.onDragOver(e, this.props.notebookModel.cells[this.props.notebookModel.cells.length - 1], 'bottom') })] });
++        const cells = this.props.notebookModel.getVisibleCells();
++        const isEnabled = this.isEnabled();
++        const selectedCell = this.state.selectedCell;
++        const dragOverIndicator = this.state.dragOverIndicator;
++        const scrollIntoView = this.state.scrollIntoView;
++        this.pruneElementCaches(cells);
++        const children = [];
++        for (let index = 0; index < cells.length; index++) {
++            const cell = cells[index];
++            const dividerKey = 'divider-' + cell.handle;
++            children.push(this.cachedElement(this.dividerElementCache, dividerKey, [this.props.menuRegistry, index, index, cell, 'top', this.callbacks], () => _jsx(NotebookCellDividerSlot, { menuRegistry: this.props.menuRegistry, addIndex: index, dropIndex: index, dragCell: cell, position: 'top', callbacks: this.callbacks }, dividerKey)));
++            const selected = selectedCell === cell;
++            const cellScrollIntoView = selected && scrollIntoView;
++            const dropIndicator = dragOverIndicator && dragOverIndicator.cell === cell ? dragOverIndicator.position : undefined;
++            const rowKey = 'cell-' + cell.handle;
++            children.push(this.cachedElement(this.rowElementCache, rowKey, [this.props.renderers, this.props.notebookModel, this.props.notebookViewModel, cell, index,
++                selected, cellScrollIntoView, isEnabled, dropIndicator, this.props.toolbarRenderer, this.callbacks], () => _jsx(NotebookCellRow, { renderers: this.props.renderers, notebookModel: this.props.notebookModel, notebookViewModel: this.props.notebookViewModel, cell: cell, index: index, selected: selected, scrollIntoView: cellScrollIntoView, enabled: isEnabled, dropIndicator: dropIndicator, toolbarRenderer: this.props.toolbarRenderer, callbacks: this.callbacks }, rowKey)));
++        }
++        const endDragCell = cells[cells.length - 1];
++        children.push(this.cachedElement(this.dividerElementCache, 'divider-end', [this.props.menuRegistry, cells.length, cells.length - 1, endDragCell, 'bottom', this.callbacks], () => _jsx(NotebookCellDividerSlot, { menuRegistry: this.props.menuRegistry, addIndex: cells.length, dropIndex: cells.length - 1, dragCell: endDragCell, position: 'bottom', callbacks: this.callbacks }, 'divider-end')));
++        return _jsx("ul", { className: 'theia-notebook-cell-list', ref: this.cellListRef, "data-nuke-initial-open": this.initialRender ? '' : undefined, onDragStart: e => this.onDragStart(e), children: children });
+     }
+     renderCellContent(cell, index) {
+         const renderer = this.props.renderers.get(cell.cellKind);
+@@ -119,6 +403,15 @@ export class NotebookCellListView extends React.Component {
+         }
+         return renderer.renderSidebar(this.props.notebookModel, cell);
+     }
++    onSelectCell(cell) {
++        this.props.notebookViewModel.setSelectedCell(cell, false);
++    }
++    onDragEnd() {
++        NotebookCellListView.dragGhost?.remove();
++        if (this.state.dragOverIndicator !== undefined) {
++            this.setState(prev => ({ ...prev, dragOverIndicator: undefined }));
++        }
++    }
+     onDragStart(event) {
+         event.stopPropagation();
+         if (!this.isEnabled()) {
+@@ -145,15 +438,23 @@ export class NotebookCellListView extends React.Component {
+         }
+         event.preventDefault();
+         event.stopPropagation();
++        if (!cell) {
++            return;
++        }
++        const nextPosition = position ?? (event.nativeEvent.offsetY < event.currentTarget.clientHeight / 2 ? 'top' : 'bottom');
++        const current = this.state.dragOverIndicator;
++        if (current && current.cell === cell && current.position === nextPosition) {
++            return;
++        }
+         // show indicator
+-        this.setState({ ...this.state, dragOverIndicator: { cell, position: position ?? event.nativeEvent.offsetY < event.currentTarget.clientHeight / 2 ? 'top' : 'bottom' } });
++        this.setState(prev => ({ ...prev, dragOverIndicator: { cell, position: nextPosition } }));
+     }
+     isEnabled() {
+         return !Boolean(this.props.notebookModel.readOnly);
+     }
+     onDrop(event, dropElementIndex) {
+         if (!this.isEnabled()) {
+-            this.setState({ dragOverIndicator: undefined });
++            this.setState(prev => ({ ...prev, dragOverIndicator: undefined }));
+             return;
+         }
+         const index = parseInt(event.dataTransfer.getData('text/theia-notebook-cell-index'));
+@@ -168,7 +469,7 @@ export class NotebookCellListView extends React.Component {
+                     newIdx
+                 }], true);
+         }
+-        this.setState({ ...this.state, dragOverIndicator: undefined });
++        this.setState(prev => ({ ...prev, dragOverIndicator: undefined }));
+     }
+     onAddNewCell(handler, index) {
+         if (this.isEnabled()) {
+@@ -200,4 +501,5 @@ export function NotebookCellDivider({ isVisible, onAddNewCell, onDrop, onDragOve
+ function CellDropIndicator(props) {
+     return _jsx("div", { className: 'theia-notebook-cell-drop-indicator', style: { visibility: props.visible ? 'visible' : 'hidden' } });
+ }
++
+ //# sourceMappingURL=notebook-cell-list-view.js.map
+\ No newline at end of file
+diff --git a/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.d.ts b/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.d.ts
+index 46e367e..611a824 100644
+--- a/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.d.ts
++++ b/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.d.ts
+@@ -65,7 +65,10 @@ export interface NotebookCodeCellStatusState {
+ export declare class NotebookCodeCellStatus extends React.Component<NotebookCodeCellStatusProps, NotebookCodeCellStatusState> {
+     protected toDispose: DisposableCollection;
+     protected statusBarItems: NotebookCellStatusBarItemList[];
++    protected currentInterval: ReturnType<typeof setInterval> | undefined;
++    protected unmounted: boolean;
+     constructor(props: NotebookCodeCellStatusProps);
++    protected clearExecutionTimer(): void;
+     updateStatusBarItems(): Promise<void>;
+     componentWillUnmount(): void;
+     render(): React.ReactNode;
+diff --git a/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.js b/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.js
+index 086f391..832e4ed 100644
+--- a/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.js
++++ b/node_modules/@theia/notebook/lib/browser/view/notebook-code-cell-view.js
+@@ -20,7 +20,6 @@ import * as React from '@theia/core/shared/react';
+ import { MonacoEditorServices } from '@theia/monaco/lib/browser/monaco-editor';
+ import { NotebookRendererRegistry } from '../notebook-renderer-registry.js';
+ import { CellEditor } from './notebook-cell-editor.js';
+-import { observeCellHeight } from './notebook-cell-list-view.js';
+ import { NotebookCellToolbarFactory } from './notebook-cell-toolbar-factory.js';
+ import { NotebookCellActionContribution, NotebookCellCommands } from '../contributions/notebook-cell-actions-contribution.js';
+ import { NotebookExecutionStateService } from '../service/notebook-execution-state-service.js';
+@@ -38,9 +37,49 @@ import { CellOutputWebview } from '../renderers/cell-output-webview.js';
+ import { NotebookCellStatusBarService } from '../service/notebook-cell-status-bar-service.js';
+ import { LabelParser } from '@theia/core/lib/browser/label-parser';
+ import { NotebookViewModel } from '../view-model/notebook-view-model.js';
++class NotebookCodeCellContainer extends React.Component {
++    constructor() {
++        super(...arguments);
++        this.nodeRef = React.createRef();
++    }
++    componentDidMount() {
++        this.observe();
++    }
++    componentDidUpdate(prevProps) {
++        if (prevProps.cell !== this.props.cell) {
++            this.unobserve();
++            this.observe();
++        }
++    }
++    componentWillUnmount() {
++        this.unobserve();
++    }
++    observe() {
++        const node = this.nodeRef.current;
++        if (!node) {
++            return;
++        }
++        this.updateHeight(node);
++        if (typeof ResizeObserver === 'undefined') {
++            return;
++        }
++        this.resizeObserver = new ResizeObserver(() => this.updateHeight(node));
++        this.resizeObserver.observe(node);
++    }
++    unobserve() {
++        this.resizeObserver?.disconnect();
++        this.resizeObserver = undefined;
++    }
++    updateHeight(node) {
++        this.props.cell.cellHeight = node.getBoundingClientRect().height ?? 0;
++    }
++    render() {
++        return _jsx("div", { className: 'theia-notebook-cell-with-sidebar', ref: this.nodeRef, children: this.props.children });
++    }
++}
+ let NotebookCodeCellRenderer = class NotebookCodeCellRenderer {
+     render(notebookModel, cell, handle) {
+-        return _jsx("div", { className: 'theia-notebook-cell-with-sidebar', ref: ref => observeCellHeight(ref, cell), children: _jsxs("div", { className: 'theia-notebook-cell-editor-container', children: [_jsx(CellEditor, { notebookModel: notebookModel, cell: cell, notebookViewModel: this.notebookViewModel, monacoServices: this.monacoServices, notebookContextManager: this.notebookContextManager, notebookViewportService: this.notebookViewportService, notebookCellEditorService: this.notebookCellEditorService, fontInfo: this.notebookOptionsService.editorFontInfo }), _jsx(NotebookCodeCellStatus, { cell: cell, notebook: notebookModel, commandRegistry: this.commandRegistry, executionStateService: this.executionStateService, cellStatusBarService: this.notebookCellStatusBarService, labelParser: this.labelParser, onClick: () => this.notebookViewModel.cellViewModels.get(cell.handle)?.requestFocusEditor() })] }) });
++        return _jsx(NotebookCodeCellContainer, { cell: cell, children: _jsxs("div", { className: 'theia-notebook-cell-editor-container', children: [_jsx(CellEditor, { notebookModel: notebookModel, cell: cell, notebookViewModel: this.notebookViewModel, monacoServices: this.monacoServices, notebookContextManager: this.notebookContextManager, notebookViewportService: this.notebookViewportService, notebookCellEditorService: this.notebookCellEditorService, fontInfo: this.notebookOptionsService.editorFontInfo }), _jsx(NotebookCodeCellStatus, { cell: cell, notebook: notebookModel, commandRegistry: this.commandRegistry, executionStateService: this.executionStateService, cellStatusBarService: this.notebookCellStatusBarService, labelParser: this.labelParser, onClick: () => this.notebookViewModel.cellViewModels.get(cell.handle)?.requestFocusEditor() })] }) });
+     }
+     renderSidebar(notebookModel, cell) {
+         return _jsxs("div", { children: [_jsx(NotebookCodeCellSidebar, { cell: cell, notebook: notebookModel, notebookCellToolbarFactory: this.notebookCellToolbarFactory }), _jsx(NotebookCodeCellOutputs, { cell: cell, notebook: notebookModel, outputWebview: this.outputWebview, renderSidebar: () => this.notebookCellToolbarFactory.renderSidebar(NotebookCellActionContribution.OUTPUT_SIDEBAR_MENU, cell, {
+@@ -154,40 +193,59 @@ export class NotebookCodeCellStatus extends React.Component {
+         super(props);
+         this.toDispose = new DisposableCollection();
+         this.statusBarItems = [];
++        this.unmounted = false;
+         this.state = {
+             executionTime: 0
+         };
+-        let currentInterval;
+         if (props.executionStateService) {
+             this.toDispose.push(props.executionStateService.onDidChangeExecution(event => {
+                 if (event.affectsCell(this.props.cell.uri)) {
+                     this.setState({ currentExecution: event.changed, executionTime: 0 });
+-                    clearInterval(currentInterval);
++                    this.clearExecutionTimer();
+                     if (event.changed?.state === NotebookCellExecutionState.Executing) {
+                         const startTime = Date.now();
+                         // The resolution of the time display is only a single digit after the decimal point.
+                         // Therefore, we only need to update the display every 100ms.
+-                        currentInterval = setInterval(() => {
+-                            this.setState({
+-                                executionTime: Date.now() - startTime
+-                            });
++                        this.currentInterval = setInterval(() => {
++                            if (!this.unmounted) {
++                                this.setState({
++                                    executionTime: Date.now() - startTime
++                                });
++                            }
+                         }, 100);
+                     }
+                 }
+             }));
+         }
+         this.toDispose.push(props.cell.onDidChangeLanguage(() => {
+-            this.forceUpdate();
++            if (!this.unmounted) {
++                this.forceUpdate();
++            }
+         }));
+-        this.updateStatusBarItems();
+-        this.props.cellStatusBarService.onDidChangeItems(() => this.updateStatusBarItems());
+-        this.props.notebook.onContentChanged(() => this.updateStatusBarItems());
++        void this.updateStatusBarItems();
++        this.toDispose.push(props.cellStatusBarService.onDidChangeItems(() => void this.updateStatusBarItems()));
++        this.toDispose.push(props.notebook.onContentChanged(() => void this.updateStatusBarItems()));
++    }
++    clearExecutionTimer() {
++        if (this.currentInterval !== undefined) {
++            clearInterval(this.currentInterval);
++            this.currentInterval = undefined;
++        }
+     }
+     async updateStatusBarItems() {
+-        this.statusBarItems = await this.props.cellStatusBarService.getStatusBarItemsForCell(this.props.notebook.uri, this.props.notebook.cells.indexOf(this.props.cell), this.props.notebook.viewType, CancellationToken.None);
++        if (this.unmounted) {
++            return;
++        }
++        const statusBarItems = await this.props.cellStatusBarService.getStatusBarItemsForCell(this.props.notebook.uri, this.props.notebook.cells.indexOf(this.props.cell), this.props.notebook.viewType, CancellationToken.None);
++        if (this.unmounted) {
++            return;
++        }
++        this.statusBarItems = statusBarItems;
+         this.forceUpdate();
+     }
+     componentWillUnmount() {
++        this.unmounted = true;
++        this.clearExecutionTimer();
+         this.toDispose.dispose();
+     }
+     render() {
+diff --git a/node_modules/@theia/notebook/lib/browser/view/notebook-markdown-cell-view.js b/node_modules/@theia/notebook/lib/browser/view/notebook-markdown-cell-view.js
+index b5dd80a..51b1907 100644
+--- a/node_modules/@theia/notebook/lib/browser/view/notebook-markdown-cell-view.js
++++ b/node_modules/@theia/notebook/lib/browser/view/notebook-markdown-cell-view.js
+@@ -1,4 +1,12 @@
+-import { __decorate } from "tslib";
++var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
++    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
++    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
++    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
++    return c > 3 && r && Object.defineProperty(target, key, r), r;
++};
++var __metadata = (this && this.__metadata) || function (k, v) {
++    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
++};
+ import { jsx as _jsx, jsxs as _jsxs } from "@theia/core/shared/react/jsx-runtime";
+ // *****************************************************************************
+ // Copyright (C) 2023 TypeFox and others.
+@@ -32,6 +40,15 @@ import { NotebookCellStatusBarService } from '../service/notebook-cell-status-ba
+ import { LabelParser } from '@theia/core/lib/browser/label-parser';
+ import { NotebookViewModel } from '../view-model/notebook-view-model.js';
+ let NotebookMarkdownCellRenderer = class NotebookMarkdownCellRenderer {
++    markdownRenderer;
++    monacoServices;
++    notebookContextManager;
++    commandRegistry;
++    notebookOptionsService;
++    notebookCellEditorService;
++    notebookCellStatusBarService;
++    labelParser;
++    notebookViewModel;
+     render(notebookModel, cell) {
+         return _jsx(MarkdownCell, { markdownRenderer: this.markdownRenderer, commandRegistry: this.commandRegistry, monacoServices: this.monacoServices, notebookOptionsService: this.notebookOptionsService, cell: cell, notebookModel: notebookModel, notebookViewModel: this.notebookViewModel, notebookContextManager: this.notebookContextManager, notebookCellEditorService: this.notebookCellEditorService, notebookCellStatusBarService: this.notebookCellStatusBarService, labelParser: this.labelParser });
+     }
+@@ -48,31 +65,40 @@ let NotebookMarkdownCellRenderer = class NotebookMarkdownCellRenderer {
+     }
+ };
+ __decorate([
+-    inject(MarkdownRenderer)
++    inject(MarkdownRenderer),
++    __metadata("design:type", Object)
+ ], NotebookMarkdownCellRenderer.prototype, "markdownRenderer", void 0);
+ __decorate([
+-    inject(MonacoEditorServices)
++    inject(MonacoEditorServices),
++    __metadata("design:type", MonacoEditorServices)
+ ], NotebookMarkdownCellRenderer.prototype, "monacoServices", void 0);
+ __decorate([
+-    inject(NotebookContextManager)
++    inject(NotebookContextManager),
++    __metadata("design:type", NotebookContextManager)
+ ], NotebookMarkdownCellRenderer.prototype, "notebookContextManager", void 0);
+ __decorate([
+-    inject(CommandRegistry)
++    inject(CommandRegistry),
++    __metadata("design:type", CommandRegistry)
+ ], NotebookMarkdownCellRenderer.prototype, "commandRegistry", void 0);
+ __decorate([
+-    inject(NotebookOptionsService)
++    inject(NotebookOptionsService),
++    __metadata("design:type", NotebookOptionsService)
+ ], NotebookMarkdownCellRenderer.prototype, "notebookOptionsService", void 0);
+ __decorate([
+-    inject(NotebookCellEditorService)
++    inject(NotebookCellEditorService),
++    __metadata("design:type", NotebookCellEditorService)
+ ], NotebookMarkdownCellRenderer.prototype, "notebookCellEditorService", void 0);
+ __decorate([
+-    inject(NotebookCellStatusBarService)
++    inject(NotebookCellStatusBarService),
++    __metadata("design:type", NotebookCellStatusBarService)
+ ], NotebookMarkdownCellRenderer.prototype, "notebookCellStatusBarService", void 0);
+ __decorate([
+-    inject(LabelParser)
++    inject(LabelParser),
++    __metadata("design:type", LabelParser)
+ ], NotebookMarkdownCellRenderer.prototype, "labelParser", void 0);
+ __decorate([
+-    inject(NotebookViewModel)
++    inject(NotebookViewModel),
++    __metadata("design:type", NotebookViewModel)
+ ], NotebookMarkdownCellRenderer.prototype, "notebookViewModel", void 0);
+ NotebookMarkdownCellRenderer = __decorate([
+     injectable()
+@@ -81,7 +107,43 @@ export { NotebookMarkdownCellRenderer };
+ function MarkdownCell({ markdownRenderer, monacoServices, cell, notebookModel, notebookViewModel, notebookContextManager, notebookOptionsService, commandRegistry, notebookCellEditorService, notebookCellStatusBarService, labelParser }) {
+     const [editMode, setEditMode] = React.useState(notebookViewModel.cellViewModels.get(cell.handle)?.editing || false);
+     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
+-    let empty = false;
++    const contentRef = React.useRef(null);
++    const editorRef = React.useCallback((node) => {
++        observeCellHeight(node, cell);
++    }, [cell]);
++    const contentElementRef = React.useCallback((node) => {
++        contentRef.current = node;
++        observeCellHeight(node, cell);
++    }, [cell]);
++    const renderedMarkdown = React.useMemo(() => {
++        const markdownString = new MarkdownStringImpl(cell.source, { supportHtml: true, isTrusted: true });
++        const rendered = markdownRenderer.render(markdownString).element;
++        const children = [];
++        rendered.childNodes.forEach(child => {
++            if (child instanceof HTMLElement) {
++                children.push(child);
++            }
++        });
++        if (children.length === 0) {
++            const italic = document.createElement('i');
++            italic.className = 'theia-notebook-empty-markdown';
++            italic.innerText = nls.localizeByDefault('Empty markdown cell, double-click or press enter to edit.');
++            italic.style.pointerEvents = 'none';
++            children.push(italic);
++            return { children, empty: true };
++        }
++        return { children, empty: false };
++    }, [cell.source]);
++    const markdownContent = renderedMarkdown.children;
++    const empty = renderedMarkdown.empty;
++    const startsWithSectionHeading = !empty
++        && markdownContent.length > 0
++        && (markdownContent[0].tagName === 'H2' || markdownContent[0].tagName === 'H3');
++    React.useLayoutEffect(() => {
++        if (!editMode && contentRef.current) {
++            contentRef.current.replaceChildren(...markdownContent);
++        }
++    }, [editMode, markdownContent]);
+     React.useEffect(() => {
+         if (!editMode) {
+             const listener = cell.onDidChangeContent(type => {
+@@ -112,32 +174,10 @@ function MarkdownCell({ markdownRenderer, monacoServices, cell, notebookModel, n
+                 instance.unmark();
+             };
+         }
+-    }, [editMode, cell.source]);
+-    let markdownContent = React.useMemo(() => {
+-        const markdownString = new MarkdownStringImpl(cell.source, { supportHtml: true, isTrusted: true });
+-        const rendered = markdownRenderer.render(markdownString).element;
+-        const children = [];
+-        rendered.childNodes.forEach(child => {
+-            if (child instanceof HTMLElement) {
+-                children.push(child);
+-            }
+-        });
+-        return children;
+-    }, [cell.source]);
+-    if (markdownContent.length === 0) {
+-        const italic = document.createElement('i');
+-        italic.className = 'theia-notebook-empty-markdown';
+-        italic.innerText = nls.localizeByDefault('Empty markdown cell, double-click or press enter to edit.');
+-        italic.style.pointerEvents = 'none';
+-        markdownContent = [italic];
+-        empty = true;
+-    }
++    }, [editMode, cell, markdownContent, empty]);
+     return editMode ?
+-        (_jsxs("div", { className: 'theia-notebook-markdown-editor-container', ref: ref => observeCellHeight(ref, cell), children: [_jsx(CellEditor, { notebookModel: notebookModel, cell: cell, notebookViewModel: notebookViewModel, monacoServices: monacoServices, notebookContextManager: notebookContextManager, notebookCellEditorService: notebookCellEditorService, fontInfo: notebookOptionsService.editorFontInfo }), _jsx(NotebookCodeCellStatus, { cell: cell, notebook: notebookModel, commandRegistry: commandRegistry, cellStatusBarService: notebookCellStatusBarService, labelParser: labelParser, onClick: () => notebookViewModel.cellViewModels.get(cell.handle)?.requestFocusEditor() })] }, "code")) :
+-        (_jsx("div", { className: 'theia-notebook-markdown-content', onDoubleClick: () => notebookViewModel.cellViewModels.get(cell.handle)?.requestEdit(), ref: node => {
+-                node?.replaceChildren(...markdownContent);
+-                observeCellHeight(node, cell);
+-            } }, "markdown"));
++        (_jsxs("div", { className: 'theia-notebook-markdown-editor-container', ref: editorRef, children: [_jsx(CellEditor, { notebookModel: notebookModel, cell: cell, notebookViewModel: notebookViewModel, monacoServices: monacoServices, notebookContextManager: notebookContextManager, notebookCellEditorService: notebookCellEditorService, fontInfo: notebookOptionsService.editorFontInfo }), _jsx(NotebookCodeCellStatus, { cell: cell, notebook: notebookModel, commandRegistry: commandRegistry, cellStatusBarService: notebookCellStatusBarService, labelParser: labelParser, onClick: () => notebookViewModel.cellViewModels.get(cell.handle)?.requestFocusEditor() })] }, "code")) :
++        (_jsx("div", { className: 'theia-notebook-markdown-content' + (startsWithSectionHeading ? ' nuke-notebook-workbench-section-start' : ''), onDoubleClick: () => notebookViewModel.cellViewModels.get(cell.handle)?.requestEdit(), ref: contentElementRef }, "markdown"));
+ }
+ function searchInMarkdown(instance, options) {
+     const matches = [];
+@@ -170,10 +210,11 @@ function escapeRegExp(value) {
+     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+ }
+ class MarkdownEditorFindMatch {
++    node;
+     constructor(node) {
+         this.node = node;
+-        this._selected = false;
+     }
++    _selected = false;
+     get selected() {
+         return this._selected;
+     }
+@@ -198,4 +239,5 @@ class MarkdownEditorFindMatch {
+         }
+     }
+ }
++
+ //# sourceMappingURL=notebook-markdown-cell-view.js.map
+\ No newline at end of file
+diff --git a/node_modules/@theia/notebook/src/browser/contributions/notebook-outline-contribution.ts b/node_modules/@theia/notebook/src/browser/contributions/notebook-outline-contribution.ts
+index 75ad9b8..d7b36d4 100644
+--- a/node_modules/@theia/notebook/src/browser/contributions/notebook-outline-contribution.ts
++++ b/node_modules/@theia/notebook/src/browser/contributions/notebook-outline-contribution.ts
+@@ -55,6 +55,7 @@ export class NotebookOutlineContribution implements FrontendApplicationContribut
+     protected readonly notebookService: NotebookService;
+ 
+     protected currentEditor?: NotebookEditorWidget;
++    protected updateVersion = 0;
+ 
+     protected editorListeners: DisposableCollection = new DisposableCollection();
+     protected editorModelListeners: DisposableCollection = new DisposableCollection();
+@@ -66,26 +67,47 @@ export class NotebookOutlineContribution implements FrontendApplicationContribut
+         this.outlineViewService.onDidTapNode(node => this.selectCell(node));
+     }
+ 
++    protected clearCurrentEditor(): void {
++        this.editorListeners.dispose();
++        this.editorModelListeners.dispose();
++        this.currentEditor = undefined;
++        this.outlineViewService.publish([]);
++    }
++
+     protected async updateOutline(editor: NotebookEditorWidget | undefined): Promise<void> {
+-        if (editor && !editor.isDisposed) {
+-            await editor.ready;
+-            this.currentEditor = editor;
+-            this.editorListeners.dispose();
+-            this.editorListeners.push(editor.onDidChangeVisibility(() => {
+-                if (this.currentEditor === editor && !editor.isVisible) {
+-                    this.outlineViewService.publish([]);
++        const version = ++this.updateVersion;
++        if (!editor || editor.isDisposed) {
++            this.clearCurrentEditor();
++            return;
++        }
++        await editor.ready;
++        if (version !== this.updateVersion || editor.isDisposed) {
++            return;
++        }
++        this.editorListeners.dispose();
++        this.editorModelListeners.dispose();
++        this.currentEditor = editor;
++        this.editorListeners.push(editor.onDidChangeVisibility(() => {
++            if (this.currentEditor === editor && !editor.isVisible) {
++                this.outlineViewService.publish([]);
++            }
++        }));
++        this.editorListeners.push(editor.onDidDispose(() => {
++            if (this.currentEditor === editor) {
++                this.clearCurrentEditor();
++            }
++        }));
++        if (editor.model) {
++            this.editorModelListeners.push(editor.viewModel.onDidChangeSelectedCell(() => {
++                if (editor === this.currentEditor) {
++                    void this.updateOutline(editor);
+                 }
+             }));
+-            if (editor.model) {
+-                this.editorModelListeners.dispose();
+-                this.editorModelListeners.push(editor.viewModel.onDidChangeSelectedCell(() => {
+-                    if (editor === this.currentEditor) {
+-                        this.updateOutline(editor);
+-                    }
+-                }));
+-                const roots = editor && editor.model && await this.createRoots(editor.model, editor.viewModel);
+-                this.outlineViewService.publish(roots || []);
++            const roots = await this.createRoots(editor.model, editor.viewModel);
++            if (version !== this.updateVersion || this.currentEditor !== editor || editor.isDisposed) {
++                return;
+             }
++            this.outlineViewService.publish(roots || []);
+         }
+     }
+ 
+diff --git a/node_modules/@theia/notebook/src/browser/notebook-editor-widget.tsx b/node_modules/@theia/notebook/src/browser/notebook-editor-widget.tsx
+index 6377e14..54baf63 100644
+--- a/node_modules/@theia/notebook/src/browser/notebook-editor-widget.tsx
++++ b/node_modules/@theia/notebook/src/browser/notebook-editor-widget.tsx
+@@ -196,40 +196,53 @@ export class NotebookEditorWidget extends ReactWidget implements Navigatable, Sa
+         this.renderers.set(CellKind.Code, this.codeCellRenderer);
+         this._ready.resolve(this.waitForData());
+         this.ready.then(model => {
++            if (this.isDisposed) {
++                return;
++            }
+             if (model.cells.length === 1 && model.cells[0].source === '') {
+                 this.commandRegistry.executeCommand(NotebookCellCommands.EDIT_COMMAND.id, model, model.cells[0]);
+                 this.viewModel.setSelectedCell(model.cells[0]);
+             }
+-            model.onDidChangeContent(changeEvents => {
++            this.toDispose.push(model.onDidChangeContent(changeEvents => {
++                if (this.isDisposed) {
++                    return;
++                }
+                 const cellEvent = changeEvents.filter(event => event.kind === NotebookCellsChangeType.Move || event.kind === NotebookCellsChangeType.ModelChange);
+                 if (cellEvent.length > 0) {
+                     this.cellOutputWebview.cellsChanged(cellEvent);
+                 }
+-            });
++            }));
+         });
+         this.props.error?.then(error => {
++            if (this.isDisposed) {
++                return;
++            }
+             this.error = error;
+             this.update();
+         });
+     }
+ 
+     protected async waitForData(): Promise<NotebookModel> {
+-        this._model = await this.props.notebookData;
+-        this.viewModel.initDataModel(this._model);
+-        this.cellOutputWebview.init(this._model, this);
+-        this.saveable.delegate = this._model;
+-        this.toDispose.push(this._model);
+-        this.toDispose.push(this._model.onDidChangeContent(() => {
++        const model = await this.props.notebookData;
++        if (this.isDisposed) {
++            return model;
++        }
++        this._model = model;
++        this.viewModel.initDataModel(model);
++        this.cellOutputWebview.init(model, this);
++        this.saveable.delegate = model;
++        this.toDispose.push(model);
++        this.toDispose.push(model.onDidChangeContent(() => {
+             // Update the scroll bar content after the content has changed
+             // Wait one frame to ensure that the content has been rendered
+             animationFrame().then(() => this.scrollBarRef.current?.updateScroll());
+         }));
+-        this.toDispose.push(this._model.onContentChanged(() => {
++        this.toDispose.push(model.onContentChanged(() => {
+             if (this._findWidgetVisible) {
+                 this.debounceFind();
+             }
+         }));
+-        this.toDispose.push(this._model.onDidChangeReadOnly(readOnly => {
++        this.toDispose.push(model.onDidChangeReadOnly(readOnly => {
+             if (readOnly) {
+                 lock(this.title);
+             } else {
+@@ -238,15 +251,15 @@ export class NotebookEditorWidget extends ReactWidget implements Navigatable, Sa
+             this.onDidChangeReadOnlyEmitter.fire(readOnly);
+             this.update();
+         }));
+-        if (this._model.readOnly) {
++        if (model.readOnly) {
+             lock(this.title);
+         }
+         // Ensure that the model is loaded before adding the editor
+         this.notebookEditorService.addNotebookEditor(this);
+-        this.viewModel.selectedCell = this._model.cells[0];
++        this.viewModel.selectedCell = model.cells[0];
+         this.update();
+         this.notebookContextManager.init(this);
+-        return this._model;
++        return model;
+     }
+ 
+     protected override onActivateRequest(msg: Message): void {
+diff --git a/node_modules/@theia/notebook/src/browser/service/notebook-context-manager.ts b/node_modules/@theia/notebook/src/browser/service/notebook-context-manager.ts
+index 1f18daa..e42fd9d 100644
+--- a/node_modules/@theia/notebook/src/browser/service/notebook-context-manager.ts
++++ b/node_modules/@theia/notebook/src/browser/service/notebook-context-manager.ts
+@@ -57,10 +57,12 @@ export class NotebookContextManager {
+     protected notebookViewModel: NotebookViewModel;
+ 
+     init(widget: NotebookEditorWidget): void {
++        this.toDispose.dispose();
++        this.cellDisposables.dispose();
++        this.cellContexts.clear();
+         this._context = widget.node;
+         this.scopedStore = this.contextKeyService.createScoped(widget.node);
+-
+-        this.toDispose.dispose();
++        this.toDispose.push(this.scopedStore);
+ 
+         this.scopedStore.setContext(NOTEBOOK_VIEW_TYPE, widget?.notebookType);
+ 
+@@ -77,21 +79,23 @@ export class NotebookContextManager {
+             }
+         }));
+ 
+-        widget.model?.onDidChangeContent(events => {
+-            if (events.some(e => e.kind === NotebookCellsChangeType.ModelChange || e.kind === NotebookCellsChangeType.Output)) {
+-                this.scopedStore.setContext(NOTEBOOK_HAS_OUTPUTS, widget.model?.cells.some(cell => cell.outputs.length > 0));
+-            }
+-        });
++        if (widget.model) {
++            this.toDispose.push(widget.model.onDidChangeContent(events => {
++                if (events.some(e => e.kind === NotebookCellsChangeType.ModelChange || e.kind === NotebookCellsChangeType.Output)) {
++                    this.scopedStore.setContext(NOTEBOOK_HAS_OUTPUTS, widget.model?.cells.some(cell => cell.outputs.length > 0));
++                }
++            }));
++        }
+ 
+         this.scopedStore.setContext(NOTEBOOK_HAS_OUTPUTS, !!widget.model?.cells.find(cell => cell.outputs.length > 0));
+ 
+         // Cell Selection related keys
+         this.scopedStore.setContext(NOTEBOOK_CELL_FOCUSED, !!widget.viewModel.selectedCell);
+         this.selectedCellChanged(widget.viewModel.selectedCell);
+-        widget.viewModel.onDidChangeSelectedCell(e => {
++        this.toDispose.push(widget.viewModel.onDidChangeSelectedCell(e => {
+             this.selectedCellChanged(e.cell);
+             this.scopedStore.setContext(NOTEBOOK_CELL_FOCUSED, !!e);
+-        });
++        }));
+ 
+         this.toDispose.push(this.executionStateService.onDidChangeExecution(e => {
+             if (e.notebook.toString() === widget.model?.uri.toString()) {
+@@ -100,9 +104,9 @@ export class NotebookContextManager {
+             }
+         }));
+ 
+-        widget.onDidChangeOutputInputFocus(focus => {
++        this.toDispose.push(widget.onDidChangeOutputInputFocus(focus => {
+             this.scopedStore.setContext(NOTEBOOK_OUTPUT_INPUT_FOCUSED, focus);
+-        });
++        }));
+     }
+ 
+     protected cellDisposables = new DisposableCollection();
+@@ -153,5 +157,8 @@ export class NotebookContextManager {
+ 
+     dispose(): void {
+         this.toDispose.dispose();
++        this.cellDisposables.dispose();
++        this.cellContexts.clear();
++        this._context = undefined;
+     }
+ }
+diff --git a/node_modules/@theia/notebook/src/browser/service/notebook-editor-widget-service.ts b/node_modules/@theia/notebook/src/browser/service/notebook-editor-widget-service.ts
+index 2291c18..3f023dd 100644
+--- a/node_modules/@theia/notebook/src/browser/service/notebook-editor-widget-service.ts
++++ b/node_modules/@theia/notebook/src/browser/service/notebook-editor-widget-service.ts
+@@ -83,6 +83,15 @@ export class NotebookEditorWidgetService {
+     removeNotebookEditor(editor: NotebookEditorWidget): void {
+         if (this.notebookEditors.has(editor.id)) {
+             this.notebookEditors.delete(editor.id);
++            if (this.focusedEditor === editor) {
++                this.focusedEditor = undefined;
++                this.contextKeyService.setContext(NOTEBOOK_EDITOR_FOCUSED, false);
++                this.onDidChangeFocusedEditorEmitter.fire(undefined);
++            }
++            if (this.currentEditor === editor) {
++                this.currentEditor = undefined;
++                this.onDidChangeCurrentEditorEmitter.fire(undefined);
++            }
+             this.onNotebookEditorRemoveEmitter.fire(editor);
+         } else {
+             this.logger.warn('Attempting to remove not registered editor: ' + editor.id);
+diff --git a/node_modules/@theia/notebook/src/browser/service/notebook-model-resolver-service.ts b/node_modules/@theia/notebook/src/browser/service/notebook-model-resolver-service.ts
+index 0a3738d..fc56941 100644
+--- a/node_modules/@theia/notebook/src/browser/service/notebook-model-resolver-service.ts
++++ b/node_modules/@theia/notebook/src/browser/service/notebook-model-resolver-service.ts
+@@ -52,26 +52,67 @@ export class NotebookModelResolverService {
+     protected onDidSaveNotebookEmitter = new Emitter<UriComponents>();
+     readonly onDidSaveNotebook = this.onDidSaveNotebookEmitter.event;
+ 
++    protected readonly pendingResolutions = new Map<string, Promise<NotebookModel>>();
++
+     async resolve(resource: URI, viewType?: string): Promise<NotebookModel> {
+-        const existingModel = this.notebookService.getNotebookEditorModel(resource);
+         if (!viewType) {
++            const existingModel = this.notebookService.getNotebookEditorModel(resource);
+             if (existingModel) {
++                // The model may already be registered while its cell text models
++                // are still initializing under a pending resolution. Do not hand
++                // callers that partial model; await the resolution outcome.
++                const pendingForExisting = this.pendingResolutions.get(
++                    `${resource.toString()}\u0000${existingModel.viewType}`
++                );
++                if (pendingForExisting) {
++                    return pendingForExisting;
++                }
+                 return existingModel;
+-            } else {
+-                viewType = this.findViewTypeForResource(resource);
+             }
+-        } else if (existingModel?.viewType === viewType) {
+-            return existingModel;
++            viewType = this.findViewTypeForResource(resource);
+         }
+ 
+         if (!viewType) {
+             throw new Error(`Missing viewType for '${resource}'`);
+         }
+ 
++        // Coalesce concurrent resolutions for the same document and view type
++        // so two callers cannot create competing models for one URI. Pending
++        // initialization must win over an existing model that NotebookService
++        // registered before its text models finished resolving.
++        const key = `${resource.toString()}\u0000${viewType}`;
++        const pending = this.pendingResolutions.get(key);
++        if (pending) {
++            return pending;
++        }
++        const existingModel = this.notebookService.getNotebookEditorModel(resource);
++        if (existingModel?.viewType === viewType) {
++            return existingModel;
++        }
++        const resolution = this.resolveAndCreateModel(resource, viewType);
++        this.pendingResolutions.set(key, resolution);
++        try {
++            return await resolution;
++        } finally {
++            if (this.pendingResolutions.get(key) === resolution) {
++                this.pendingResolutions.delete(key);
++            }
++        }
++    }
++
++    protected async resolveAndCreateModel(resource: URI, viewType: string): Promise<NotebookModel> {
+         try {
+ 
+             const actualResource = await this.resourceProvider(resource);
+-            const notebookData = await this.resolveExistingNotebookData(actualResource, viewType!);
++            const existingModel = this.notebookService.getNotebookEditorModel(actualResource.uri);
++            if (existingModel?.viewType === viewType) {
++                return existingModel;
++            }
++            const notebookData = await this.resolveExistingNotebookData(actualResource, viewType);
++            const existingAfterRead = this.notebookService.getNotebookEditorModel(actualResource.uri);
++            if (existingAfterRead?.viewType === viewType) {
++                return existingAfterRead;
++            }
+             const notebookModel = await this.notebookService.createNotebookModel(notebookData, viewType, actualResource);
+ 
+             notebookModel.onDirtyChanged(() => this.onDidChangeDirtyEmitter.fire(notebookModel));
+diff --git a/node_modules/@theia/notebook/src/browser/service/notebook-service.ts b/node_modules/@theia/notebook/src/browser/service/notebook-service.ts
+index 4c4b590..d476fc4 100644
+--- a/node_modules/@theia/notebook/src/browser/service/notebook-service.ts
++++ b/node_modules/@theia/notebook/src/browser/service/notebook-service.ts
+@@ -116,15 +116,43 @@ export class NotebookService implements Disposable {
+         const dataProvider = await this.getNotebookDataProvider(viewType);
+         const serializer = dataProvider.serializer;
+         const model = this.notebookModelFactory({ data, resource, viewType, serializer });
+-        this.notebookModels.set(resource.uri.toString(), model);
+-        // Resolve cell text models right after creating the notebook model
+-        // This ensures that all text models are available in the plugin host
+-        await this.textModelService.createTextModelsForNotebook(model);
+-        this.didAddNotebookDocumentEmitter.fire(model);
+-        model.onDidDispose(() => {
+-            this.notebookModels.delete(resource.uri.toString());
+-            this.didRemoveNotebookDocumentEmitter.fire(model);
++        const uri = resource.uri.toString();
++        let added = false;
++        let disposed = false;
++        const disposeListener = model.onDidDispose(() => {
++            disposed = true;
++            // Only the model that currently owns this URI may remove the
++            // registration or emit a removal event. A closing editor from an
++            // earlier session can dispose after a newer model for the same URI
++            // has already been created.
++            if (this.notebookModels.get(uri) !== model) {
++                return;
++            }
++            this.notebookModels.delete(uri);
++            if (added) {
++                this.didRemoveNotebookDocumentEmitter.fire(model);
++            }
+         });
++        this.notebookModels.set(uri, model);
++        try {
++            // Resolve cell text models right after creating the notebook model
++            // This ensures that all text models are available in the plugin host
++            await this.textModelService.createTextModelsForNotebook(model);
++            if (disposed) {
++                throw new Error(`Notebook model for '${uri}' was disposed while it was being created.`);
++            }
++        } catch (error) {
++            if (this.notebookModels.get(uri) === model) {
++                this.notebookModels.delete(uri);
++            }
++            disposeListener.dispose();
++            if (!disposed) {
++                model.dispose();
++            }
++            throw error;
++        }
++        added = true;
++        this.didAddNotebookDocumentEmitter.fire(model);
+         return model;
+     }
+ 
+diff --git a/node_modules/@theia/notebook/src/browser/view-model/notebook-cell-model.ts b/node_modules/@theia/notebook/src/browser/view-model/notebook-cell-model.ts
+index 182af20..8b53060 100644
+--- a/node_modules/@theia/notebook/src/browser/view-model/notebook-cell-model.ts
++++ b/node_modules/@theia/notebook/src/browser/view-model/notebook-cell-model.ts
+@@ -156,6 +156,8 @@ export class NotebookCellModel implements NotebookCell, Disposable {
+ 
+     toDispose = new DisposableCollection();
+ 
++    protected cellDisposed = false;
++
+     protected _internalMetadata: NotebookCellInternalMetadata;
+ 
+     get internalMetadata(): NotebookCellInternalMetadata {
+@@ -288,13 +290,25 @@ export class NotebookCellModel implements NotebookCell, Disposable {
+     }
+ 
+     dispose(): void {
++        if (this.cellDisposed) {
++            return;
++        }
++        this.cellDisposed = true;
+         this.onDidChangeOutputsEmitter.dispose();
+         this.onDidChangeOutputItemsEmitter.dispose();
+         this.onDidChangeContentEmitter.dispose();
+         this.onDidChangeMetadataEmitter.dispose();
+         this.onDidChangeInternalMetadataEmitter.dispose();
+         this.onDidChangeLanguageEmitter.dispose();
++        this.onDidChangeEditorOptionsEmitter.dispose();
++        this.outputVisibilityChangeEmitter.dispose();
++        this.onDidFindMatchesEmitter.dispose();
++        this.onDidSelectFindMatchEmitter.dispose();
++        this.onDidRequestCenterEditorEmitter.dispose();
++        this.onDidCellHeightChangeEmitter.dispose();
+         this.toDispose.dispose();
++        this.textModel = undefined;
++        this.onMarkdownFind = undefined;
+     }
+ 
+     requestCenterEditor(): void {
+@@ -366,6 +380,10 @@ export class NotebookCellModel implements NotebookCell, Disposable {
+         }
+ 
+         const ref = await this.textModelService.getOrCreateNotebookCellModelReference(this.uri);
++        if (this.cellDisposed) {
++            ref.dispose();
++            return ref.object;
++        }
+         this.textModel = ref.object;
+         this.toDispose.push(ref);
+         this.toDispose.push(this.textModel.onDidChangeContent(e => {
+diff --git a/node_modules/@theia/notebook/src/browser/view-model/notebook-model.ts b/node_modules/@theia/notebook/src/browser/view-model/notebook-model.ts
+index 870dafd..645f867 100644
+--- a/node_modules/@theia/notebook/src/browser/view-model/notebook-model.ts
++++ b/node_modules/@theia/notebook/src/browser/view-model/notebook-model.ts
+@@ -103,6 +103,8 @@ export class NotebookModel implements Saveable, Disposable {
+ 
+     protected nextHandle: number = 0;
+ 
++    protected modelDisposed = false;
++
+     protected _dirty = false;
+ 
+     set dirty(dirty: boolean) {
+@@ -169,12 +171,18 @@ export class NotebookModel implements Saveable, Disposable {
+     }
+ 
+     dispose(): void {
++        if (this.modelDisposed) {
++            return;
++        }
++        this.modelDisposed = true;
+         this.onDirtyChangedEmitter.dispose();
+         this.onDidSaveNotebookEmitter.dispose();
+         this.onDidAddOrRemoveCellEmitter.dispose();
+         this.onDidChangeContentEmitter.dispose();
++        this.onContentChangedEmitter.dispose();
+         this.cells.forEach(cell => cell.dispose());
+         this.onDidDisposeEmitter.fire();
++        this.onDidDisposeEmitter.dispose();
+     }
+ 
+     async save(options?: SaveOptions): Promise<void> {
+diff --git a/node_modules/@theia/notebook/src/browser/view-model/notebook-view-model.ts b/node_modules/@theia/notebook/src/browser/view-model/notebook-view-model.ts
+index d00ae8e..8751bfa 100644
+--- a/node_modules/@theia/notebook/src/browser/view-model/notebook-view-model.ts
++++ b/node_modules/@theia/notebook/src/browser/view-model/notebook-view-model.ts
+@@ -16,7 +16,7 @@
+ 
+ import { injectable } from '@theia/core/shared/inversify';
+ import { NotebookCellModel } from './notebook-cell-model.js';
+-import { Disposable, Emitter } from '@theia/core';
++import { Disposable, DisposableCollection, Emitter } from '@theia/core';
+ import { NotebookModel } from './notebook-model.js';
+ 
+ export interface SelectedCellChangeEvent {
+@@ -42,11 +42,26 @@ export class NotebookViewModel implements Disposable {
+         }
+     }
+ 
++    protected readonly modelDisposables = new DisposableCollection();
++    protected model?: NotebookModel;
++
+     // Cell handle to CellViewModel mapping
+     readonly cellViewModels: Map<number, CellViewModel> = new Map();
+ 
+     initDataModel(model: NotebookModel): void {
+-        model.onDidAddOrRemoveCell(e => {
++        this.modelDisposables.dispose();
++        if (this.model) {
++            const previousViewModels = Array.from(this.cellViewModels.values());
++            this.cellViewModels.clear();
++            for (const viewModel of previousViewModels) {
++                viewModel.dispose();
++            }
++            if (this.model !== model) {
++                this.selectedCell = undefined;
++            }
++        }
++        this.model = model;
++        this.modelDisposables.push(model.onDidAddOrRemoveCell(e => {
+ 
+             for (const cellId of e.newCellIds || []) {
+                 const cell = model.getCellByHandle(cellId);
+@@ -67,7 +82,12 @@ export class NotebookViewModel implements Disposable {
+                 const newSelectedCell = model.cells[Math.min(newSelectedIndex, model.cells.length - 1)];
+                 this.setSelectedCell(newSelectedCell, false);
+             }
+-        });
++        }));
++        this.modelDisposables.push(model.onDidDispose(() => {
++            if (this.model === model) {
++                this.dispose();
++            }
++        }));
+ 
+         for (const cell of model.cells) {
+             this.cellViewModels.set(cell.handle, new CellViewModel(cell, () => {
+@@ -84,6 +104,14 @@ export class NotebookViewModel implements Disposable {
+     }
+ 
+     dispose(): void {
++        this.modelDisposables.dispose();
++        this.model = undefined;
++        const viewModels = Array.from(this.cellViewModels.values());
++        this.cellViewModels.clear();
++        for (const viewModel of viewModels) {
++            viewModel.dispose();
++        }
++        this.selectedCell = undefined;
+         this.onDidChangeSelectedCellEmitter.dispose();
+     }
+ 
+@@ -100,39 +128,58 @@ export class CellViewModel implements Disposable {
+     protected readonly onWillBlurCellEditorEmitter = new Emitter<void>();
+     readonly onWillBlurCellEditor = this.onWillBlurCellEditorEmitter.event;
+ 
++    protected cell: NotebookCellModel | undefined;
+     protected _editing: boolean = false;
+     get editing(): boolean {
+         return this._editing;
+     }
+ 
+-    constructor(protected readonly cell: NotebookCellModel, protected onDispose: () => void) {
++    constructor(cell: NotebookCellModel, protected onDispose: () => void) {
++        this.cell = cell;
+         cell.toDispose.push(this);
+     }
+ 
+     requestEdit(): void {
+-        if (this.cell.isTextModelWritable) {
++        if (this.cell?.isTextModelWritable) {
+             this._editing = true;
+             this.onDidRequestCellEditChangeEmitter.fire(true);
+         }
+     }
+ 
+     requestStopEdit(): void {
++        if (!this.cell) {
++            return;
++        }
+         this._editing = false;
+         this.onDidRequestCellEditChangeEmitter.fire(false);
+     }
+ 
+     requestFocusEditor(focusRequest?: CellEditorFocusRequest): void {
++        if (!this.cell) {
++            return;
++        }
+         this.requestEdit();
+         this.onWillFocusCellEditorEmitter.fire(focusRequest);
+     }
+ 
+     requestBlurEditor(): void {
++        if (!this.cell) {
++            return;
++        }
+         this.requestStopEdit();
+         this.onWillBlurCellEditorEmitter.fire();
+     }
+ 
+     dispose(): void {
++        if (!this.cell) {
++            return;
++        }
++        this.cell = undefined;
++        this._editing = false;
+         this.onDispose();
++        this.onDispose = () => undefined;
+         this.onDidRequestCellEditChangeEmitter.dispose();
++        this.onWillFocusCellEditorEmitter.dispose();
++        this.onWillBlurCellEditorEmitter.dispose();
+     }
+ }
+diff --git a/node_modules/@theia/notebook/src/browser/view/notebook-cell-editor.tsx b/node_modules/@theia/notebook/src/browser/view/notebook-cell-editor.tsx
+index 8533f5d..219cc9d 100644
+--- a/node_modules/@theia/notebook/src/browser/view/notebook-cell-editor.tsx
++++ b/node_modules/@theia/notebook/src/browser/view/notebook-cell-editor.tsx
+@@ -22,7 +22,7 @@ import { MonacoEditor, MonacoEditorServices } from '@theia/monaco/lib/browser/mo
+ import { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-provider';
+ import { IContextKeyService } from '@theia/monaco-editor-core/esm/vs/platform/contextkey/common/contextkey.js';
+ import { NotebookContextManager } from '../service/notebook-context-manager.js';
+-import { DisposableCollection, OS } from '@theia/core';
++import { Disposable, DisposableCollection, OS } from '@theia/core';
+ import { NotebookViewportService } from './notebook-viewport-service.js';
+ import { BareFontInfo } from '@theia/monaco-editor-core/esm/vs/editor/common/config/fontInfo.js';
+ import { NOTEBOOK_CELL_CURSOR_FIRST_LINE, NOTEBOOK_CELL_CURSOR_LAST_LINE } from '../contributions/notebook-context-keys.js';
+@@ -42,6 +42,8 @@ interface CellEditorProps {
+     notebookCellEditorService: NotebookCellEditorService;
+     notebookViewportService?: NotebookViewportService;
+     fontInfo?: BareFontInfo;
++    /** View-only Workbench wrapping override, applied without mutating the cell model. */
++    workbenchCodeWrapping?: boolean;
+ }
+ 
+ const DEFAULT_EDITOR_OPTIONS: MonacoEditor.IOptions = {
+@@ -55,6 +57,46 @@ const DEFAULT_EDITOR_OPTIONS: MonacoEditor.IOptions = {
+     lineDecorationsWidth: 10,
+ };
+ 
++const deferredEditorInitializers: Array<() => void | Promise<void>> = [];
++let deferredEditorInitializerTimer: ReturnType<typeof setTimeout> | undefined;
++
++/**
++ * Mount editors that become visible after a long jump one per task so a single
++ * reveal does not synchronously initialize a batch of Monaco instances.
++ */
++function scheduleDeferredEditorInit(run: () => void | Promise<void>): void {
++    deferredEditorInitializers.push(run);
++    if (deferredEditorInitializerTimer !== undefined) {
++        return;
++    }
++    const runNext = (): void => {
++        deferredEditorInitializerTimer = undefined;
++        const next = deferredEditorInitializers.shift();
++        if (!next) {
++            return;
++        }
++        const scheduleNext = (): void => {
++            if (deferredEditorInitializers.length > 0 && deferredEditorInitializerTimer === undefined) {
++                deferredEditorInitializerTimer = setTimeout(runNext, 0);
++            }
++        };
++        let result: void | Promise<void>;
++        try {
++            result = next();
++        } catch {
++            // A disposed cell must not block later visible editors.
++            scheduleNext();
++            return;
++        }
++        if (result && typeof (result as Promise<void>).then === 'function') {
++            (result as Promise<void>).then(scheduleNext, scheduleNext);
++        } else {
++            scheduleNext();
++        }
++    };
++    deferredEditorInitializerTimer = setTimeout(runNext, 0);
++}
++
+ export const CURRENT_FIND_MATCH_DECORATION = ModelDecorationOptions.register({
+     description: 'current-find-match',
+     stickiness: TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+@@ -89,8 +131,16 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+     protected matches: NotebookCodeEditorFindMatch[] = [];
+     protected oldMatchDecorations: string[] = [];
+     protected resizeObserver?: ResizeObserver;
++    protected selectionBlurDisposable?: Disposable;
++    protected visibilityObserver?: IntersectionObserver;
++    protected editorCellElement?: HTMLElement;
++    protected unmounted = false;
++    protected readonly containerRef = (component: HTMLDivElement | null): void => {
++        this.setContainer(component);
++    };
+ 
+     override componentDidMount(): void {
++        this.unmounted = false;
+         const cellViewModel = this.props.notebookViewModel.cellViewModels.get(this.props.cell.handle);
+ 
+         if (!cellViewModel) {
+@@ -115,7 +165,7 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+         this.toDispose.push(cellViewModel.onWillBlurCellEditor(() => this.blurEditor()));
+ 
+         this.toDispose.push(this.props.cell.onDidChangeEditorOptions(options => {
+-            this.editor?.getControl().updateOptions(options);
++            this.editor?.getControl().updateOptions(this.collectEditorOptions(options));
+         }));
+ 
+         this.toDispose.push(this.props.cell.onDidChangeLanguage(language => {
+@@ -128,30 +178,21 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+         }));
+ 
+         this.toDispose.push(this.props.cell.onDidSelectFindMatch(match => this.centerEditorInView()));
+-
+-        this.toDispose.push(this.props.notebookViewModel.onDidChangeSelectedCell(e => {
+-            if (e.cell !== this.props.cell && this.editor?.getControl().hasTextFocus()) {
+-                this.blurEditor();
+-            }
+-        }));
+-        if (!this.props.notebookViewportService || (this.container && this.props.notebookViewportService.isElementInViewport(this.container))) {
+-            this.initEditor();
+-        } else {
+-            const disposable = this.props.notebookViewportService?.onDidChangeViewport(() => {
+-                if (!this.editor && this.container && this.props.notebookViewportService!.isElementInViewport(this.container)) {
+-                    this.initEditor();
+-                    disposable.dispose();
+-                }
+-            });
+-            this.toDispose.push(disposable);
+-        }
++        this.observeEditorVisibility();
+ 
+         this.toDispose.push(this.props.cell.onDidRequestCenterEditor(() => {
+             this.centerEditorInView();
+         }));
+     }
+ 
++    override componentDidUpdate(prevProps: CellEditorProps): void {
++        if (prevProps.workbenchCodeWrapping !== this.props.workbenchCodeWrapping) {
++            this.editor?.getControl().updateOptions(this.collectEditorOptions(this.props.cell.editorOptions));
++        }
++    }
++
+     override componentWillUnmount(): void {
++        this.unmounted = true;
+         if (this.resizeObserver) {
+             if (this.container) {
+                 this.resizeObserver.unobserve(this.container);
+@@ -162,14 +203,131 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+         this.disposeEditor();
+     }
+ 
++    protected collectEditorOptions(options?: Readonly<MonacoEditor.IOptions>): MonacoEditor.IOptions {
++        const base = (options ?? {}) as MonacoEditor.IOptions;
++        const wrapping = this.props.workbenchCodeWrapping;
++        if (wrapping === undefined) {
++            return base;
++        }
++        return {
++            ...base,
++            wordWrap: wrapping ? 'on' : 'off',
++            wrappingIndent: wrapping ? 'indent' : 'none',
++            scrollbar: {
++                ...(base.scrollbar ?? {}),
++                horizontal: 'auto',
++                horizontalScrollbarSize: 8
++            }
++        } as MonacoEditor.IOptions;
++    }
++
++    protected clearVisibilityObservation(): void {
++        if (this.visibilityObserver) {
++            this.visibilityObserver.disconnect();
++            this.visibilityObserver = undefined;
++        }
++    }
++
++    protected observeEditorVisibility(): void {
++        const viewportService = this.props.notebookViewportService;
++        const container = this.container;
++        if (!viewportService || !container) {
++            this.initEditor();
++            return;
++        }
++        if (viewportService.isElementInViewport(container)) {
++            this.initEditor();
++            return;
++        }
++        if (typeof IntersectionObserver !== 'undefined') {
++            let root: Element | null = null;
++            try {
++                root = typeof container.closest === 'function' ? container.closest('.theia-notebook-viewport') : null;
++            } catch {
++                root = null;
++            }
++            try {
++                const observer = new IntersectionObserver(entries => {
++                    if (this.unmounted || this.editor) {
++                        return;
++                    }
++                    for (const entry of entries) {
++                        if (!entry.isIntersecting || entry.target !== this.container) {
++                            continue;
++                        }
++                        this.clearVisibilityObservation();
++                        if (!this.editor && this.container) {
++                            scheduleDeferredEditorInit(() => {
++                                if (!this.unmounted && !this.editor && this.container) {
++                                    return this.initEditor();
++                                }
++                                return undefined;
++                            });
++                        }
++                        return;
++                    }
++                }, { root });
++                this.visibilityObserver = observer;
++                observer.observe(container);
++                return;
++            } catch {
++                this.clearVisibilityObservation();
++            }
++        }
++        const disposable = viewportService.onDidChangeViewport(() => {
++            if (!this.editor && this.container && viewportService.isElementInViewport(this.container)) {
++                this.initEditor();
++                disposable.dispose();
++            }
++        });
++        this.toDispose.push(disposable);
++    }
++
++    protected markEditorCell(active: boolean): void {
++        if (active) {
++            if (this.props.workbenchCodeWrapping === undefined) {
++                return;
++            }
++            const cellElement = this.container?.closest?.('.theia-notebook-cell') as HTMLElement | null;
++            if (cellElement) {
++                cellElement.classList.add('theia-notebook-cell-has-editor');
++                this.editorCellElement = cellElement;
++            }
++            return;
++        }
++        this.editorCellElement?.classList.remove('theia-notebook-cell-has-editor');
++        this.editorCellElement = undefined;
++    }
++
+     protected disposeEditor(): void {
++        this.clearVisibilityObservation();
++        this.markEditorCell(false);
+         if (this.editor) {
+             this.props.notebookCellEditorService.editorDisposed(this.editor.uri);
+         }
++        this.selectionBlurDisposable?.dispose();
++        this.selectionBlurDisposable = undefined;
+         this.toDispose.dispose();
+         this.toDispose = new DisposableCollection();
+     }
+ 
++    protected subscribeSelectionBlur(): void {
++        if (this.selectionBlurDisposable) {
++            return;
++        }
++        this.selectionBlurDisposable = this.props.notebookViewModel.onDidChangeSelectedCell(e => {
++            if (e.cell === this.props.cell) {
++                return;
++            }
++            const hadTextFocus = this.editor?.getControl().hasTextFocus() ?? false;
++            this.selectionBlurDisposable?.dispose();
++            this.selectionBlurDisposable = undefined;
++            if (hadTextFocus) {
++                this.blurEditor();
++            }
++        });
++    }
++
+     protected centerEditorInView(): void {
+         const editorDomNode = this.editor?.getControl().getDomNode();
+         if (editorDomNode) {
+@@ -186,20 +344,28 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+     }
+ 
+     protected async initEditor(): Promise<void> {
++        this.clearVisibilityObservation();
+         const { cell, notebookModel, monacoServices } = this.props;
+         if (this.container) {
+             const editorNode = this.container;
+             editorNode.style.height = '';
+             const editorModel = await cell.resolveTextModel();
++            // The component may unmount (or its container may change) while the
++            // cell text model resolves. Never construct or register a Monaco
++            // editor after unmount.
++            if (this.unmounted || this.editor || this.container !== editorNode) {
++                return;
++            }
+             const uri = cell.uri;
+             this.editor = new SimpleMonacoEditor(uri,
+                 editorModel,
+                 editorNode,
+                 monacoServices,
+-                { ...DEFAULT_EDITOR_OPTIONS, ...cell.editorOptions },
++                { ...DEFAULT_EDITOR_OPTIONS, ...this.collectEditorOptions(cell.editorOptions) },
+                 [[IContextKeyService, this.props.notebookContextManager.scopedStore]],
+                 { contributions: EditorExtensionsRegistry.getEditorContributions().filter(c => c.id !== 'editor.contrib.findController') });
+             this.toDispose.push(this.editor);
++            this.markEditorCell(true);
+             // Monaco's EditContext API uses a plain <div> for text input instead of a <textarea>.
+             // PerfectScrollbar's keyboard handler checks isEditable(activeElement) which only recognizes
+             // input/textarea/select/button/[contenteditable] elements. Setting contenteditable on the
+@@ -218,10 +384,13 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+                 notebookModel.cellDirtyChanged(cell, true);
+             }));
+             this.toDispose.push(this.editor.getControl().onDidFocusEditorText(() => {
++                this.subscribeSelectionBlur();
+                 this.props.notebookViewModel.setSelectedCell(cell, false);
+                 this.props.notebookCellEditorService.editorFocusChanged(this.editor);
+             }));
+             this.toDispose.push(this.editor.getControl().onDidBlurEditorText(() => {
++                this.selectionBlurDisposable?.dispose();
++                this.selectionBlurDisposable = undefined;
+                 if (this.props.notebookCellEditorService.getActiveCell()?.uri.toString() === this.props.cell.uri.toString()) {
+                     this.props.notebookCellEditorService.editorFocusChanged(undefined);
+                 }
+@@ -277,19 +446,23 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+     }
+ 
+     protected setContainer(component: HTMLDivElement | null): void {
++        const next = component ?? undefined;
++        if (this.container === next) {
++            return;
++        }
+         if (this.resizeObserver && this.container) {
+             this.resizeObserver.unobserve(this.container);
+         }
+ 
+-        this.container = component ?? undefined;
++        this.container = next;
+ 
+         if (this.container) {
+-            if (!this.resizeObserver) {
++            if (!this.resizeObserver && typeof ResizeObserver !== 'undefined') {
+                 this.resizeObserver = new ResizeObserver(() => {
+                     this.handleResize();
+                 });
+             }
+-            this.resizeObserver.observe(this.container);
++            this.resizeObserver?.observe(this.container);
+         }
+     };
+ 
+@@ -302,9 +475,22 @@ export class CellEditor extends React.Component<CellEditorProps, {}> {
+         return this.props.cell.text.split(OS.backend.EOL).length * lineHeight + 10 + 7 + 'px';
+     }
+ 
++    override shouldComponentUpdate(nextProps: CellEditorProps): boolean {
++        const props = this.props;
++        return nextProps.cell !== props.cell ||
++            nextProps.notebookModel !== props.notebookModel ||
++            nextProps.notebookViewModel !== props.notebookViewModel ||
++            nextProps.monacoServices !== props.monacoServices ||
++            nextProps.notebookContextManager !== props.notebookContextManager ||
++            nextProps.notebookCellEditorService !== props.notebookCellEditorService ||
++            nextProps.notebookViewportService !== props.notebookViewportService ||
++            nextProps.fontInfo !== props.fontInfo ||
++            nextProps.workbenchCodeWrapping !== props.workbenchCodeWrapping;
++    }
++
+     override render(): React.ReactNode {
+         return <div className='theia-notebook-cell-editor' id={this.props.cell.uri.toString()}
+-            ref={container => this.setContainer(container)} style={{ height: this.editor ? undefined : this.estimateHeight() }}>
++            ref={this.containerRef} style={{ height: this.editor ? undefined : this.estimateHeight() }}>
+         </div >;
+     }
+ 
+diff --git a/node_modules/@theia/notebook/src/browser/view/notebook-cell-list-view.tsx b/node_modules/@theia/notebook/src/browser/view/notebook-cell-list-view.tsx
+index 4a6edf2..8e7cbfa 100644
+--- a/node_modules/@theia/notebook/src/browser/view/notebook-cell-list-view.tsx
++++ b/node_modules/@theia/notebook/src/browser/view/notebook-cell-list-view.tsx
+@@ -31,12 +31,172 @@ export interface CellRenderer {
+     renderDragImage(cell: NotebookCellModel): HTMLElement
+ }
+ 
++interface CellHeightObservation {
++    cell: NotebookCellModel;
++    observer?: ResizeObserver;
++    pendingCleanup: boolean;
++}
++
++const cellHeightObservations = new WeakMap<HTMLDivElement, CellHeightObservation>();
++const cellHeightElements = new WeakMap<NotebookCellModel, HTMLDivElement>();
++
++function setCellHeight(cell: NotebookCellModel, height: number): void {
++    try {
++        cell.cellHeight = height;
++    } catch {
++        // Ignore writes to a cell model that is disposing.
++    }
++}
++
++function measureCellHeight(element: HTMLDivElement, cell: NotebookCellModel): void {
++    let height = 0;
++    try {
++        height = element.getBoundingClientRect().height ?? 0;
++    } catch {
++        height = 0;
++    }
++    setCellHeight(cell, height);
++}
++
++function measureCellHeightFromEntry(entry: ResizeObserverEntry, cell: NotebookCellModel): boolean {
++    const borderBoxSize = (entry as unknown as { borderBoxSize?: ResizeObserverSize | readonly ResizeObserverSize[] }).borderBoxSize;
++    const size = Array.isArray(borderBoxSize) ? borderBoxSize[0] : borderBoxSize;
++    if (size && typeof size.blockSize === 'number' && Number.isFinite(size.blockSize)) {
++        setCellHeight(cell, size.blockSize);
++        return true;
++    }
++    return false;
++}
++
++function scheduleCellHeightMeasure(element: HTMLDivElement, cell: NotebookCellModel): void {
++    const run = (): void => {
++        if (cellHeightObservations.get(element)?.cell !== cell || isElementDetached(element)) {
++            return;
++        }
++        measureCellHeight(element, cell);
++    };
++    if (typeof requestAnimationFrame === 'function') {
++        requestAnimationFrame(run);
++    } else if (typeof setTimeout === 'function') {
++        setTimeout(run, 0);
++    } else {
++        run();
++    }
++}
++
++function isElementDetached(element: HTMLDivElement): boolean {
++    if (typeof element.isConnected === 'boolean') {
++        return !element.isConnected;
++    }
++    if (typeof document !== 'undefined' && typeof document.contains === 'function') {
++        try {
++            return !document.contains(element);
++        } catch {
++            return false;
++        }
++    }
++    return false;
++}
++
++function scheduleCellHeightCleanup(element: HTMLDivElement, cell: NotebookCellModel, observation: CellHeightObservation): void {
++    if (observation.pendingCleanup) {
++        return;
++    }
++    observation.pendingCleanup = true;
++    const run = (): void => {
++        if (!observation.pendingCleanup) {
++            return;
++        }
++        observation.pendingCleanup = false;
++        if (cellHeightObservations.get(element) !== observation) {
++            return;
++        }
++        if (!isElementDetached(element)) {
++            return;
++        }
++        observation.observer?.disconnect();
++        cellHeightObservations.delete(element);
++        if (cellHeightElements.get(cell) === element) {
++            cellHeightElements.delete(cell);
++        }
++    };
++    if (typeof queueMicrotask === 'function') {
++        queueMicrotask(run);
++    } else {
++        Promise.resolve().then(run);
++    }
++}
++
+ export function observeCellHeight(ref: HTMLDivElement | null, cell: NotebookCellModel): void {
+-    if (ref) {
+-        cell.cellHeight = ref?.getBoundingClientRect().height ?? 0;
+-        new ResizeObserver(entries =>
+-            cell.cellHeight = ref?.getBoundingClientRect().height ?? 0
+-        ).observe(ref);
++    if (!ref) {
++        const element = cellHeightElements.get(cell);
++        if (!element) {
++            return;
++        }
++        const observation = cellHeightObservations.get(element);
++        if (observation && observation.cell === cell) {
++            scheduleCellHeightCleanup(element, cell, observation);
++        }
++        return;
++    }
++    const existing = cellHeightObservations.get(ref);
++    if (existing) {
++        existing.pendingCleanup = false;
++        if (existing.cell === cell) {
++            cellHeightElements.set(cell, ref);
++            return;
++        }
++        const previousCell = existing.cell;
++        if (cellHeightElements.get(previousCell) === ref) {
++            cellHeightElements.delete(previousCell);
++        }
++        const otherElement = cellHeightElements.get(cell);
++        if (otherElement && otherElement !== ref) {
++            const otherObservation = cellHeightObservations.get(otherElement);
++            if (otherObservation?.cell === cell) {
++                otherObservation.observer?.disconnect();
++                cellHeightObservations.delete(otherElement);
++            }
++        }
++        existing.cell = cell;
++        cellHeightElements.set(cell, ref);
++        scheduleCellHeightMeasure(ref, cell);
++        return;
++    }
++    const previousElement = cellHeightElements.get(cell);
++    if (previousElement && previousElement !== ref) {
++        const previousObservation = cellHeightObservations.get(previousElement);
++        if (previousObservation?.cell === cell) {
++            previousObservation.observer?.disconnect();
++            cellHeightObservations.delete(previousElement);
++        }
++    }
++    const observation: CellHeightObservation = { cell, pendingCleanup: false };
++    if (typeof ResizeObserver !== 'undefined') {
++        try {
++            const onResize = (entries: ResizeObserverEntry[]): void => {
++                const entry = Array.isArray(entries) && entries.length > 0
++                    ? (entries.find(candidate => candidate.target === ref) ?? entries[0])
++                    : undefined;
++                if (entry && measureCellHeightFromEntry(entry, observation.cell)) {
++                    return;
++                }
++                measureCellHeight(ref, observation.cell);
++            };
++            const observer = new ResizeObserver(onResize);
++            observation.observer = observer;
++            observer.observe(ref);
++        } catch {
++            observation.observer?.disconnect();
++            observation.observer = undefined;
++        }
++    }
++    cellHeightObservations.set(ref, observation);
++    cellHeightElements.set(cell, ref);
++    if (!observation.observer) {
++        // ResizeObserver delivers the initial measurement after layout; only
++        // fall back to a deferred read when the observer is unavailable.
++        scheduleCellHeightMeasure(ref, cell);
+     }
+ }
+ 
+@@ -56,29 +216,218 @@ interface NotebookCellListState {
+     dragOverIndicator: { cell: NotebookCellModel, position: 'top' | 'bottom' } | undefined;
+ }
+ 
++export interface NotebookCellListCallbacks {
++    onSelectCell(cell: NotebookCellModel): void;
++    onDragEnd(): void;
++    onDragOverCell(event: React.DragEvent<HTMLLIElement>, cell: NotebookCellModel): void;
++    onDropCell(event: React.DragEvent<HTMLLIElement>, index: number): void;
++    onDragOverDivider(event: React.DragEvent<HTMLLIElement>, cell: NotebookCellModel | undefined, position: 'top' | 'bottom'): void;
++    onDropDivider(event: React.DragEvent<HTMLLIElement>, dropIndex: number): void;
++    onAddNewCell(handler: (...args: unknown[]) => void, index: number): void;
++    isEnabled(): boolean;
++}
++
++export interface NotebookCellRowProps {
++    renderers: Map<CellKind, CellRenderer>;
++    notebookModel: NotebookModel;
++    notebookViewModel: NotebookViewModel;
++    cell: NotebookCellModel;
++    index: number;
++    selected: boolean;
++    scrollIntoView: boolean;
++    enabled: boolean;
++    dropIndicator: 'top' | 'bottom' | undefined;
++    toolbarRenderer: NotebookCellToolbarFactory;
++    callbacks: NotebookCellListCallbacks;
++}
++
++interface NotebookCellContentProps {
++    renderer: CellRenderer;
++    notebookModel: NotebookModel;
++    cell: NotebookCellModel;
++    index: number;
++}
++
++const NotebookCellContent = React.memo(function NotebookCellContent({ renderer, notebookModel, cell, index }: NotebookCellContentProps) {
++    return <>{renderer.render(notebookModel, cell, index)}</>;
++});
++
++interface NotebookCellSidebarContentProps {
++    renderer: CellRenderer;
++    notebookModel: NotebookModel;
++    cell: NotebookCellModel;
++}
++
++const NotebookCellSidebarContent = React.memo(function NotebookCellSidebarContent({ renderer, notebookModel, cell }: NotebookCellSidebarContentProps) {
++    return <>{renderer.renderSidebar(notebookModel, cell)}</>;
++});
++
++interface NotebookCellToolbarProps {
++    toolbarRenderer: NotebookCellToolbarFactory;
++    notebookModel: NotebookModel;
++    cell: NotebookCellModel;
++}
++
++const NotebookCellToolbarContent = React.memo(function NotebookCellToolbarContent({ toolbarRenderer, notebookModel, cell }: NotebookCellToolbarProps) {
++    return <>{toolbarRenderer.renderCellToolbar(NotebookCellActionContribution.ACTION_MENU, cell, {
++        contextMenuArgs: () => [cell],
++        commandArgs: () => [notebookModel, cell]
++    })}</>;
++});
++
++function NotebookCellRowComponent(props: NotebookCellRowProps): React.JSX.Element {
++    const {
++        renderers, notebookModel, notebookViewModel, cell, index, selected, scrollIntoView, enabled, dropIndicator,
++        toolbarRenderer, callbacks
++    } = props;
++    const rowRef = React.useRef<HTMLLIElement>(null);
++    React.useLayoutEffect(() => {
++        if (!selected || !scrollIntoView) {
++            return;
++        }
++        const row = rowRef.current;
++        if (!row) {
++            return;
++        }
++        const initialTopSelection = index === 0 && !!row.closest('.theia-notebook-cell-list')?.hasAttribute('data-nuke-initial-open');
++        if (!initialTopSelection) {
++            row.scrollIntoView({ block: 'nearest' });
++        }
++        const cellViewModel = notebookViewModel.cellViewModels.get(cell.handle);
++        if (cell.cellKind === CellKind.Markup && !cellViewModel?.editing) {
++            row.focus();
++        }
++    }, [selected, scrollIntoView, cell, notebookViewModel]);
++    const renderer = renderers.get(cell.cellKind);
++    if (!renderer) {
++        throw new Error(`No renderer found for cell type ${cell.cellKind}`);
++    }
++    const cellKindClass = cell.cellKind === CellKind.Code
++        ? ' theia-notebook-cell-code'
++        : cell.cellKind === CellKind.Markup
++            ? ' theia-notebook-cell-markdown'
++            : ' theia-notebook-cell-raw';
++    return <>
++        <CellDropIndicator visible={dropIndicator === 'top'} />
++        <li className={'theia-notebook-cell' + cellKindClass + (selected ? ' focused' : '') + (enabled ? ' draggable' : '')}
++            onDragEnd={() => callbacks.onDragEnd()}
++            onDragOver={e => callbacks.onDragOverCell(e, cell)}
++            onDrop={e => callbacks.onDropCell(e, index)}
++            draggable={true}
++            tabIndex={-1}
++            data-cell-handle={cell.handle}
++            ref={rowRef}
++            onClick={() => callbacks.onSelectCell(cell)}
++        >
++            <div className='theia-notebook-cell-sidebar'>
++                <div className={'theia-notebook-cell-marker' + (selected ? ' theia-notebook-cell-marker-selected' : '')}></div>
++                <NotebookCellSidebarContent renderer={renderer} notebookModel={notebookModel} cell={cell} />
++            </div>
++            <div className='theia-notebook-cell-content'>
++                <NotebookCellContent renderer={renderer} notebookModel={notebookModel} cell={cell} index={index} />
++            </div>
++            {selected &&
++                <NotebookCellToolbarContent toolbarRenderer={toolbarRenderer} notebookModel={notebookModel} cell={cell} />
++            }
++        </li>
++        <CellDropIndicator visible={dropIndicator === 'bottom'} />
++    </>;
++}
++
++export function areNotebookCellRowPropsEqual(prev: NotebookCellRowProps, next: NotebookCellRowProps): boolean {
++    return prev === next || (
++        prev.cell === next.cell &&
++        prev.index === next.index &&
++        prev.selected === next.selected &&
++        prev.scrollIntoView === next.scrollIntoView &&
++        prev.enabled === next.enabled &&
++        prev.dropIndicator === next.dropIndicator &&
++        prev.renderers === next.renderers &&
++        prev.notebookModel === next.notebookModel &&
++        prev.notebookViewModel === next.notebookViewModel &&
++        prev.toolbarRenderer === next.toolbarRenderer &&
++        prev.callbacks === next.callbacks
++    );
++}
++
++export const NotebookCellRow = React.memo(NotebookCellRowComponent, areNotebookCellRowPropsEqual);
++
++interface NotebookCellDividerSlotProps {
++    menuRegistry: MenuModelRegistry;
++    addIndex: number;
++    dropIndex: number;
++    dragCell: NotebookCellModel | undefined;
++    position: 'top' | 'bottom';
++    callbacks: NotebookCellListCallbacks;
++}
++
++const NotebookCellDividerSlot = React.memo(function NotebookCellDividerSlot({
++    menuRegistry, addIndex, dropIndex, dragCell, position, callbacks
++}: NotebookCellDividerSlotProps) {
++    return <NotebookCellDivider
++        menuRegistry={menuRegistry}
++        isVisible={callbacks.isEnabled}
++        onAddNewCell={handler => callbacks.onAddNewCell(handler, addIndex)}
++        onDrop={e => callbacks.onDropDivider(e, dropIndex)}
++        onDragOver={e => callbacks.onDragOverDivider(e, dragCell, position)}
++    />;
++});
++
++interface CachedListElement {
++    readonly signature: readonly unknown[];
++    readonly element: React.ReactNode;
++}
++
++function elementSignatureMatches(previous: readonly unknown[], next: readonly unknown[]): boolean {
++    if (previous.length !== next.length) {
++        return false;
++    }
++    for (let index = 0; index < previous.length; index++) {
++        if (previous[index] !== next[index]) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ export class NotebookCellListView extends React.Component<CellListProps, NotebookCellListState> {
+ 
+     protected toDispose = new DisposableCollection();
+ 
+     protected static dragGhost: HTMLElement | undefined;
+     protected cellListRef = React.createRef<HTMLUListElement>();
++    protected dividerElementCache = new Map<string, CachedListElement>();
++    protected rowElementCache = new Map<string, CachedListElement>();
++    protected cachedCellCount = -1;
++    protected initialRender = true;
++
++    protected readonly callbacks: NotebookCellListCallbacks = {
++        onSelectCell: cell => this.onSelectCell(cell),
++        onDragEnd: () => this.onDragEnd(),
++        onDragOverCell: (event, cell) => this.onDragOver(event, cell),
++        onDropCell: (event, index) => this.onDrop(event, index),
++        onDragOverDivider: (event, cell, position) => this.onDragOver(event, cell, position),
++        onDropDivider: (event, dropIndex) => this.onDrop(event, dropIndex),
++        onAddNewCell: (handler, index) => this.onAddNewCell(handler, index),
++        isEnabled: () => this.isEnabled()
++    };
+ 
+     constructor(props: CellListProps) {
+         super(props);
+         this.state = { selectedCell: props.notebookViewModel.selectedCell, dragOverIndicator: undefined, scrollIntoView: true };
+         this.toDispose.push(props.notebookModel.onDidAddOrRemoveCell(e => {
+             if (e.newCellIds && e.newCellIds.length > 0) {
+-                this.setState({
+-                    ...this.state,
++                this.setState(prev => ({
++                    ...prev,
+                     selectedCell: props.notebookViewModel.selectedCell,
+                     scrollIntoView: true
+-                });
++                }));
+             } else {
+-                this.setState({
+-                    ...this.state,
++                this.setState(prev => ({
++                    ...prev,
+                     selectedCell: props.notebookViewModel.selectedCell,
+                     scrollIntoView: false
+-                });
++                }));
+             }
+         }));
+ 
+@@ -90,11 +439,11 @@ export class NotebookCellListView extends React.Component<CellListProps, Noteboo
+         }));
+ 
+         this.toDispose.push(props.notebookViewModel.onDidChangeSelectedCell(e => {
+-            this.setState({
+-                ...this.state,
++            this.setState(prev => ({
++                ...prev,
+                 selectedCell: e.cell,
+                 scrollIntoView: e.scrollIntoView
+-            });
++            }));
+         }));
+ 
+         this.toDispose.push(onDomEvent(document, 'focusin', () => {
+@@ -116,69 +465,125 @@ export class NotebookCellListView extends React.Component<CellListProps, Noteboo
+         }));
+     }
+ 
++    override componentDidMount(): void {
++        this.initialRender = false;
++        const clear = (): void => {
++            this.cellListRef.current?.removeAttribute('data-nuke-initial-open');
++        };
++        if (typeof queueMicrotask === 'function') {
++            queueMicrotask(clear);
++        } else {
++            Promise.resolve().then(clear);
++        }
++    }
++
+     override componentWillUnmount(): void {
+         this.toDispose.dispose();
+     }
+ 
+-    override render(): React.ReactNode {
+-        return <ul className='theia-notebook-cell-list' ref={this.cellListRef} onDragStart={e => this.onDragStart(e)}>
+-            {this.props.notebookModel.getVisibleCells()
+-                .map((cell, index) => {
+-                    const cellViewModel = this.props.notebookViewModel.cellViewModels.get(cell.handle);
+-                    return <React.Fragment key={'cell-' + cell.handle}>
+-                        <NotebookCellDivider
+-                            menuRegistry={this.props.menuRegistry}
+-                            isVisible={() => this.isEnabled()}
+-                            onAddNewCell={handler => this.onAddNewCell(handler, index)}
+-                            onDrop={e => this.onDrop(e, index)}
+-                            onDragOver={e => this.onDragOver(e, cell, 'top')} />
+-                        <CellDropIndicator visible={this.shouldRenderDragOverIndicator(cell, 'top')} />
+-                        <li className={'theia-notebook-cell' + (this.state.selectedCell === cell ? ' focused' : '') + (this.isEnabled() ? ' draggable' : '')}
+-                            onDragEnd={e => {
+-                                NotebookCellListView.dragGhost?.remove();
+-                                this.setState({ ...this.state, dragOverIndicator: undefined });
+-                            }}
+-                            onDragOver={e => this.onDragOver(e, cell)}
+-                            onDrop={e => this.onDrop(e, index)}
+-                            draggable={true}
+-                            tabIndex={-1}
+-                            data-cell-handle={cell.handle}
+-                            ref={ref => {
+-                                if (ref && cell === this.state.selectedCell && this.state.scrollIntoView) {
+-                                    ref.scrollIntoView({ block: 'nearest' });
+-                                    if (cell.cellKind === CellKind.Markup && !cellViewModel?.editing) {
+-                                        ref.focus();
+-                                    }
+-                                }
+-                            }}
+-                            onClick={e => {
+-                                this.setState({ ...this.state, selectedCell: cell });
+-                                this.props.notebookViewModel.setSelectedCell(cell, false);
+-                            }}
+-                        >
+-                            <div className='theia-notebook-cell-sidebar'>
+-                                <div className={'theia-notebook-cell-marker' + (this.state.selectedCell === cell ? ' theia-notebook-cell-marker-selected' : '')}></div>
+-                                {this.renderCellSidebar(cell)}
+-                            </div>
+-                            <div className='theia-notebook-cell-content'>
+-                                {this.renderCellContent(cell, index)}
+-                            </div>
+-                            {this.state.selectedCell === cell &&
+-                                this.props.toolbarRenderer.renderCellToolbar(NotebookCellActionContribution.ACTION_MENU, cell, {
+-                                    contextMenuArgs: () => [cell], commandArgs: () => [this.props.notebookModel, cell]
+-                                })
+-                            }
+-                        </li>
+-                        <CellDropIndicator visible={this.shouldRenderDragOverIndicator(cell, 'bottom')} />
+-                    </React.Fragment>;
+-                })
++    protected cachedElement(
++        cache: Map<string, CachedListElement>,
++        key: string,
++        signature: readonly unknown[],
++        create: () => React.ReactNode
++    ): React.ReactNode {
++        const existing = cache.get(key);
++        if (existing && elementSignatureMatches(existing.signature, signature)) {
++            return existing.element;
++        }
++        const element = create();
++        cache.set(key, { signature, element });
++        return element;
++    }
++
++    protected pruneElementCaches(cells: readonly NotebookCellModel[]): void {
++        if (this.cachedCellCount === cells.length) {
++            return;
++        }
++        this.cachedCellCount = cells.length;
++        const handles = new Set(cells.map(cell => cell.handle));
++        for (const key of this.dividerElementCache.keys()) {
++            if (key === 'divider-end') {
++                continue;
+             }
+-            <NotebookCellDivider
++            if (!handles.has(Number(key.slice('divider-'.length)))) {
++                this.dividerElementCache.delete(key);
++            }
++        }
++        for (const key of this.rowElementCache.keys()) {
++            if (!handles.has(Number(key.slice('cell-'.length)))) {
++                this.rowElementCache.delete(key);
++            }
++        }
++    }
++
++    override render(): React.ReactNode {
++        const cells = this.props.notebookModel.getVisibleCells();
++        const isEnabled = this.isEnabled();
++        const selectedCell = this.state.selectedCell;
++        const dragOverIndicator = this.state.dragOverIndicator;
++        const scrollIntoView = this.state.scrollIntoView;
++        this.pruneElementCaches(cells);
++        const children: React.ReactNode[] = [];
++        for (let index = 0; index < cells.length; index++) {
++            const cell = cells[index];
++            const dividerKey = 'divider-' + cell.handle;
++            children.push(this.cachedElement(
++                this.dividerElementCache,
++                dividerKey,
++                [this.props.menuRegistry, index, index, cell, 'top', this.callbacks],
++                () => <NotebookCellDividerSlot
++                    key={dividerKey}
++                    menuRegistry={this.props.menuRegistry}
++                    addIndex={index}
++                    dropIndex={index}
++                    dragCell={cell}
++                    position='top'
++                    callbacks={this.callbacks}
++                />
++            ));
++            const selected = selectedCell === cell;
++            const cellScrollIntoView = selected && scrollIntoView;
++            const dropIndicator = dragOverIndicator && dragOverIndicator.cell === cell ? dragOverIndicator.position : undefined;
++            const rowKey = 'cell-' + cell.handle;
++            children.push(this.cachedElement(
++                this.rowElementCache,
++                rowKey,
++                [this.props.renderers, this.props.notebookModel, this.props.notebookViewModel, cell, index,
++                    selected, cellScrollIntoView, isEnabled, dropIndicator, this.props.toolbarRenderer, this.callbacks],
++                () => <NotebookCellRow
++                    key={rowKey}
++                    renderers={this.props.renderers}
++                    notebookModel={this.props.notebookModel}
++                    notebookViewModel={this.props.notebookViewModel}
++                    cell={cell}
++                    index={index}
++                    selected={selected}
++                    scrollIntoView={cellScrollIntoView}
++                    enabled={isEnabled}
++                    dropIndicator={dropIndicator}
++                    toolbarRenderer={this.props.toolbarRenderer}
++                    callbacks={this.callbacks}
++                />
++            ));
++        }
++        const endDragCell = cells[cells.length - 1];
++        children.push(this.cachedElement(
++            this.dividerElementCache,
++            'divider-end',
++            [this.props.menuRegistry, cells.length, cells.length - 1, endDragCell, 'bottom', this.callbacks],
++            () => <NotebookCellDividerSlot
++                key='divider-end'
+                 menuRegistry={this.props.menuRegistry}
+-                isVisible={() => this.isEnabled()}
+-                onAddNewCell={handler => this.onAddNewCell(handler, this.props.notebookModel.cells.length)}
+-                onDrop={e => this.onDrop(e, this.props.notebookModel.cells.length - 1)}
+-                onDragOver={e => this.onDragOver(e, this.props.notebookModel.cells[this.props.notebookModel.cells.length - 1], 'bottom')} />
++                addIndex={cells.length}
++                dropIndex={cells.length - 1}
++                dragCell={endDragCell}
++                position='bottom'
++                callbacks={this.callbacks}
++            />
++        ));
++        return <ul className='theia-notebook-cell-list' ref={this.cellListRef} data-nuke-initial-open={this.initialRender ? '' : undefined} onDragStart={e => this.onDragStart(e)}>
++            {children}
+         </ul>;
+     }
+ 
+@@ -198,6 +603,17 @@ export class NotebookCellListView extends React.Component<CellListProps, Noteboo
+         return renderer.renderSidebar(this.props.notebookModel, cell);
+     }
+ 
++    protected onSelectCell(cell: NotebookCellModel): void {
++        this.props.notebookViewModel.setSelectedCell(cell, false);
++    }
++
++    protected onDragEnd(): void {
++        NotebookCellListView.dragGhost?.remove();
++        if (this.state.dragOverIndicator !== undefined) {
++            this.setState(prev => ({ ...prev, dragOverIndicator: undefined }));
++        }
++    }
++
+     protected onDragStart(event: React.DragEvent<HTMLElement>): void {
+         event.stopPropagation();
+         if (!this.isEnabled()) {
+@@ -224,14 +640,22 @@ export class NotebookCellListView extends React.Component<CellListProps, Noteboo
+         event.dataTransfer.setData('text/plain', this.props.notebookModel.cells[index].source);
+     }
+ 
+-    protected onDragOver(event: React.DragEvent<HTMLLIElement>, cell: NotebookCellModel, position?: 'top' | 'bottom'): void {
++    protected onDragOver(event: React.DragEvent<HTMLLIElement>, cell: NotebookCellModel | undefined, position?: 'top' | 'bottom'): void {
+         if (!this.isEnabled()) {
+             return;
+         }
+         event.preventDefault();
+         event.stopPropagation();
++        if (!cell) {
++            return;
++        }
++        const nextPosition = position ?? (event.nativeEvent.offsetY < event.currentTarget.clientHeight / 2 ? 'top' : 'bottom');
++        const current = this.state.dragOverIndicator;
++        if (current && current.cell === cell && current.position === nextPosition) {
++            return;
++        }
+         // show indicator
+-        this.setState({ ...this.state, dragOverIndicator: { cell, position: position ?? event.nativeEvent.offsetY < event.currentTarget.clientHeight / 2 ? 'top' : 'bottom' } });
++        this.setState(prev => ({ ...prev, dragOverIndicator: { cell, position: nextPosition } }));
+     }
+ 
+     protected isEnabled(): boolean {
+@@ -240,7 +664,7 @@ export class NotebookCellListView extends React.Component<CellListProps, Noteboo
+ 
+     protected onDrop(event: React.DragEvent<HTMLLIElement>, dropElementIndex: number): void {
+         if (!this.isEnabled()) {
+-            this.setState({ dragOverIndicator: undefined });
++            this.setState(prev => ({ ...prev, dragOverIndicator: undefined }));
+             return;
+         }
+         const index = parseInt(event.dataTransfer.getData('text/theia-notebook-cell-index'));
+@@ -255,7 +679,7 @@ export class NotebookCellListView extends React.Component<CellListProps, Noteboo
+                 newIdx
+             }], true);
+         }
+-        this.setState({ ...this.state, dragOverIndicator: undefined });
++        this.setState(prev => ({ ...prev, dragOverIndicator: undefined }));
+     }
+ 
+     protected onAddNewCell(handler: (...args: unknown[]) => void, index: number): void {
+diff --git a/node_modules/@theia/notebook/src/browser/view/notebook-code-cell-view.tsx b/node_modules/@theia/notebook/src/browser/view/notebook-code-cell-view.tsx
+index 1246cae..c024c29 100644
+--- a/node_modules/@theia/notebook/src/browser/view/notebook-code-cell-view.tsx
++++ b/node_modules/@theia/notebook/src/browser/view/notebook-code-cell-view.tsx
+@@ -21,7 +21,7 @@ import { NotebookRendererRegistry } from '../notebook-renderer-registry.js';
+ import { NotebookCellModel } from '../view-model/notebook-cell-model.js';
+ import { NotebookModel } from '../view-model/notebook-model.js';
+ import { CellEditor } from './notebook-cell-editor.js';
+-import { CellRenderer, observeCellHeight } from './notebook-cell-list-view.js';
++import { CellRenderer } from './notebook-cell-list-view.js';
+ import { NotebookCellToolbarFactory } from './notebook-cell-toolbar-factory.js';
+ import { NotebookCellActionContribution, NotebookCellCommands } from '../contributions/notebook-cell-actions-contribution.js';
+ import { CellExecution, NotebookExecutionStateService } from '../service/notebook-execution-state-service.js';
+@@ -40,6 +40,64 @@ import { NotebookCellStatusBarItem, NotebookCellStatusBarItemList, NotebookCellS
+ import { LabelParser } from '@theia/core/lib/browser/label-parser';
+ import { NotebookViewModel } from '../view-model/notebook-view-model.js';
+ 
++interface NotebookCodeCellContainerProps {
++    cell: NotebookCellModel;
++    children?: React.ReactNode;
++}
++
++/**
++ * Owns the cell height ResizeObserver for one rendered cell. Using a component
++ * lifecycle instead of an inline ref callback keeps the observer stable across
++ * re-renders and disconnects it when the cell unmounts or changes.
++ */
++class NotebookCodeCellContainer extends React.Component<NotebookCodeCellContainerProps> {
++
++    protected readonly nodeRef = React.createRef<HTMLDivElement>();
++
++    protected resizeObserver?: ResizeObserver;
++
++    override componentDidMount(): void {
++        this.observe();
++    }
++
++    override componentDidUpdate(prevProps: NotebookCodeCellContainerProps): void {
++        if (prevProps.cell !== this.props.cell) {
++            this.unobserve();
++            this.observe();
++        }
++    }
++
++    override componentWillUnmount(): void {
++        this.unobserve();
++    }
++
++    protected observe(): void {
++        const node = this.nodeRef.current;
++        if (!node) {
++            return;
++        }
++        this.updateHeight(node);
++        if (typeof ResizeObserver === 'undefined') {
++            return;
++        }
++        this.resizeObserver = new ResizeObserver(() => this.updateHeight(node));
++        this.resizeObserver.observe(node);
++    }
++
++    protected unobserve(): void {
++        this.resizeObserver?.disconnect();
++        this.resizeObserver = undefined;
++    }
++
++    protected updateHeight(node: HTMLDivElement): void {
++        this.props.cell.cellHeight = node.getBoundingClientRect().height ?? 0;
++    }
++
++    override render(): React.ReactNode {
++        return <div className='theia-notebook-cell-with-sidebar' ref={this.nodeRef}>{this.props.children}</div>;
++    }
++}
++
+ @injectable()
+ export class NotebookCodeCellRenderer implements CellRenderer {
+     @inject(MonacoEditorServices)
+@@ -88,7 +146,7 @@ export class NotebookCodeCellRenderer implements CellRenderer {
+     protected readonly notebookViewModel: NotebookViewModel;
+ 
+     render(notebookModel: NotebookModel, cell: NotebookCellModel, handle: number): React.ReactNode {
+-        return <div className='theia-notebook-cell-with-sidebar' ref={ref => observeCellHeight(ref, cell)}>
++        return <NotebookCodeCellContainer cell={cell}>
+             <div className='theia-notebook-cell-editor-container'>
+                 <CellEditor notebookModel={notebookModel} cell={cell}
+                     notebookViewModel={this.notebookViewModel}
+@@ -104,7 +162,7 @@ export class NotebookCodeCellRenderer implements CellRenderer {
+                     labelParser={this.labelParser}
+                     onClick={() => this.notebookViewModel.cellViewModels.get(cell.handle)?.requestFocusEditor()} />
+             </div >
+-        </div >;
++        </NotebookCodeCellContainer>;
+     }
+ 
+     renderSidebar(notebookModel: NotebookModel, cell: NotebookCellModel): React.ReactNode {
+@@ -214,6 +272,10 @@ export class NotebookCodeCellStatus extends React.Component<NotebookCodeCellStat
+ 
+     protected statusBarItems: NotebookCellStatusBarItemList[] = [];
+ 
++    protected currentInterval: ReturnType<typeof setInterval> | undefined;
++
++    protected unmounted = false;
++
+     constructor(props: NotebookCodeCellStatusProps) {
+         super(props);
+ 
+@@ -221,20 +283,21 @@ export class NotebookCodeCellStatus extends React.Component<NotebookCodeCellStat
+             executionTime: 0
+         };
+ 
+-        let currentInterval: NodeJS.Timeout | undefined;
+         if (props.executionStateService) {
+             this.toDispose.push(props.executionStateService.onDidChangeExecution(event => {
+                 if (event.affectsCell(this.props.cell.uri)) {
+                     this.setState({ currentExecution: event.changed, executionTime: 0 });
+-                    clearInterval(currentInterval);
++                    this.clearExecutionTimer();
+                     if (event.changed?.state === NotebookCellExecutionState.Executing) {
+                         const startTime = Date.now();
+                         // The resolution of the time display is only a single digit after the decimal point.
+                         // Therefore, we only need to update the display every 100ms.
+-                        currentInterval = setInterval(() => {
+-                            this.setState({
+-                                executionTime: Date.now() - startTime
+-                            });
++                        this.currentInterval = setInterval(() => {
++                            if (!this.unmounted) {
++                                this.setState({
++                                    executionTime: Date.now() - startTime
++                                });
++                            }
+                         }, 100);
+                     }
+                 }
+@@ -242,24 +305,42 @@ export class NotebookCodeCellStatus extends React.Component<NotebookCodeCellStat
+         }
+ 
+         this.toDispose.push(props.cell.onDidChangeLanguage(() => {
+-            this.forceUpdate();
++            if (!this.unmounted) {
++                this.forceUpdate();
++            }
+         }));
+ 
+-        this.updateStatusBarItems();
+-        this.props.cellStatusBarService.onDidChangeItems(() => this.updateStatusBarItems());
+-        this.props.notebook.onContentChanged(() => this.updateStatusBarItems());
++        void this.updateStatusBarItems();
++        this.toDispose.push(props.cellStatusBarService.onDidChangeItems(() => void this.updateStatusBarItems()));
++        this.toDispose.push(props.notebook.onContentChanged(() => void this.updateStatusBarItems()));
++    }
++
++    protected clearExecutionTimer(): void {
++        if (this.currentInterval !== undefined) {
++            clearInterval(this.currentInterval);
++            this.currentInterval = undefined;
++        }
+     }
+ 
+     async updateStatusBarItems(): Promise<void> {
+-        this.statusBarItems = await this.props.cellStatusBarService.getStatusBarItemsForCell(
++        if (this.unmounted) {
++            return;
++        }
++        const statusBarItems = await this.props.cellStatusBarService.getStatusBarItemsForCell(
+             this.props.notebook.uri,
+             this.props.notebook.cells.indexOf(this.props.cell),
+             this.props.notebook.viewType,
+             CancellationToken.None);
++        if (this.unmounted) {
++            return;
++        }
++        this.statusBarItems = statusBarItems;
+         this.forceUpdate();
+     }
+ 
+     override componentWillUnmount(): void {
++        this.unmounted = true;
++        this.clearExecutionTimer();
+         this.toDispose.dispose();
+     }
+ 
+diff --git a/node_modules/@theia/notebook/src/browser/view/notebook-markdown-cell-view.tsx b/node_modules/@theia/notebook/src/browser/view/notebook-markdown-cell-view.tsx
+index c114919..590ed12 100644
+--- a/node_modules/@theia/notebook/src/browser/view/notebook-markdown-cell-view.tsx
++++ b/node_modules/@theia/notebook/src/browser/view/notebook-markdown-cell-view.tsx
+@@ -115,7 +115,45 @@ function MarkdownCell({
+ }: MarkdownCellProps): React.JSX.Element {
+     const [editMode, setEditMode] = React.useState(notebookViewModel.cellViewModels.get(cell.handle)?.editing || false);
+     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
+-    let empty = false;
++    const contentRef = React.useRef<HTMLDivElement>(null);
++    const editorRef = React.useCallback((node: HTMLDivElement | null) => {
++        observeCellHeight(node, cell);
++    }, [cell]);
++    const contentElementRef = React.useCallback((node: HTMLDivElement | null) => {
++        contentRef.current = node;
++        observeCellHeight(node, cell);
++    }, [cell]);
++
++    const renderedMarkdown = React.useMemo(() => {
++        const markdownString = new MarkdownStringImpl(cell.source, { supportHtml: true, isTrusted: true });
++        const rendered = markdownRenderer.render(markdownString).element;
++        const children: HTMLElement[] = [];
++        rendered.childNodes.forEach(child => {
++            if (child instanceof HTMLElement) {
++                children.push(child);
++            }
++        });
++        if (children.length === 0) {
++            const italic = document.createElement('i');
++            italic.className = 'theia-notebook-empty-markdown';
++            italic.innerText = nls.localizeByDefault('Empty markdown cell, double-click or press enter to edit.');
++            italic.style.pointerEvents = 'none';
++            children.push(italic);
++            return { children, empty: true };
++        }
++        return { children, empty: false };
++    }, [cell.source]);
++    const markdownContent = renderedMarkdown.children;
++    const empty = renderedMarkdown.empty;
++    const startsWithSectionHeading = !empty
++        && markdownContent.length > 0
++        && (markdownContent[0].tagName === 'H2' || markdownContent[0].tagName === 'H3');
++
++    React.useLayoutEffect(() => {
++        if (!editMode && contentRef.current) {
++            contentRef.current.replaceChildren(...markdownContent);
++        }
++    }, [editMode, markdownContent]);
+ 
+     React.useEffect(() => {
+         if (!editMode) {
+@@ -149,31 +187,10 @@ function MarkdownCell({
+                 instance.unmark();
+             };
+         }
+-    }, [editMode, cell.source]);
+-
+-    let markdownContent: HTMLElement[] = React.useMemo(() => {
+-        const markdownString = new MarkdownStringImpl(cell.source, { supportHtml: true, isTrusted: true });
+-        const rendered = markdownRenderer.render(markdownString).element;
+-        const children: HTMLElement[] = [];
+-        rendered.childNodes.forEach(child => {
+-            if (child instanceof HTMLElement) {
+-                children.push(child);
+-            }
+-        });
+-        return children;
+-    }, [cell.source]);
+-
+-    if (markdownContent.length === 0) {
+-        const italic = document.createElement('i');
+-        italic.className = 'theia-notebook-empty-markdown';
+-        italic.innerText = nls.localizeByDefault('Empty markdown cell, double-click or press enter to edit.');
+-        italic.style.pointerEvents = 'none';
+-        markdownContent = [italic];
+-        empty = true;
+-    }
++    }, [editMode, cell, markdownContent, empty]);
+ 
+     return editMode ?
+-        (<div className='theia-notebook-markdown-editor-container' key="code" ref={ref => observeCellHeight(ref, cell)}>
++        (<div className='theia-notebook-markdown-editor-container' key="code" ref={editorRef}>
+             <CellEditor notebookModel={notebookModel} cell={cell}
+                 notebookViewModel={notebookViewModel}
+                 monacoServices={monacoServices}
+@@ -186,12 +203,9 @@ function MarkdownCell({
+                 labelParser={labelParser}
+                 onClick={() => notebookViewModel.cellViewModels.get(cell.handle)?.requestFocusEditor()} />
+         </div >) :
+-        (<div className='theia-notebook-markdown-content' key="markdown"
++        (<div className={'theia-notebook-markdown-content' + (startsWithSectionHeading ? ' nuke-notebook-workbench-section-start' : '')} key="markdown"
+             onDoubleClick={() => notebookViewModel.cellViewModels.get(cell.handle)?.requestEdit()}
+-            ref={node => {
+-                node?.replaceChildren(...markdownContent);
+-                observeCellHeight(node, cell);
+-            }}
++            ref={contentElementRef}
+         />);
+ }
+ 

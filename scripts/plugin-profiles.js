@@ -12,8 +12,11 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { REQUIRED: REQUIRED_EXTENSIONS, OPTIONAL: OPTIONAL_EXTENSIONS } = require('./extension-catalog.js');
 
 const SUPPORTED_PROFILES = ['legacy', 'bridge', 'native', 'native-with-python', 'minimal'];
+const DEFAULT_PROFILE = 'legacy';
+const COMPATIBILITY_PLUGIN_MANIFEST = path.join(__dirname, 'compatibility-plugins.json');
 
 /**
  * @typedef {{
@@ -21,6 +24,8 @@ const SUPPORTED_PROFILES = ['legacy', 'bridge', 'native', 'native-with-python', 
  *   excludeIds: string[];
  *   excludePrefixes: string[];
  *   requiredProviders: string[];
+ *   requiredExtensions?: string[];
+ *   minimal?: boolean;
  *   notebookExecution: boolean;
  *   nativeExtensions?: string[];
  * }} PluginProfile
@@ -39,6 +44,8 @@ const PROFILES = {
         excludeIds: [],
         excludePrefixes: [],
         requiredProviders: ['ms-python.python', 'ms-toolsai.jupyter'],
+        requiredExtensions: [],
+        minimal: false,
         notebookExecution: false
     },
     bridge: {
@@ -46,6 +53,8 @@ const PROFILES = {
         excludeIds: ['ms-python.python'],
         excludePrefixes: ['ms-python.'],
         requiredProviders: ['ms-toolsai.jupyter'],
+        requiredExtensions: ['nuke-python'],
+        minimal: false,
         notebookExecution: false
     },
     native: {
@@ -53,6 +62,8 @@ const PROFILES = {
         excludeIds: ['ms-python.python', 'ms-toolsai.jupyter'],
         excludePrefixes: ['ms-python.', 'ms-toolsai.'],
         requiredProviders: [],
+        requiredExtensions: ['nuke-notebook', 'nuke-python'],
+        minimal: false,
         notebookExecution: true
     },
     'native-with-python': {
@@ -60,6 +71,8 @@ const PROFILES = {
         excludeIds: ['ms-toolsai.jupyter'],
         excludePrefixes: ['ms-toolsai.'],
         requiredProviders: ['ms-python.python'],
+        requiredExtensions: ['nuke-notebook', 'nuke-python'],
+        minimal: false,
         notebookExecution: true
     },
     minimal: {
@@ -67,6 +80,8 @@ const PROFILES = {
         excludeIds: ['ms-python.python', 'ms-toolsai.jupyter'],
         excludePrefixes: ['ms-python.', 'ms-toolsai.'],
         requiredProviders: [],
+        requiredExtensions: [],
+        minimal: true,
         notebookExecution: false,
         nativeExtensions: []
     }
@@ -98,16 +113,151 @@ function normalizeProfileName(profileName) {
 }
 
 /**
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function unknownProfileMessage(raw) {
+    return (
+        `Unknown plugin profile "${String(raw ?? '')}". Known profiles: ${SUPPORTED_PROFILES.join(', ')}. ` +
+        'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use legacy.'
+    );
+}
+
+/**
+ * Validate and normalize a profile name consistently across Core, scripts,
+ * Electron, Docker and the notebook harness. Unset/empty/whitespace resolves
+ * to the legacy default unless `allowUnset` is false; unknown names throw an
+ * actionable error instead of silently falling back.
+ *
+ * @param {string | undefined} profileName
+ * @param {{ allowUnset?: boolean; defaultProfile?: string }} [options]
+ * @returns {string}
+ */
+function resolveProfileName(profileName, options = {}) {
+    const normalized = normalizeProfileName(profileName);
+    if (!normalized) {
+        if (options.allowUnset === false) {
+            throw new Error(unknownProfileMessage(profileName));
+        }
+        return options.defaultProfile || DEFAULT_PROFILE;
+    }
+    if (!SUPPORTED_PROFILES.includes(normalized)) {
+        throw new Error(unknownProfileMessage(profileName));
+    }
+    return normalized;
+}
+
+/**
+ * Load the pinned Open VSX compatibility provider manifest.
+ *
+ * @param {string} [manifestPath]
+ * @returns {{ schema: number; description?: string; plugins: Record<string, { version: string; url: string }>; excludedExtensionIds: string[] }}
+ */
+function loadCompatibilityPluginManifest(manifestPath = COMPATIBILITY_PLUGIN_MANIFEST) {
+    const resolved = path.resolve(manifestPath);
+    /** @type {any} */
+    let parsed;
+    try {
+        parsed = JSON.parse(fs.readFileSync(resolved, 'utf-8'));
+    } catch (error) {
+        throw new Error(
+            `Could not read pinned compatibility plugin manifest at ${resolved}: ${error instanceof Error ? error.message : String(error)}`
+        );
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.schema !== 1) {
+        throw new Error(`Invalid compatibility plugin manifest at ${resolved}: schema must be 1.`);
+    }
+    if (!parsed.plugins || typeof parsed.plugins !== 'object' || Array.isArray(parsed.plugins)) {
+        throw new Error(`Invalid compatibility plugin manifest at ${resolved}: plugins must be an object.`);
+    }
+    /** @type {Record<string, { version: string; url: string }>} */
+    const plugins = {};
+    for (const [id, entry] of Object.entries(parsed.plugins)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new Error(`Invalid compatibility plugin entry "${id}" in ${resolved}: expected { version, url }.`);
+        }
+        const { version, url } = /** @type {{ version?: unknown; url?: unknown }} */ (entry);
+        if (typeof version !== 'string' || !version.trim()) {
+            throw new Error(`Compatibility plugin "${id}" in ${resolved} has no pinned version.`);
+        }
+        if (typeof url !== 'string' || !/^https?:\/\//.test(url.trim()) || !url.trim().endsWith('.vsix')) {
+            throw new Error(`Compatibility plugin "${id}" in ${resolved} has no pinned .vsix download URL.`);
+        }
+        if (!url.includes(version)) {
+            throw new Error(`Compatibility plugin "${id}" URL in ${resolved} does not include the pinned version "${version}".`);
+        }
+        plugins[id] = { version: version.trim(), url: url.trim() };
+    }
+    if (Object.keys(plugins).length === 0) {
+        throw new Error(`Pinned compatibility plugin manifest at ${resolved} declares no plugins.`);
+    }
+    const excludedExtensionIds = parsed.excludedExtensionIds === undefined ? [] : parsed.excludedExtensionIds;
+    if (
+        !Array.isArray(excludedExtensionIds) ||
+        excludedExtensionIds.some((/** @type {unknown} */ id) => typeof id !== 'string' || !id.trim())
+    ) {
+        throw new Error(`Invalid compatibility plugin manifest at ${resolved}: excludedExtensionIds must be a string array.`);
+    }
+    return {
+        schema: parsed.schema,
+        description: typeof parsed.description === 'string' ? parsed.description : undefined,
+        plugins,
+        excludedExtensionIds: excludedExtensionIds.map((/** @type {string} */ id) => id.trim())
+    };
+}
+
+/**
+ * @param {Record<string, any>} rootPackage
+ * @param {ReturnType<typeof loadCompatibilityPluginManifest>} [manifest]
+ * @returns {Record<string, any>}
+ */
+function mergeCompatibilityPlugins(rootPackage, manifest = loadCompatibilityPluginManifest()) {
+    const pinned = { ...(rootPackage.theiaPlugins || {}) };
+    for (const [id, entry] of Object.entries(manifest.plugins)) {
+        pinned[id] = entry.url;
+    }
+    const rootExcludeIds = Array.isArray(rootPackage.theiaPluginsExcludeIds) ? rootPackage.theiaPluginsExcludeIds : [];
+    return {
+        ...rootPackage,
+        theiaPlugins: pinned,
+        theiaPluginsExcludeIds: [...new Set([...rootExcludeIds, ...manifest.excludedExtensionIds])]
+    };
+}
+
+/**
+ * Read root package.json plus the pinned compatibility manifest for profile
+ * resolution and staging.
+ *
+ * @param {string} rootPackagePath
+ * @param {{ compatibilityManifestPath?: string; compatibilityManifest?: ReturnType<typeof loadCompatibilityPluginManifest> }} [options]
+ */
+function loadPinnedRootPackage(rootPackagePath, options = {}) {
+    const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, 'utf-8'));
+    const compatibilityManifest = options.compatibilityManifest || loadCompatibilityPluginManifest(options.compatibilityManifestPath);
+    return { rootPackage: mergeCompatibilityPlugins(rootPackage, compatibilityManifest), compatibilityManifest };
+}
+
+/**
+ * @param {string} profileName
+ * @param {string} rootPackagePath
+ * @param {{ compatibilityManifestPath?: string; compatibilityManifest?: ReturnType<typeof loadCompatibilityPluginManifest> }} [options]
+ */
+function resolvePluginProfileFromRootPackage(profileName, rootPackagePath, options = {}) {
+    const { rootPackage } = loadPinnedRootPackage(rootPackagePath, options);
+    return resolvePluginProfile(profileName, rootPackage);
+}
+
+/**
  * Resolve one named profile against the root package's pinned plugin manifest.
  *
  * @param {string} profileName
  * @param {{ theiaPlugins?: Record<string, string>; theiaPluginsExcludeIds?: string[] }} rootPackage
  */
 function resolvePluginProfile(profileName, rootPackage) {
-    const canonicalName = normalizeProfileName(profileName);
+    const canonicalName = resolveProfileName(profileName, { allowUnset: false });
     const profile = PROFILES[canonicalName];
     if (!profile) {
-        throw new Error(`Unknown plugin profile "${profileName}". Known profiles: ${SUPPORTED_PROFILES.join(', ')}`);
+        throw new Error(unknownProfileMessage(profileName));
     }
     const pinned = rootPackage.theiaPlugins || {};
     if (Object.keys(pinned).length === 0) {
@@ -150,6 +300,8 @@ function resolvePluginProfile(profileName, rootPackage) {
         description: profile.description,
         notebookExecution: profile.notebookExecution,
         nativeExtensions: profile.nativeExtensions,
+        requiredExtensions: [...(profile.requiredExtensions || [])],
+        minimal: profile.minimal === true,
         plugins: allowedPlugins,
         excludeIds: profile.excludeIds,
         forbiddenIds: [...forbiddenIds],
@@ -202,6 +354,83 @@ function findManifest(root) {
 function isForbiddenPlugin(id, plan) {
     const normalized = normalizeId(id);
     return plan.forbiddenIds.has(normalized) || plan.forbiddenPrefixes.some((prefix) => normalized.startsWith(prefix));
+}
+
+/**
+ * Return the pinned compatibility providers expected for one profile. The
+ * manifest holds all eight Microsoft providers; profiles exclude their
+ * forbidden namespaces (for example native excludes both suites).
+ *
+ * @param {string} profileName
+ * @param {ReturnType<typeof loadCompatibilityPluginManifest>} [manifest]
+ * @returns {Record<string, { version: string; url: string }>}
+ */
+function compatibilityPinsForProfile(profileName, manifest = loadCompatibilityPluginManifest()) {
+    const canonicalName = resolveProfileName(profileName, { allowUnset: false });
+    const profile = PROFILES[canonicalName];
+    const forbiddenIds = new Set(profile.excludeIds.map(normalizeId));
+    const forbiddenPrefixes = profile.excludePrefixes.map(normalizeId);
+    /** @type {Record<string, { version: string; url: string }>} */
+    const pins = {};
+    for (const [id, pin] of Object.entries(manifest.plugins)) {
+        const normalized = normalizeId(id);
+        if (forbiddenIds.has(normalized) || forbiddenPrefixes.some((prefix) => normalized.startsWith(prefix))) {
+            continue;
+        }
+        pins[id] = pin;
+    }
+    return pins;
+}
+
+/**
+ * Verify that every compatibility provider expected for a profile is present
+ * at the exact pinned version. Shared by staging, launch, runtime and packaged
+ * Electron verification so stale/incomplete trees cannot pass one path only.
+ *
+ * @param {string} profileName
+ * @param {Array<{ id?: string; version?: string; packageJson?: any }>} plugins
+ * @param {ReturnType<typeof loadCompatibilityPluginManifest>} [manifest]
+ */
+function validateCompatibilityPluginPins(profileName, plugins, manifest = loadCompatibilityPluginManifest()) {
+    const canonicalName = resolveProfileName(profileName, { allowUnset: false });
+    const pins = compatibilityPinsForProfile(canonicalName, manifest);
+    const installed = new Map();
+    for (const plugin of plugins) {
+        const id = normalizeId(plugin.id || packageId(plugin.packageJson));
+        if (!id) {
+            continue;
+        }
+        const version =
+            typeof plugin.version === 'string'
+                ? plugin.version
+                : typeof plugin.packageJson?.version === 'string'
+                  ? plugin.packageJson.version
+                  : undefined;
+        installed.set(id, version);
+    }
+    const requiredProviders = new Set((PROFILES[canonicalName].requiredProviders || []).map(normalizeId));
+    const errors = [];
+    for (const [id, pin] of Object.entries(pins)) {
+        const normalized = normalizeId(id);
+        if (!installed.has(normalized)) {
+            const missing = requiredProviders.has(normalized)
+                ? `required plugin "${id}" is missing for profile "${canonicalName}" (required provider)`
+                : `Pinned compatibility plugin "${id}" (${pin.version}) is missing for profile "${canonicalName}"`;
+            errors.push(
+                `${missing}. Pinned compatibility version is "${pin.version}". ` +
+                    'Run "yarn download:plugins" for this profile to fetch the complete pinned compatibility manifest.'
+            );
+            continue;
+        }
+        const version = installed.get(normalized);
+        if (version !== pin.version) {
+            errors.push(
+                `Pinned compatibility plugin "${id}" is version "${version ?? 'unknown'}" for profile "${canonicalName}", expected "${pin.version}". ` +
+                    `Remove the stale plugin directory and run "yarn download:plugins" for this profile.`
+            );
+        }
+    }
+    return { valid: errors.length === 0, errors, pins };
 }
 
 /**
@@ -284,11 +513,8 @@ function manifestEntrypointExists(files, entry) {
  * @param {Iterable<string>} [allowedPluginIds] Optional pinned inventory; when omitted only profile/required checks run.
  */
 function validateDeployedPlugins(profileName, plugins, allowedPluginIds) {
-    const canonicalName = normalizeProfileName(profileName);
+    const canonicalName = resolveProfileName(profileName, { allowUnset: false });
     const profile = PROFILES[canonicalName];
-    if (!profile) {
-        throw new Error(`Unknown plugin profile "${profileName}"`);
-    }
     const doomed = {
         forbiddenIds: new Set(profile.excludeIds.map(normalizeId)),
         forbiddenPrefixes: profile.excludePrefixes.map(normalizeId)
@@ -374,10 +600,7 @@ function validateDeployedPlugins(profileName, plugins, allowedPluginIds) {
  * @param {string} [rootPackagePath]
  */
 function verifyPluginDirectory(profileName, dir, rootPackagePath) {
-    const canonicalName = normalizeProfileName(profileName);
-    if (!PROFILES[canonicalName]) {
-        throw new Error(`Unknown plugin profile "${profileName}"`);
-    }
+    const canonicalName = resolveProfileName(profileName, { allowUnset: false });
     if (!fs.existsSync(dir)) {
         throw new Error(`Plugin directory does not exist: ${dir}`);
     }
@@ -422,7 +645,7 @@ function verifyPluginDirectory(profileName, dir, rootPackagePath) {
     }
     let allowedIds;
     if (rootPackagePath) {
-        const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, 'utf-8'));
+        const { rootPackage } = loadPinnedRootPackage(rootPackagePath);
         const plan = resolvePluginProfile(canonicalName, rootPackage);
         const manifestsById = new Map();
         for (const plugin of plugins) {
@@ -433,7 +656,13 @@ function verifyPluginDirectory(profileName, dir, rootPackagePath) {
         }
         allowedIds = computePinnedPluginInventory(plan, manifestsById);
     }
-    return validateDeployedPlugins(canonicalName, plugins, allowedIds);
+    const result = validateDeployedPlugins(canonicalName, plugins, allowedIds);
+    const compatibility = validateCompatibilityPluginPins(canonicalName, plugins);
+    if (!compatibility.valid) {
+        result.errors = [...result.errors, ...compatibility.errors];
+        result.valid = false;
+    }
+    return result;
 }
 
 /**
@@ -465,7 +694,7 @@ function resolvePotentialRealPath(target) {
 }
 
 function stagePluginDirectory(profileName, rootPackagePath, sourceDir, outDir) {
-    const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, 'utf-8'));
+    const { rootPackage, compatibilityManifest } = loadPinnedRootPackage(rootPackagePath);
     const resolved = resolvePluginProfile(profileName, rootPackage);
     if (!fs.existsSync(sourceDir)) {
         throw new Error(`Downloaded plugin directory does not exist: ${sourceDir}`);
@@ -537,6 +766,19 @@ function stagePluginDirectory(profileName, rootPackagePath, sourceDir, outDir) {
         if (!manifestsById.has(plugin.id)) {
             manifestsById.set(plugin.id, plugin.pjson);
         }
+    }
+    const sourceCompatibility = validateCompatibilityPluginPins(
+        resolved.name,
+        sourcePlugins.map((plugin) => ({
+            id: plugin.id,
+            version: typeof plugin.pjson.version === 'string' ? plugin.pjson.version : undefined
+        })),
+        compatibilityManifest
+    );
+    if (!sourceCompatibility.valid) {
+        throw new Error(
+            `Plugin profile "${profileName}" source failed compatibility verification:\n${sourceCompatibility.errors.join('\n')}`
+        );
     }
     const allowedIds = computePinnedPluginInventory(resolved, manifestsById);
     fs.rmSync(parsedOut, { recursive: true, force: true });
@@ -634,14 +876,7 @@ function readPluginProfileManifest(dir) {
 function checkRuntimePluginProfile(dir, options = {}) {
     const manifest = readPluginProfileManifest(dir);
     const rawEnvProfile = options.envProfile;
-    const configuredProfile = normalizeProfileName(rawEnvProfile);
-    if (configuredProfile && !SUPPORTED_PROFILES.includes(configuredProfile)) {
-        throw new Error(`Unknown NUKE_PLUGIN_PROFILE "${String(rawEnvProfile)}". Known profiles: ${SUPPORTED_PROFILES.join(', ')}`);
-    }
-    // Core's normalizePluginProfile maps unset/empty/whitespace to "legacy";
-    // validate the effective profile rather than silently trusting the
-    // manifest when an empty override is present.
-    const effectiveProfile = configuredProfile || 'legacy';
+    const effectiveProfile = resolveProfileName(rawEnvProfile, { allowUnset: true });
     if (effectiveProfile !== manifest.profile) {
         throw new Error(
             `Runtime NUKE_PLUGIN_PROFILE="${String(rawEnvProfile ?? '')}" resolves to profile "${effectiveProfile}" and ` +
@@ -660,7 +895,246 @@ function checkRuntimePluginProfile(dir, options = {}) {
                 `manifest [${listed.join(', ')}] vs deployed [${installed.join(', ')}].`
         );
     }
-    return { manifest, profile: manifest.profile, installedIds: installed, warnings: verification.warnings };
+    let extensionSet;
+    if (options.extensionSetPath) {
+        extensionSet = validateProfileExtensionSet(manifest.profile, options.extensionSetPath);
+    }
+    return { manifest, profile: manifest.profile, installedIds: installed, warnings: verification.warnings, extensionSet };
+}
+
+/**
+ * Resolve the pinned download plan for a profile. The legacy profile keeps
+ * both Microsoft provider suites, bridge keeps the Jupyter suite,
+ * native-with-python keeps the Python suite, and native/minimal fetch only
+ * the built-in Theia pack and icon theme.
+ *
+ * @param {{ profileName?: string; envProfile?: string; rootPackagePath?: string; repoRoot?: string; compatibilityManifestPath?: string; compatibilityManifest?: ReturnType<typeof loadCompatibilityPluginManifest> }} [options]
+ */
+function resolveDownloadPlan(options = {}) {
+    const rootPackagePath = options.rootPackagePath || path.resolve(__dirname, '..', 'package.json');
+    const { rootPackage, compatibilityManifest } = loadPinnedRootPackage(rootPackagePath, options);
+    const profile = resolveProfileName(options.profileName ?? options.envProfile, { allowUnset: true });
+    const plan = resolvePluginProfile(profile, rootPackage);
+    const repoRoot = options.repoRoot || path.dirname(rootPackagePath);
+    const pluginsDir = path.resolve(repoRoot, rootPackage.theiaPluginsDir || 'plugins');
+    /** @type {Record<string, { version: string; url: string }>} */
+    const compatibilityPins = {};
+    for (const id of Object.keys(plan.plugins)) {
+        if (compatibilityManifest.plugins[id]) {
+            compatibilityPins[id] = compatibilityManifest.plugins[id];
+        }
+    }
+    const excludeIds = [
+        ...new Set([
+            ...(rootPackage.theiaPluginsExcludeIds || []),
+            ...Object.keys(compatibilityManifest.plugins),
+            ...compatibilityManifest.excludedExtensionIds
+        ])
+    ];
+    return {
+        profile: plan.name,
+        rootPackagePath,
+        pluginsDir,
+        theiaPluginsDir: rootPackage.theiaPluginsDir || 'plugins',
+        plugins: plan.plugins,
+        excludeIds,
+        compatibilityPins
+    };
+}
+
+/**
+ * Read the installed version of a plugin directory, supporting both flat and
+ * unpacked VSIX layouts. Returns undefined when no manifest exists.
+ *
+ * @param {string} pluginsDir
+ * @param {string} id
+ * @returns {string | undefined}
+ */
+function readInstalledPluginVersion(pluginsDir, id) {
+    for (const candidate of [path.join(pluginsDir, id, 'package.json'), path.join(pluginsDir, id, 'extension', 'package.json')]) {
+        if (!fs.existsSync(candidate)) {
+            continue;
+        }
+        try {
+            const parsed = JSON.parse(fs.readFileSync(candidate, 'utf-8'));
+            return typeof parsed.version === 'string' ? parsed.version : 'unknown';
+        } catch {
+            return 'invalid';
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Check that every pinned compatibility provider needed by the profile is
+ * present at the exact pinned version.
+ *
+ * @param {ReturnType<typeof resolveDownloadPlan>} plan
+ */
+function verifyDownloadedCompatibilityPlugins(plan) {
+    const errors = [];
+    for (const [id, pin] of Object.entries(plan.compatibilityPins)) {
+        const version = readInstalledPluginVersion(plan.pluginsDir, id);
+        if (!version) {
+            errors.push(
+                `Pinned compatibility plugin "${id}" (${pin.version}) is missing from ${plan.pluginsDir} for profile "${plan.profile}". ` +
+                    'Run "yarn download:plugins" to fetch the pinned profile manifest.'
+            );
+        } else if (version !== pin.version) {
+            errors.push(
+                `Pinned compatibility plugin "${id}" is version "${version}" in ${plan.pluginsDir}, expected "${pin.version}" for profile "${plan.profile}". ` +
+                    `Remove the stale plugin directory and run "yarn download:plugins".`
+            );
+        }
+    }
+    if (errors.length > 0) {
+        throw new Error(errors.join('\n'));
+    }
+    return Object.keys(plan.compatibilityPins);
+}
+
+/**
+ * Preflight existing compatibility plugin directories before downloading: a
+ * stale installed version cannot be refreshed by Theia's directory-exists
+ * skip, so fail with explicit removal guidance instead of silently mixing
+ * versions.
+ *
+ * @param {ReturnType<typeof resolveDownloadPlan>} plan
+ */
+function checkExistingCompatibilityPluginVersions(plan) {
+    const errors = [];
+    for (const [id, pin] of Object.entries(plan.compatibilityPins)) {
+        const version = readInstalledPluginVersion(plan.pluginsDir, id);
+        if (version && version !== pin.version) {
+            errors.push(
+                `Pinned compatibility plugin "${id}" is version "${version}" in ${plan.pluginsDir}, expected "${pin.version}" for profile "${plan.profile}". ` +
+                    `Remove ${path.join(plan.pluginsDir, id)} and run "yarn download:plugins" again.`
+            );
+        }
+    }
+    if (errors.length > 0) {
+        throw new Error(errors.join('\n'));
+    }
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {string} source
+ * @returns {string[]}
+ */
+function validateStringArray(value, field, source) {
+    if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || !entry.trim())) {
+        throw new Error(`Invalid extension-set manifest at ${source}: ${field} must be an array of extension names.`);
+    }
+    const normalized = value.map((entry) => entry.trim());
+    if (new Set(normalized).size !== normalized.length) {
+        throw new Error(`Invalid extension-set manifest at ${source}: ${field} contains duplicate extensions.`);
+    }
+    return normalized;
+}
+
+/**
+ * @param {any} parsed
+ * @param {string} source
+ */
+function normalizeExtensionSetManifest(parsed, source) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`Invalid extension-set manifest at ${source}: expected a JSON object.`);
+    }
+    if (parsed.version !== 1) {
+        throw new Error(
+            `Unsupported extension-set manifest version "${String(parsed.version)}" at ${source}: expected version 1. Rebuild the application bundle.`
+        );
+    }
+    const included = validateStringArray(parsed.included, 'included', source);
+    const excluded = parsed.excluded === undefined ? [] : validateStringArray(parsed.excluded, 'excluded', source);
+    const known = new Set([...REQUIRED_EXTENSIONS, ...Object.keys(OPTIONAL_EXTENSIONS)]);
+    for (const name of [...included, ...excluded]) {
+        if (!known.has(name)) {
+            throw new Error(
+                `Invalid extension-set manifest at ${source}: unknown extension "${name}". Rebuild the application bundle with the current extension catalog.`
+            );
+        }
+    }
+    const includedSet = new Set(included);
+    const excludedSet = new Set(excluded);
+    for (const name of included) {
+        if (excludedSet.has(name)) {
+            throw new Error(`Invalid extension-set manifest at ${source}: "${name}" is listed as both included and excluded.`);
+        }
+    }
+    for (const required of REQUIRED_EXTENSIONS) {
+        if (!includedSet.has(required) || excludedSet.has(required)) {
+            throw new Error(
+                `Extension-set manifest at ${source} is missing required extension "${required}". Rebuild the application bundle.`
+            );
+        }
+    }
+    return { version: 1, included, excluded, source };
+}
+
+/**
+ * Read and validate an existing `lib/extension-set.json` manifest.
+ *
+ * @param {string} manifestPath
+ */
+function readExtensionSetManifest(manifestPath) {
+    const resolved = path.resolve(manifestPath);
+    if (!fs.existsSync(resolved)) {
+        throw new Error(
+            `Extension-set manifest is missing at ${resolved}. Rebuild the application bundle with the selected NUKE_PLUGIN_PROFILE before launching or packaging.`
+        );
+    }
+    /** @type {any} */
+    let parsed;
+    try {
+        parsed = JSON.parse(fs.readFileSync(resolved, 'utf-8'));
+    } catch (error) {
+        throw new Error(
+            `Invalid extension-set manifest at ${resolved}: ${error instanceof Error ? error.message : String(error)}. Rebuild the application bundle.`
+        );
+    }
+    return normalizeExtensionSetManifest(parsed, resolved);
+}
+
+/**
+ * Validate that an extension-set manifest matches the selected plugin profile
+ * (required native extensions, pruned minimal bundle, mandatory core pair).
+ *
+ * @param {string | undefined} profileName
+ * @param {string | { version?: unknown; included?: unknown; excluded?: unknown }} manifestOrPath
+ * @param {{ source?: string }} [options]
+ */
+function validateProfileExtensionSet(profileName, manifestOrPath, options = {}) {
+    const profile = resolveProfileName(profileName, { allowUnset: true });
+    const manifest =
+        typeof manifestOrPath === 'string'
+            ? readExtensionSetManifest(manifestOrPath)
+            : normalizeExtensionSetManifest(manifestOrPath, options.source || 'extension-set manifest');
+    const contract = PROFILES[profile];
+    const included = new Set(manifest.included);
+    const excluded = new Set(manifest.excluded);
+    if (contract.minimal) {
+        const allowed = new Set(REQUIRED_EXTENSIONS);
+        const unexpected = manifest.included.filter((name) => !allowed.has(name));
+        if (unexpected.length > 0) {
+            throw new Error(
+                `Profile "minimal" requires a pruned extension set containing only ${REQUIRED_EXTENSIONS.join(', ')}; ` +
+                    `found additional extensions: ${unexpected.join(', ')}. Rebuild with NUKE_PLUGIN_PROFILE=minimal and no NUKE_EXTENSIONS override.`
+            );
+        }
+        return { profile, manifest, included: manifest.included, excluded: manifest.excluded };
+    }
+    const required = contract.requiredExtensions || [];
+    const missing = required.filter((name) => !included.has(name) || excluded.has(name));
+    if (missing.length > 0) {
+        throw new Error(
+            `Profile "${profile}" requires ${missing.join(', ')} but the extension set excludes them. ` +
+                `Rebuild with NUKE_PLUGIN_PROFILE=${profile} and a compatible extension selection.`
+        );
+    }
+    return { profile, manifest, included: manifest.included, excluded: manifest.excluded };
 }
 
 function main() {
@@ -685,9 +1159,14 @@ function main() {
     const rootPackagePath = path.resolve(__dirname, '..', 'package.json');
     if (command === 'check-runtime') {
         const dir = flag('--dir') || path.resolve(__dirname, '..', 'plugins');
+        const extensionSetFlag = flag('--extension-set');
+        const extensionSetPath = extensionSetFlag
+            ? path.resolve(extensionSetFlag)
+            : path.resolve(__dirname, '..', 'applications', 'browser', 'lib', 'extension-set.json');
         const result = checkRuntimePluginProfile(dir, {
             envProfile: process.env.NUKE_PLUGIN_PROFILE,
-            rootPackagePath
+            rootPackagePath,
+            extensionSetPath
         });
         for (const warning of result.warnings) {
             console.warn(`[plugin-profiles] warning: ${warning}`);
@@ -695,15 +1174,16 @@ function main() {
         console.log(
             `[plugin-profiles] runtime profile "${result.profile}" matches ${result.installedIds.length} deployed plugins in ${dir}`
         );
+        if (result.extensionSet) {
+            console.log(
+                `[plugin-profiles] extension set matches profile "${result.profile}" (${result.extensionSet.included.length} included)`
+            );
+        }
         return;
     }
-    const profile = normalizeProfileName(args[1]);
-    if (!profile || !PROFILES[profile]) {
-        throw new Error(`Unknown plugin profile "${args[1] || ''}". Known profiles: ${SUPPORTED_PROFILES.join(', ')}`);
-    }
+    const profile = resolveProfileName(args[1], { allowUnset: false });
     if (command === 'plan') {
-        const rootPackage = JSON.parse(fs.readFileSync(rootPackagePath, 'utf-8'));
-        console.log(JSON.stringify(resolvePluginProfile(profile, rootPackage), null, 2));
+        console.log(JSON.stringify(resolvePluginProfileFromRootPackage(profile, rootPackagePath), null, 2));
         return;
     }
     if (command === 'verify') {
@@ -745,9 +1225,23 @@ if (require.main === module) {
 module.exports = {
     PROFILES,
     SUPPORTED_PROFILES,
+    DEFAULT_PROFILE,
     REQUIRED_PLUGINS,
+    REQUIRED_EXTENSIONS,
     normalizeProfileName,
+    resolveProfileName,
+    loadCompatibilityPluginManifest,
+    mergeCompatibilityPlugins,
+    resolvePluginProfileFromRootPackage,
+    resolveDownloadPlan,
+    readInstalledPluginVersion,
+    checkExistingCompatibilityPluginVersions,
+    verifyDownloadedCompatibilityPlugins,
+    readExtensionSetManifest,
+    validateProfileExtensionSet,
     resolvePluginProfile,
+    compatibilityPinsForProfile,
+    validateCompatibilityPluginPins,
     computePinnedPluginInventory,
     validateDeployedPlugins,
     verifyPluginDirectory,

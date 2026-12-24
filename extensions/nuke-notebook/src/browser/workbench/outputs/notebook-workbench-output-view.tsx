@@ -65,8 +65,9 @@ import './notebook-workbench-outputs.css';
 export interface WorkbenchCellOutputsProps {
     readonly context: NotebookWorkbenchContext;
     readonly cell: NotebookCellModel;
-    readonly records: readonly NotebookOutputRecord[];
-    readonly hasRawOutputs: boolean;
+    /** Optional preloaded records for lightweight hosts/tests; live cells read the context cache themselves. */
+    readonly records?: readonly NotebookOutputRecord[];
+    readonly hasRawOutputs?: boolean;
     readonly outputVisible: boolean;
     readonly onShowOutputs: () => void;
 }
@@ -90,7 +91,15 @@ interface OutputActionButtonProps {
     readonly onClick: () => void;
 }
 
-const OutputActionButton: React.FC<OutputActionButtonProps> = ({ label, tooltip, icon, pressed, pressedLabel, className, onClick }) => {
+const OutputActionButton = React.memo(function OutputActionButton({
+    label,
+    tooltip,
+    icon,
+    pressed,
+    pressedLabel,
+    className,
+    onClick
+}: OutputActionButtonProps) {
     const button = (
         <button
             type="button"
@@ -108,24 +117,26 @@ const OutputActionButton: React.FC<OutputActionButtonProps> = ({ label, tooltip,
             {button}
         </Tooltip>
     );
-};
+});
 
 interface PinButtonProps {
     readonly pinned: boolean;
     readonly onPin: () => void;
 }
 
-const PinButton: React.FC<PinButtonProps> = ({ pinned, onPin }) => (
-    <OutputActionButton
-        label="Pin"
-        tooltip={pinned ? 'Unpin result' : 'Pin result'}
-        icon="codicon codicon-pin"
-        pressed={pinned}
-        pressedLabel={pinned ? 'Unpin result' : 'Pin result'}
-        className={pinned ? 'nuke-notebook-workbench-output-pin-pinned' : undefined}
-        onClick={onPin}
-    />
-);
+const PinButton = React.memo(function PinButton({ pinned, onPin }: PinButtonProps) {
+    return (
+        <OutputActionButton
+            label="Pin"
+            tooltip={pinned ? 'Unpin result' : 'Pin result'}
+            icon="codicon codicon-pin"
+            pressed={pinned}
+            pressedLabel={pinned ? 'Unpin result' : 'Pin result'}
+            className={pinned ? 'nuke-notebook-workbench-output-pin-pinned' : undefined}
+            onClick={onPin}
+        />
+    );
+});
 
 interface InlineChartProps {
     readonly record: NotebookOutputRecord;
@@ -141,7 +152,15 @@ interface InlineChartProps {
     readonly onShowInResults: () => void;
 }
 
-const InlineChart: React.FC<InlineChartProps> = ({ record, title, pinned, onPin, onExportCsv, onNotice, onShowInResults }) => {
+const InlineChart = React.memo(function InlineChart({
+    record,
+    title,
+    pinned,
+    onPin,
+    onExportCsv,
+    onNotice,
+    onShowInResults
+}: InlineChartProps) {
     const projection = record.projection;
     const chart = projection.kind === 'chart' ? projection.chart : undefined;
     const table = React.useMemo(() => inlineTableForRecord(record), [record]);
@@ -204,7 +223,7 @@ const InlineChart: React.FC<InlineChartProps> = ({ record, title, pinned, onPin,
             </WorkbenchOutputBoundary>
         </div>
     );
-};
+});
 
 interface InlineTableProps {
     readonly record: NotebookOutputRecord;
@@ -220,7 +239,15 @@ interface InlineTableProps {
     readonly onShowInResults: () => void;
 }
 
-const InlineTable: React.FC<InlineTableProps> = ({ record, title, pinned, onPin, onExportCsv, onNotice, onShowInResults }) => {
+const InlineTable = React.memo(function InlineTable({
+    record,
+    title,
+    pinned,
+    onPin,
+    onExportCsv,
+    onNotice,
+    onShowInResults
+}: InlineTableProps) {
     const projection = record.projection;
     if (projection.kind !== 'table') {
         return null;
@@ -245,7 +272,7 @@ const InlineTable: React.FC<InlineTableProps> = ({ record, title, pinned, onPin,
             </WorkbenchOutputBoundary>
         </div>
     );
-};
+});
 
 export interface WorkbenchOutputFallbackProps {
     readonly message: string;
@@ -294,48 +321,47 @@ class WorkbenchOutputBoundary extends React.Component<WorkbenchOutputBoundaryPro
     }
 }
 
-export const WorkbenchOutputItem: React.FC<WorkbenchOutputItemProps> = ({
-    context,
-    record,
-    outputIndex,
-    outputCount,
-    selected,
-    pinnedPin
-}) => {
+function WorkbenchOutputItemView({ context, record, outputIndex, outputCount, selected, pinnedPin }: WorkbenchOutputItemProps) {
     const kind = outputKindForRecord(record);
     const projection = record.projection;
     const title = outputHeaderTitle(record, outputIndex, outputCount);
     const tone: WorkbenchOutputTextTone = projection.kind === 'text' ? outputTextTone(record, projection) : 'plain';
 
-    const select = (): void => {
+    const select = React.useCallback((): void => {
         try {
             context.selectOutput(record.cellHandle, record.outputId);
         } catch {
             // Selection is a view concern; output rendering stays available.
         }
-    };
-    const onShowInResults = (): void => {
+    }, [context, record.cellHandle, record.outputId]);
+    const onShowInResults = React.useCallback((): void => {
         void showOutputInResults(context as unknown as OutputResultsHost, record.cellHandle, record.outputId);
-    };
-    const onPin = (): void => {
+    }, [context, record.cellHandle, record.outputId]);
+    const onPin = React.useCallback((): void => {
         toggleOutputPin(context as unknown as OutputPinHost, record, pinnedPin);
-    };
-    const onNotice = (message: string, noticeKind?: 'info' | 'warning'): void => {
-        context.notify(message, noticeKind === 'warning' ? 'warning' : 'info');
-    };
-    const onExportCsv = (
-        rows: readonly Record<string, unknown>[],
-        columns: readonly { readonly name: string; readonly type?: string }[],
-        options: { readonly spreadsheetSafe: boolean }
-    ): void => {
-        exportTableCsvInBrowser(
-            defaultCsvFilename(record, options.spreadsheetSafe),
-            rows,
-            columns,
-            { spreadsheetSafe: options.spreadsheetSafe },
-            onNotice
-        );
-    };
+    }, [context, record, pinnedPin]);
+    const onNotice = React.useCallback(
+        (message: string, noticeKind?: 'info' | 'warning'): void => {
+            context.notify(message, noticeKind === 'warning' ? 'warning' : 'info');
+        },
+        [context]
+    );
+    const onExportCsv = React.useCallback(
+        (
+            rows: readonly Record<string, unknown>[],
+            columns: readonly { readonly name: string; readonly type?: string }[],
+            options: { readonly spreadsheetSafe: boolean }
+        ): void => {
+            exportTableCsvInBrowser(
+                defaultCsvFilename(record, options.spreadsheetSafe),
+                rows,
+                columns,
+                { spreadsheetSafe: options.spreadsheetSafe },
+                onNotice
+            );
+        },
+        [record, onNotice]
+    );
     const pinned = Boolean(pinnedPin);
 
     let body: React.ReactNode;
@@ -428,17 +454,159 @@ export const WorkbenchOutputItem: React.FC<WorkbenchOutputItemProps> = ({
             {body}
         </div>
     );
-};
+}
 
-export const WorkbenchCellOutputs: React.FC<WorkbenchCellOutputsProps> = ({
-    context,
-    cell,
-    records,
-    hasRawOutputs,
-    outputVisible,
-    onShowOutputs
-}) => {
+export function areWorkbenchOutputItemPropsEqual(prev: WorkbenchOutputItemProps, next: WorkbenchOutputItemProps): boolean {
+    return (
+        prev === next ||
+        (prev.context === next.context &&
+            prev.record === next.record &&
+            prev.outputIndex === next.outputIndex &&
+            prev.outputCount === next.outputCount &&
+            prev.selected === next.selected &&
+            prev.pinnedPin === next.pinnedPin)
+    );
+}
+
+export const WorkbenchOutputItem = React.memo(WorkbenchOutputItemView, areWorkbenchOutputItemPropsEqual);
+
+function subscribeOutputSelection(
+    context: NotebookWorkbenchContext,
+    cellHandle: number,
+    listener: () => void
+): { dispose?(): void } | undefined {
+    try {
+        if (typeof context.onDidChangeSelectionForCell === 'function') {
+            return context.onDidChangeSelectionForCell(cellHandle, listener);
+        }
+        if (typeof context.onDidChangeSelection === 'function') {
+            return context.onDidChangeSelection(listener);
+        }
+    } catch {
+        // Selection subscription is a view concern; output rendering stays available.
+    }
+    return undefined;
+}
+
+function subscribeOutputChanges(
+    context: NotebookWorkbenchContext,
+    cellHandle: number,
+    listener: () => void
+): { dispose?(): void } | undefined {
+    try {
+        if (typeof context.onDidChangeOutputsForCell === 'function') {
+            return context.onDidChangeOutputsForCell(cellHandle, listener);
+        }
+        if (typeof context.onDidChangeOutputs === 'function') {
+            return context.onDidChangeOutputs(listener);
+        }
+    } catch {
+        // Output subscription is a view concern; output rendering stays available.
+    }
+    return undefined;
+}
+
+function readCellOutputRecords(context: NotebookWorkbenchContext, cell: NotebookCellModel): readonly NotebookOutputRecord[] {
+    try {
+        return typeof context.getOutputsForCell === 'function' ? context.getOutputsForCell(cell.handle) : [];
+    } catch {
+        return [];
+    }
+}
+
+interface ResultsChangeGroup {
+    readonly listeners: Set<() => void>;
+    dispose(): void;
+}
+
+const resultsChangeGroups = new WeakMap<object, ResultsChangeGroup>();
+
+function subscribeResultsChange(
+    service: NotebookWorkbenchContext['resultsService'] | undefined,
+    listener: () => void
+): { dispose?(): void } | undefined {
+    if (!service || typeof service.onDidChange !== 'function') {
+        return undefined;
+    }
+    const key = service as unknown as object;
+    let group = resultsChangeGroups.get(key);
+    if (!group) {
+        const listeners = new Set<() => void>();
+        let subscription: { dispose?(): void } | (() => void) | undefined;
+        try {
+            const subscribe = service.onDidChange as unknown as (callback: () => void) => { dispose?(): void } | (() => void);
+            subscription = subscribe(() => {
+                for (const current of [...listeners]) {
+                    try {
+                        current();
+                    } catch {
+                        // ignore disposed cell listeners
+                    }
+                }
+            });
+        } catch {
+            subscription = undefined;
+        }
+        group = {
+            listeners,
+            dispose: () => {
+                try {
+                    if (typeof subscription === 'function') {
+                        subscription();
+                    } else {
+                        subscription?.dispose?.();
+                    }
+                } catch {
+                    // ignore disposal failures
+                }
+            }
+        };
+        resultsChangeGroups.set(key, group);
+    }
+    group.listeners.add(listener);
+    return {
+        dispose: () => {
+            const current = resultsChangeGroups.get(key);
+            if (!current) {
+                return;
+            }
+            current.listeners.delete(listener);
+            if (current.listeners.size === 0) {
+                current.dispose();
+                resultsChangeGroups.delete(key);
+            }
+        }
+    };
+}
+
+function cellHasRawOutputs(cell: NotebookCellModel): boolean {
+    try {
+        return Array.isArray(cell.outputs) && cell.outputs.length > 0;
+    } catch {
+        return false;
+    }
+}
+
+function selectedOutputKeyForCell(context: NotebookWorkbenchContext, cellHandle: number): string | undefined {
+    try {
+        const selected = context.selectedOutput;
+        if (!selected || selected.cellHandle !== cellHandle) {
+            return undefined;
+        }
+        return `${selected.documentKey}:${selected.outputId}`;
+    } catch {
+        return undefined;
+    }
+}
+
+function WorkbenchCellOutputsView(props: WorkbenchCellOutputsProps) {
+    const { context, cell, outputVisible, onShowOutputs } = props;
     const [, forceUpdate] = React.useReducer((value: number) => value + 1, 0);
+    const selectionKeyRef = React.useRef<string | undefined>(undefined);
+    selectionKeyRef.current = selectedOutputKeyForCell(context, cell.handle);
+    const records = props.records ?? readCellOutputRecords(context, cell);
+    const recordsRef = React.useRef<readonly NotebookOutputRecord[]>(records);
+    recordsRef.current = records;
 
     React.useEffect(() => {
         const disposables: Array<{ dispose?(): void }> = [];
@@ -452,14 +620,37 @@ export const WorkbenchCellOutputs: React.FC<WorkbenchCellOutputsProps> = ({
                 disposables.push({ dispose: candidate as () => void });
             }
         };
-        keep(context.onDidChangeSelection(() => forceUpdate()));
-        keep(context.resultsService.onDidChange(() => forceUpdate()));
+        keep(
+            subscribeOutputSelection(context, cell.handle, () => {
+                const nextKey = selectedOutputKeyForCell(context, cell.handle);
+                if (selectionKeyRef.current === nextKey) {
+                    return;
+                }
+                selectionKeyRef.current = nextKey;
+                forceUpdate();
+            })
+        );
+        if (props.records === undefined) {
+            keep(
+                subscribeOutputChanges(context, cell.handle, () => {
+                    const next = readCellOutputRecords(context, cell);
+                    if (next === recordsRef.current) {
+                        return;
+                    }
+                    recordsRef.current = next;
+                    forceUpdate();
+                })
+            );
+        }
+        keep(subscribeResultsChange(context.resultsService, () => forceUpdate()));
         return () => {
             for (const disposable of disposables) {
                 disposable.dispose?.();
             }
         };
-    }, [context]);
+    }, [context, cell, props.records]);
+
+    const hasRawOutputs = props.hasRawOutputs ?? cellHasRawOutputs(cell);
 
     if (records.length === 0) {
         if (!hasRawOutputs) {
@@ -519,4 +710,18 @@ export const WorkbenchCellOutputs: React.FC<WorkbenchCellOutputsProps> = ({
             ))}
         </div>
     );
-};
+}
+
+export function areWorkbenchCellOutputsPropsEqual(prev: WorkbenchCellOutputsProps, next: WorkbenchCellOutputsProps): boolean {
+    return (
+        prev === next ||
+        (prev.context === next.context &&
+            prev.cell === next.cell &&
+            prev.records === next.records &&
+            prev.hasRawOutputs === next.hasRawOutputs &&
+            prev.outputVisible === next.outputVisible &&
+            prev.onShowOutputs === next.onShowOutputs)
+    );
+}
+
+export const WorkbenchCellOutputs = React.memo(WorkbenchCellOutputsView, areWorkbenchCellOutputsPropsEqual);

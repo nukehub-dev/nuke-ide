@@ -198,3 +198,53 @@ export function formatParameterBoundaryDraft(
     const places = Math.max(decimalPlaces(min), decimalPlaces(step));
     return formatParameterDraft(roundToDecimalPlaces(raw, places), floatLiteral);
 }
+
+export interface ParameterSpinbuttonContext {
+    readonly draft: string;
+    readonly currentText: string;
+    readonly value: number;
+    readonly min: number;
+    readonly max: number;
+    readonly step: number;
+    readonly floatLiteral: boolean;
+    readonly integerTarget: boolean;
+    readonly enforceStep: boolean;
+}
+
+/** Resolve Arrow/Home/End/Escape edits for the declared-parameter spinbutton draft. */
+export function parameterSpinbuttonDraftForKey(key: string, context: ParameterSpinbuttonContext): string | undefined {
+    switch (key) {
+        case 'ArrowUp':
+            return stepParameterDraft(
+                context.draft,
+                context.value,
+                1,
+                context.min,
+                context.max,
+                context.step,
+                context.floatLiteral,
+                context.integerTarget,
+                context.enforceStep
+            );
+        case 'ArrowDown':
+            return stepParameterDraft(
+                context.draft,
+                context.value,
+                -1,
+                context.min,
+                context.max,
+                context.step,
+                context.floatLiteral,
+                context.integerTarget,
+                context.enforceStep
+            );
+        case 'Home':
+            return formatParameterBoundaryDraft('min', context.min, context.max, context.step, context.floatLiteral, context.enforceStep);
+        case 'End':
+            return formatParameterBoundaryDraft('max', context.min, context.max, context.step, context.floatLiteral, context.enforceStep);
+        case 'Escape':
+            return context.currentText;
+        default:
+            return undefined;
+    }
+}

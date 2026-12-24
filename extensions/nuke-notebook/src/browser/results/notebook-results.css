@@ -500,7 +500,7 @@
     cursor: pointer;
 }
 
-.nuke-notebook-chart-control:hover:not(:disabled) {
+.nuke-notebook-chart-control:hover:not(:disabled):not([aria-disabled='true']) {
     background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
     color: var(--theia-foreground);
 }
@@ -510,7 +510,8 @@
     outline-offset: 1px;
 }
 
-.nuke-notebook-chart-control:disabled {
+.nuke-notebook-chart-control:disabled,
+.nuke-notebook-chart-control[aria-disabled='true'] {
     opacity: 0.45;
     cursor: default;
 }

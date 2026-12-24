@@ -117,7 +117,9 @@ EXPOSE 3000
 WORKDIR /opt/nuke-ide/applications/browser
 # nuke-core auto-detects the 'ide' conda env (it satisfies all package
 # requirements), so no IDE configuration is needed inside the container.
-# Validate the runtime profile against the profile baked into plugins/ before
-# starting: `docker run -e NUKE_PLUGIN_PROFILE=<other>` or a compose override
-# that disagrees with the image fails fast instead of serving mismatched plugins.
-CMD ["sh", "-c", "node ../../scripts/plugin-profiles.js check-runtime --dir ../../plugins && exec node ../../node_modules/.bin/theia start --plugins=local-dir:../../plugins --hostname=0.0.0.0 --port=3000"]
+# Validate the runtime profile against both the verified profile baked into
+# plugins/ and the generated browser extension-set manifest before starting:
+# `docker run -e NUKE_PLUGIN_PROFILE=<other>` or a compose override that
+# disagrees with the image fails fast instead of serving mismatched plugins or
+# extension sets.
+CMD ["sh", "-c", "node ../../scripts/plugin-profiles.js check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json && exec node ../../node_modules/.bin/theia start --plugins=local-dir:../../plugins --hostname=0.0.0.0 --port=3000"]

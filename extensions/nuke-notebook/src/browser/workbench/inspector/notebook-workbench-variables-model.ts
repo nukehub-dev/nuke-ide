@@ -97,6 +97,17 @@ export function formatVariableSnapshotMeta(snapshot: VariableSnapshotView, noteb
     return parts.join(' · ');
 }
 
+/** Concise polite live-region text for a completed or refreshed snapshot. */
+export function formatVariableSnapshotAnnouncement(snapshot: VariableSnapshotView): string {
+    const summary =
+        snapshot.totalCount === 0
+            ? 'no user variables'
+            : snapshot.truncated
+              ? `showing ${snapshot.variables.length} of ${snapshot.totalCount} variable names`
+              : `${snapshot.totalCount} variable${snapshot.totalCount === 1 ? '' : 's'}`;
+    return `Variable snapshot #${snapshot.snapshotSequence} ready: ${summary}.`;
+}
+
 export function variableCountLabel(snapshot: Pick<VariableSnapshotView, 'totalCount' | 'variables' | 'truncated'>): string {
     if (snapshot.totalCount === 0) {
         return 'No user variables are defined in this snapshot.';

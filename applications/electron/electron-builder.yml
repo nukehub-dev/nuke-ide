@@ -62,6 +62,8 @@ extraResources:
     to: app/scripts
     filter:
       - plugin-profiles.js
+      - compatibility-plugins.json
+      - extension-catalog.js
   - from: ../../extensions/nuke-visualizer/python
     to: python/nuke-visualizer
   - from: ../../extensions/openmc-studio/python

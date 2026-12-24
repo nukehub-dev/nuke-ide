@@ -73,6 +73,7 @@ export interface SelectedWorkbenchOutput {
 }
 
 const CODE_WRAPPING_STORAGE_KEY = 'nuke.notebook.workbench.codeWrapping.v1';
+const EMPTY_OUTPUTS: readonly NotebookOutputRecord[] = [];
 
 function readPersistedCodeWrapping(): boolean {
     try {
@@ -174,17 +175,69 @@ export class NotebookWorkbenchContext {
     private outputsCache?: readonly NotebookOutputRecord[];
     private outputsByCellCache?: Map<number, NotebookOutputRecord[]>;
     private outputsDirty = true;
+    private dirtyOutputHandles = new Set<number>();
     private selected?: SelectedWorkbenchOutput;
+    private selectedCellHandle?: number;
     private disposed = false;
 
     private readonly outputsChangedEmitter = new Emitter<void>();
     private readonly selectionChangedEmitter = new Emitter<void>();
     private readonly viewStateChangedEmitter = new Emitter<void>();
+    private readonly cellOutputsChangedEmitters = new Map<number, Emitter<void>>();
+    private readonly cellSelectionChangedEmitters = new Map<number, Emitter<void>>();
+    private readonly cellViewStateChangedEmitters = new Map<number, Emitter<void>>();
     private codeWrappingEnabled = readPersistedCodeWrapping();
 
     readonly onDidChangeOutputs: Event<void> = this.outputsChangedEmitter.event;
     readonly onDidChangeSelection: Event<void> = this.selectionChangedEmitter.event;
     readonly onDidChangeViewState: Event<void> = this.viewStateChangedEmitter.event;
+
+    /** Subscribe to output changes for one cell only; streaming a cell notifies only its handle. */
+    onDidChangeOutputsForCell(cellHandle: number, listener: () => void): Disposable {
+        return this.getCellEmitter(this.cellOutputsChangedEmitters, cellHandle).event(listener);
+    }
+
+    /** Subscribe to selection changes that affect one cell or its outputs. */
+    onDidChangeSelectionForCell(cellHandle: number, listener: () => void): Disposable {
+        return this.getCellEmitter(this.cellSelectionChangedEmitters, cellHandle).event(listener);
+    }
+
+    /** Subscribe to view-state changes that affect one cell. */
+    onDidChangeViewStateForCell(cellHandle: number, listener: () => void): Disposable {
+        return this.getCellEmitter(this.cellViewStateChangedEmitters, cellHandle).event(listener);
+    }
+
+    private getCellEmitter(map: Map<number, Emitter<void>>, cellHandle: number): Emitter<void> {
+        let emitter = map.get(cellHandle);
+        if (!emitter) {
+            emitter = new Emitter<void>();
+            map.set(cellHandle, emitter);
+        }
+        return emitter;
+    }
+
+    private emitOutputsChanged(cellHandle?: number): void {
+        this.outputsChangedEmitter.fire();
+        if (cellHandle !== undefined) {
+            this.cellOutputsChangedEmitters.get(cellHandle)?.fire();
+            return;
+        }
+        for (const emitter of this.cellOutputsChangedEmitters.values()) {
+            emitter.fire();
+        }
+    }
+
+    private emitSelectionChanged(affectedHandles: readonly (number | undefined)[] = []): void {
+        this.selectionChangedEmitter.fire();
+        const notified = new Set<number>();
+        for (const handle of affectedHandles) {
+            if (typeof handle !== 'number' || notified.has(handle)) {
+                continue;
+            }
+            notified.add(handle);
+            this.cellSelectionChangedEmitters.get(handle)?.fire();
+        }
+    }
 
     get model(): NotebookModel | undefined {
         return this.modelRef;
@@ -211,6 +264,9 @@ export class NotebookWorkbenchContext {
         this.codeWrappingEnabled = next;
         persistCodeWrapping(next);
         this.viewStateChangedEmitter.fire();
+        for (const emitter of this.cellViewStateChangedEmitters.values()) {
+            emitter.fire();
+        }
     }
 
     toggleCodeWrapping(): boolean {
@@ -258,6 +314,8 @@ export class NotebookWorkbenchContext {
         this.outputsCache = undefined;
         this.outputsByCellCache = undefined;
         this.outputsDirty = true;
+        this.dirtyOutputHandles.clear();
+        this.selectedCellHandle = this.viewModel.selectedCell?.handle;
         this.cellSignature = '';
         this.layout.notifyNotebookChanged();
 
@@ -278,7 +336,10 @@ export class NotebookWorkbenchContext {
         pushDisposable(
             this.viewModelDisposables,
             this.viewModel.onDidChangeSelectedCell(() => {
-                this.selectionChangedEmitter.fire();
+                const nextHandle = this.viewModel.selectedCell?.handle;
+                const previousHandle = this.selectedCellHandle;
+                this.selectedCellHandle = nextHandle;
+                this.emitSelectionChanged([previousHandle, nextHandle]);
             })
         );
         if (this.trustService?.onDidChangeWorkspaceTrust) {
@@ -303,41 +364,63 @@ export class NotebookWorkbenchContext {
         this.unregisterRegistry?.();
         this.unregisterRegistry = undefined;
         this.modelRef = undefined;
+        this.editorNodeRef = undefined;
         this.cellSignature = '';
         this.outputsCache = undefined;
         this.outputsByCellCache = undefined;
         this.outputsDirty = true;
+        this.dirtyOutputHandles.clear();
         this.selected = undefined;
+        this.selectedCellHandle = undefined;
     }
 
     private handleModelDisposed(model: NotebookModel): void {
         if (this.modelRef === model) {
+            const previousOutputHandle = this.selected?.cellHandle;
+            const previousCellHandle = this.selectedCellHandle;
             this.detachModel();
-            this.editorNodeRef = undefined;
-            this.outputsChangedEmitter.fire();
-            this.selectionChangedEmitter.fire();
+            this.emitOutputsChanged();
+            this.emitSelectionChanged([previousOutputHandle, previousCellHandle]);
         }
     }
 
-    private handleModelContent(events: readonly { readonly kind?: number }[]): void {
+    private handleModelContent(events: readonly { readonly kind?: number; readonly index?: number }[]): void {
         const model = this.modelRef;
         if (!model) {
             return;
         }
-        const structureChanged = events.some(
-            (event) =>
-                typeof event.kind === 'number' &&
-                (event.kind === NotebookCellsChangeType.ModelChange ||
-                    event.kind === NotebookCellsChangeType.Move ||
-                    event.kind === NotebookCellsChangeType.Output ||
-                    event.kind === NotebookCellsChangeType.OutputItem ||
-                    event.kind === NotebookCellsChangeType.ChangeCellLanguage ||
-                    event.kind === NotebookCellsChangeType.ChangeCellMetadata ||
-                    event.kind === NotebookCellsChangeType.ChangeCellInternalMetadata)
-        );
-        if (structureChanged) {
+        let refreshListeners = false;
+        let invalidateAll = false;
+        const affectedHandles = new Set<number>();
+        for (const event of events) {
+            if (typeof event.kind !== 'number') {
+                continue;
+            }
+            if (event.kind === NotebookCellsChangeType.ModelChange || event.kind === NotebookCellsChangeType.Move) {
+                refreshListeners = true;
+                invalidateAll = true;
+            } else if (
+                event.kind === NotebookCellsChangeType.ChangeCellLanguage ||
+                event.kind === NotebookCellsChangeType.ChangeCellMetadata
+            ) {
+                const cell = typeof event.index === 'number' ? model.cells[event.index] : undefined;
+                if (cell) {
+                    affectedHandles.add(cell.handle);
+                } else {
+                    invalidateAll = true;
+                }
+            }
+            // Output and OutputItem changes are surfaced by the per-cell listeners in refreshCellListeners.
+        }
+        if (refreshListeners) {
             this.refreshCellListeners(model);
+        }
+        if (invalidateAll) {
             this.invalidateOutputs();
+        } else {
+            for (const handle of affectedHandles) {
+                this.invalidateOutputs(handle);
+            }
         }
     }
 
@@ -351,6 +434,7 @@ export class NotebookWorkbenchContext {
         this.cellDisposables = new DisposableCollection();
         this.cellSignature = signature;
         for (const cell of cells) {
+            const cellHandle = cell.handle;
             const candidate = cell as unknown as {
                 onDidChangeOutputs?: (listener: () => void) => unknown;
                 onDidChangeOutputItems?: (listener: () => void) => unknown;
@@ -361,25 +445,25 @@ export class NotebookWorkbenchContext {
                 if (typeof candidate.onDidChangeOutputs === 'function') {
                     pushDisposable(
                         this.cellDisposables,
-                        candidate.onDidChangeOutputs(() => this.invalidateOutputs())
+                        candidate.onDidChangeOutputs(() => this.invalidateOutputs(cellHandle))
                     );
                 }
                 if (typeof candidate.onDidChangeOutputItems === 'function') {
                     pushDisposable(
                         this.cellDisposables,
-                        candidate.onDidChangeOutputItems(() => this.invalidateOutputs())
+                        candidate.onDidChangeOutputItems(() => this.invalidateOutputs(cellHandle))
                     );
                 }
                 if (typeof candidate.onDidChangeInternalMetadata === 'function') {
                     pushDisposable(
                         this.cellDisposables,
-                        candidate.onDidChangeInternalMetadata(() => this.invalidateOutputs())
+                        candidate.onDidChangeInternalMetadata(() => this.invalidateOutputs(cellHandle))
                     );
                 }
                 if (typeof candidate.onDidChangeOutputVisibility === 'function') {
                     pushDisposable(
                         this.cellDisposables,
-                        candidate.onDidChangeOutputVisibility(() => this.outputsChangedEmitter.fire())
+                        candidate.onDidChangeOutputVisibility(() => this.emitOutputsChanged(cellHandle))
                     );
                 }
             } catch {
@@ -388,15 +472,24 @@ export class NotebookWorkbenchContext {
         }
     }
 
-    private invalidateOutputs(): void {
+    private invalidateOutputs(cellHandle?: number): void {
         if (this.disposed) {
             return;
         }
-        this.outputsDirty = true;
-        this.outputsCache = undefined;
-        this.outputsByCellCache = undefined;
-        this.validateSelectedOutput();
-        this.outputsChangedEmitter.fire();
+        if (cellHandle !== undefined && this.outputsByCellCache) {
+            this.dirtyOutputHandles.add(cellHandle);
+            this.outputsCache = undefined;
+            this.outputsDirty = true;
+        } else {
+            this.outputsDirty = true;
+            this.outputsCache = undefined;
+            this.outputsByCellCache = undefined;
+            this.dirtyOutputHandles.clear();
+        }
+        if (cellHandle === undefined || !this.selected || this.selected.cellHandle === cellHandle) {
+            this.validateSelectedOutput();
+        }
+        this.emitOutputsChanged(cellHandle);
     }
 
     private validateSelectedOutput(): void {
@@ -411,8 +504,9 @@ export class NotebookWorkbenchContext {
                 record.documentKey === this.selected?.documentKey
         );
         if (!exists) {
+            const previous = this.selected;
             this.selected = undefined;
-            this.selectionChangedEmitter.fire();
+            this.emitSelectionChanged([previous?.cellHandle]);
         }
     }
 
@@ -421,23 +515,15 @@ export class NotebookWorkbenchContext {
         return this.trustService?.currentWorkspaceTrust === true;
     }
 
-    /** Read the passive output records for this model, cached until an output changes. */
-    getOutputs(): readonly NotebookOutputRecord[] {
-        const model = this.modelRef;
-        if (!model) {
-            return [];
-        }
-        if (!this.outputsDirty && this.outputsCache) {
-            return this.outputsCache;
-        }
-        let records: NotebookOutputRecord[] = [];
-        try {
-            records = this.resultsService.listOutputs(model as never, { workspaceTrusted: this.isWorkspaceTrusted() });
-        } catch {
-            records = [];
-        }
-        this.outputsCache = records;
+    private buildOutputsByCellCache(
+        model: NotebookModel | undefined,
+        records: readonly NotebookOutputRecord[]
+    ): Map<number, NotebookOutputRecord[]> {
         const byCell = new Map<number, NotebookOutputRecord[]>();
+        const cells = model && Array.isArray(model.cells) ? (model.cells as readonly NotebookCellModel[]) : [];
+        for (const cell of cells) {
+            byCell.set(cell.handle, []);
+        }
         for (const record of records) {
             let list = byCell.get(record.cellHandle);
             if (!list) {
@@ -446,14 +532,90 @@ export class NotebookWorkbenchContext {
             }
             list.push(record);
         }
-        this.outputsByCellCache = byCell;
+        return byCell;
+    }
+
+    private preserveCleanCellOutputs(
+        fresh: Map<number, NotebookOutputRecord[]>,
+        previous: Map<number, NotebookOutputRecord[]> | undefined,
+        dirtyHandles: ReadonlySet<number>
+    ): Map<number, NotebookOutputRecord[]> {
+        if (!previous || dirtyHandles.size === 0) {
+            return fresh;
+        }
+        for (const [handle, list] of previous) {
+            if (dirtyHandles.has(handle)) {
+                continue;
+            }
+            const nextList = fresh.get(handle);
+            if (!nextList || nextList.length !== list.length) {
+                continue;
+            }
+            let unchanged = true;
+            for (let index = 0; index < list.length; index += 1) {
+                const before = list[index];
+                const after = nextList[index];
+                if (
+                    before.documentKey !== after.documentKey ||
+                    before.cellHandle !== after.cellHandle ||
+                    before.outputId !== after.outputId ||
+                    before.primaryMime !== after.primaryMime ||
+                    before.identity.revision !== after.identity.revision ||
+                    before.identity.runId !== after.identity.runId ||
+                    before.identity.executionGeneration !== after.identity.executionGeneration
+                ) {
+                    unchanged = false;
+                    break;
+                }
+            }
+            if (unchanged) {
+                fresh.set(handle, list);
+            }
+        }
+        return fresh;
+    }
+
+    /** Read the passive output records for this model, cached until an output changes. */
+    getOutputs(): readonly NotebookOutputRecord[] {
+        const model = this.modelRef;
+        if (!model) {
+            return EMPTY_OUTPUTS;
+        }
+        if (!this.outputsDirty && this.outputsCache) {
+            if (!this.outputsByCellCache) {
+                this.outputsByCellCache = this.buildOutputsByCellCache(model, this.outputsCache);
+            }
+            return this.outputsCache;
+        }
+        const previousByCell = this.outputsByCellCache;
+        const dirtyHandles = new Set(this.dirtyOutputHandles);
+        let records: NotebookOutputRecord[] = [];
+        try {
+            records = this.resultsService.listOutputs(model as never, { workspaceTrusted: this.isWorkspaceTrusted() });
+        } catch {
+            records = [];
+        }
+        this.outputsCache = records;
+        this.outputsByCellCache = this.preserveCleanCellOutputs(this.buildOutputsByCellCache(model, records), previousByCell, dirtyHandles);
+        this.dirtyOutputHandles.clear();
         this.outputsDirty = false;
         return records;
     }
 
     getOutputsForCell(cellHandle: number): readonly NotebookOutputRecord[] {
-        this.getOutputs();
-        return this.outputsByCellCache?.get(cellHandle) ?? [];
+        const model = this.modelRef;
+        if (!model) {
+            return EMPTY_OUTPUTS;
+        }
+        const partialCacheUsable = this.outputsDirty && this.outputsByCellCache !== undefined && !this.dirtyOutputHandles.has(cellHandle);
+        if (!partialCacheUsable) {
+            if (this.outputsDirty || !this.outputsCache) {
+                this.getOutputs();
+            } else if (!this.outputsByCellCache) {
+                this.outputsByCellCache = this.buildOutputsByCellCache(model, this.outputsCache);
+            }
+        }
+        return this.outputsByCellCache?.get(cellHandle) ?? EMPTY_OUTPUTS;
     }
 
     getDocumentKey(): string | undefined {
@@ -509,8 +671,9 @@ export class NotebookWorkbenchContext {
         ) {
             return;
         }
+        const previous = this.selected;
         this.selected = { documentKey, cellHandle, outputId };
-        this.selectionChangedEmitter.fire();
+        this.emitSelectionChanged([previous?.cellHandle, cellHandle]);
     }
 
     selectCell(handle: number): void {
@@ -662,5 +825,17 @@ export class NotebookWorkbenchContext {
         this.outputsChangedEmitter.dispose();
         this.selectionChangedEmitter.dispose();
         this.viewStateChangedEmitter.dispose();
+        for (const emitter of this.cellOutputsChangedEmitters.values()) {
+            emitter.dispose();
+        }
+        for (const emitter of this.cellSelectionChangedEmitters.values()) {
+            emitter.dispose();
+        }
+        for (const emitter of this.cellViewStateChangedEmitters.values()) {
+            emitter.dispose();
+        }
+        this.cellOutputsChangedEmitters.clear();
+        this.cellSelectionChangedEmitters.clear();
+        this.cellViewStateChangedEmitters.clear();
     }
 }

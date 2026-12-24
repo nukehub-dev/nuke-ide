@@ -51,10 +51,9 @@ import {
     type ResolvedDeclaredParameter
 } from '../../../common/notebook-parameters';
 import {
-    formatParameterBoundaryDraft,
     formatParameterChangePreview,
     formatParameterDraft,
-    stepParameterDraft,
+    parameterSpinbuttonDraftForKey,
     validateParameterDraft
 } from './notebook-workbench-parameter-controls-model';
 
@@ -276,49 +275,25 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
                         value={draft}
                         onChange={(event) => setValue(event.target.value)}
                         onKeyDown={(event) => {
-                            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                                event.preventDefault();
-                                const next = stepParameterDraft(
-                                    draft,
-                                    parameter.value,
-                                    event.key === 'ArrowUp' ? 1 : -1,
-                                    parameter.min,
-                                    parameter.max,
-                                    parameter.step,
-                                    floatLiteral,
-                                    integerTarget,
-                                    enforceStep
-                                );
-                                setValue(next);
-                            } else if (event.key === 'Home') {
-                                event.preventDefault();
-                                setValue(
-                                    formatParameterBoundaryDraft(
-                                        'min',
-                                        parameter.min,
-                                        parameter.max,
-                                        parameter.step,
-                                        floatLiteral,
-                                        enforceStep
-                                    )
-                                );
-                            } else if (event.key === 'End') {
-                                event.preventDefault();
-                                setValue(
-                                    formatParameterBoundaryDraft(
-                                        'max',
-                                        parameter.min,
-                                        parameter.max,
-                                        parameter.step,
-                                        floatLiteral,
-                                        enforceStep
-                                    )
-                                );
-                            } else if (event.key === 'Escape') {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                setValue(currentText);
+                            const next = parameterSpinbuttonDraftForKey(event.key, {
+                                draft,
+                                currentText,
+                                value: parameter.value,
+                                min: parameter.min,
+                                max: parameter.max,
+                                step: parameter.step,
+                                floatLiteral,
+                                integerTarget,
+                                enforceStep
+                            });
+                            if (next === undefined) {
+                                return;
                             }
+                            event.preventDefault();
+                            if (event.key === 'Escape') {
+                                event.stopPropagation();
+                            }
+                            setValue(next);
                         }}
                     />
                     <span className="nuke-notebook-workbench-parameter-unit">{parameter.unit}</span>

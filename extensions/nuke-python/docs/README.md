@@ -6,6 +6,7 @@ Target-aware Python development workflows that work without the notebook extensi
 
 - [Python tools](user/python-tools.md) — running files and selections, REPL, Ruff, completion, Test Explorer, debugging and troubleshooting.
 - [Developer guide](dev/index.md) — RPC contracts, process ownership, reporting plugin, debug adapter, language providers and verification.
+- [Notebook and Python migration guide](../../nuke-notebook/docs/user/migration.md) — profile compatibility, launch.json conversion, recovery copies and external JupyterLab fallback.
 
 ## Quick start
 

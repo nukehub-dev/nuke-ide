@@ -1147,13 +1147,20 @@ describe('NotebookRuntimeTracker provenance, queue and races', () => {
         const tracker = new NotebookRuntimeTracker();
         tracker.setModel(model, URI);
         tracker.observeSession(model, sessionState({ activeCellHandles: [1] }));
+        const execution = { state: 3 };
+        tracker.observeExecution(model, 1, 'a = 1', execution, 3);
+        expect(tracker.hasActiveRuns()).toBe(true);
+        expect(tracker.getActiveExecution(model, 1)).toBe(execution);
         tracker.dispose();
         expect(tracker.isDisposed()).toBe(true);
+        expect(tracker.hasActiveRuns()).toBe(false);
+        expect(tracker.getActiveExecution(model, 1)).toBeUndefined();
         tracker.observeExecution(model, 1, 'a = 1', { state: 3 }, 3);
         tracker.completeExecution(model, 1, { state: 3 }, 'a = 1', { lastRunSuccess: true });
         expect(tracker.getStaleHandles(model)).toEqual([]);
         expect(tracker.getOutputSource(model, 1)).toBeUndefined();
         expect(tracker.getQueueSnapshot()).toBeUndefined();
+        expect(tracker.getSkippedAfterFailure()).toBeUndefined();
     });
 });
 

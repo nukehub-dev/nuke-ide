@@ -52,7 +52,7 @@ import type { NotebookViewportService } from '@theia/notebook/lib/browser/view/n
 import type { NotebookViewModel } from '@theia/notebook/lib/browser/view-model/notebook-view-model';
 import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/notebook-cell-model';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
-import { NotebookCellExecutionState } from '@theia/notebook/lib/common';
+import { NotebookCellExecutionState, NotebookCellsChangeType } from '@theia/notebook/lib/common';
 import type { BareFontInfo } from '@theia/monaco-editor-core/esm/vs/editor/common/config/fontInfo.js';
 // Theia 1.78 internal component; recheck this import when upgrading @theia/notebook.
 import { CellEditor } from '@theia/notebook/lib/browser/view/notebook-cell-editor';
@@ -81,6 +81,67 @@ export interface WorkbenchCodeCellProps {
 }
 
 type CommandRegistryLike = Pick<CommandRegistry, 'executeCommand'>;
+
+export interface WorkbenchDisposableLike {
+    dispose?(): void;
+}
+
+/** Prefer the handle-scoped output event, falling back to the legacy global event for lightweight hosts. */
+export function subscribeWorkbenchCellOutputs(
+    context: NotebookWorkbenchContext,
+    cellHandle: number,
+    listener: () => void
+): WorkbenchDisposableLike | undefined {
+    try {
+        if (typeof context.onDidChangeOutputsForCell === 'function') {
+            return context.onDidChangeOutputsForCell(cellHandle, listener);
+        }
+        if (typeof context.onDidChangeOutputs === 'function') {
+            return context.onDidChangeOutputs(listener);
+        }
+    } catch {
+        // context subscription is best effort
+    }
+    return undefined;
+}
+
+/** Prefer the handle-scoped selection event, falling back to the legacy global event. */
+export function subscribeWorkbenchCellSelection(
+    context: NotebookWorkbenchContext,
+    cellHandle: number,
+    listener: () => void
+): WorkbenchDisposableLike | undefined {
+    try {
+        if (typeof context.onDidChangeSelectionForCell === 'function') {
+            return context.onDidChangeSelectionForCell(cellHandle, listener);
+        }
+        if (typeof context.onDidChangeSelection === 'function') {
+            return context.onDidChangeSelection(listener);
+        }
+    } catch {
+        // context subscription is best effort
+    }
+    return undefined;
+}
+
+/** Prefer the handle-scoped view-state event, falling back to the legacy global event. */
+export function subscribeWorkbenchCellViewState(
+    context: NotebookWorkbenchContext,
+    cellHandle: number,
+    listener: () => void
+): WorkbenchDisposableLike | undefined {
+    try {
+        if (typeof context.onDidChangeViewStateForCell === 'function') {
+            return context.onDidChangeViewStateForCell(cellHandle, listener);
+        }
+        if (typeof context.onDidChangeViewState === 'function') {
+            return context.onDidChangeViewState(listener);
+        }
+    } catch {
+        // context subscription is best effort
+    }
+    return undefined;
+}
 
 /** Invoke the stock execute-cell command with explicit model and cell arguments. */
 export function executeWorkbenchCell(
@@ -129,19 +190,10 @@ function useCellExecutionState(
     const [state, setState] = React.useState<NotebookCellExecutionState | undefined>(() => readExecutionState(service, cell));
     React.useEffect(() => {
         setState(readExecutionState(service, cell));
-        if (!service || typeof service.onDidChangeExecution !== 'function') {
-            return undefined;
-        }
-        const disposable = service.onDidChangeExecution((event) => {
-            try {
-                if (event.affectsCell(cell.uri)) {
-                    setState(event.changed?.state);
-                }
-            } catch {
-                // ignore execution event lookup failures for disposed cells
-            }
+        const disposable = subscribeExecutionState(service, cell, (event) => {
+            setState(event.changed?.state);
         });
-        return () => disposable.dispose();
+        return () => disposable?.dispose?.();
     }, [service, cell]);
     return state;
 }
@@ -149,6 +201,301 @@ function useCellExecutionState(
 function readInternalMetadata(cell: NotebookCellModel): Record<string, unknown> {
     const internal = (cell as { internalMetadata?: unknown }).internalMetadata;
     return internal && typeof internal === 'object' ? (internal as Record<string, unknown>) : {};
+}
+
+function cellHasOutputs(cell: NotebookCellModel): boolean {
+    try {
+        return Array.isArray(cell.outputs) && cell.outputs.length > 0;
+    } catch {
+        return false;
+    }
+}
+
+interface WorkbenchExecutionChangeEvent {
+    affectsCell(uri: unknown): boolean;
+    changed?: { state?: NotebookCellExecutionState };
+}
+
+interface WorkbenchExecutionListenerEntry {
+    readonly cellHandle: number;
+    readonly cell: NotebookCellModel;
+    readonly listener: (event: WorkbenchExecutionChangeEvent) => void;
+}
+
+interface WorkbenchExecutionGroup {
+    readonly entries: Set<WorkbenchExecutionListenerEntry>;
+    readonly dispose: () => void;
+}
+
+const executionSubscriptionGroups = new WeakMap<object, WorkbenchExecutionGroup>();
+
+function subscribeExecutionState(
+    service: NotebookExecutionStateService | undefined,
+    cell: NotebookCellModel,
+    listener: (event: WorkbenchExecutionChangeEvent) => void
+): WorkbenchDisposableLike | undefined {
+    if (!service || typeof (service as { onDidChangeExecution?: unknown }).onDidChangeExecution !== 'function') {
+        return undefined;
+    }
+    const key = service as unknown as object;
+    let group = executionSubscriptionGroups.get(key);
+    if (!group) {
+        const entries = new Set<WorkbenchExecutionListenerEntry>();
+        const subscribe = service.onDidChangeExecution as unknown as (
+            callback: (event: WorkbenchExecutionChangeEvent) => void
+        ) => WorkbenchDisposableLike | (() => void);
+        const subscription = subscribe((event) => {
+            const eventHandle = (event as unknown as { cellHandle?: unknown }).cellHandle;
+            for (const entry of [...entries]) {
+                try {
+                    if (typeof eventHandle === 'number' && eventHandle !== entry.cellHandle) {
+                        continue;
+                    }
+                    if (event.affectsCell(entry.cell.uri)) {
+                        entry.listener(event);
+                    }
+                } catch {
+                    // ignore disposed cell listeners
+                }
+            }
+        });
+        const dispose = (): void => {
+            try {
+                if (typeof subscription === 'function') {
+                    subscription();
+                } else {
+                    subscription?.dispose?.();
+                }
+            } catch {
+                // ignore disposal failures
+            }
+        };
+        group = { entries, dispose };
+        executionSubscriptionGroups.set(key, group);
+    }
+    const entry: WorkbenchExecutionListenerEntry = { cellHandle: cell.handle, cell, listener };
+    group.entries.add(entry);
+    const ownedGroup = group;
+    return {
+        dispose: () => {
+            const current = executionSubscriptionGroups.get(key);
+            if (!current || current !== ownedGroup) {
+                return;
+            }
+            current.entries.delete(entry);
+            if (current.entries.size === 0) {
+                current.dispose();
+                executionSubscriptionGroups.delete(key);
+            }
+        }
+    };
+}
+
+interface StatusBarRefreshEntry {
+    readonly cellHandle: number;
+    readonly refresh: () => void;
+}
+
+interface StatusBarSubscriptionGroup {
+    readonly entries: Set<StatusBarRefreshEntry>;
+    readonly byHandle: Map<number, StatusBarRefreshEntry>;
+    readonly dispose: () => void;
+}
+
+const statusBarSubscriptionGroups = new WeakMap<object, WeakMap<object, StatusBarSubscriptionGroup>>();
+type StatusBarContentEvent = { readonly kind?: number; readonly index?: number };
+type StatusBarModelContentSubscription = (
+    listener: (events: readonly StatusBarContentEvent[]) => void
+) => WorkbenchDisposableLike | (() => void);
+
+function subscribeStatusBarRefresh(
+    service: NotebookCellStatusBarService,
+    notebookModel: NotebookModel,
+    cell: NotebookCellModel,
+    refresh: () => void
+): WorkbenchDisposableLike {
+    const serviceKey = service as unknown as object;
+    const modelKey = notebookModel as unknown as object;
+    let byModel = statusBarSubscriptionGroups.get(serviceKey);
+    if (!byModel) {
+        byModel = new WeakMap<object, StatusBarSubscriptionGroup>();
+        statusBarSubscriptionGroups.set(serviceKey, byModel);
+    }
+    let group = byModel.get(modelKey);
+    if (!group) {
+        const entries = new Set<StatusBarRefreshEntry>();
+        const byHandle = new Map<number, StatusBarRefreshEntry>();
+        let serviceSubscription: unknown;
+        let modelSubscription: unknown;
+        const onItemsChanged = (): void => {
+            for (const entry of [...entries]) {
+                entry.refresh();
+            }
+        };
+        const onModelContent = (events: readonly StatusBarContentEvent[]): void => {
+            if (!Array.isArray(events)) {
+                return;
+            }
+            let structural = false;
+            for (const event of events) {
+                const kind = event?.kind;
+                if (kind === NotebookCellsChangeType.ModelChange || kind === NotebookCellsChangeType.Move) {
+                    structural = true;
+                    break;
+                }
+            }
+            if (structural) {
+                for (const entry of [...entries]) {
+                    entry.refresh();
+                }
+                return;
+            }
+            for (const event of events) {
+                const kind = event?.kind;
+                if (
+                    kind !== NotebookCellsChangeType.ChangeCellLanguage &&
+                    kind !== NotebookCellsChangeType.ChangeCellMetadata &&
+                    kind !== NotebookCellsChangeType.ChangeCellInternalMetadata
+                ) {
+                    continue;
+                }
+                if (typeof event.index !== 'number') {
+                    continue;
+                }
+                const cells = notebookModel.cells as readonly NotebookCellModel[];
+                const targetCell = cells[event.index];
+                if (!targetCell) {
+                    continue;
+                }
+                byHandle.get(targetCell.handle)?.refresh();
+            }
+        };
+        try {
+            if (typeof service.onDidChangeItems === 'function') {
+                serviceSubscription = service.onDidChangeItems(onItemsChanged);
+            }
+        } catch {
+            serviceSubscription = undefined;
+        }
+        try {
+            if (typeof notebookModel.onDidChangeContent === 'function') {
+                const subscribe = notebookModel.onDidChangeContent as unknown as StatusBarModelContentSubscription;
+                modelSubscription = subscribe(onModelContent);
+            }
+        } catch {
+            modelSubscription = undefined;
+        }
+        const disposeSubscription = (subscription: unknown): void => {
+            try {
+                if (typeof subscription === 'function') {
+                    (subscription as () => void)();
+                } else if (subscription && typeof (subscription as { dispose?: unknown }).dispose === 'function') {
+                    (subscription as { dispose(): void }).dispose();
+                }
+            } catch {
+                // ignore dispose errors
+            }
+        };
+        const current: StatusBarSubscriptionGroup = {
+            entries,
+            byHandle,
+            dispose: () => {
+                disposeSubscription(serviceSubscription);
+                disposeSubscription(modelSubscription);
+            }
+        };
+        group = current;
+        byModel.set(modelKey, group);
+    }
+    const entry: StatusBarRefreshEntry = { cellHandle: cell.handle, refresh };
+    group.entries.add(entry);
+    group.byHandle.set(cell.handle, entry);
+    const ownedGroup = group;
+    const groupsByModel = byModel;
+    return {
+        dispose: () => {
+            const current = groupsByModel.get(modelKey);
+            if (!current || current !== ownedGroup) {
+                return;
+            }
+            current.entries.delete(entry);
+            if (current.byHandle.get(cell.handle) === entry) {
+                current.byHandle.delete(cell.handle);
+            }
+            if (current.entries.size === 0) {
+                current.dispose();
+                groupsByModel.delete(modelKey);
+            }
+        }
+    };
+}
+
+function sameStatusBarCommand(left: NotebookCellStatusBarItem['command'], right: NotebookCellStatusBarItem['command']): boolean {
+    if (left === right) {
+        return true;
+    }
+    if (!left || !right || typeof left === 'string' || typeof right === 'string') {
+        return left === right;
+    }
+    if (left.id !== right.id) {
+        return false;
+    }
+    const leftArgs = left.arguments ?? [];
+    const rightArgs = right.arguments ?? [];
+    return leftArgs.length === rightArgs.length && leftArgs.every((arg, index) => arg === rightArgs[index]);
+}
+
+function sameStatusBarItems(left: readonly NotebookCellStatusBarItem[], right: readonly NotebookCellStatusBarItem[]): boolean {
+    if (left === right) {
+        return true;
+    }
+    if (left.length !== right.length) {
+        return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+        const a = left[index];
+        const b = right[index];
+        if (
+            a !== b &&
+            (a.text !== b.text ||
+                a.alignment !== b.alignment ||
+                a.priority !== b.priority ||
+                a.tooltip !== b.tooltip ||
+                a.color !== b.color ||
+                a.backgroundColor !== b.backgroundColor ||
+                a.opacity !== b.opacity ||
+                a.onlyShowWhenActive !== b.onlyShowWhenActive ||
+                !sameStatusBarCommand(a.command, b.command))
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Whether a model content change can affect this cell's status bar items. */
+export function statusBarContentChangeRequiresRefresh(
+    events: readonly { readonly kind?: number; readonly index?: number }[] | undefined,
+    cellIndex: number
+): boolean {
+    if (!Array.isArray(events)) {
+        return false;
+    }
+    for (const event of events) {
+        const kind = event?.kind;
+        if (kind === NotebookCellsChangeType.ModelChange || kind === NotebookCellsChangeType.Move) {
+            return true;
+        }
+        if (
+            (kind === NotebookCellsChangeType.ChangeCellLanguage ||
+                kind === NotebookCellsChangeType.ChangeCellMetadata ||
+                kind === NotebookCellsChangeType.ChangeCellInternalMetadata) &&
+            event.index === cellIndex
+        ) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function useStatusBarItems(
@@ -160,7 +507,7 @@ function useStatusBarItems(
     React.useEffect(() => {
         let cancelled = false;
         if (!service || typeof service.getStatusBarItemsForCell !== 'function') {
-            setItems([]);
+            setItems((previous) => (previous.length === 0 ? previous : []));
             return undefined;
         }
         const refresh = async (): Promise<void> => {
@@ -168,7 +515,7 @@ function useStatusBarItems(
                 const index = notebookModel.cells.indexOf(cell);
                 if (index < 0) {
                     if (!cancelled) {
-                        setItems([]);
+                        setItems((previous) => (previous.length === 0 ? previous : []));
                     }
                     return;
                 }
@@ -182,11 +529,11 @@ function useStatusBarItems(
                     list && Array.isArray(list.items) ? list.items : []
                 );
                 if (!cancelled) {
-                    setItems(flattened);
+                    setItems((previous) => (sameStatusBarItems(previous, flattened) ? previous : flattened));
                 }
             } catch {
                 if (!cancelled) {
-                    setItems([]);
+                    setItems((previous) => (previous.length === 0 ? previous : []));
                 }
             }
         };
@@ -197,8 +544,7 @@ function useStatusBarItems(
                 disposables.push(candidate as { dispose(): void });
             }
         };
-        keep(typeof service.onDidChangeItems === 'function' ? service.onDidChangeItems(() => void refresh()) : undefined);
-        keep(typeof notebookModel.onContentChanged === 'function' ? notebookModel.onContentChanged(() => void refresh()) : undefined);
+        keep(subscribeStatusBarRefresh(service, notebookModel, cell, () => void refresh()));
         return () => {
             cancelled = true;
             for (const disposable of disposables) {
@@ -215,7 +561,11 @@ interface StatusBarItemsProps {
     readonly labelParser?: LabelParser;
 }
 
-export const WorkbenchCellStatusBarItems: React.FC<StatusBarItemsProps> = ({ items, commandRegistry, labelParser }) => {
+export const WorkbenchCellStatusBarItems = React.memo(function WorkbenchCellStatusBarItems({
+    items,
+    commandRegistry,
+    labelParser
+}: StatusBarItemsProps) {
     if (items.length === 0) {
         return null;
     }
@@ -279,64 +629,62 @@ export const WorkbenchCellStatusBarItems: React.FC<StatusBarItemsProps> = ({ ite
             })}
         </div>
     );
-};
+});
 
-export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
+export function areWorkbenchCodeCellPropsEqual(prev: WorkbenchCodeCellProps, next: WorkbenchCodeCellProps): boolean {
+    return (
+        prev === next ||
+        (prev.notebookModel === next.notebookModel &&
+            prev.cell === next.cell &&
+            prev.handle === next.handle &&
+            prev.context === next.context &&
+            prev.monacoServices === next.monacoServices &&
+            prev.notebookViewModel === next.notebookViewModel &&
+            prev.notebookContextManager === next.notebookContextManager &&
+            prev.notebookCellEditorService === next.notebookCellEditorService &&
+            prev.notebookViewportService === next.notebookViewportService &&
+            prev.fontInfo === next.fontInfo &&
+            prev.commandRegistry === next.commandRegistry &&
+            prev.executionStateService === next.executionStateService &&
+            prev.notebookCellStatusBarService === next.notebookCellStatusBarService &&
+            prev.labelParser === next.labelParser &&
+            prev.persistentActions === next.persistentActions)
+    );
+}
+
+function WorkbenchCodeCellView(props: WorkbenchCodeCellProps): React.JSX.Element {
     const { notebookModel, cell, context } = props;
     const cardRef = React.useRef<HTMLDivElement>(null);
     const [, forceUpdate] = React.useReducer((value: number) => value + 1, 0);
     const executionState = useCellExecutionState(props.executionStateService, cell);
     const [interruptRequested, setInterruptRequested] = React.useState(false);
     const [liveElapsedMs, setLiveElapsedMs] = React.useState<number | undefined>(undefined);
+    const [hasOutputs, setHasOutputs] = React.useState<boolean>(() => cellHasOutputs(cell));
+    const hasOutputsRef = React.useRef(hasOutputs);
+    hasOutputsRef.current = hasOutputs;
     const liveStartRef = React.useRef<number | undefined>(undefined);
     const statusBarItems = useStatusBarItems(props.notebookCellStatusBarService, notebookModel, cell);
 
     // Code defaults to horizontal scrolling inside the compact page; the
     // optional Workbench wrapping view toggle flips wordWrap without touching
-    // the notebook. View-only editor options are restored on unmount.
+    // the notebook. The editor receives the view-only options as a prop so
+    // mounting a cell never mutates or restores the cell model's options.
     React.useEffect(() => {
-        if (!context.onDidChangeViewState) {
-            return undefined;
-        }
-        const disposable = context.onDidChangeViewState(() => forceUpdate());
+        const disposable = subscribeWorkbenchCellViewState(context, cell.handle, () => forceUpdate());
         return () => {
             try {
-                (disposable as { dispose?: () => void } | undefined)?.dispose?.();
+                disposable?.dispose?.();
             } catch {
                 // Context may already be disposing.
             }
         };
-    }, [context]);
+    }, [context, cell]);
     let codeWrapping = false;
     try {
         codeWrapping = context.codeWrapping === true;
     } catch {
         codeWrapping = false;
     }
-    React.useEffect(() => {
-        const previous = cell.editorOptions;
-        try {
-            cell.editorOptions = {
-                ...previous,
-                wordWrap: codeWrapping ? 'on' : 'off',
-                wrappingIndent: codeWrapping ? 'indent' : 'none',
-                scrollbar: {
-                    ...(previous.scrollbar ?? {}),
-                    horizontal: 'auto',
-                    horizontalScrollbarSize: 8
-                }
-            } as typeof cell.editorOptions;
-        } catch {
-            // Keep the stock editor options if Monaco rejects an override.
-        }
-        return () => {
-            try {
-                cell.editorOptions = previous;
-            } catch {
-                // Cell may be disposed while unmounting.
-            }
-        };
-    }, [cell, codeWrapping]);
 
     const internal = readInternalMetadata(cell);
     const runningState = executionState === NotebookCellExecutionState.Executing;
@@ -379,11 +727,15 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
                 disposables.push({ dispose: candidate as () => void });
             }
         };
-        try {
-            keep(context.onDidChangeOutputs(() => forceUpdate()));
-        } catch {
-            // context subscription is best effort
-        }
+        keep(
+            subscribeWorkbenchCellOutputs(context, cell.handle, () => {
+                const next = cellHasOutputs(cell);
+                if (hasOutputsRef.current !== next) {
+                    hasOutputsRef.current = next;
+                    setHasOutputs(next);
+                }
+            })
+        );
         keep(typeof cell.onDidChangeInternalMetadata === 'function' ? cell.onDidChangeInternalMetadata(() => forceUpdate()) : undefined);
         keep(typeof cell.onDidChangeOutputVisibility === 'function' ? cell.onDidChangeOutputVisibility(() => forceUpdate()) : undefined);
         return () => {
@@ -392,27 +744,6 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
             }
         };
     }, [context, cell]);
-
-    React.useEffect(() => {
-        const node = cardRef.current;
-        if (!node) {
-            return undefined;
-        }
-        const measure = (): void => {
-            try {
-                (cell as unknown as { cellHeight?: number }).cellHeight = node.getBoundingClientRect().height;
-            } catch {
-                // ignore measurement failures while detaching
-            }
-        };
-        measure();
-        if (typeof ResizeObserver === 'undefined') {
-            return undefined;
-        }
-        const observer = new ResizeObserver(() => measure());
-        observer.observe(node);
-        return () => observer.disconnect();
-    }, [cell]);
 
     const executionOrder = internal.executionOrder;
     const status: WorkbenchCellRunStatus = resolveWorkbenchCellRunStatus({
@@ -453,22 +784,15 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
         event.stopPropagation();
     };
 
-    let records: ReturnType<NotebookWorkbenchContext['getOutputsForCell']> = [];
-    try {
-        records = context.getOutputsForCell(cell.handle);
-    } catch {
-        records = [];
-    }
-    const hasRawOutputs = Array.isArray(cell.outputs) && cell.outputs.length > 0;
     const outputVisible = (cell as { outputVisible?: boolean }).outputVisible !== false;
-    const showOutputs = (): void => {
+    const showOutputs = React.useCallback((): void => {
         try {
             (cell as unknown as { outputVisible: boolean }).outputVisible = true;
         } catch {
             // ignore view-state failures
         }
         forceUpdate();
-    };
+    }, [cell]);
 
     const metaIconClassName = status.statusIcon
         ? `codicon codicon-${status.statusIcon}${
@@ -482,7 +806,7 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
             className="theia-notebook-cell-with-sidebar nuke-notebook-workbench-code-card"
             data-cell-handle={String(cell.handle)}
             data-execution-state={status.state}
-            data-has-outputs={records.length > 0 || hasRawOutputs ? 'true' : 'false'}
+            data-has-outputs={hasOutputs ? 'true' : 'false'}
             data-code-wrapping={codeWrapping ? 'on' : 'off'}
         >
             <div className="nuke-notebook-workbench-code-source">
@@ -524,6 +848,7 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
                         notebookViewportService={props.notebookViewportService}
                         notebookCellEditorService={props.notebookCellEditorService}
                         fontInfo={props.fontInfo}
+                        workbenchCodeWrapping={codeWrapping}
                     />
                 </div>
                 <div className="nuke-notebook-workbench-code-rail">
@@ -538,15 +863,16 @@ export const WorkbenchCodeCell: React.FC<WorkbenchCodeCellProps> = (props) => {
                     {props.persistentActions && <div className="nuke-notebook-workbench-code-actions-slot">{props.persistentActions}</div>}
                 </div>
             </div>
-            <WorkbenchCellStatusBarItems items={statusBarItems} commandRegistry={props.commandRegistry} labelParser={props.labelParser} />
-            <WorkbenchCellOutputs
-                context={context}
-                cell={cell}
-                records={records}
-                hasRawOutputs={hasRawOutputs}
-                outputVisible={outputVisible}
-                onShowOutputs={showOutputs}
-            />
+            {statusBarItems.length > 0 && (
+                <WorkbenchCellStatusBarItems
+                    items={statusBarItems}
+                    commandRegistry={props.commandRegistry}
+                    labelParser={props.labelParser}
+                />
+            )}
+            {hasOutputs && <WorkbenchCellOutputs context={context} cell={cell} outputVisible={outputVisible} onShowOutputs={showOutputs} />}
         </div>
     );
-};
+}
+
+export const WorkbenchCodeCell = React.memo(WorkbenchCodeCellView, areWorkbenchCodeCellPropsEqual);

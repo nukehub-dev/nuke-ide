@@ -996,6 +996,60 @@ describe('SafeNotebookModel', () => {
         expect(fileService.writes[0].options).toEqual({ mtime: 300, etag: 'reverted-etag' });
     });
 
+    it('discards dirty changes on revert without writing or mutating the original file', async () => {
+        const fixture = createModel();
+        const { model, fileService, uri, resolveExistingNotebookData } = fixture;
+        const stored = fileService.files.get(uri.toString())!;
+        const originalBytes = stored.bytes;
+        const originalStat = { ...stored.stat };
+        markDirtyByEdit(model, 'print("dirty discard")');
+        const diskData = {
+            cells: [
+                {
+                    source: 'print("from original disk")',
+                    language: 'python',
+                    cellKind: CellKind.Code,
+                    outputs: [],
+                    metadata: {},
+                    internalMetadata: {}
+                }
+            ],
+            metadata: { kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' } }
+        };
+        let writesWhenLoaded = -1;
+        resolveExistingNotebookData.mockImplementation(async () => {
+            writesWhenLoaded = fileService.writes.length;
+            return diskData;
+        });
+
+        await model.revert();
+
+        expect(writesWhenLoaded).toBe(0);
+        expect(fileService.writes).toHaveLength(0);
+        expect(fileService.files.get(uri.toString())?.bytes).toBe(originalBytes);
+        expect(fileService.files.get(uri.toString())?.stat).toEqual(originalStat);
+        expect(model.dirty).toBe(false);
+        expect((model as any).dirtyCells).toEqual([]);
+        expect(model.cells[0].source).toBe('print("from original disk")');
+        expect(fixture.loggerError).not.toHaveBeenCalled();
+    });
+
+    it('leaves the original file untouched when discard revert cannot read the notebook', async () => {
+        const fixture = createModel();
+        const { model, fileService, uri, resolveExistingNotebookData } = fixture;
+        const stored = fileService.files.get(uri.toString())!;
+        const originalBytes = stored.bytes;
+        markDirtyByEdit(model, 'print("dirty discard")');
+        resolveExistingNotebookData.mockRejectedValueOnce(new Error('disk read failed'));
+
+        await model.revert();
+
+        expect(fileService.writes).toHaveLength(0);
+        expect(fileService.files.get(uri.toString())?.bytes).toBe(originalBytes);
+        expect(model.dirty).toBe(true);
+        expect(fixture.loggerError).toHaveBeenCalledWith('Failed to revert notebook', expect.any(Error));
+    });
+
     it('runs multiple queued saves serially and writes the newest snapshot last', async () => {
         const fixture = createModel();
         const { model, fileService, serializerSnapshots } = fixture;

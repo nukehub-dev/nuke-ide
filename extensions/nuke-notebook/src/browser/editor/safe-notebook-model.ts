@@ -331,10 +331,17 @@ export class SafeNotebookModel extends NotebookModel {
         }
         try {
             const data = await this.modelResolverService.resolveExistingNotebookData(this.props.resource, this.props.viewType);
+            if (this.disposed) {
+                return;
+            }
             this.setData(data, false);
             this.dirtyCells = [];
             this.dirty = false;
-            this.saveState.setBaseline(await this.readDiskFingerprint());
+            const fingerprint = await this.readDiskFingerprint();
+            if (this.disposed) {
+                return;
+            }
+            this.saveState.setBaseline(fingerprint);
         } catch (error) {
             this.logger.error('Failed to revert notebook', error);
         }

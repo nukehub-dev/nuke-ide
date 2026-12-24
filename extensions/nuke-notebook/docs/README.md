@@ -8,6 +8,7 @@ Native scientific notebooks in NukeIDE. Nuke Notebook uses the existing **Jupyte
 - [Scientific results](user/results.md) — outline navigation, output actions, pins and comparisons.
 - [Analysis recipes](user/analysis-recipes.md) — Analyze in Notebook handoffs for OpenMC, CAD, FESTIM, OpenFOAM and Visualizer.
 - [Compatibility and trust](user/compatibility.md) — plugin profiles, standard Jupyter interoperability and passive-output safety.
+- [Migration guide](user/migration.md) — Classic/Workbench opt-in, `.nuke-ide` settings, profile rollback, personal plugin conflicts, launch.json, recovery copies and external JupyterLab fallback.
 - [Native controller](dev/native-controller.md) — Theia kernel adapter, execution queue and document identity.
 - [Runtime](dev/runtime.md) — Python helper framing, target execution, lifecycle and cleanup.
 - [Files and trust](dev/files-and-trust.md) — standard nbformat contract, reliable saves and passive output policy.

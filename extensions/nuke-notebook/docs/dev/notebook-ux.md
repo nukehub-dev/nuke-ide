@@ -225,8 +225,9 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   only safe layout fields under `nuke.notebook.workbench.layout.v1` (never notebook data).
 - `notebook-workbench-layout-controller.ts` owns the reducer, coalesced notifications and bounded
   `localStorage` persistence; listeners are disposed per editor. `notebook-workbench-separator.tsx`
-  renders accessible `role="separator"` hit targets with pointer capture, rAF coalescing, Escape
-  cancel, double-click reset and Arrow/Home/End/Shift keyboard resizing.
+  renders accessible `role="separator"` hit targets (1 px visible rule, transparent 25 px pointer
+  target spanning the border edge plus 24 px) with pointer capture, rAF coalescing, Escape cancel,
+  double-click reset and Arrow/Home/End/Shift keyboard resizing.
 - `notebook-workbench-context.ts` is the per-editor DI service shared by shell, toolbar, cells,
   renderers and panes. It tracks the live model/viewModel/editor node, registers layout command
   routing, provides cached trust-aware passive `NotebookOutputRecord`s for the model/cells, notifies
@@ -338,7 +339,9 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
 - `workbench/outline/` implements the embedded Notebook Outline pane: numbered heading sections with
   a leading document H1 treated as document label, nested hierarchy, scroll-spy in-view highlight,
   on-demand filter with match announcements and Escape-clears-filter-first behavior, running/failed
-  indicators, jump-to-running/failure and Run Section using existing outline/section models. The model
+  indicators, jump-to-running/failure and Run Section using existing outline/section models. Outline
+  rows share one roving tab stop with Arrow/Home/End focus movement while heading disclosure controls
+  remain individually focusable. The model
   keeps `currentKey` (in-view/active row) separate from `runTargetKey`/`isRunTarget` (the selected
   cell or heading's section that Run Section executes); when passive scrolling highlights a different
   row, both get distinct markers/descriptions and the footer names the selected target plus an
@@ -359,8 +362,9 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   run/failure context, declared parameter controls when validated recipe metadata resolves, and the
   selected/current result's factual summary; the pure summary helper computes endpoint values only for
   aligned numeric charts with a common explicit last x-value, derives units from titles without
-  double-scaling percentages, exposes full precision accessibly, and falls back to series/sample facts
-  when ambiguous. Pins lists the shared in-memory pin store with time/target/detached scope,
+  double-scaling percentages, exposes full precision accessibly through visually hidden per-row text
+  and the full-precision disclosure, and falls back to series/sample facts when ambiguous. Pins lists
+  the shared in-memory pin store with time/target/detached scope,
   inspect/unpin, baseline/latest selection and Compare, and opens the larger Results dock on
   comparison. It reports capacity errors without eviction and explains that pins are in-memory.
   Inspector typography uses 12.5–14 px body/title text with clear hierarchy and spacing.
@@ -418,12 +422,25 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   chars or control characters) are skipped individually with `truncated` reported and `totalCount`
   retaining all eligible user names rather than failing the whole namespace. Helper and supervisor timeouts are bounded (2 s / 2.5 s), and
   malformed/unsupported responses fail closed. `notebook-workbench-variables-model.ts` owns
-  availability/status copy; the tab never inspects or starts a kernel on open, shows explicit
+  availability/status copy and the polite live-region announcement for completed or refreshed
+  snapshots (failures remain alerts); the tab never inspects or starts a kernel on open, shows explicit
   Inspect/Refresh, busy/trust/no-session reasons, stale explanations, bounded names/types table and
   Return to Notebook focus.
 
 Workbench mode is independent of plugin profiles and execution ownership. The stock built-in pack,
 `vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are never disabled for it.
+
+## Lifecycle and rendering performance
+
+Stable `@theia/notebook` and `@theia/plugin-ext` lifecycle and cell-list fixes are tracked in
+`patches/@theia+notebook+1.78.0.patch` and `patches/@theia+plugin-ext+1.78.0.patch`, applied by the
+root `postinstall` via `patch-package`. They make model registration/disposal identity-safe for
+immediate dirty-discard reopen, coalesce concurrent resolver calls, dispose cell/status/listener/
+observer resources, cell-output webview widgets and per-cell document model disposables on close,
+clear outline/context references to closed editors, and isolate cell-list selection and output updates so untouched cells and Monaco
+editors do not re-render.
+When changing these paths, keep the patched `src/**` and shipped `lib/**` files consistent and keep
+the shipped-lib lifecycle and render-isolation tests passing.
 
 ## DI Bindings
 

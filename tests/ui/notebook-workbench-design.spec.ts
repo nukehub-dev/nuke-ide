@@ -316,6 +316,17 @@ test.describe('notebook workbench integrated redesign', () => {
             await expect(inspector).toContainText(/Steel/i);
             await expect(inspector).toContainText(/4\.979\s*%/);
             await expect(inspector).toContainText(/0\.010\s*%/);
+            const endpointValue = inspector.locator('.nuke-notebook-workbench-inspector-endpoint-value').first();
+            await expect(endpointValue).toBeVisible();
+            await expect(endpointValue).not.toHaveAttribute('aria-label', /.+/);
+            await expect(
+                inspector.locator('span.nuke-notebook-workbench-inspector-sr-only', { hasText: 'Full precision:' }).first()
+            ).toHaveCount(1);
+            const summaryOutlinePane = container.locator('.nuke-notebook-workbench-outline-pane');
+            const summaryOutlineRows = summaryOutlinePane.locator('.nuke-notebook-workbench-outline-row');
+            await expect(summaryOutlineRows.first()).toBeVisible({ timeout: 15_000 });
+            const outlineTabStops = await summaryOutlineRows.evaluateAll((rows) => rows.map((row) => (row as HTMLElement).tabIndex));
+            expect(outlineTabStops.filter((tabIndex) => tabIndex === 0)).toHaveLength(1);
 
             // Inline Plot / Table / Pin interactions remain view-only.
             const plotButton = chart.getByRole('button', { name: /plot/i }).first();
@@ -363,8 +374,26 @@ test.describe('notebook workbench integrated redesign', () => {
             expect(selectedOutputStyle!.boxShadow).not.toContain('2px 0px 0px 0px inset');
             const chartViewport = chart.locator('.nuke-notebook-chart-viewport');
             const chartLine = chart.locator('.nuke-notebook-chart-plot polyline').first();
+            const chartToolbar = chart.getByRole('toolbar', { name: 'Chart controls' });
+            const zoomInButton = chartToolbar.getByRole('button', { name: 'Zoom in' });
+            const zoomOutButton = chartToolbar.getByRole('button', { name: 'Zoom out' });
+            const resetZoomButton = chartToolbar.getByRole('button', { name: 'Reset zoom' });
+            const exportButton = chartToolbar.getByRole('button', { name: 'Export PNG' });
+            const toolbarTabStops = await chartToolbar
+                .locator('button')
+                .evaluateAll((buttons) => buttons.map((button) => (button as HTMLButtonElement).tabIndex));
+            expect(toolbarTabStops.filter((tabIndex) => tabIndex === 0)).toHaveLength(1);
+            await zoomInButton.focus();
+            await page.keyboard.press('ArrowRight');
+            await expect(zoomOutButton).toBeFocused();
+            await page.keyboard.press('End');
+            await expect(exportButton).toBeFocused();
+            await page.keyboard.press('ArrowRight');
+            await expect(zoomInButton).toBeFocused();
+            await page.keyboard.press('Home');
+            await expect(zoomInButton).toBeFocused();
             const initialPoints = await chartLine.getAttribute('points');
-            await chart.getByRole('button', { name: 'Zoom in' }).click();
+            await zoomInButton.click();
             await expect(chartViewport).toHaveAttribute('data-chart-zoomed', 'true');
             await expect.poll(async () => await chartLine.getAttribute('points')).not.toBe(initialPoints);
             const zoomedPoints = await chartLine.getAttribute('points');
@@ -375,9 +404,10 @@ test.describe('notebook workbench integrated redesign', () => {
             await page.mouse.move(zoomBox!.x + zoomBox!.width * 0.5 + 70, zoomBox!.y + zoomBox!.height * 0.55 + 12, { steps: 6 });
             await page.mouse.up();
             await expect.poll(async () => await chartLine.getAttribute('points')).not.toBe(zoomedPoints);
-            await chart.getByRole('button', { name: 'Reset zoom' }).click();
+            await resetZoomButton.click();
             await expect(chartViewport).toHaveAttribute('data-chart-zoomed', 'false');
             await expect.poll(async () => await chartLine.getAttribute('points')).toBe(initialPoints);
+            await expect(resetZoomButton).toBeFocused();
             await page.evaluate(() => {
                 const original = URL.createObjectURL.bind(URL);
                 const target = window as typeof window & { __nukeExportedChartSvgs?: string[] };
@@ -602,6 +632,12 @@ test.describe('notebook workbench integrated redesign', () => {
             const initialOutline = await outline.boundingBox();
             const outlineSeparator = container.locator('[role="separator"][data-nuke-workbench-separator="outline"]');
             await expect(outlineSeparator).toBeVisible();
+            const separatorGeometry = await outlineSeparator.evaluate((element) => {
+                const rect = element.getBoundingClientRect();
+                return { width: rect.width, visibleRuleWidth: getComputedStyle(element, '::after').width };
+            });
+            expect(separatorGeometry.width).toBeGreaterThanOrEqual(24);
+            expect(separatorGeometry.visibleRuleWidth).toBe('1px');
             await outlineSeparator.focus();
             await page.keyboard.press('ArrowRight');
             await page.keyboard.press('ArrowRight');

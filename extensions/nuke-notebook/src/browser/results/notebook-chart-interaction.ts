@@ -239,6 +239,29 @@ export function isChartDomainZoomed(domain: ChartDomain, bounds: ChartDomain): b
 }
 
 /**
+ * Next focus index for the chart toolbar's single roving tab stop.
+ * Left/Right wrap through the controls; Home/End jump to the ends.
+ */
+export function nextChartToolbarIndex(currentIndex: number, key: string, count: number): number | undefined {
+    if (!Number.isInteger(count) || count <= 0) {
+        return undefined;
+    }
+    const safeCurrent = Number.isFinite(currentIndex) ? Math.min(count - 1, Math.max(0, Math.trunc(currentIndex))) : 0;
+    switch (key) {
+        case 'ArrowLeft':
+            return (safeCurrent - 1 + count) % count;
+        case 'ArrowRight':
+            return (safeCurrent + 1) % count;
+        case 'Home':
+            return 0;
+        case 'End':
+            return count - 1;
+        default:
+            return undefined;
+    }
+}
+
+/**
  * Snap a hover cursor to the nearest rendered sample x and collect the nearest
  * rendered point per trace for a readable multi-series tooltip.
  */

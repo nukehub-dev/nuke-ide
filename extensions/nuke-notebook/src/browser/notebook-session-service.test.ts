@@ -70,6 +70,11 @@ class FakeCell {
     }
 }
 
+function emitterListenerCount(emitter: object): number {
+    const callbacks = (emitter as { _callbacks?: Array<unknown> })._callbacks;
+    return callbacks?.length ?? 0;
+}
+
 class FakeModel {
     readonly uri: URI;
     cells: FakeCell[];
@@ -85,6 +90,18 @@ class FakeModel {
     constructor(uri: URI, cells: FakeCell[]) {
         this.uri = uri;
         this.cells = cells;
+    }
+
+    get contentListenerCount(): number {
+        return emitterListenerCount(this.contentEmitter);
+    }
+
+    get changedListenerCount(): number {
+        return emitterListenerCount(this.changedEmitter);
+    }
+
+    get disposeListenerCount(): number {
+        return emitterListenerCount(this.disposeEmitter);
     }
 
     getCellByHandle(handle: number): FakeCell | undefined {
@@ -1379,6 +1396,57 @@ describe('NotebookSessionService', () => {
             ok: false,
             error: { code: 'unsupported' }
         });
+    });
+
+    it('releases model subscriptions and entry references when a notebook model is disposed', async () => {
+        const harness = makeHarness();
+        const { service, model } = harness;
+        await service.ensureTargetForNotebook(model as unknown as NotebookModel);
+        expect(model.contentListenerCount).toBe(1);
+        expect(model.changedListenerCount).toBe(1);
+        expect(model.disposeListenerCount).toBe(1);
+
+        model.dispose();
+
+        expect((service as unknown as { entries: Map<string, unknown> }).entries.size).toBe(0);
+        expect(model.contentListenerCount).toBe(0);
+        expect(model.changedListenerCount).toBe(0);
+        expect(model.disposeListenerCount).toBe(0);
+    });
+
+    it('drops pending kernel selections for notebooks that close before their selection microtask runs', async () => {
+        const harness = makeHarness();
+        const { service, model, notebookService, kernelService, uri } = harness;
+        await service.ensureTargetForNotebook(model as unknown as NotebookModel);
+        expect(model.contentListenerCount).toBe(1);
+
+        kernelService.fireSelected(uri, 'kernel-a');
+        notebookService.remove(model);
+        await Promise.resolve();
+
+        const internals = service as unknown as {
+            entries: Map<string, unknown>;
+            pendingKernelSelections: Map<string, string>;
+        };
+        expect(internals.entries.size).toBe(0);
+        expect(internals.pendingKernelSelections.size).toBe(0);
+        expect(model.contentListenerCount).toBe(0);
+        expect(model.changedListenerCount).toBe(0);
+        expect(model.disposeListenerCount).toBe(0);
+    });
+
+    it('detaches all model listeners when the session service itself is disposed', async () => {
+        const harness = makeHarness();
+        const { service, model } = harness;
+        await service.ensureTargetForNotebook(model as unknown as NotebookModel);
+        expect(model.contentListenerCount).toBe(1);
+
+        service.dispose();
+
+        expect((service as unknown as { entries: Map<string, unknown> }).entries.size).toBe(0);
+        expect(model.contentListenerCount).toBe(0);
+        expect(model.changedListenerCount).toBe(0);
+        expect(model.disposeListenerCount).toBe(0);
     });
 });
 

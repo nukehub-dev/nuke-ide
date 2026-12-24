@@ -113,13 +113,21 @@
     background: color-mix(in srgb, var(--theia-editor-background) 40%, transparent);
 }
 
-/* Resize separators: the visible rule is 1px; the hit target is wider. */
+/* Inline panes let the separator reach across the boundary; their content
+ * wrappers keep their own children clipped. Sheet panes stay clipped. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-pane-inline {
+    overflow: visible;
+}
+
+/* Resize separators: the visible rule stays 1px on the pane border while the
+ * transparent hit target is 25px wide (the 1px border edge plus 24px) to meet
+ * the 24px minimum target size. */
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator {
     position: absolute;
     z-index: 10;
     top: 0;
     bottom: 0;
-    width: 9px;
+    width: 25px;
     cursor: col-resize;
     touch-action: none;
     background: transparent;
@@ -127,11 +135,11 @@
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator-outline {
-    right: -5px;
+    right: -25px;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator-inspector {
-    left: -5px;
+    left: -1px;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator::after {
@@ -139,7 +147,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 4px;
+    left: 0;
     width: 1px;
     background: transparent;
     transition: background-color 120ms ease;

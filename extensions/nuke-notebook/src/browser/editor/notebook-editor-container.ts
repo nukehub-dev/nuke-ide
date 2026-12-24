@@ -88,10 +88,22 @@ export function createNukeNotebookEditorWidget(
 ): NotebookEditorWidget {
     const child = createNotebookEditorWidgetContainer(parent, props);
     configureNotebookEditorContainer(child, props, mode);
-    if (props.notebookType === NOTEBOOK_VIEW_TYPE && mode === 'workbench') {
+    const isWorkbench = props.notebookType === NOTEBOOK_VIEW_TYPE && mode === 'workbench';
+    if (isWorkbench) {
         child.bind(NotebookWorkbenchContext).toSelf().inSingletonScope();
     }
     const widget = child.get(NotebookEditorWidget);
+    if (isWorkbench) {
+        // Each Workbench editor owns its child-container context singleton; tear
+        // down its model/view/cell subscriptions and per-handle emitters when
+        // that editor widget itself closes. Classic mode has no context.
+        const workbenchContext = child.get(NotebookWorkbenchContext);
+        if (widget.isDisposed) {
+            workbenchContext.dispose();
+        } else {
+            widget.onDidDispose(() => workbenchContext.dispose());
+        }
+    }
     recordNotebookInterfaceMode(widget, props.notebookType === NOTEBOOK_VIEW_TYPE ? mode : 'classic');
     return widget;
 }

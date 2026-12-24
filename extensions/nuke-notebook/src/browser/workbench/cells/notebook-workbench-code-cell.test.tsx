@@ -41,6 +41,7 @@ vi.mock('@theia/notebook/lib/browser/view/notebook-cell-editor', () => ({
         readonly notebookCellEditorService?: unknown;
         readonly notebookViewportService?: unknown;
         readonly fontInfo?: unknown;
+        readonly workbenchCodeWrapping?: boolean;
     }) => (
         <div
             className="theia-notebook-cell-editor"
@@ -52,6 +53,7 @@ vi.mock('@theia/notebook/lib/browser/view/notebook-cell-editor', () => ({
             data-has-context-manager={props.notebookContextManager ? 'true' : 'false'}
             data-has-editor-service={props.notebookCellEditorService ? 'true' : 'false'}
             data-has-font-info={props.fontInfo === undefined ? 'false' : 'true'}
+            data-editor-wrapping={props.workbenchCodeWrapping ? 'on' : 'off'}
         />
     )
 }));
@@ -61,7 +63,13 @@ import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/noteb
 import type { NotebookWorkbenchContext } from '../notebook-workbench-context';
 import type { NotebookOutputRecord } from '../../results/notebook-results-service';
 import { NotebookCellExecutionState } from '@theia/notebook/lib/common';
-import { WorkbenchCellStatusBarItems, WorkbenchCodeCell, executeWorkbenchCell, stopWorkbenchCell } from './notebook-workbench-code-cell';
+import {
+    WorkbenchCellStatusBarItems,
+    WorkbenchCodeCell,
+    executeWorkbenchCell,
+    statusBarContentChangeRequiresRefresh,
+    stopWorkbenchCell
+} from './notebook-workbench-code-cell';
 import { formatCellDuration, formatExecutionCount, resolveWorkbenchCellRunStatus } from '../notebook-workbench-cell-model';
 
 function makeRecord(outputId = 'out-1'): NotebookOutputRecord {
@@ -302,7 +310,10 @@ describe('WorkbenchCodeCell rendering', () => {
         expect(html).toContain('aria-label="Cell actions"');
         expect(html).not.toContain('nuke-notebook-workbench-cell-outputs');
         expect(html).toContain('data-code-wrapping="off"');
-        expect(renderCard({ codeWrapping: true })).toContain('data-code-wrapping="on"');
+        expect(html).toContain('data-editor-wrapping="off"');
+        const wrapped = renderCard({ codeWrapping: true });
+        expect(wrapped).toContain('data-code-wrapping="on"');
+        expect(wrapped).toContain('data-editor-wrapping="on"');
     });
 
     it('shows saved success/failed metadata and durations only from real run timestamps', () => {
@@ -388,5 +399,17 @@ describe('WorkbenchCodeCell rendering', () => {
         expect(html).toContain('Kernel');
         expect(html).toContain('$(check)');
         expect(html).not.toMatch(/\btitle=/);
+    });
+
+    it('refreshes status bar items only for structural or same-index content changes', () => {
+        expect(statusBarContentChangeRequiresRefresh(undefined, 3)).toBe(false);
+        expect(statusBarContentChangeRequiresRefresh([], 3)).toBe(false);
+        expect(statusBarContentChangeRequiresRefresh([{ kind: 10, index: 3 }], 3)).toBe(false);
+        expect(statusBarContentChangeRequiresRefresh([{ kind: 8, index: 3 }], 3)).toBe(false);
+        expect(statusBarContentChangeRequiresRefresh([{ kind: 12, index: 2 }], 3)).toBe(false);
+        expect(statusBarContentChangeRequiresRefresh([{ kind: 12, index: 3 }], 3)).toBe(true);
+        expect(statusBarContentChangeRequiresRefresh([{ kind: 5, index: 3 }], 3)).toBe(true);
+        expect(statusBarContentChangeRequiresRefresh([{ kind: 1 }], 3)).toBe(true);
+        expect(statusBarContentChangeRequiresRefresh([{ kind: 2, index: 0 }], 3)).toBe(true);
     });
 });

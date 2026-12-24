@@ -1105,7 +1105,8 @@ export class NotebookResultsService implements Disposable {
     protected readonly disposables = new DisposableCollection();
     protected readonly outputsByDocument = new Map<string, NotebookOutputRecord[]>();
     protected readonly modelDocumentKeys = new WeakMap<object, string>();
-    protected readonly attachedDisposeModels = new WeakSet<object>();
+    protected readonly modelDisposeSubscriptions = new Map<object, Disposable>();
+    protected readonly removedModels = new WeakSet<object>();
     protected activeModel?: ModelLike;
     protected activeDocumentKey?: string;
     protected currentComparison?: ResultComparisonRequest;
@@ -1148,6 +1149,14 @@ export class NotebookResultsService implements Disposable {
         }
         this.disposed = true;
         this.disposables.dispose();
+        for (const model of Array.from(this.modelDisposeSubscriptions.keys())) {
+            this.detachModelDispose(model);
+        }
+        this.modelDisposeSubscriptions.clear();
+        this.outputsByDocument.clear();
+        this.activeModel = undefined;
+        this.activeDocumentKey = undefined;
+        this.currentComparison = undefined;
         this.changedEmitter.dispose();
         this.comparisonEmitter.dispose();
         this.outputFocusEmitter.dispose();
@@ -1196,13 +1205,33 @@ export class NotebookResultsService implements Disposable {
     }
 
     protected trackModelDispose(model: ModelLike): void {
-        if (!model || this.attachedDisposeModels.has(model)) {
+        if (
+            !model ||
+            this.disposed ||
+            this.removedModels.has(model) ||
+            this.modelDisposeSubscriptions.has(model) ||
+            typeof model.onDidDispose !== 'function'
+        ) {
             return;
         }
-        if (typeof model.onDidDispose === 'function') {
-            this.attachedDisposeModels.add(model);
+        try {
             const subscription = model.onDidDispose(() => this.handleModelRemoved(model));
-            this.disposables.push(subscription);
+            this.modelDisposeSubscriptions.set(model, subscription);
+        } catch {
+            // The model may already be disposing; avoid retaining a broken subscription.
+        }
+    }
+
+    protected detachModelDispose(model: object): void {
+        const subscription = this.modelDisposeSubscriptions.get(model);
+        if (!subscription) {
+            return;
+        }
+        this.modelDisposeSubscriptions.delete(model);
+        try {
+            subscription.dispose();
+        } catch {
+            // Ignore disposal errors from already-disposed models.
         }
     }
 
@@ -1218,7 +1247,7 @@ export class NotebookResultsService implements Disposable {
      * Never mutates the model, cells, outputs or metadata.
      */
     listOutputs(model: ModelLike, options: { workspaceTrusted?: boolean } = {}): NotebookOutputRecord[] {
-        if (!model || !Array.isArray(model.cells)) {
+        if (!model || !Array.isArray(model.cells) || this.disposed || this.removedModels.has(model)) {
             return [];
         }
         const workspaceTrusted = options.workspaceTrusted ?? this.getWorkspaceTrusted();
@@ -1290,14 +1319,15 @@ export class NotebookResultsService implements Disposable {
 
     /** Refresh and retain the active notebook's outputs for commands and the results dock. */
     setActiveNotebook(model: ModelLike | undefined, options: { workspaceTrusted?: boolean } = {}): NotebookOutputRecord[] {
-        this.activeModel = model;
-        if (!model) {
+        const activeModel = model && !this.removedModels.has(model) && !this.disposed ? model : undefined;
+        this.activeModel = activeModel;
+        if (!activeModel) {
             this.activeDocumentKey = undefined;
             this.emitChanged();
             return [];
         }
-        const outputs = this.listOutputs(model, options);
-        this.activeDocumentKey = this.getDocumentKey(model as unknown as NotebookModelIdentityLike);
+        const outputs = this.listOutputs(activeModel, options);
+        this.activeDocumentKey = this.getDocumentKey(activeModel as unknown as NotebookModelIdentityLike);
         this.emitChanged();
         return outputs;
     }
@@ -1363,7 +1393,7 @@ export class NotebookResultsService implements Disposable {
      * unknown identities are rejected instead of focusing a replacement run.
      */
     requestOutputFocus(identity: ResultOutputIdentity): boolean {
-        if (!this.isIdentityCurrent(identity)) {
+        if (this.disposed || !this.isIdentityCurrent(identity)) {
             return false;
         }
         const record = (this.outputsByDocument.get(identity.documentKey) ?? []).find(
@@ -1378,14 +1408,16 @@ export class NotebookResultsService implements Disposable {
 
     /** Remove current outputs and detach pins for a removed/disposed model. */
     handleModelRemoved(model: unknown): void {
-        if (!model || typeof model !== 'object') {
+        if (!model || typeof model !== 'object' || this.removedModels.has(model)) {
             return;
         }
+        this.removedModels.add(model);
+        this.detachModelDispose(model);
         const key = this.modelDocumentKeys.get(model) ?? `${this.workspaceId()}::${getModelId(model)}`;
         this.modelDocumentKeys.delete(model);
         this.pinStore.detachSource(key);
         this.outputsByDocument.delete(key);
-        if (this.activeDocumentKey === key) {
+        if (this.activeDocumentKey === key || this.activeModel === model) {
             this.activeDocumentKey = undefined;
             this.activeModel = undefined;
         }
@@ -1393,7 +1425,9 @@ export class NotebookResultsService implements Disposable {
             const comparisonRefs = [this.currentComparison.baseline, this.currentComparison.latest];
             if (comparisonRefs.some((ref) => ref.kind === 'output' && ref.documentKey === key)) {
                 this.currentComparison = undefined;
-                this.comparisonEmitter.fire(undefined);
+                if (!this.disposed) {
+                    this.comparisonEmitter.fire(undefined);
+                }
             }
         }
         this.identity.forget(model);
@@ -1485,7 +1519,9 @@ export class NotebookResultsService implements Disposable {
             const affects = (ref: ResultItemRef): boolean => ref.kind === 'pin' && ref.pinId === pinId;
             if (this.currentComparison && (affects(this.currentComparison.baseline) || affects(this.currentComparison.latest))) {
                 this.currentComparison = undefined;
-                this.comparisonEmitter.fire(undefined);
+                if (!this.disposed) {
+                    this.comparisonEmitter.fire(undefined);
+                }
             }
             this.emitChanged();
         }
@@ -1683,7 +1719,9 @@ export class NotebookResultsService implements Disposable {
         const result = this.compareItems(baselineItem, latestItem, options);
         const request: ResultComparisonRequest = { baseline, latest, result };
         this.currentComparison = request;
-        this.comparisonEmitter.fire(request);
+        if (!this.disposed) {
+            this.comparisonEmitter.fire(request);
+        }
         return { ok: true, comparison: result, request };
     }
 
@@ -1694,7 +1732,9 @@ export class NotebookResultsService implements Disposable {
     clearComparison(): void {
         if (this.currentComparison) {
             this.currentComparison = undefined;
-            this.comparisonEmitter.fire(undefined);
+            if (!this.disposed) {
+                this.comparisonEmitter.fire(undefined);
+            }
         }
     }
 
