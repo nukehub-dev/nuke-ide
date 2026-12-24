@@ -57,7 +57,39 @@ Nuke Python includes an opt-in BasedPyright language-server path for standalone 
 
 - The debug adapter is debugpy's private stdio DAP adapter (`python -Xfrozen_modules=off -m debugpy.adapter`) launched with the exact target interpreter. The backend resolves the target, rejects stale/unavailable targets and validates the program path, args, cwd and env; any `python` field in a configuration is overwritten by the backend-resolved executable.
 - `debugpy` must be installed in the selected environment (`pip install "debugpy>=1.8,<2"` or `conda install debugpy>=1.8,<2`). NukeIDE does not silently install it. Normal Theia debug UI provides breakpoints, stepping, variables, call stack, debug console/output and stop; the default console is `internalConsole` for redirected output.
-- Launch configurations support `program` (required after `${file}` substitution), `args` (string array), `cwd` (defaults to program directory), `env` (string/null map merged with target activation `PATH`/`VIRTUAL_ENV`/`CONDA_PREFIX`), `justMyCode` (default `true`), `console` (`internalConsole`, `integratedTerminal` or `externalTerminal`), and optional `targetId`/`targetRevision` (omitted uses the Core-selected environment). Only `request: "launch"` is supported; attach, module/code launches, subprocess auto-attach and legacy Microsoft Python fields are not supported. Existing `launch.json` files are never rewritten automatically.
+- Launch configurations use the Nuke-owned `nuke-python` type and are never rewritten automatically; see [Launch configuration](#launch-configuration) for supported fields, a legacy example and unsupported requests.
+
+### Launch configuration
+
+Existing `.vscode/launch.json` files are never rewritten automatically. Nuke Python uses its own `nuke-python` launch type, backed by debugpy's private stdio adapter and the Core-selected interpreter target. A legacy Microsoft Python launch configuration such as:
+
+```json
+{
+  "type": "python",
+  "request": "launch",
+  "name": "Run train.py",
+  "program": "${file}",
+  "args": ["--epochs", "5"],
+  "cwd": "${workspaceFolder}"
+}
+```
+
+can be kept as a reference and copied to a new Nuke Python entry:
+
+```json
+{
+  "type": "nuke-python",
+  "request": "launch",
+  "name": "Nuke Python: train.py",
+  "program": "${file}",
+  "args": ["--epochs", "5"],
+  "cwd": "${workspaceFolder}",
+  "justMyCode": true,
+  "console": "internalConsole"
+}
+```
+
+Supported fields are `program` (required after `${file}` substitution), `args` (string array), `cwd` (defaults to program directory), `env` (string/null map merged with target activation `PATH`/`VIRTUAL_ENV`/`CONDA_PREFIX`), `justMyCode` (default `true`), `console` (`internalConsole`, `integratedTerminal` or `externalTerminal`), and optional `targetId`/`targetRevision`; omitting the target uses the Core-selected environment. The backend resolves and overwrites `python`/interpreter paths, so do not rely on a `python` field from the client. Only `request: "launch"` is supported: attach, module/code launches, subprocess auto-attach and legacy Microsoft Python-only fields are not migrated. For the quickest path, use **Nuke Python: Debug Python File** and then save the generated configuration if you need a reusable entry.
 
 ## Preferences
 
@@ -67,7 +99,7 @@ Nuke Python includes an opt-in BasedPyright language-server path for standalone 
 ## Troubleshooting
 
 - **Editor action hidden**: Nuke Python owns visible editor toolbar/context-menu actions only in the `bridge` and `native` plugin profiles. In `legacy` and `native-with-python` the Microsoft Python plugin remains the visible action owner; in `minimal` optional native extensions are pruned. Use the **Nuke Python** command palette entries or the **Tools → Python** menu, or launch a `bridge`/`native` profile when Nuke Python should own the editor actions. Nuke Python commands remain registered explicitly where the extension is present.
-- **Missing Ruff/Pytest/debugpy/Jedi**: install the optional tool into the selected target environment (`ruff`, `pytest`, `debugpy>=1.8,<2`, `jedi>=0.18,<1`); ensure `ruff` is available on `PATH` or set `NUKE_RUFF_PATH` for Ruff. Completion has a keyword fallback; hover/definition need Jedi, debugging needs debugpy. Nuke Python does not silently install tools. See the [migration guide](../../../nuke-notebook/docs/user/migration.md) for converting existing `launch.json` configurations and keeping personal Python plugins without conflicts.
+- **Missing Ruff/Pytest/debugpy/Jedi**: install the optional tool into the selected target environment (`ruff`, `pytest`, `debugpy>=1.8,<2`, `jedi>=0.18,<1`); ensure `ruff` is available on `PATH` or set `NUKE_RUFF_PATH` for Ruff. Completion has a keyword fallback; hover/definition need Jedi, debugging needs debugpy. Nuke Python does not silently install tools. See [Launch configuration](#launch-configuration) for converting existing `launch.json` configurations, and [Compatibility and trust](../../../nuke-notebook/docs/user/compatibility.md#plugin-profiles-and-execution-providers) for plugin profiles and keeping personal Python plugins without conflicts.
 - **Python language server unavailable**: install `basedpyright` in the selected environment so `basedpyright-langserver` sits beside the target interpreter, or set the user-scope `nuke.python.basedPyright.serverPath`. The command fails with a clear message and the notebook/editor stays on the existing Jedi path; workspace-level server paths are ignored.
 - **Debug session fails immediately**: check that `debugpy` is installed in the selected Core environment and that the target still exists/current revision; rebuilds/deletions make the target stale. Choose the environment again and retry.
 - **Stale environment**: rebuilding or deleting the selected environment changes its revision; reselect the environment (the error points to **Nuke: Switch Environment**) before running.

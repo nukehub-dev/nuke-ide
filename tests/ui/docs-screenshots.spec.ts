@@ -60,7 +60,17 @@ const captured = new Set<string>();
 
 /** Ignore known upstream noise unrelated to the captured UI. */
 function severeErrors(errors: readonly string[]): string[] {
-    return errors.filter((error) => !error.includes('l10n') && !error.includes('localization bundles') && !error.includes('INVALID tab'));
+    return errors.filter(
+        (error) =>
+            !error.includes('l10n') &&
+            !error.includes('localization bundles') &&
+            !error.includes('INVALID tab') &&
+            !(
+                error.includes('plugin-host ERROR') &&
+                error.includes('DeprecationWarning') &&
+                (error.includes('[DEP0205]') || error.includes('[DEP0040]'))
+            )
+    );
 }
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -282,6 +292,27 @@ async function createTemplateProject(page: Page, template: RegExp): Promise<Loca
 
 test.describe('docs screenshots', () => {
     test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+
+    test('Notebook Workbench default interface', async ({ page }) => {
+        test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+        test.skip(!wantsCapture('notebook-workbench'), 'targeted docs capture does not include the Notebook Workbench image');
+        const errors = collectErrors(page);
+        await openWorkbench(page);
+        await warmQuickOpen(page);
+        await closeAllEditors(page);
+        await openFileByQuickOpen(page, 'parameterized-shielding-study.ipynb');
+        const notebook = page.locator('.theia-notebook-main-container:visible').first();
+        await expect(notebook).toBeVisible({ timeout: 60_000 });
+        await expect(notebook.locator('.nuke-notebook-workbench-toolbar')).toBeVisible({ timeout: 30_000 });
+        await expect(notebook.locator('.nuke-notebook-workbench-outline-pane')).toBeVisible({ timeout: 30_000 });
+        await expect(notebook.locator('.nuke-notebook-workbench-inspector-pane')).toBeVisible({ timeout: 30_000 });
+        await expect(notebook.locator('.theia-notebook-cell')).toHaveCount(5);
+        await dismissNotifications(page);
+        await expect(notebook.locator('.nuke-notebook-workbench-runtime-neutral')).toContainText('Select a kernel to run this notebook');
+        await expect(notebook.locator('.nuke-notebook-workbench-runtime-warning')).toHaveCount(0);
+        await capture(page, 'notebook-workbench', notebook);
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    });
 
     test('workbench and Nuke Tools sidebar', async ({ page }) => {
         const errors = collectErrors(page);

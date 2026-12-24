@@ -16,7 +16,7 @@ import {
 import { openFileByQuickOpen, runCommand } from './helpers';
 
 /**
- * Scoped helpers for the opt-in notebook Workbench browser spec.
+ * Scoped helpers for the notebook Workbench browser spec.
  *
  * The product contract exercised here: the Workbench toolbar root has class
  * `nuke-notebook-workbench-toolbar`, `role="toolbar"` with an explicit
@@ -1530,11 +1530,16 @@ export async function closeDirtyNotebookTabDiscarding(page: Page, label: string)
 }
 
 /**
- * Reopen a notebook until it picks up the Workbench preference. The preference
- * is read at editor creation time, so the caller closes/reopens while the
- * settings file watcher delivers the workspace settings change.
+ * Reopen a notebook until it picks up the requested interface preference. The
+ * preference is read at editor creation time, so the caller closes/reopens
+ * while the settings file watcher delivers the workspace settings change.
  */
-export async function reopenNotebookUntilWorkbench(page: Page, label: string, timeoutMs = 30_000): Promise<void> {
+async function reopenNotebookUntilInterface(
+    page: Page,
+    label: string,
+    expected: 'classic' | 'workbench',
+    timeoutMs: number
+): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     let lastObserved = 'not-opened';
     while (Date.now() < deadline) {
@@ -1548,14 +1553,25 @@ export async function reopenNotebookUntilWorkbench(page: Page, label: string, ti
                 timeout: 30_000
             })
             .toBe(true);
-        if (await workbench.isVisible().catch(() => false)) {
+        if (expected === 'workbench' && (await workbench.isVisible().catch(() => false))) {
             return;
         }
-        lastObserved = 'classic';
+        if (expected === 'classic' && (await stock.isVisible().catch(() => false))) {
+            return;
+        }
+        lastObserved = (await workbench.isVisible().catch(() => false)) ? 'workbench' : 'classic';
         await closeCleanNotebookTab(page, label);
         await page.waitForTimeout(500);
     }
-    throw new Error(`Notebook "${label}" did not reopen in Workbench mode within ${timeoutMs} ms (last observed: ${lastObserved})`);
+    throw new Error(`Notebook "${label}" did not reopen in ${expected} mode within ${timeoutMs} ms (last observed: ${lastObserved})`);
+}
+
+export async function reopenNotebookUntilWorkbench(page: Page, label: string, timeoutMs = 30_000): Promise<void> {
+    await reopenNotebookUntilInterface(page, label, 'workbench', timeoutMs);
+}
+
+export async function reopenNotebookUntilClassic(page: Page, label: string, timeoutMs = 30_000): Promise<void> {
+    await reopenNotebookUntilInterface(page, label, 'classic', timeoutMs);
 }
 
 export async function noActiveNotebookSessionsNotification(page: Page): Promise<void> {

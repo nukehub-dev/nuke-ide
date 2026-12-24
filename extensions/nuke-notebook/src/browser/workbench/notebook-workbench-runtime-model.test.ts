@@ -150,14 +150,23 @@ describe('provider and target states', () => {
         expect(withoutRefresh.actions).toEqual([]);
     });
 
-    it('explains unavailable native execution without native lifecycle actions', () => {
+    it('shows neutral kernel-selection guidance when native execution is unavailable without a warning or lifecycle actions', () => {
         const presentation = build({ providerState: 'unavailable' });
         expect(presentation.state).toBe('provider-unavailable');
         expect(presentation.visible).toBe(true);
-        expect(presentation.title).toContain('Native notebook execution is unavailable');
+        expect(presentation.tone).toBe('neutral');
+        expect(presentation.title).toBe('Select a kernel to run this notebook');
+        expect(presentation.detail).toBe('Choose a kernel from the toolbar when you are ready to run cells.');
+        expect(presentation.icon).toBe('codicon-server-environment');
         expect(presentation.actions.map((action) => action.label)).toEqual(['Select Kernel']);
         const labels = presentation.actions.map((action) => action.label).join(' ');
         expect(labels).not.toMatch(/restart|shutdown|interrupt/i);
+        expect(presentation.title).not.toMatch(/unavailable|warning/i);
+        expect(presentation.detail).not.toMatch(/unavailable|warning/i);
+
+        const savedOutput = build({ providerState: 'unavailable', cells: [withOutputs(1, 'a = 1')] });
+        expect(savedOutput.title).toBe('Select a kernel to run this notebook');
+        expect(savedOutput.detail).toContain('Saved outputs are readable without a kernel.');
 
         const noCommands = build({ providerState: 'unavailable', isCommandAvailable: () => false });
         expect(noCommands.actions).toEqual([]);

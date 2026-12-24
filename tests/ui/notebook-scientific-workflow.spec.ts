@@ -13,6 +13,7 @@ import {
     readNotebookFile,
     scanNotebookServerErrors,
     selectTargetRowIndex,
+    writeWorkspaceSettings,
     type NotebookDocument,
     type NotebookProfileLauncher,
     type NotebookPythonTarget
@@ -91,6 +92,9 @@ test.describe('scientific notebook workflow', () => {
                 pythonTargetPath: target.executable,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    // The scientific handoff test drives the stock Classic
+                    // Select Kernel / Run All toolbar explicitly.
+                    writeWorkspaceSettings(workspace, { 'nuke.notebook.interface': 'classic' });
                     const artifactPath = path.join(workspace, ARTIFACT_RELATIVE_PATH);
                     fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
                     fs.copyFileSync(fixturePath, artifactPath);

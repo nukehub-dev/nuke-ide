@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   manifest, and stage Docker images for the selected profile.
 - nuke-core: Core's environment pickers show advisory notebook readiness next to each Python environment without blocking selection or starting kernels.
 - nuke-core: Plugin downloads follow the selected profile from a pinned compatibility manifest for all eight Microsoft provider IDs, and browser, Docker and Electron launch/packaging reject unknown profiles or stale extension sets.
-- nuke-notebook: Opt-in Workbench notebook interface (`nuke.notebook.interface`) opens a resizable editor-local three-column workspace with a centered compact document, embedded filterable outline and safe notebook inputs, Session/Pins inspector with result summaries and comparison, unified code/output cards with circular run controls and inline Plot/Table/Pin scientific results, a right-aligned kernel and Inspect toolbar, responsive narrow sheets, keyboard navigation, explicit in-view versus selected-section Run Section targets and Classic fallback.
+- nuke-notebook: Workbench notebook interface (`nuke.notebook.interface`) opens a resizable editor-local three-column workspace with a centered compact document, embedded filterable outline and safe notebook inputs, Session/Pins inspector with result summaries and comparison, unified code/output cards with circular run controls and inline Plot/Table/Pin scientific results, a right-aligned kernel and Inspect toolbar, responsive narrow sheets, keyboard navigation, explicit in-view versus selected-section Run Section targets and Classic fallback.
 - nuke-notebook: Workbench cell actions and runtime status keep stock/contributed menu fidelity, duplicate/convert safety, contextual aligned actions, actionable failed-cell/recovery/stale banners without repeated healthy startup strips, and a host-rendered output path that keeps long-notebook outputs aligned with their source.
 - nuke-notebook: Workbench adds optional remembered Wrap Code line wrapping in the Cell menu, lighter selected-cell tint, larger readable chart and inspector typography, and friendly title/cell pin notifications without MIME identifiers.
 - nuke-notebook: Inline and dock charts support hover value readouts, local zoom/pan/reset controls, Ctrl/Cmd+scroll zoom,
@@ -58,7 +58,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CAD models, FESTIM CSVs and OpenFOAM series without running simulations or installing packages.
 - nuke-notebook: Plugin profiles stage and verify build-owned plugin trees while legacy defaults keep both Microsoft plugins
   and native execution off until the JupyterLab compatibility gates pass.
-- nuke-notebook: Add a standalone migration guide covering Classic/Workbench opt-in, `.nuke-ide` settings, profile compatibility and rollback, personal plugin conflicts, `launch.json` conversion, recovery copies and external JupyterLab fallback.
 - nuke-notebook: Two-way JupyterLab interoperability tests run in a dedicated CI gate that fails if required packages would skip them.
 - nuke-notebook: Deleting an environment warns about active notebook sessions using it before deletion proceeds.
 - nuke-python: Python files gain target-aware completion, hover and go-to-definition, pytest Test Explorer integration and
@@ -90,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chip or Model Outline, while Show All clears it.
 - nuke-cad: Model switches, file opens, recovery restores and viewport close confirm Save and continue / Discard /
   Cancel, protect live sketches and editors, validate candidates first and keep newer edits safe from stale saves.
+- nuke-notebook: Notebook Workbench is default for standard Jupyter notebooks; `.ipynb` files open without conversion; Classic in Settings.
 
 ### Fixed
 

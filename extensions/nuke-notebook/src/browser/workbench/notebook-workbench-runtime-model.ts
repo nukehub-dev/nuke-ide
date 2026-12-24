@@ -1258,15 +1258,20 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
     }
 
     if (provider === 'unavailable') {
+        // Native readiness can be off while a compatibility Jupyter kernel is
+        // available (the shipped legacy profile). Treat this as onboarding
+        // guidance rather than a warning until an actual execution failure.
         return {
             ...base,
             state: 'provider-unavailable',
             visible: true,
-            tone: 'warning',
-            title: 'Native notebook execution is unavailable in this profile.',
-            detail: 'Use a compatible Jupyter kernel or start NukeIDE with a native notebook profile.',
-            actions: compactActions([selectKernelAction(input, 'primary')]),
-            icon: 'codicon-warning'
+            tone: 'neutral',
+            title: 'Select a kernel to run this notebook',
+            detail: idle.savedOutputPresent
+                ? 'Saved outputs are readable without a kernel. Choose one when you are ready to run cells.'
+                : 'Choose a kernel from the toolbar when you are ready to run cells.',
+            actions: compactActions([selectKernelAction(input, 'primary') ?? chooseEnvironmentAction(input, 'primary')]),
+            icon: 'codicon-server-environment'
         };
     }
 

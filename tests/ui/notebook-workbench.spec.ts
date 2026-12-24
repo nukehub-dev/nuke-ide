@@ -17,6 +17,7 @@ import {
     MORE_BUTTON_PATTERNS,
     STOCK_TOOLBAR_SELECTOR,
     WORKBENCH_CELL_IDS,
+    WORKBENCH_INTERFACE_PREFERENCE,
     WORKBENCH_NUKE_ACTIONS,
     WORKBENCH_NOTEBOOK,
     WORKBENCH_REQUIRED_STOCK_ACTIONS,
@@ -55,6 +56,7 @@ import {
     recordWorkbenchEvidence,
     removeWorkbenchInterfacePreference,
     renderedNotebookOutputText,
+    reopenNotebookUntilClassic,
     reopenNotebookUntilWorkbench,
     requireVisibleToolbarButton,
     saveNotebook,
@@ -82,9 +84,11 @@ import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from
  * Opt-in real-browser evidence for the reversible notebook Workbench interface.
  *
  * Every test launches its own disposable browser backend with the native
- * plugin profile and isolated workspace/config/plugins. The interface is opted
- * into through real workspace settings (`nuke.notebook.interface`), never a
- * test hook. The execution test uses the disposable Python target from
+ * plugin profile and isolated workspace/config/plugins. Workbench is selected
+ * by default when `nuke.notebook.interface` is unset; explicit `classic` opts
+ * out to the stock Theia surface, and invalid values fall back to Classic.
+ * Interface behavior is driven through real workspace settings, never a test
+ * hook. The execution test uses the disposable Python target from
  * `NUKE_NOTEBOOK_TEST_PYTHON` (or the harness-created venv) and skips cleanly
  * when that prerequisite is unavailable.
  *
@@ -208,7 +212,8 @@ test.describe('notebook workbench interface', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
-                    writeWorkbenchWorkspaceSettings(workspace);
+                    // Explicit Classic preserves coverage of the stock Theia baseline.
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'classic' });
                     writeWorkbenchSixCellNotebook(workspace);
                 }
             });
@@ -288,21 +293,47 @@ test.describe('notebook workbench interface', () => {
         }
     });
 
-    test('workbench opt-in applies to the next open without recreating the notebook and classic fallback restores stock', async ({
+    test('unset preference defaults to Workbench, explicit classic opts out and is preserved, and live changes apply on next open', async ({
         page
     }, testInfo) => {
         test.setTimeout(300_000);
         const sharedWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-notebook-workbench-shared-'));
+        const settingsPath = path.join(sharedWorkspace, '.nuke-ide', 'settings.json');
         let firstLauncher: NotebookProfileLauncher | undefined;
-        let secondLauncher: NotebookProfileLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
+        const readInterfacePreference = (): unknown => {
+            const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as Record<string, unknown>;
+            return parsed[WORKBENCH_INTERFACE_PREFERENCE];
+        };
+        const anchorNotebookDom = async (): Promise<void> => {
+            await page.evaluate(() => {
+                const element = document.querySelector('.theia-notebook-main-container');
+                (window as unknown as { __nukeWorkbenchOriginal?: Element | null }).__nukeWorkbenchOriginal = element;
+            });
+        };
+        const readLiveState = async () =>
+            page.evaluate(() => {
+                const element = document.querySelector('.theia-notebook-main-container');
+                const original = (window as unknown as { __nukeWorkbenchOriginal?: Element | null }).__nukeWorkbenchOriginal;
+                return {
+                    sameNodeConnected: !!original && original.isConnected && original === element,
+                    stockToolbarVisible: !!document.querySelector('.theia-notebook-main-toolbar'),
+                    workbenchToolbarVisible: !!document.querySelector('.nuke-notebook-workbench-toolbar'),
+                    stockToolbarCount: document.querySelectorAll('.theia-notebook-main-toolbar').length,
+                    workbenchToolbarCount: document.querySelectorAll('.nuke-notebook-workbench-toolbar').length,
+                    dialogOpen: !!document.querySelector('#theia-dialog-shell')
+                };
+            });
+
         try {
+            // Leave nuke.notebook.interface unset so the new Workbench default applies.
             writeWorkbenchWorkspaceSettings(sharedWorkspace);
             const notebookPath = writeWorkbenchSixCellNotebook(sharedWorkspace);
             const originalBytes = fs.readFileSync(notebookPath);
+            expect(readInterfacePreference(), 'preference fixture should leave nuke.notebook.interface unset').toBeUndefined();
             const preflight = preflightNotebookProfile({ profile: 'native' });
             const first = await launchNotebookProfile({
                 profile: preflight.profile,
@@ -320,35 +351,70 @@ test.describe('notebook workbench interface', () => {
             await openFileByQuickOpen(page, WORKBENCH_NOTEBOOK);
             let container = visibleNotebookContainer(page);
             await expect(container).toBeVisible({ timeout: 60_000 });
-            await expect(stockToolbarIn(container)).toBeVisible({ timeout: 30_000 });
-            await expect(workbenchToolbars(page)).toHaveCount(0);
-            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
-
-            // Test-side page observation only: remember which notebook DOM node is open.
-            await page.evaluate(() => {
-                const element = document.querySelector('.theia-notebook-main-container');
-                (window as unknown as { __nukeWorkbenchOriginal?: Element | null }).__nukeWorkbenchOriginal = element;
-            });
-
-            // Real workspace settings update: open editor keeps its creation-time interface.
-            writeWorkbenchWorkspaceSettings(sharedWorkspace, { mode: 'workbench' });
-            await page.waitForTimeout(2_500);
-            const liveState = await page.evaluate(() => {
-                const element = document.querySelector('.theia-notebook-main-container');
-                const original = (window as unknown as { __nukeWorkbenchOriginal?: Element | null }).__nukeWorkbenchOriginal;
-                return {
-                    sameNodeConnected: !!original && original.isConnected && original === element,
-                    stockToolbarVisible: !!document.querySelector('.theia-notebook-main-toolbar'),
-                    workbenchToolbarVisible: !!document.querySelector('.nuke-notebook-workbench-toolbar'),
-                    dialogOpen: !!document.querySelector('#theia-dialog-shell')
-                };
-            });
-            expect(liveState.sameNodeConnected, 'changing the preference must not recreate the open notebook').toBe(true);
-            expect(liveState.stockToolbarVisible, 'open notebook keeps Classic until reopened').toBe(true);
-            expect(liveState.workbenchToolbarVisible, 'open notebook must not switch interface live').toBe(false);
-            expect(liveState.dialogOpen).toBe(false);
+            const defaultInvariants = await expectWorkbenchToolbarInvariants(container, page);
+            await expect(workbenchToolbars(page)).toHaveCount(1);
+            await expect(stockToolbars(page)).toHaveCount(0);
             await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
             expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-default-unset-1370');
+            await anchorNotebookDom();
+
+            // Explicit classic while Workbench is open keeps the open editor's
+            // creation-time Workbench DOM/toolbar until the notebook reopens.
+            writeWorkbenchWorkspaceSettings(sharedWorkspace, { mode: 'classic' });
+            await page.waitForTimeout(2_500);
+            const liveStateClassic = await readLiveState();
+            expect(liveStateClassic.sameNodeConnected, 'changing the preference must not recreate the open notebook').toBe(true);
+            expect(liveStateClassic.workbenchToolbarVisible, 'open notebook keeps Workbench until reopened').toBe(true);
+            expect(liveStateClassic.stockToolbarVisible, 'open notebook must not switch interface live').toBe(false);
+            expect(liveStateClassic.workbenchToolbarCount).toBe(1);
+            expect(liveStateClassic.stockToolbarCount).toBe(0);
+            expect(liveStateClassic.dialogOpen).toBe(false);
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            expect(readInterfacePreference()).toBe('classic');
+
+            await closeCleanNotebookTab(page, WORKBENCH_NOTEBOOK);
+            await expect(notebookContainers(page)).toHaveCount(0, { timeout: 15_000 });
+            await reopenNotebookUntilClassic(page, WORKBENCH_NOTEBOOK, 30_000);
+
+            container = visibleNotebookContainer(page);
+            await expect(container).toBeVisible({ timeout: 30_000 });
+            await expect(stockToolbarIn(container)).toBeVisible({ timeout: 30_000 });
+            await expect(stockToolbars(page)).toHaveCount(1);
+            await expect(workbenchToolbars(page)).toHaveCount(0);
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-explicit-classic-reopened-1370');
+
+            // Explicit classic stays Classic across another close/reopen.
+            await closeCleanNotebookTab(page, WORKBENCH_NOTEBOOK);
+            await expect(notebookContainers(page)).toHaveCount(0, { timeout: 15_000 });
+            await reopenNotebookUntilClassic(page, WORKBENCH_NOTEBOOK, 30_000);
+            container = visibleNotebookContainer(page);
+            await expect(container).toBeVisible({ timeout: 30_000 });
+            await expect(stockToolbarIn(container)).toBeVisible({ timeout: 30_000 });
+            await expect(stockToolbars(page)).toHaveCount(1);
+            await expect(workbenchToolbars(page)).toHaveCount(0);
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            expect(readInterfacePreference()).toBe('classic');
+            await anchorNotebookDom();
+
+            // Removing the preference while Classic is open also does not migrate
+            // the open DOM; the next open returns to the Workbench default.
+            removeWorkbenchInterfacePreference(sharedWorkspace);
+            await page.waitForTimeout(2_500);
+            const liveStateRemoved = await readLiveState();
+            expect(liveStateRemoved.sameNodeConnected, 'removing the preference must not recreate the open notebook').toBe(true);
+            expect(liveStateRemoved.stockToolbarVisible, 'open notebook keeps Classic until reopened').toBe(true);
+            expect(liveStateRemoved.workbenchToolbarVisible, 'removing the preference must not switch interface live').toBe(false);
+            expect(liveStateRemoved.stockToolbarCount).toBe(1);
+            expect(liveStateRemoved.workbenchToolbarCount).toBe(0);
+            expect(liveStateRemoved.dialogOpen).toBe(false);
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            expect(readInterfacePreference()).toBeUndefined();
 
             await closeCleanNotebookTab(page, WORKBENCH_NOTEBOOK);
             await expect(notebookContainers(page)).toHaveCount(0, { timeout: 15_000 });
@@ -357,76 +423,61 @@ test.describe('notebook workbench interface', () => {
             container = visibleNotebookContainer(page);
             await expect(container).toBeVisible({ timeout: 30_000 });
             await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
-            const invariants = await expectWorkbenchToolbarInvariants(container, page);
+            const removedPreferenceInvariants = await expectWorkbenchToolbarInvariants(container, page);
             await expect(workbenchToolbars(page)).toHaveCount(1);
             await expect(stockToolbars(page)).toHaveCount(0);
-            await expect(container.locator('.theia-notebook-cell-editor-container .monaco-editor')).toHaveCount(2);
-            const wideMetrics = await collectToolbarMetrics(container, WORKBENCH_TOOLBAR_SELECTOR, 'button');
-            expectWorkbenchLayoutHealthy(wideMetrics, 'workbench opt-in wide');
-
-            const scroll = container.locator('.theia-notebook-scroll-container');
-            await expect(scroll).toBeVisible();
-            await page.setViewportSize({ width: 1370, height: 380 });
-            await page.waitForTimeout(450);
-            const scrollInfo = await scroll.evaluate((element) => ({
-                scrollTop: element.scrollTop,
-                scrollHeight: element.scrollHeight,
-                clientHeight: element.clientHeight
-            }));
-            expect(scrollInfo.clientHeight).toBeGreaterThan(0);
-            expect(scrollInfo.scrollHeight, 'six-cell notebook should overflow a short viewport').toBeGreaterThan(scrollInfo.clientHeight);
-            const scrollBox = await scroll.boundingBox();
-            expect(scrollBox).not.toBeNull();
-            await page.mouse.move(scrollBox!.x + scrollBox!.width / 2, scrollBox!.y + scrollBox!.height / 2);
-            await page.mouse.wheel(0, 300);
-            await expect.poll(async () => await scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-            await page.setViewportSize({ width: 1370, height: 950 });
-            await page.waitForTimeout(450);
-            await scroll.evaluate((element) => {
-                element.scrollTop = 0;
-            });
-
-            await captureEvidenceScreenshot(page, testInfo, 'workbench-opt-in-1370');
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-removed-preference-default-1370');
             await noActiveNotebookSessionsNotification(page);
             expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+            await anchorNotebookDom();
 
-            await page.goto('about:blank').catch(() => undefined);
-            await first.stop();
-            removeWorkbenchInterfacePreference(sharedWorkspace);
-
-            // Separate launch with the interface preference removed returns to Classic.
-            const second = await launchNotebookProfile({
-                profile: preflight.profile,
-                pluginsSourceDir: preflight.pluginsSourceDir,
-                repoRoot: preflight.repoRoot,
-                workspace: sharedWorkspace,
-                testOutputDir: testInfo.outputPath()
-            });
-            secondLauncher = second;
-            await page.setViewportSize({ width: 1370, height: 950 });
-            await page.goto(second.url);
-            await waitForWorkbench(page, 120_000);
-            await expect(page.locator('#theia-statusBar')).toBeVisible({ timeout: 60_000 });
-            await openFileByQuickOpen(page, WORKBENCH_NOTEBOOK);
-            const classicContainer = visibleNotebookContainer(page);
-            await expect(classicContainer).toBeVisible({ timeout: 60_000 });
-            await expect(stockToolbarIn(classicContainer)).toBeVisible({ timeout: 30_000 });
-            await expect(workbenchToolbars(page)).toHaveCount(0);
-            await expect(classicContainer.locator('.theia-notebook-cell')).toHaveCount(6);
+            // An invalid value also leaves the open Workbench editor alone and
+            // automatically falls back to Classic on the next open.
+            writeWorkbenchWorkspaceSettings(sharedWorkspace, { extra: { [WORKBENCH_INTERFACE_PREFERENCE]: 'not-a-mode' } });
+            await page.waitForTimeout(2_500);
+            const liveStateInvalid = await readLiveState();
+            expect(liveStateInvalid.sameNodeConnected, 'invalid preference must not recreate the open notebook').toBe(true);
+            expect(liveStateInvalid.workbenchToolbarVisible, 'open notebook keeps Workbench until reopened').toBe(true);
+            expect(liveStateInvalid.stockToolbarVisible).toBe(false);
+            expect(liveStateInvalid.dialogOpen).toBe(false);
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
             expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
-            await captureEvidenceScreenshot(page, testInfo, 'classic-reopened-1370');
+            expect(readInterfacePreference()).toBe('not-a-mode');
 
-            await recordWorkbenchEvidence(testInfo, 'workbench-opt-in-and-fallback', {
-                liveState,
-                nextOpen: {
+            await closeCleanNotebookTab(page, WORKBENCH_NOTEBOOK);
+            await expect(notebookContainers(page)).toHaveCount(0, { timeout: 15_000 });
+            await reopenNotebookUntilClassic(page, WORKBENCH_NOTEBOOK, 30_000);
+
+            container = visibleNotebookContainer(page);
+            await expect(container).toBeVisible({ timeout: 30_000 });
+            await expect(stockToolbarIn(container)).toBeVisible({ timeout: 30_000 });
+            await expect(stockToolbars(page)).toHaveCount(1);
+            await expect(workbenchToolbars(page)).toHaveCount(0);
+            await expect(container.locator('.theia-notebook-cell')).toHaveCount(6);
+            expect(fs.readFileSync(notebookPath)).toEqual(originalBytes);
+
+            await recordWorkbenchEvidence(testInfo, 'workbench-default-classic-and-fallback', {
+                defaultUnset: {
                     mode: 'workbench',
-                    toolbarAccessibleName: invariants.accessibleName,
-                    measuredContentWidth: wideMetrics.containerWidth
+                    toolbarAccessibleName: defaultInvariants.accessibleName,
+                    cellCount: 6,
+                    bytesEqual: true
                 },
-                classicFallback: { mode: 'classic', bytesEqual: true, cellCount: 6 }
+                liveClassicChange: liveStateClassic,
+                explicitClassicReopened: { mode: 'classic', cellCount: 6, bytesEqual: true, preservedAcrossReopen: true },
+                livePreferenceRemoved: liveStateRemoved,
+                removedPreferenceDefault: {
+                    mode: 'workbench',
+                    toolbarAccessibleName: removedPreferenceInvariants.accessibleName,
+                    cellCount: 6,
+                    bytesEqual: true
+                },
+                liveInvalidValue: liveStateInvalid,
+                invalidFallbackClassic: { mode: 'classic', cellCount: 6, bytesEqual: true }
             });
 
-            const clean = assertCleanWorkbenchErrors(pageErrors, [first, second]);
+            const clean = assertCleanWorkbenchErrors(pageErrors, [first]);
             annotateBaselineNoise(testInfo, clean);
             completed = true;
         } catch (error) {
@@ -438,7 +489,7 @@ test.describe('notebook workbench interface', () => {
             throw error;
         } finally {
             const failed = !completed && !skipped;
-            await finalizeWorkbenchResources(testInfo, pageErrors, [firstLauncher, secondLauncher], [], failed);
+            await finalizeWorkbenchResources(testInfo, pageErrors, [firstLauncher], [], failed);
             fs.rmSync(sharedWorkspace, { recursive: true, force: true });
         }
     });

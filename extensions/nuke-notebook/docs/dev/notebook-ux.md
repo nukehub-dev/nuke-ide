@@ -182,7 +182,7 @@ the notebook pinned to its live target.
   `file/newFile` menu entry while nuke-notebook owns creation, so File, palette, Nuke Tools and the
   analysis **New Jupyter Notebook** action all use the same untitled creation flow. Notebook
   execution stays on the stock `Shift+Enter`, `Ctrl+Enter`, `Alt+Enter` shortcuts. Classic keeps
-  Theia's stock main toolbar; the opt-in Workbench interface replaces only that toolbar (see below).
+  Theia's stock main toolbar; the default Workbench interface replaces only that toolbar (see below).
   This contribution adds no keybindings.
 - `src/browser/ux/nuke-notebook-tools-contribution.ts` contributes a `Nuke Notebook` Nuke Tools
   section with New Jupyter Notebook, Choose Notebook Environment, Use Workspace Environment, Install
@@ -192,12 +192,14 @@ the notebook pinned to its live target.
 
 ## Workbench interface
 
-`nuke.notebook.interface` selects `classic` (default during rollout) or `workbench`. It is read once
-when a notebook editor widget is created and recorded on that editor (`editor/notebook-interface-mode.ts`);
-changing it takes effect the next time a notebook is opened and never recreates, migrates or dirties
-an open model. Commands resolve the captured mode from the live editor widget, so two tabs created
-before and after a settings change keep their own routing. Invalid or unreadable preference values
-fall back to Classic.
+`nuke.notebook.interface` selects `workbench` (the default when unset; the schema default is
+`workbench`) or `classic` (explicit opt-out). It is read once when a notebook editor widget is
+created and recorded on that editor (`editor/notebook-interface-mode.ts`); changing it takes effect
+the next time a notebook is opened and never recreates, migrates or dirties an open model. Commands
+resolve the captured mode from the live editor widget, so two tabs created before and after a
+settings change keep their own routing. Invalid or unreadable preference values and preference-read
+failures fall back safely to Classic; a Workbench shell/toolbar render failure also falls back to
+the stock toolbar for that editor.
 
 `nuke-notebook-frontend-module.ts` rebinds Theia's `NotebookEditorWidgetContainerFactory` and mirrors
 the installed factory: for `jupyter-notebook` editors in Workbench mode it binds
@@ -427,8 +429,14 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   Inspect/Refresh, busy/trust/no-session reasons, stale explanations, bounded names/types table and
   Return to Notebook focus.
 
-Workbench mode is independent of plugin profiles and execution ownership. The stock built-in pack,
+Workbench mode is independent of plugin profiles and execution ownership; it does not change plugin
+profile defaults (`legacy` remains the default) or native execution gating. The stock built-in pack,
 `vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are never disabled for it.
+
+When native execution is unavailable and no compatibility kernel is selected (for example on first open
+in the default `legacy` profile), the runtime model renders neutral onboarding guidance (`Select a kernel
+to run this notebook`) with the Select Kernel action rather than a warning; warnings stay reserved for
+actual failures and broken readiness.
 
 ## Lifecycle and rendering performance
 
@@ -470,12 +478,12 @@ bind(NukeToolsContribution).toService(NukeNotebookToolsContribution);
 rebind(SaveableService).to(NotebookSaveableService).inSingletonScope();
 bindNukeNotebookPreferences(bind);
 rebind(NotebookEditorWidgetContainerFactory).toFactory((ctx) => (props: NotebookEditorProps) => {
-  let mode = resolveNotebookInterfaceMode(undefined);
+  let mode = resolveNotebookInterfaceMode(undefined); // unset defaults to workbench
   try {
     const preferences = ctx.container.get(NukeNotebookPreferences) as Record<string, unknown>;
     mode = resolveNotebookInterfaceMode(preferences[NOTEBOOK_INTERFACE_PREFERENCE]);
   } catch {
-    mode = 'classic';
+    mode = 'classic'; // preference-read failure falls back to classic
   }
   return createNukeNotebookEditorWidget(ctx.container, props, mode);
 });

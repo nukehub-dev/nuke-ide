@@ -16,6 +16,7 @@ import {
     scanNotebookServerErrors,
     selectTargetRowIndex,
     writeNativeSmokeNotebook,
+    writeWorkspaceSettings,
     type NotebookDocument,
     type NotebookProfileLauncher,
     type NotebookPythonTarget
@@ -63,6 +64,8 @@ test.describe('native notebook profile', () => {
                 pythonTargetPath: target.executable,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    // This stock-toolbar execution test opts into Classic explicitly.
+                    writeWorkspaceSettings(workspace, { 'nuke.notebook.interface': 'classic' });
                     writeNativeSmokeNotebook(workspace);
                 }
             });

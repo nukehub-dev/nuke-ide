@@ -9,6 +9,12 @@
       "description": "Nuke Tools sidebar and an OpenMC Studio project in the editor area."
     },
     {
+      "id": "notebook-workbench",
+      "file": "extensions/nuke-notebook/docs/user/images/workbench.png",
+      "title": "Notebook Workbench",
+      "description": "Default Workbench notebook interface with embedded outline, parameter inspector and editable cells."
+    },
+    {
       "id": "tools-sidebar",
       "file": "extensions/nuke-core/docs/user/images/tools-sidebar.png",
       "title": "Nuke Tools sidebar",

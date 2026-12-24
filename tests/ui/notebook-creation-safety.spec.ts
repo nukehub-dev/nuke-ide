@@ -9,6 +9,7 @@ import {
     readNotebookFile,
     scanNotebookServerErrors,
     writeNativeSmokeNotebook,
+    writeWorkspaceSettings,
     type NotebookProfileLauncher
 } from './notebook-profile-launcher';
 import { collectErrors, runCommand, waitForWorkbench } from './helpers';
@@ -50,6 +51,9 @@ test.describe('notebook creation safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    // Creation-safety coverage intentionally exercises the stock
+                    // Classic Theia toolbar and cell surface.
+                    writeWorkspaceSettings(workspace, { 'nuke.notebook.interface': 'classic' });
                     writeNativeSmokeNotebook(workspace, EXISTING_NOTEBOOK);
                 }
             });

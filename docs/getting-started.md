@@ -55,6 +55,17 @@ yarn build:electron
 yarn start:electron
 ```
 
+## Notebooks
+
+NukeIDE opens and creates standard Jupyter notebooks (`.ipynb`) with the **Jupyter Notebook** editor. Notebooks use the **Notebook Workbench** interface by default, and existing `.ipynb` files open without conversion.
+
+1. Open an existing `.ipynb` file or choose **File → New → New Jupyter Notebook** (also available from the command palette and Nuke Tools). Saving an untitled notebook uses **Save As**.
+2. Select a Python environment with **Select Kernel** (or **Nuke Notebook: Choose Notebook Environment**). The picker shows the target path, Python version and notebook readiness before any kernel starts; missing notebook support can be previewed and installed explicitly for that target.
+3. Run a cell or **Run All** to execute cells. Saved outputs remain readable before a kernel starts, and saving stores standard nbformat 4 `.ipynb` files.
+4. To use the stock Theia notebook layout instead, set `"nuke.notebook.interface": "classic"` in user settings or `.nuke-ide/settings.json` and reopen the notebook. Invalid preference values and Workbench render failures fall back safely to Classic.
+
+See [Notebooks](../extensions/nuke-notebook/docs/user/notebooks.md) for Workbench editing, execution, saving and keyboard shortcuts, [Scientific Results](../extensions/nuke-notebook/docs/user/results.md) for outline, pins and comparisons, and [Compatibility and Trust](../extensions/nuke-notebook/docs/user/compatibility.md) for Classic fallback, plugin profiles, personal plugin conflicts, unsupported Jupyter workflows and passive-output trust.
+
 ## Next Steps
 
 - **Configure Python**: Use the status bar or command palette (`Nuke: Switch Environment`) to select your Python environment.

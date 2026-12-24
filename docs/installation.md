@@ -96,7 +96,8 @@ Python and notebook execution stay optional: excluding `nuke-notebook` does
 not affect Python file tools, and excluding both does not affect CAD, OpenMC
 or FESTIM backends. Native notebook/Python UI activation is selected with the
 `NUKE_PLUGIN_PROFILE` staging wrapper; see the
-[Notebook compatibility guide](../extensions/nuke-notebook/docs/user/compatibility.md)
+[Notebook compatibility guide](../extensions/nuke-notebook/docs/user/compatibility.md),
+[Plugin profiles](../extensions/nuke-notebook/docs/dev/profiles.md)
 and the [Python tools guide](../extensions/nuke-python/docs/user/python-tools.md).
 
 ### FESTIM Studio Python toolchain
@@ -212,13 +213,29 @@ yarn
 yarn download:plugins
 ```
 
-`yarn download:plugins` follows `NUKE_PLUGIN_PROFILE` (`legacy` default). The compatibility manifest pins all eight Microsoft Python/Jupyter provider IDs to exact versions and Open VSX URLs; `native` and `minimal` download only the built-in Theia pack and icon theme, while `bridge`/`native-with-python` fetch only their retained compatibility suite. See the [Notebook migration guide](../extensions/nuke-notebook/docs/user/migration.md) and [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md).
+`yarn download:plugins` follows `NUKE_PLUGIN_PROFILE` (`legacy` default). The compatibility manifest pins all eight Microsoft Python/Jupyter provider IDs to exact versions and Open VSX URLs; `native` and `minimal` download only the built-in Theia pack and icon theme, while `bridge`/`native-with-python` fetch only their retained compatibility suite. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](../extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, build and staging details.
 
 The `yarn` command will:
 
 1. Install root dependencies
 2. Hoist shared packages
 3. Run `lerna run prepare` to compile all extensions (the applications are bundled separately)
+
+## Workspace settings
+
+NukeIDE reads workspace settings, tasks, launch configurations and snippets from `.nuke-ide/` instead of `.theia/`. `.vscode/` remains a secondary location and `.vscode/launch.json` files are still recognized. Existing `.theia/settings.json` files are not copied automatically, so move values you still need into `.nuke-ide/settings.json` by hand.
+
+Common settings:
+
+| Setting                   | Purpose                                                              |
+| ------------------------- | -------------------------------------------------------------------- |
+| `nuke.pythonPath`         | Selected workspace Python interpreter (absolute path preferred)      |
+| `nuke.python.arguments`   | Structured argv list passed to **Run Python File**                   |
+| `nuke.notebook.interface` | `workbench` (default) or explicit `classic` notebook interface       |
+| `files.autoSave`          | Save policy used by notebook and Python workflows                    |
+| `python.*`                | Preserved for the Microsoft Python plugin when you use `legacy` mode |
+
+For example, opt out of Workbench for one workspace by setting `"nuke.notebook.interface": "classic"` in `.nuke-ide/settings.json` and reopening the notebook. Personal user settings stay outside the workspace; do not paste workspace-specific interpreter paths into user settings when a project should use its own environment. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) for interface fallback and profiles, [Plugin profiles](../extensions/nuke-notebook/docs/dev/profiles.md) for profile build/staging, and [Python tools](../extensions/nuke-python/docs/user/python-tools.md#debugging) for launch configuration details.
 
 ## Running
 

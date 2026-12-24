@@ -50,7 +50,7 @@ yarn build:browser        # bundle the browser frontend
 yarn start:browser        # serve on http://localhost:3000
 ```
 
-`yarn download:plugins` and the build/start wrappers read `NUKE_PLUGIN_PROFILE` (`legacy` default; `bridge`, `native`, `native-with-python` and `minimal` are opt-in). See the [migration guide](extensions/nuke-notebook/docs/user/migration.md) for profile compatibility, personal plugin conflicts and rollback.
+`yarn download:plugins` and the build/start wrappers read `NUKE_PLUGIN_PROFILE` (`legacy` default; `bridge`, `native`, `native-with-python` and `minimal` are opt-in). See the [Notebook compatibility guide](extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, personal plugin conflicts, and build, staging and rollback details.
 
 ### Electron desktop application
 

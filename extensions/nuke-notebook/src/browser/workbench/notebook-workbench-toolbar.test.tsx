@@ -84,7 +84,13 @@ vi.mock('./notebook-workbench-shell', () => ({
     WorkbenchNotebookShell: () => null
 }));
 
-import { WORKBENCH_TOOLBAR_CONFIG, WorkbenchNotebookMainToolbar, WorkbenchNotebookMainToolbarRenderer } from './notebook-workbench-toolbar';
+import { NotebookMainToolbar } from '@theia/notebook/lib/browser/view/notebook-main-toolbar';
+import {
+    WORKBENCH_TOOLBAR_CONFIG,
+    WorkbenchNotebookMainToolbar,
+    WorkbenchNotebookMainToolbarRenderer,
+    WorkbenchToolbarErrorBoundary
+} from './notebook-workbench-toolbar';
 import type { WorkbenchNotebookMainToolbarProps } from './notebook-workbench-toolbar';
 
 interface FakeMenuNode {
@@ -288,5 +294,33 @@ describe('WorkbenchNotebookMainToolbar', () => {
         expect(codeButton).toContain('aria-disabled="true"');
         expect(codeButton).not.toContain(' disabled=""');
         expect(codeButton).not.toContain('title=');
+    });
+
+    it('falls back to the stock Classic toolbar inside its error boundary without replacing the model', () => {
+        const notebookModel = { uri: { toString: () => 'file:///workspace/study.ipynb' } } as never;
+        const stockProps = {
+            notebookModel,
+            menuRegistry: {} as never,
+            notebookKernelService: {} as never,
+            commandRegistry: {} as never,
+            contextKeyService: {} as never,
+            editorNode: {} as HTMLElement,
+            notebookContextManager: {} as never,
+            contextMenuRenderer: {} as never
+        };
+        const messageService = { warn: vi.fn(async () => undefined) };
+        const boundary = new WorkbenchToolbarErrorBoundary({ ...stockProps, messageService: messageService as never });
+        expect(WorkbenchToolbarErrorBoundary.getDerivedStateFromError()).toEqual({ failed: true });
+        boundary.state = { failed: true };
+        const fallback = boundary.render() as React.ReactElement<Record<string, unknown>>;
+        expect(fallback.type).toBe(NotebookMainToolbar);
+        expect(fallback.props.notebookModel).toBe(notebookModel);
+        expect(fallback.props.commandRegistry).toBe(stockProps.commandRegistry);
+        expect(fallback.props.notebookKernelService).toBe(stockProps.notebookKernelService);
+
+        boundary.componentDidCatch();
+        expect(messageService.warn).toHaveBeenCalledWith(
+            'The Notebook workbench toolbar could not be displayed. Showing the Classic toolbar instead.'
+        );
     });
 });

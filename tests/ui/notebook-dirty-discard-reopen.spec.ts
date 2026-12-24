@@ -57,8 +57,9 @@ test.describe('notebook dirty discard reopen', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
-                    // Keep dirty edits unsaved so the discard prompt is deterministic.
-                    writeWorkspaceSettings(workspace, { 'files.autoSave': 'off' });
+                    // Exercise stock Classic notebook cells and keep dirty edits
+                    // unsaved so the discard prompt is deterministic.
+                    writeWorkspaceSettings(workspace, { 'files.autoSave': 'off', 'nuke.notebook.interface': 'classic' });
                     writeNotebook(
                         workspace,
                         NOTEBOOK,

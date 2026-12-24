@@ -73,8 +73,9 @@ test.describe('native notebook profile target switching', () => {
                 prepareWorkspace: (workspace) => {
                     // The browser build defaults files.autoSave to afterDelay;
                     // disable it so dirty close prompts and external-modification
-                    // save conflicts are exercised deterministically.
-                    writeWorkspaceSettings(workspace, { 'files.autoSave': 'off' });
+                    // save conflicts are exercised deterministically. This test
+                    // intentionally targets the stock Classic Theia notebook UI.
+                    writeWorkspaceSettings(workspace, { 'files.autoSave': 'off', 'nuke.notebook.interface': 'classic' });
                     writeNativeTwoTargetNotebook(workspace);
                     linkWorkspacePythonVenv(workspace, '.venv', targets!.beta.envPath);
                     betaWorkspaceExecutable = path.join(workspace, '.venv', betaRelativeExecutable);
@@ -266,7 +267,7 @@ test.describe('native notebook profile target switching', () => {
                 pythonTargetPath: target.executable,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
-                    writeWorkspaceSettings(workspace, { 'files.autoSave': 'off' });
+                    writeWorkspaceSettings(workspace, { 'files.autoSave': 'off', 'nuke.notebook.interface': 'classic' });
                     writeNativeTwoTargetNotebook(workspace);
                 }
             });

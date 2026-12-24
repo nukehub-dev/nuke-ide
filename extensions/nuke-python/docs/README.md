@@ -4,9 +4,8 @@ Target-aware Python development workflows that work without the notebook extensi
 
 ## Guides
 
-- [Python tools](user/python-tools.md) — running files and selections, REPL, Ruff, completion, Test Explorer, debugging and troubleshooting.
+- [Python tools](user/python-tools.md) — running files and selections, REPL, Ruff, completion, Test Explorer, debugging, `launch.json` launch configuration and troubleshooting.
 - [Developer guide](dev/index.md) — RPC contracts, process ownership, reporting plugin, debug adapter, language providers and verification.
-- [Notebook and Python migration guide](../../nuke-notebook/docs/user/migration.md) — profile compatibility, launch.json conversion, recovery copies and external JupyterLab fallback.
 
 ## Quick start
 
@@ -17,7 +16,7 @@ Command palette entries are grouped under `Nuke Python`:
 - **Nuke Python: Start Python REPL** / **Stop Python** / **Stop All Python** — manage interactive and running Python work.
 - **Nuke Python: Format Python Document** and **Lint Python Document** — Ruff-backed formatting and diagnostics for the active file.
 - **Nuke Python: Discover Tests** and **Run Python Tests** — explicit pytest discovery and execution with node IDs and machine-readable outcomes.
-- **Nuke Python: Debug Python File** — starts a Nuke-owned `nuke-python` debugpy launch for the active file and selected Core environment.
+- **Nuke Python: Debug Python File** — starts a Nuke-owned `nuke-python` debugpy launch for the active file and selected Core environment. See [Launch configuration](user/python-tools.md#launch-configuration) for supported fields and converting a legacy `type: "python"` entry.
 - **Test Explorer** — **Nuke Python (pytest)** Refresh Tests/Run Test/Run All Tests uses the same controlled pytest event stream; it is idle until you refresh.
 - **Completion, hover and Go to Definition** — requests run against the selected Core target's environment (Jedi when installed; basic keyword completions otherwise). An experimental opt-in Python language server adds type diagnostics, hover, definition and references when explicitly started (`Start Python Language Server`).
 

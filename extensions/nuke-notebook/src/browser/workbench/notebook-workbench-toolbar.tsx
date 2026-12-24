@@ -188,7 +188,7 @@ interface WorkbenchToolbarErrorBoundaryState {
     readonly failed: boolean;
 }
 
-class WorkbenchToolbarErrorBoundary extends React.Component<WorkbenchToolbarErrorBoundaryProps, WorkbenchToolbarErrorBoundaryState> {
+export class WorkbenchToolbarErrorBoundary extends React.Component<WorkbenchToolbarErrorBoundaryProps, WorkbenchToolbarErrorBoundaryState> {
     constructor(props: WorkbenchToolbarErrorBoundaryProps) {
         super(props);
         this.state = { failed: false };

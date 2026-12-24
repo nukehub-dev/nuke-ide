@@ -30,10 +30,11 @@
  * Workbench interface.
  *
  * The preference is read when a notebook editor widget container is created.
- * Changing it never recreates or migrates an open model: a dirty notebook
- * keeps its current interface until it is closed and reopened. The default is
- * `classic`, so the stock Theia notebook surface stays available throughout
- * rollout.
+ * Changing it never recreates or migrates an open model: a notebook keeps its
+ * captured interface until it is closed and reopened. Unset or undefined
+ * preferences default to `workbench`; an explicit `classic` preference opts
+ * out to the stock Theia surface, and invalid or unreadable values fall back
+ * safely to `classic`.
  *
  * @module nuke-notebook/browser
  */
@@ -63,17 +64,17 @@ export const NukeNotebookPreferenceSchema: PreferenceSchema = {
                 'Use the stock Theia notebook toolbar and cell layout (Classic).',
                 'Use the Nuke Notebook Workbench toolbar and scoped notebook styling.'
             ],
-            default: 'classic',
+            default: 'workbench',
             description:
-                'Notebook interface for standard Jupyter notebooks. Takes effect the next time a notebook is opened; ' +
-                'open notebooks are never recreated or migrated.'
+                'Notebook interface for standard Jupyter notebooks (default: workbench). Set classic to use the stock Theia ' +
+                'toolbar and cell layout. Takes effect the next time a notebook is opened; open notebooks are never recreated or migrated.'
         }
     }
 };
 
 /** Typed configuration interface mirroring the preference schema. */
 export interface NukeNotebookConfiguration {
-    /** Notebook interface: `classic` (default) or `workbench`. */
+    /** Notebook interface: `workbench` (default) or `classic`. */
     [NOTEBOOK_INTERFACE_PREFERENCE]: NotebookInterfaceMode;
 }
 
@@ -85,12 +86,19 @@ export const NukeNotebookPreferences = Symbol('NukeNotebookPreferences');
 export type NukeNotebookPreferences = PreferenceProxy<NukeNotebookConfiguration>;
 
 /**
- * Normalize an untrusted preference value. Only the exact `workbench` mode
- * activates the redesigned interface; every other value falls back to the
- * safe stock `classic` surface.
+ * Normalize an untrusted preference value. Unset (`undefined`) or an exact
+ * `workbench` value selects the redesigned Workbench interface, an exact
+ * `classic` value opts out to the stock interface, and invalid or unreadable
+ * values fall back safely to the stock `classic` surface.
  */
 export function resolveNotebookInterfaceMode(value: unknown): NotebookInterfaceMode {
-    return value === 'workbench' ? 'workbench' : 'classic';
+    if (value === 'classic') {
+        return 'classic';
+    }
+    if (value === 'workbench' || value === undefined) {
+        return 'workbench';
+    }
+    return 'classic';
 }
 
 /** Create a typed preference proxy for Nuke Notebook settings. */

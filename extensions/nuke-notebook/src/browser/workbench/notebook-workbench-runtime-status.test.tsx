@@ -274,9 +274,12 @@ describe('RuntimeStatusBanner markup and accessibility', () => {
         expect(html).toContain('nuke-notebook-workbench-runtime-action-primary');
     });
 
-    it('renders provider unavailable guidance without native lifecycle actions', () => {
+    it('renders neutral provider guidance without warning styling or native lifecycle actions', () => {
         const html = renderBanner({ providerState: 'unavailable' });
-        expect(html).toContain('Native notebook execution is unavailable in this profile.');
+        expect(html).toContain('Select a kernel to run this notebook');
+        expect(html).toContain('nuke-notebook-workbench-runtime-neutral');
+        expect(html).not.toContain('nuke-notebook-workbench-runtime-warning');
+        expect(html).not.toContain('Native notebook execution is unavailable');
         expect(html).toContain('aria-label="Select Kernel"');
         expect(html).not.toContain('Restart Notebook Kernel');
         expect(html).not.toContain('Shutdown Notebook Session');
@@ -341,7 +344,7 @@ describe('WorkbenchNotebookRuntimeStatus integration surface', () => {
         expect(replaced).not.toContain('Notebook runtime status');
     });
 
-    it('hides native runtime UI in compatibility mode and explains unavailable profiles', () => {
+    it('hides native runtime UI in compatibility mode and shows neutral kernel guidance without a native kernel', () => {
         const compatibility = renderToStaticMarkup(
             React.createElement(WorkbenchNotebookRuntimeStatus, fakeProps({ variant: 'compatibility' }))
         );
@@ -351,7 +354,9 @@ describe('WorkbenchNotebookRuntimeStatus integration surface', () => {
         const unavailable = renderToStaticMarkup(
             React.createElement(WorkbenchNotebookRuntimeStatus, fakeProps({ variant: 'unavailable' }))
         );
-        expect(unavailable).toContain('Native notebook execution is unavailable in this profile.');
+        expect(unavailable).toContain('Select a kernel to run this notebook');
+        expect(unavailable).not.toContain('Native notebook execution is unavailable');
+        expect(unavailable).not.toContain('nuke-notebook-workbench-runtime-warning');
         expect(unavailable).toContain('aria-label="Select Kernel"');
         expect(unavailable).not.toContain('aria-label="Restart Notebook Kernel"');
     });

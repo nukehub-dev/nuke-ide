@@ -2,17 +2,29 @@
 
 ## Standard files first
 
-Nuke Notebook uses `.ipynb` (nbformat 4) as its only notebook format. There is no Nuke-specific suffix, sidecar, required kernel or conversion step. A saved Python notebook runs in a matching JupyterLab environment without NukeIDE; document required scientific packages or external datasets beside the notebook when needed.
+Nuke Notebook uses `.ipynb` (nbformat 4) as its only notebook format. Existing notebooks open without conversion: there is no Nuke-specific suffix, sidecar, required kernel or conversion step. A saved Python notebook runs in a matching JupyterLab environment without NukeIDE; document required scientific packages or external datasets beside the notebook when needed.
 
-Nuke-generated analysis inserts standard Markdown and code cells. Optional provenance and declared-parameter metadata is namespaced, versioned, non-secret and dispensable; removing it leaves a useful notebook with ordinary Python source. Third-party output MIME bundles are never rewritten just to add a fallback.
+Nuke-generated analysis inserts standard Markdown and code cells. Optional provenance and declared-parameter metadata is namespaced, versioned, non-secret and dispensable; removing that single `metadata["nuke-notebook"]` namespace leaves a useful notebook with ordinary Python source, while cells, attachments, outputs and unknown MIME bundles are preserved. Third-party output MIME bundles are never rewritten just to add a fallback.
 
-## Plugin profiles
+## Notebook interface and Classic fallback
 
-Native extension selection and Open VSX plugin selection are independent. The shipped default keeps the existing Microsoft Python and Jupyter plugin baseline (`legacy`) until the compatibility gates below pass. Build-owned profiles stage a separate verified plugin directory without touching personal plugin folders:
+`nuke.notebook.interface` selects the notebook interface when a notebook editor is created. Unset or `workbench` uses the default **Workbench** interface; explicit `classic` opts out to Theia's stock notebook toolbar and cell layout. Set it in user settings or `.nuke-ide/settings.json`:
+
+```json
+{
+  "nuke.notebook.interface": "classic"
+}
+```
+
+Close and reopen the notebook to apply the change. Changing the preference never converts, migrates or recreates an open notebook; split editors created before and after the change can keep their own Classic or Workbench interface. Invalid or unreadable preference values, preference-read failures and Workbench shell or toolbar render failures fall back safely to Classic for that editor. Workbench is independent of plugin profiles and execution ownership; `legacy` remains the default plugin profile. See [Notebooks](notebooks.md) for Workbench behavior and keyboard shortcuts and [Scientific results](results.md) for outline, pins and comparisons.
+
+## Plugin profiles and execution providers
+
+Native extension selection (`NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS`) and Open VSX plugin selection (`NUKE_PLUGIN_PROFILE`) are independent. The shipped default keeps the existing Microsoft Python and Jupyter plugin baseline (`legacy`) until the compatibility gates below pass. Build-owned profiles stage a separate verified plugin directory without touching personal plugin folders:
 
 | Profile              | Python plugin | Jupyter plugin | Native execution | Nuke Python editor actions |
 | -------------------- | ------------- | -------------- | ---------------- | -------------------------- |
-| `legacy`             | present       | present        | off              | Microsoft Python           |
+| `legacy` (default)   | present       | present        | off              | Microsoft Python           |
 | `bridge`             | absent        | present        | off              | Nuke Python                |
 | `native`             | absent        | absent         | on               | Nuke Python                |
 | `native-with-python` | present       | absent         | on               | Microsoft Python           |
@@ -20,22 +32,24 @@ Native extension selection and Open VSX plugin selection are independent. The sh
 
 Native notebook execution is enabled only in `native` and `native-with-python`. Nuke Python owns visible Python editor toolbar and context-menu actions only in `bridge` and `native`: `legacy` and `native-with-python` keep the Microsoft Python plugin as the visible action owner so actions are not duplicated, while `minimal` prunes optional native extensions. Explicit Nuke Python palette and Tools → Python commands stay available where the extension is installed.
 
-Deleting a Core environment asks registered consumers about live work first. Active notebooks using that environment are listed in a confirmation warning with **Delete Anyway** / **Cancel** before the type-to-confirm deletion step; deletion does not stop unrelated processes.
-
 Each profile also declares the provider plugins it requires: `legacy` requires `ms-python.python` and `ms-toolsai.jupyter`; `bridge` requires `ms-toolsai.jupyter`; `native-with-python` requires `ms-python.python`; `native` and `minimal` require neither. Staging and verification fail closed with a clear missing-provider error when the downloaded plugin tree lacks a required provider or a staged directory is verified under an incompatible profile, and staging does not write a success manifest for an incomplete profile. Every pinned compatibility provider retained by the profile must also match its exact manifest version and be present (including transitive providers such as `ms-python.debugpy`): download verification, staging, browser launch, Docker startup and packaged Electron runtime verification all enforce the same compatibility pins, so stale or incomplete plugin trees cannot pass one path only.
 
-`yarn download:plugins` follows the selected profile (`NUKE_PLUGIN_PROFILE`, default `legacy`). Compatibility providers come from a tracked compatibility manifest that pins all eight Microsoft plugin IDs (Python, debugpy, Python environments and the Jupyter pack) to exact versions and Open VSX `.vsix` URLs; the downloader does not float transitive provider versions. `legacy` downloads both provider suites, `bridge` keeps only the Jupyter suite, `native-with-python` keeps only the Python suite, and `native`/`minimal` download only the built-in Theia pack and icon theme. Then build and start with a profile:
+Native kernels register only after a positive readiness response (`ready` and native execution enabled); pending, rejected or disabled readiness waits without registering. Build-owned profiles, pinned compatibility downloads, staging, launch validation and extension-set pruning are covered in [Plugin profiles](../dev/profiles.md).
 
-```sh
-export NUKE_PLUGIN_PROFILE=native
-yarn download:plugins
-yarn build:browser
-yarn --cwd applications/browser start
-```
+### Personal Python and Jupyter plugins
 
-The start wrapper verifies the staged plugin tree and the generated `lib/extension-set.json` against the selected profile, and fails closed if a forbidden Microsoft plugin is still present, directly or through a dependency, if a profile-required provider is missing, or if the extension set is stale or mismatched. Docker startup validates both the baked plugin profile and the browser extension-set manifest, and Electron packaging validates the extension set for every profile including `legacy`. Unknown profile names fail with an actionable error instead of silently falling back to `legacy`. Staging refuses destinations inside or over the source tree, symlinked or unmarked non-empty destinations, and symlinked plugin directories, so a stale or shared download tree is never deleted by accident. Native kernels register only after a positive readiness response (`ready` and native execution enabled); pending, rejected or disabled readiness waits without registering.
+Never uninstall your personal Microsoft Python or Jupyter plugins to try a NukeIDE profile. Your personal extensions may be used by other editors or other workspaces, and profile staging deliberately uses build-owned directories instead of deleting user plugin trees. A profile launch also refuses conflicting `--plugins`, `THEIA_DEFAULT_PLUGINS` or `THEIA_PLUGINS` arguments from the environment.
 
-`yarn ext:list` previews extension selection; `NUKE_EXTENSIONS` and `NUKE_EXCLUDE_EXTENSIONS` remain respected, and incompatible combinations (for example `minimal` with `NUKE_EXTENSIONS=all` or `native` without `nuke-notebook`/`nuke-python`, or `bridge` without `nuke-python`) fail with an explicit error. Never uninstall personal Microsoft Python/Jupyter plugins to try a profile; see the [migration guide](migration.md) for settings, launch.json, recovery copies and rollback.
+If you install the Microsoft Python/Jupyter extensions personally and also select `native` or `bridge`, the personal copy can overlap the Nuke-provided providers (duplicate editors, status commands or kernels). Resolve conflicts without uninstalling anything:
+
+- Start NukeIDE with the intended profile and let its staged plugin directory own the providers; or
+- Disable the personal extension in NukeIDE's extensions view for that workspace, and re-enable it when returning to a personal or `legacy` setup.
+
+The same rule applies to personal Jupyter plugin folders: keep them, but use the profile-aware wrapper instead of pointing `--plugins` at a shared tree.
+
+### Environment deletion
+
+Deleting a Core environment asks registered consumers about live work first. Active notebooks using that environment are listed in a confirmation warning with **Delete Anyway** / **Cancel** before the type-to-confirm deletion step; deletion does not stop unrelated processes.
 
 ## Interoperability gates
 
@@ -54,4 +68,20 @@ Untrusted workspaces allow passive viewing of text and bounded decoded images on
 
 ## Unsupported features
 
-Remote Jupyter servers, non-Python execution, live widget interactivity, slide shows, notebook debugging and interactive windows keep compatibility options or a documented gap until measured parity exists. Non-Python notebooks remain editable with their metadata preserved, and their languages are never executed as Python.
+Nuke Notebook executes verified local Python targets. The following Jupyter workflows remain outside the native surface and need an external JupyterLab environment (or the compatibility `legacy`/`bridge` plugin route where the Microsoft Jupyter plugin is present):
+
+- Remote Jupyter servers and remote kernel connections
+- Live interactive Jupyter widgets
+- Notebook-cell debugging and notebook-cell language-server features
+- Non-Python kernel execution (notebooks stay readable and editable with metadata preserved, but are never executed as Python)
+- Cell tag editing and slide-show presentation commands
+- Interactive windows
+
+Your notebooks are standard `.ipynb` files with no Nuke-specific suffix or conversion step. To use an unsupported workflow, open the same file in JupyterLab with an environment that has `jupyterlab` installed or available, for example:
+
+```sh
+python -m pip install "jupyterlab>=4.2,<5"
+jupyter lab path/to/notebook.ipynb
+```
+
+You can also use the `legacy` profile, which retains Microsoft Jupyter and Python providers. Non-Python notebooks remain editable with their metadata preserved, and their languages are never executed as Python. See [Interoperability gates](#interoperability-gates) for the two-way round-trip requirements.

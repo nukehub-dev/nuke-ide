@@ -68,19 +68,30 @@ import { WorkbenchNotebookCellToolbarFactory } from './workbench/notebook-workbe
 import { WorkbenchNotebookCodeCellRenderer } from './workbench/cells/notebook-workbench-code-cell-renderer';
 
 describe('notebook interface preference', () => {
-    it('declares classic as the reversible default with both modes', () => {
+    it('declares workbench as the default with classic opt-out preserved', () => {
         const schema = NukeNotebookPreferenceSchema.properties[NOTEBOOK_INTERFACE_PREFERENCE];
         expect(schema.type).toBe('string');
-        expect(schema.default).toBe('classic');
+        expect(schema.default).toBe('workbench');
         expect(schema.enum).toEqual(['classic', 'workbench']);
     });
 
-    it('normalizes only an exact workbench value to the redesigned interface', () => {
+    it('resolves unset and exact workbench values to workbench', () => {
+        expect(resolveNotebookInterfaceMode(undefined)).toBe('workbench');
         expect(resolveNotebookInterfaceMode('workbench')).toBe('workbench');
+    });
+
+    it('preserves an exact classic preference', () => {
         expect(resolveNotebookInterfaceMode('classic')).toBe('classic');
+    });
+
+    it('falls back safely to classic for malformed or case-variant values', () => {
         expect(resolveNotebookInterfaceMode('WORKBENCH')).toBe('classic');
-        expect(resolveNotebookInterfaceMode(undefined)).toBe('classic');
+        expect(resolveNotebookInterfaceMode('Workbench')).toBe('classic');
+        expect(resolveNotebookInterfaceMode('CLASSIC')).toBe('classic');
         expect(resolveNotebookInterfaceMode('other')).toBe('classic');
+        expect(resolveNotebookInterfaceMode('')).toBe('classic');
+        expect(resolveNotebookInterfaceMode(null)).toBe('classic');
+        expect(resolveNotebookInterfaceMode(42)).toBe('classic');
     });
 });
 

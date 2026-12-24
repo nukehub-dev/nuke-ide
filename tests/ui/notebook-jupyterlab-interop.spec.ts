@@ -14,6 +14,7 @@ import {
     readNotebookFile,
     scanNotebookServerErrors,
     selectTargetRowIndex,
+    writeWorkspaceSettings,
     type NotebookDocument,
     type NotebookProfileLauncher,
     type NotebookPythonTarget
@@ -158,6 +159,9 @@ test.describe('JupyterLab interoperability', () => {
             sharedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-notebook-jupyterlab-workspace-'));
             const workspace = path.join(sharedRoot, 'workspace');
             fs.mkdirSync(workspace, { recursive: true });
+            // Keep the interoperability flow on the explicit stock Classic
+            // Theia notebook surface and toolbar.
+            writeWorkspaceSettings(workspace, { 'nuke.notebook.interface': 'classic' });
 
             const nukeSetupSource = 'import sys\n' + 'base = 6\n' + 'factor = 7\n' + "print('nuke setup', base * factor)\n";
             const nukeResultSource = [
@@ -702,6 +706,7 @@ test.describe('JupyterLab interoperability', () => {
             sharedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-notebook-jupyterlab-workspace-'));
             const workspace = path.join(sharedRoot, 'workspace');
             fs.mkdirSync(workspace, { recursive: true });
+            writeWorkspaceSettings(workspace, { 'nuke.notebook.interface': 'classic' });
             writeAnalysisProbeArtifact(workspace, PROVENANCE_ARTIFACT);
 
             const nukeSetupSource = 'import sys\n' + 'base = 6\n' + 'factor = 7\n' + "print('nuke setup', base * factor)\n";

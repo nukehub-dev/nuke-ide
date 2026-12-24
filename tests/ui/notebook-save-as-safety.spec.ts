@@ -14,6 +14,7 @@ import {
     selectTargetRowIndex,
     writeNativeSmokeNotebook,
     writeNotebook,
+    writeWorkspaceSettings,
     type NotebookProfileLauncher,
     type NotebookPythonTarget
 } from './notebook-profile-launcher';
@@ -50,6 +51,11 @@ const ASYNC_RELEASE_FILE = 'release-async.txt';
 const ASYNC_STARTED = 'async started';
 const ASYNC_COMPLETE = 'async output complete';
 
+/** Keep Save As safety coverage on the explicit stock Classic notebook surface. */
+function prepareClassicWorkspace(workspace: string): void {
+    writeWorkspaceSettings(workspace, { 'nuke.notebook.interface': 'classic' });
+}
+
 test.describe('notebook Save As safety', () => {
     test('keeps late edits while the write acknowledgement is delayed, then retries Save As', async ({ page }, testInfo) => {
         let launcher: NotebookProfileLauncher | undefined;
@@ -63,7 +69,8 @@ test.describe('notebook Save As safety', () => {
                 profile: preflight.profile,
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
-                testOutputDir: testInfo.outputPath()
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: prepareClassicWorkspace
             });
             const workspace = launcher.workspace;
             const targetPath = path.join(workspace, PROBE_NOTEBOOK);
@@ -155,6 +162,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, 'seed.ipynb');
                 }
             });
@@ -248,6 +256,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
                 }
             });
@@ -305,6 +314,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
                 }
             });
@@ -401,6 +411,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
                 }
             });
@@ -495,6 +506,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
                 }
             });
@@ -611,6 +623,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
                     const target = path.join(workspace, OCCUPIED_NOTEBOOK);
                     fs.utimesSync(target, stamp, stamp);
@@ -725,6 +738,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, OCCUPIED_NOTEBOOK);
                 }
             });
@@ -825,6 +839,7 @@ test.describe('notebook Save As safety', () => {
                 pythonTargetPath: target.executable,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     const markerPath = path.join(workspace, ASYNC_RELEASE_FILE);
                     writeNotebook(workspace, ASYNC_SOURCE_NOTEBOOK, [
                         {
@@ -945,6 +960,7 @@ test.describe('notebook Save As safety', () => {
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
+                    prepareClassicWorkspace(workspace);
                     writeNativeSmokeNotebook(workspace, CLOSE_SOURCE_NOTEBOOK);
                 }
             });
