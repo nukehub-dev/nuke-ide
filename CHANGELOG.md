@@ -122,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
 - nuke-core: Plugin staging rejects plugins outside the pinned inventory, Docker startup rejects a mismatched or empty/whitespace `NUKE_PLUGIN_PROFILE` against baked plugins, Electron verifies packaged plugin contents and pruned minimal packages, and CI plugin caches use exact pinned keys.
 - nuke-core: Packaged Electron apps unpack every extension Python backend so notebook, CAD, FESTIM, OpenFOAM and Python helper tools launch from installed builds.
+- nuke-essentials: The status bar compacts spacing and truncates long labels at narrow and 200%-zoomed widths so shell chrome no longer widens the document or clips rightmost controls.
 - nuke-notebook: New Jupyter Notebook opens an untitled notebook without overwriting existing files, exposes one creation action and normalizes `.ipynb` suffixes on Save As.
 - nuke-notebook: Save As keeps newer edits/outputs and open sources, binds overwrite consent to the observed file version, and preserves competing or concurrently replaced files.
 - nuke-notebook: Save As detects equal-size/timestamp replacements, requires Electron overwrite confirmation for occupied names, preserves open-handle and symlink conflicts as visible recovery copies, and keeps folder replacements in place.

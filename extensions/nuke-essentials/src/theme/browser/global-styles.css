@@ -210,6 +210,9 @@ button.theia-button:active {
    Status Bar
    ============================================================================ */
 #theia-statusBar {
+    /* Nowrap flex areas can exceed narrow/zoomed viewports; clip hidden
+       horizontal overflow so shell chrome cannot widen document scrollWidth. */
+    overflow: clip;
     box-shadow: 0 -1px 3px var(--theia-scrollbar-shadow);
 }
 
@@ -221,6 +224,38 @@ button.theia-button:active {
 
 #theia-statusBar .area .element.hasCommand:hover {
     background-color: var(--theia-statusBarItem-hoverBackground);
+}
+
+@media (max-width: 800px) {
+    #theia-statusBar .area.left {
+        flex: 0 1 auto;
+    }
+
+    #theia-statusBar .area.right {
+        min-width: 0;
+    }
+
+    #theia-statusBar .area .element {
+        min-width: 0;
+        padding: 2px 5px;
+    }
+
+    #theia-statusBar .area .element > .codicon {
+        flex: 0 0 auto;
+    }
+
+    #theia-statusBar .area .element > span:not(.codicon) {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    #theia-statusBar [id='status-bar-problem-marker-status'],
+    #theia-statusBar [id='status-bar-statusBar.collaboration'],
+    #theia-statusBar #status-bar-theia-notification-center,
+    #theia-statusBar #status-bar-bottom-panel-toggle {
+        flex-shrink: 0;
+    }
 }
 
 /* ============================================================================
