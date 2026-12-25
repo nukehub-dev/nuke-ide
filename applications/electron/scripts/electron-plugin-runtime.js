@@ -252,6 +252,7 @@ function findSharedRootPackagePath(dir) {
  * @param {string} dir
  * @param {{
  *   resolveProfileName: (value: string | undefined, options?: { allowUnset?: boolean }) => string,
+ *   downloadPluginsCommand?: (profileName: string) => string,
  *   verifyPluginDirectory: (profileName: string, dir: string, rootPackagePath?: string) => { valid: boolean; errors: string[] }
  * }} pluginProfiles
  */
@@ -264,9 +265,6 @@ function detectSharedProfile(dir, pluginProfiles) {
             `Could not read shared Electron development plugin directory ${dir}: ${error instanceof Error ? error.message : String(error)}. ` +
                 'Run "yarn download:plugins" to populate a complete pinned plugin tree, or use an explicit staged profile.'
         );
-    }
-    if (entries.length === 0) {
-        return pluginProfiles.resolveProfileName(undefined, { allowUnset: true });
     }
     let hasPython = false;
     let hasJupyter = false;
@@ -293,10 +291,14 @@ function detectSharedProfile(dir, pluginProfiles) {
         verification = { valid: false, errors: [error instanceof Error ? error.message : String(error)] };
     }
     if (!verification.valid) {
+        const downloadCommand =
+            typeof pluginProfiles.downloadPluginsCommand === 'function'
+                ? pluginProfiles.downloadPluginsCommand(candidate)
+                : 'yarn download:plugins';
         throw new Error(
             `Shared Electron development plugin directory ${dir} does not contain a complete verified "${candidate}" plugin profile:\n` +
                 `${verification.errors.join('\n')}\n` +
-                'Run "yarn download:plugins" to populate the complete pinned plugin tree, or use an explicit staged profile ' +
+                `Run "${downloadCommand}" to populate the complete pinned plugin tree, or use an explicit staged profile ` +
                 '(set NUKE_PLUGIN_PROFILE and launch through the profile-aware start wrapper).'
         );
     }

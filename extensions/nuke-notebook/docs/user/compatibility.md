@@ -20,7 +20,7 @@ Close and reopen the notebook to apply the change. Changing the preference never
 
 ## Plugin profiles and execution providers
 
-Native extension selection (`NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS`) and Open VSX plugin selection (`NUKE_PLUGIN_PROFILE`) are independent. The shipped default is `native` (Nuke Notebook execution and Nuke Python editor actions, with no Microsoft providers staged); `legacy` remains available as the explicit compatibility route with the Microsoft Python and Jupyter baseline. Standard plugin downloads keep the pinned compatibility providers so explicit `legacy` builds and rollback work from one download. Build-owned profiles stage a separate verified plugin directory without touching personal plugin folders:
+Native extension selection (`NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS`) and Open VSX plugin selection (`NUKE_PLUGIN_PROFILE`) are independent. The shipped default is `native` (Nuke Notebook execution and Nuke Python editor actions, with no Microsoft providers staged); `legacy` remains available as the explicit compatibility route with the Microsoft Python and Jupyter baseline. Standard `yarn download:plugins` is native-only: it downloads the built-in Theia extension pack and icon theme — including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins — with no Microsoft Python/Jupyter providers. Downloads verify the complete selected profile inventory in an isolated directory before atomically replacing `plugins/`; a failed or incomplete download leaves the existing tree untouched, only confirmed build-owned Microsoft providers are omitted or pruned, unrelated entries stay, and symlinked plugin roots are refused. Explicit compatibility downloads provide the pinned providers: `NUKE_PLUGIN_PROFILE=legacy yarn download:plugins` (or `yarn download:plugins --profile legacy`) fetches the full pinned compatibility manifest for the source compatibility route and rollback builds; `bridge` and `native-with-python` use explicit profile downloads for their suites. Build-owned profiles stage a separate verified plugin directory per launch without touching personal plugin folders, so a subsequent download cannot disturb an active IDE:
 
 | Profile              | Python plugin | Jupyter plugin | Native execution | Nuke Python editor actions |
 | -------------------- | ------------- | -------------- | ---------------- | -------------------------- |
@@ -62,13 +62,16 @@ Both directions must validate with `nbformat`, preserve untouched cell IDs, atta
 
 ### Packaged builds and rollback
 
-Source checkouts can switch to the compatibility route without another download because the standard plugin download keeps the pinned Microsoft providers:
+Source checkouts switch to the compatibility route with an explicit legacy download, then launch with the matching profile:
 
 ```sh
+NUKE_PLUGIN_PROFILE=legacy yarn download:plugins
 NUKE_PLUGIN_PROFILE=legacy yarn --cwd applications/browser start
 ```
 
-Docker images and packaged Electron apps bake a single verified plugin profile into the artifact. A Docker image checks at startup that the runtime `NUKE_PLUGIN_PROFILE` (or its default `native`) matches the baked plugin tree and extension set. An Electron package carries `.nuke-plugin-profile.json` beside `resources/app/plugins`; that manifest is authoritative and a conflicting runtime profile override fails closed. Keeping compatibility providers in the standard download therefore helps source launches and builds, but it does not make a packaged native app switchable to legacy at runtime. To roll back an installed Docker or Electron deployment to compatibility, build and install an image or package with `NUKE_PLUGIN_PROFILE=legacy` (or `bridge` / `native-with-python` for one provider suite) and keep the previous packaged artifact available for rollback. Do not edit the packaged plugin directory or override `NUKE_PLUGIN_PROFILE` on a native package; both are rejected.
+`yarn download:plugins --profile legacy` is equivalent. Standard `yarn download:plugins` fetches only native built-ins and does not include the pinned Microsoft providers; for `bridge` or `native-with-python`, download that profile explicitly before launching with it.
+
+Docker images and packaged Electron apps bake a single verified plugin profile into the artifact. A Docker image checks at startup that the runtime `NUKE_PLUGIN_PROFILE` (or its default `native`) matches the baked plugin tree and extension set. An Electron package carries `.nuke-plugin-profile.json` beside `resources/app/plugins`; that manifest is authoritative and a conflicting runtime profile override fails closed. A packaged native app cannot switch to legacy at runtime; explicit legacy packaging requires building with `NUKE_PLUGIN_PROFILE=legacy`, which downloads and stages the pinned legacy compatibility providers. To roll back an installed Docker or Electron deployment to compatibility, build and install an image or package with `NUKE_PLUGIN_PROFILE=legacy` (or `bridge` / `native-with-python` for one provider suite) and keep the previous packaged artifact available for rollback. Do not edit the packaged plugin directory or override `NUKE_PLUGIN_PROFILE` on a native package; both are rejected.
 
 ## Workspace trust and passive output
 
@@ -94,4 +97,4 @@ python -m pip install "jupyterlab>=4.2,<5"
 jupyter lab path/to/notebook.ipynb
 ```
 
-You can also use the `legacy` compatibility profile (`NUKE_PLUGIN_PROFILE=legacy`), which retains Microsoft Jupyter and Python providers; the standard plugin download includes its pinned providers. Non-Python notebooks remain editable with their metadata preserved, and their languages are never executed as Python. See [Interoperability gates](#interoperability-gates) for the two-way round-trip requirements.
+You can also use the `legacy` compatibility profile (`NUKE_PLUGIN_PROFILE=legacy`), which retains Microsoft Jupyter and Python providers; download them explicitly with `NUKE_PLUGIN_PROFILE=legacy yarn download:plugins` before launching (standard `yarn download:plugins` includes only native built-ins). Non-Python notebooks remain editable with their metadata preserved, and their languages are never executed as Python. See [Interoperability gates](#interoperability-gates) for the two-way round-trip requirements.

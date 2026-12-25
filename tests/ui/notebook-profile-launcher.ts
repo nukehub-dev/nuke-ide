@@ -176,31 +176,36 @@ function normalizePluginId(id: string): string {
         .toLowerCase();
 }
 
-function pluginSourceGuidance(sourceDir: string): string {
+function pluginSourceGuidance(sourceDir: string, profile: string = DEFAULT_NOTEBOOK_PROFILE): string {
+    const normalized = profile.trim().toLowerCase();
+    const command =
+        normalized && normalized !== DEFAULT_NOTEBOOK_PROFILE
+            ? `NUKE_PLUGIN_PROFILE=${normalized} yarn download:plugins`
+            : 'yarn download:plugins';
     return (
         `Open VSX plugins are not available at ${sourceDir}. ` +
-        'Run "yarn download:plugins" once (or set NUKE_PLUGINS_DIR to an already downloaded plugin directory), ' +
+        `Run "${command}" once (or set NUKE_PLUGINS_DIR to an already downloaded plugin directory), ` +
         'then rerun with NUKE_NOTEBOOK_E2E=1. Tests never download plugins.'
     );
 }
 
 /** Fail with actionable guidance when the downloaded plugin tree is absent or empty. */
-export function assertPluginSourceDirectory(sourceDir: string): void {
+export function assertPluginSourceDirectory(sourceDir: string, profile: string = DEFAULT_NOTEBOOK_PROFILE): void {
     const resolved = path.resolve(sourceDir);
     let stats: fs.Stats;
     try {
         stats = fs.statSync(resolved);
     } catch {
-        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved));
+        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved, profile));
     }
     if (!stats.isDirectory()) {
-        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved));
+        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved, profile));
     }
     const hasPlugin = fs
         .readdirSync(resolved, { withFileTypes: true })
         .some((entry) => entry.isDirectory() && findPluginPackageJson(path.join(resolved, entry.name)) !== undefined);
     if (!hasPlugin) {
-        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved));
+        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved, profile));
     }
 }
 
@@ -328,7 +333,7 @@ export function stageProfilePlugins(options: StageProfilePluginsOptions): Staged
     const profile = assertNotebookProfileName(options.profile ?? DEFAULT_NOTEBOOK_PROFILE);
     const sourceDir = path.resolve(options.sourceDir);
     const outDir = path.resolve(options.outDir);
-    assertPluginSourceDirectory(sourceDir);
+    assertPluginSourceDirectory(sourceDir, profile);
     const pluginProfiles = loadPluginProfiles(repoRoot);
     let manifest: StagedPluginProfileManifest;
     try {
@@ -336,7 +341,7 @@ export function stageProfilePlugins(options: StageProfilePluginsOptions): Staged
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (/required plugin .* is missing/i.test(message) || /plugin directory does not exist/i.test(message)) {
-            throw new NotebookHarnessPrerequisiteError('missing-plugins', `${message}\n${pluginSourceGuidance(sourceDir)}`);
+            throw new NotebookHarnessPrerequisiteError('missing-plugins', `${message}\n${pluginSourceGuidance(sourceDir, profile)}`);
         }
         throw error;
     }
@@ -644,7 +649,7 @@ export function preflightNotebookProfile(
     // without requiring optional notebook/Python native extensions.
     const requireNotebookExtension = options.requireNotebookExtension ?? profile !== 'minimal';
     const bundle = assertNotebookBundleReady(repoRoot, { requireNotebookExtension });
-    assertPluginSourceDirectory(pluginsSourceDir);
+    assertPluginSourceDirectory(pluginsSourceDir, profile);
     return { repoRoot, profile, pluginsSourceDir, bundle };
 }
 

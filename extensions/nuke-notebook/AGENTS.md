@@ -38,10 +38,17 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Plugin profile staging and verification tools must refuse overlapping source/destination trees, symlinked or unmarked
   non-empty outputs, symlinked plugin directories at any depth and plugins outside the pinned extension-pack inventory
   instead of deleting or copying them.
-  Compatibility providers come from the pinned manifest (`scripts/compatibility-plugins.json`) and every retained provider must
-  match its exact pinned version/complete closure across download, staging, launch and packaged runtime; `native` is the default
-  runtime profile, `legacy` remains explicit compatibility with the compatibility superset in standard downloads, reject unknown
-  profiles, and validate profile/extension-set parity at launch and packaging.
+  Standard `yarn download:plugins` resolves the default native built-ins only (built-in `.ipynb` serializer, notebook
+  renderers and Python grammar kept; no Microsoft providers), downloads into an isolated verified directory, and only
+  replaces `plugins/` after complete selected-inventory checks (required plugins, entrypoints, pins, allowed inventory,
+  symlink refusal); cleanup only omits/prunes confirmed build-owned pinned providers while preserving unrelated entries,
+  and symlinked plugin roots are refused. Compatibility providers come from the pinned manifest
+  (`scripts/compatibility-plugins.json`) through explicit profile downloads such as
+  `NUKE_PLUGIN_PROFILE=legacy yarn download:plugins` (or `--profile legacy`) for the explicit compatibility route and
+  rollback builds, and every retained provider must match its exact pinned version/complete closure across download,
+  staging, launch and packaged runtime; launches stage isolated per-launch trees so active IDEs survive later downloads,
+  `native` is the default runtime profile, `legacy` remains explicit compatibility, reject unknown profiles, and
+  validate profile/extension-set parity at launch and packaging.
 - Profile and compatibility docs live in `docs/user/compatibility.md` and `docs/dev/profiles.md`; keep their profile
   matrix, download manifest, launch validation, personal plugin conflicts and unsupported-workflow boundaries in sync.
 - `@theia/notebook` and `@theia/plugin-ext` lifecycle, dirty-discard, cell-list performance, output-webview and cell-document disposal fixes

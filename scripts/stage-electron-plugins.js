@@ -11,7 +11,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { resolveProfileName, stagePluginDirectory, validateProfileExtensionSet } = require('./plugin-profiles.js');
+const { downloadPluginsCommand, resolveProfileName, stagePluginDirectory, validateProfileExtensionSet } = require('./plugin-profiles.js');
 
 const repoRoot = path.resolve(__dirname, '..');
 
@@ -36,7 +36,9 @@ function main() {
     const rootPackagePath = path.join(repoRoot, 'package.json');
     checkProfileExtensionCompatibility(profile, appDir);
     if (!fs.existsSync(sourceDir)) {
-        throw new Error(`Downloaded plugin directory does not exist: ${sourceDir}. Run "yarn download:plugins" before packaging.`);
+        throw new Error(
+            `Downloaded plugin directory does not exist: ${sourceDir}. Run "${downloadPluginsCommand(profile)}" before packaging.`
+        );
     }
     const manifest = stagePluginDirectory(profile, rootPackagePath, sourceDir, outDir);
     console.log(`[stage-electron-plugins] staged ${manifest.plugins.length} plugins for profile "${manifest.profile}" into ${outDir}`);

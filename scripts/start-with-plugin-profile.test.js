@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { resolveStartPlan, stageLaunchPlugins } from './start-with-plugin-profile.js';
-import { loadCompatibilityPluginManifest } from './plugin-profiles.js';
+import { loadCompatibilityPluginManifest, verifyPluginDirectory } from './plugin-profiles.js';
 
 const REQUIRED = [
     'vscode.ipynb',
@@ -81,57 +81,77 @@ describe('start-with-plugin-profile', () => {
         }
     });
 
-    it('stages the native default from a compatibility download and reuses a shared tree only when it verifies', () => {
+    it('always stages and verifies an isolated per-launch plugin tree', () => {
         const { root } = createFakeRepo();
+        const stagingDirs = [];
+        const cleanupStaged = () => {
+            for (const dir of stagingDirs.splice(0)) {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        };
         try {
             const defaultPlan = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} });
             expect(defaultPlan.profile).toBe('native');
             expect(defaultPlan.explicitProfile).toBeUndefined();
             const defaultStaged = stageLaunchPlugins(defaultPlan, root);
-            try {
-                expect(defaultStaged.staged).toBe(true);
-                expect(defaultStaged.pluginsDir).not.toBe(defaultPlan.sharedPluginsDir);
-                expect(fs.existsSync(path.join(defaultStaged.pluginsDir, 'ms-python.python'))).toBe(false);
-                const manifest = JSON.parse(fs.readFileSync(path.join(defaultStaged.pluginsDir, '.nuke-plugin-profile.json'), 'utf-8'));
-                expect(manifest.profile).toBe('native');
-            } finally {
-                if (defaultStaged.staged) {
-                    fs.rmSync(defaultStaged.pluginsDir, { recursive: true, force: true });
-                }
-            }
-
-            const legacyPlan = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: ' Legacy ' } });
-            const legacyStaged = stageLaunchPlugins(legacyPlan, root);
-            expect(legacyStaged.staged).toBe(false);
-            expect(legacyStaged.pluginsDir).toBe(legacyPlan.sharedPluginsDir);
+            stagingDirs.push(defaultStaged.pluginsDir);
+            expect(defaultStaged.staged).toBe(true);
+            expect(defaultStaged.pluginsDir).not.toBe(defaultPlan.sharedPluginsDir);
+            expect(fs.existsSync(path.join(defaultStaged.pluginsDir, 'ms-python.python'))).toBe(false);
+            const defaultManifest = JSON.parse(fs.readFileSync(path.join(defaultStaged.pluginsDir, '.nuke-plugin-profile.json'), 'utf-8'));
+            expect(defaultManifest.profile).toBe('native');
+            cleanupStaged();
 
             const nativePlan = resolveStartPlan({ repoRoot: root, appDirName: 'electron', env: { NUKE_PLUGIN_PROFILE: ' Native ' } });
             const first = stageLaunchPlugins(nativePlan, root);
+            stagingDirs.push(first.pluginsDir);
             const second = stageLaunchPlugins(nativePlan, root);
-            try {
-                expect(first.staged).toBe(true);
-                expect(second.staged).toBe(true);
-                expect(first.pluginsDir).not.toBe(second.pluginsDir);
-                expect(fs.existsSync(path.join(first.pluginsDir, '.nuke-plugin-profile.json'))).toBe(true);
-                expect(fs.existsSync(path.join(first.pluginsDir, 'ms-python.python'))).toBe(false);
-                expect(fs.existsSync(path.join(second.pluginsDir, '.nuke-plugin-profile.json'))).toBe(true);
-                for (const staged of [first, second]) {
-                    const manifest = JSON.parse(fs.readFileSync(path.join(staged.pluginsDir, '.nuke-plugin-profile.json'), 'utf-8'));
-                    expect(manifest.profile).toBe('native');
-                }
-            } finally {
-                fs.rmSync(first.pluginsDir, { recursive: true, force: true });
-                fs.rmSync(second.pluginsDir, { recursive: true, force: true });
+            stagingDirs.push(second.pluginsDir);
+            expect(first.staged).toBe(true);
+            expect(second.staged).toBe(true);
+            expect(first.pluginsDir).not.toBe(second.pluginsDir);
+            expect(fs.existsSync(path.join(first.pluginsDir, '.nuke-plugin-profile.json'))).toBe(true);
+            expect(fs.existsSync(path.join(first.pluginsDir, 'ms-python.python'))).toBe(false);
+            expect(fs.existsSync(path.join(second.pluginsDir, '.nuke-plugin-profile.json'))).toBe(true);
+            for (const staged of [first, second]) {
+                const manifest = JSON.parse(fs.readFileSync(path.join(staged.pluginsDir, '.nuke-plugin-profile.json'), 'utf-8'));
+                expect(manifest.profile).toBe('native');
             }
+            cleanupStaged();
 
+            const legacyPlan = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: ' Legacy ' } });
+            const legacyStaged = stageLaunchPlugins(legacyPlan, root);
+            stagingDirs.push(legacyStaged.pluginsDir);
+            expect(legacyStaged.staged).toBe(true);
+            expect(legacyStaged.pluginsDir).not.toBe(legacyPlan.sharedPluginsDir);
+            const legacyManifest = JSON.parse(fs.readFileSync(path.join(legacyStaged.pluginsDir, '.nuke-plugin-profile.json'), 'utf-8'));
+            expect(legacyManifest.profile).toBe('legacy');
+
+            // A subsequent native download prunes compatibility providers and
+            // replaces built-ins in the shared tree; the active launch keeps its
+            // own complete tree.
             const shared = path.join(root, 'plugins');
-            fs.rmSync(path.join(shared, 'ms-python.python'), { recursive: true, force: true });
+            for (const entry of fs.readdirSync(shared)) {
+                if (entry.startsWith('ms-python.') || entry.startsWith('ms-toolsai.')) {
+                    fs.rmSync(path.join(shared, entry), { recursive: true, force: true });
+                }
+            }
+            expect(verifyPluginDirectory('legacy', legacyStaged.pluginsDir, path.join(root, 'package.json')).valid).toBe(true);
+            expect(fs.existsSync(path.join(legacyStaged.pluginsDir, 'ms-python.python'))).toBe(true);
+            expect(fs.existsSync(path.join(legacyStaged.pluginsDir, 'ms-toolsai.jupyter'))).toBe(true);
+            fs.rmSync(path.join(shared, 'vscode.ipynb'), { recursive: true, force: true });
+            expect(verifyPluginDirectory('legacy', legacyStaged.pluginsDir, path.join(root, 'package.json')).valid).toBe(true);
+            expect(fs.existsSync(path.join(legacyStaged.pluginsDir, 'vscode.ipynb'))).toBe(true);
+            cleanupStaged();
+
             const brokenLegacy = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: 'legacy' } });
             expect(() => stageLaunchPlugins(brokenLegacy, root)).toThrow(/required plugin "ms-python\.python" is missing/);
-            fs.rmSync(path.join(shared, 'vscode.ipynb'), { recursive: true, force: true });
+            expect(fs.readdirSync(root).filter((name) => name.startsWith('.plugins-run-'))).toEqual([]);
             const brokenDefault = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} });
             expect(() => stageLaunchPlugins(brokenDefault, root)).toThrow(/required plugin "vscode\.ipynb" is missing/);
+            expect(fs.readdirSync(root).filter((name) => name.startsWith('.plugins-run-'))).toEqual([]);
         } finally {
+            cleanupStaged();
             fs.rmSync(root, { recursive: true, force: true });
         }
     });
@@ -154,7 +174,7 @@ describe('start-with-plugin-profile', () => {
 
             const plan = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} });
             expect(plan.profile).toBe('native');
-            expect(() => stageLaunchPlugins(plan, root)).toThrow(/Refusing to verify symlinked plugin directory/);
+            expect(() => stageLaunchPlugins(plan, root)).toThrow(/Refusing to stage symlinked plugin directory/);
             expect(fs.readdirSync(root).filter((name) => name.startsWith('.plugins-run-'))).toEqual([]);
         } finally {
             fs.rmSync(root, { recursive: true, force: true });

@@ -288,6 +288,26 @@ describe('electron-plugin-runtime', () => {
         }
     });
 
+    it('rejects an empty shared dev plugin directory instead of assuming native', () => {
+        const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-electron-shared-empty-'));
+        try {
+            const env = {};
+            expect(() =>
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env,
+                    argv: [],
+                    devPluginsDir: empty
+                })
+            ).toThrow(
+                /shared electron development plugin directory[\s\S]*complete verified "native" plugin profile[\s\S]*required plugin "vscode\.ipynb" is missing[\s\S]*yarn download:plugins[\s\S]*explicit staged profile/i
+            );
+            expect(env).toEqual({});
+        } finally {
+            fs.rmSync(empty, { recursive: true, force: true });
+        }
+    });
+
     it('rejects partial shared dev installations instead of selecting a profile', () => {
         const partial = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-electron-shared-partial-'));
         try {
@@ -302,7 +322,7 @@ describe('electron-plugin-runtime', () => {
                     devPluginsDir: partial
                 })
             ).toThrow(
-                /shared electron development plugin directory[\s\S]*complete verified "legacy" plugin profile[\s\S]*required plugin "vscode\.ipynb" is missing[\s\S]*yarn download:plugins[\s\S]*explicit staged profile/i
+                /shared electron development plugin directory[\s\S]*complete verified "legacy" plugin profile[\s\S]*required plugin "vscode\.ipynb" is missing[\s\S]*NUKE_PLUGIN_PROFILE=legacy yarn download:plugins[\s\S]*explicit staged profile/i
             );
             expect(env).toEqual({});
         } finally {

@@ -133,7 +133,23 @@ describe('Docker workflow plugin profile coverage', () => {
 
         const pluginProfiles = read('scripts/plugin-profiles.js');
         expect(pluginProfiles).toContain("const DEFAULT_PROFILE = 'native';");
-        expect(pluginProfiles).toContain("const DEFAULT_DOWNLOAD_PROFILE = 'legacy';");
+        expect(pluginProfiles).toContain("const DEFAULT_DOWNLOAD_PROFILE = 'native';");
+    });
+
+    it('caches profile-native plugins for all Electron packaging platforms', () => {
+        const workflow = read('.github/workflows/build.yml');
+        const pluginCacheKeys = workflow
+            .split('\n')
+            .filter((line) => line.includes('plugins-v') && line.trim().startsWith('key:'))
+            .map((line) => line.trim());
+        expect(pluginCacheKeys).toHaveLength(3);
+        for (const key of pluginCacheKeys) {
+            expect(key).toContain('-plugins-v4-');
+            expect(key).toContain("${{ env.NUKE_PLUGIN_PROFILE || 'native' }}");
+            expect(key).not.toContain('legacy');
+            expect(key).toContain("${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}");
+        }
+        expect(workflow).not.toContain("|| 'legacy'");
     });
 
     it.skipIf(process.platform === 'win32')(

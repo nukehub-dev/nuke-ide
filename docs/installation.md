@@ -209,11 +209,18 @@ cd nuke-ide
 # Install dependencies and build all workspaces
 yarn
 
-# Download the pinned plugin bundle (default: compatibility superset for native + legacy)
+# Download the plugin bundle for the default native profile (no Microsoft providers)
 yarn download:plugins
 ```
 
-The default runtime profile is `native` (native notebook execution and Nuke Python editor actions, with no Microsoft providers staged). `yarn download:plugins` with no profile keeps the pinned compatibility superset so explicit `legacy` builds and rollback work from the same download. The compatibility manifest pins all eight Microsoft Python/Jupyter provider IDs to exact versions and Open VSX URLs; set `NUKE_PLUGIN_PROFILE` (or `--profile`) to fetch a profile-specific subset: `legacy` keeps both provider suites, `bridge` keeps only the Jupyter suite, `native-with-python` keeps only the Python suite, and `native`/`minimal` download only the built-in Theia pack and icon theme. Start the compatibility route with `NUKE_PLUGIN_PROFILE=legacy` and matching plugins. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](../extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, build and staging details.
+The default runtime profile is `native` (native notebook execution and Nuke Python editor actions, with no Microsoft providers staged). Standard `yarn download:plugins` resolves only the `native` plan: the built-in Theia extension pack and icon theme, including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins, with no Microsoft Python/Jupyter providers. Downloads run in an isolated sibling directory and must verify the complete selected profile inventory (required built-ins, entrypoints, pins, and allowed plugins) before atomically replacing `plugins/`; failed or incomplete downloads leave the existing tree untouched. Cleanup only omits or removes confirmed build-owned Microsoft providers from the pinned compatibility manifest, preserving unrelated entries and built-ins, and symlinked plugin roots are refused. Explicit compatibility downloads keep the pinned Microsoft providers for compatibility routes and rollback builds: the compatibility manifest pins all eight Microsoft Python/Jupyter provider IDs to exact versions and Open VSX URLs. Set `NUKE_PLUGIN_PROFILE` (or `--profile`) to download a profile-specific subset: `legacy` keeps both provider suites, `bridge` keeps only the Jupyter suite, `native-with-python` keeps only the Python suite, and `minimal` downloads only the built-ins. For the explicit `legacy` compatibility route, download its pinned providers and launch with the matching profile:
+
+```bash
+NUKE_PLUGIN_PROFILE=legacy yarn download:plugins
+NUKE_PLUGIN_PROFILE=legacy yarn --cwd applications/browser start
+```
+
+`yarn download:plugins --profile legacy` is equivalent. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](../extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, build and staging details.
 
 The `yarn` command will:
 
@@ -285,7 +292,7 @@ Output goes to `applications/browser/lib/`.
 yarn build:electron
 ```
 
-Output goes to `applications/electron/lib/`. `yarn build:electron:prod` additionally downloads the selected profile's pinned plugins first and builds in production mode. Packaged installers are a separate step: `yarn dist` (or `yarn package:electron`, which runs the production build first) writes them to `applications/electron/dist/`; Electron packaging validates that the generated extension-set manifest matches the selected profile (including `legacy`) before staging plugins.
+Output goes to `applications/electron/lib/`. `yarn build:electron:prod` additionally downloads the selected profile's plugins first (native built-ins by default, or the pinned legacy compatibility providers when `NUKE_PLUGIN_PROFILE=legacy`) and builds in production mode. Packaged installers are a separate step: `yarn dist` (or `yarn package:electron`, which runs the production build first) writes them to `applications/electron/dist/`; Electron packaging validates that the generated extension-set manifest matches the selected profile (including `legacy`) before staging plugins.
 
 ### All Extensions
 
@@ -327,7 +334,7 @@ The same variables are exposed as Docker build args (also passed through by `com
 NUKE_EXTENSIONS=all yarn docker:build
 ```
 
-The selection only affects the bundled IDE; it does not change the Docker Python environment. `NUKE_PLUGIN_PROFILE` is baked into the image together with its verified plugin tree and extension-set manifest; starting a container with a different runtime value fails immediately instead of loading mismatched plugins or extension sets. Browser launch, Docker startup and Electron packaging all reject unknown profile names instead of silently falling back. The default runtime profile is `native`; `legacy` remains available as an explicit compatibility profile, and standard plugin downloads include its pinned compatibility providers for legacy and rollback builds.
+The selection only affects the bundled IDE; it does not change the Docker Python environment. `NUKE_PLUGIN_PROFILE` is baked into the image together with its verified plugin tree and extension-set manifest; starting a container with a different runtime value fails immediately instead of loading mismatched plugins or extension sets. Browser launch, Docker startup and Electron packaging all reject unknown profile names instead of silently falling back. The default runtime profile is `native`, and standard plugin downloads contain only its built-ins (including the built-in `.ipynb` serializer, notebook renderers and Python grammar). `legacy` remains available as an explicit compatibility profile: Docker and Electron builds with `NUKE_PLUGIN_PROFILE=legacy` download and stage the pinned compatibility providers. Packaged Docker images and Electron apps bake one profile and cannot switch at runtime; to roll back an installed deployment, build and install an artifact with `NUKE_PLUGIN_PROFILE=legacy` and keep the previous packaged artifact available.
 
 ## Troubleshooting
 
@@ -337,7 +344,7 @@ The selection only affects the bundled IDE; it does not change the Docker Python
 
 **Plugins fail to download**
 
-> Run `yarn download:plugins` again with a stable internet connection. The wrapper retries/streams the pinned profile manifest and fails hard rather than ignoring errors; if a pinned compatibility plugin has a stale version in `plugins/`, remove that plugin directory and rerun `yarn download:plugins`. Some Open VSX requests may time out.
+> Run `yarn download:plugins` again with a stable internet connection. The wrapper resolves the selected profile manifest, downloads into an isolated directory, verifies the complete selected inventory, and fails hard rather than ignoring errors or replacing an unverified tree. Stale pinned compatibility providers only apply to explicit compatibility downloads: if `NUKE_PLUGIN_PROFILE=legacy yarn download:plugins` (or another explicit compatibility profile download) finds a stale pinned provider version in `plugins/`, remove that provider directory and rerun the matching profile download. Standard `yarn download:plugins` fetches only the native built-ins and atomically installs the verified tree after success. Some Open VSX requests may time out.
 
 **Python backends not found**
 

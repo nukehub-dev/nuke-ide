@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   consistently, stage per-launch verified trees, require Nuke Python for bridge, package Electron with a verified profile
   manifest, and stage Docker images for the selected profile.
 - nuke-core: Core's environment pickers show advisory notebook readiness next to each Python environment without blocking selection or starting kernels.
-- nuke-core: Plugin downloads follow the selected profile from a pinned compatibility manifest for all eight Microsoft provider IDs, and browser, Docker and Electron launch/packaging reject unknown profiles or stale extension sets.
+- nuke-core: Explicit compatibility profile downloads use the pinned compatibility manifest for all eight Microsoft provider IDs, and browser, Docker and Electron launch/packaging reject unknown profiles or stale extension sets.
 - nuke-notebook: Workbench notebook interface (`nuke.notebook.interface`) opens a resizable editor-local three-column workspace with a centered compact document, embedded filterable outline and safe notebook inputs, Session/Pins inspector with result summaries and comparison, unified code/output cards with circular run controls and inline Plot/Table/Pin scientific results, a right-aligned kernel and Inspect toolbar, responsive narrow sheets, keyboard navigation, explicit in-view versus selected-section Run Section targets and Classic fallback.
 - nuke-notebook: Workbench cell actions and runtime status keep stock/contributed menu fidelity, duplicate/convert safety, contextual aligned actions, actionable failed-cell/recovery/stale banners without repeated healthy startup strips, and a host-rendered output path that keeps long-notebook outputs aligned with their source.
 - nuke-notebook: Workbench adds optional remembered Wrap Code line wrapping in the Cell menu, lighter selected-cell tint, larger readable chart and inspector typography, and friendly title/cell pin notifications without MIME identifiers.
@@ -73,7 +73,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - nuke-cad: New Document adds search, category filters and shape drawings to help you find components and example projects.
 - nuke-core: Unknown `NUKE_PLUGIN_PROFILE` values fail with an actionable error instead of silently falling back.
-- nuke-core: `native` is the default plugin profile with native notebook execution and Nuke Python actions; `legacy` remains explicit compatibility and standard downloads keep pinned compatibility providers.
+- nuke-core: `native` is the default plugin profile with native notebook execution and Nuke Python actions; standard
+  `yarn download:plugins` fetches only the native built-ins (the built-in `.ipynb` serializer, notebook renderers and
+  Python grammar plugins stay), while explicit `NUKE_PLUGIN_PROFILE=legacy` (or `--profile legacy`) downloads the pinned
+  Microsoft compatibility providers for rollback builds.
+- nuke-core: Plugin downloads verify a complete isolated tree (entrypoints, pins, and symlink refusal) before atomically
+  replacing `plugins/`, refuse symlinked plugin roots, and only omit confirmed build-owned providers while preserving
+  unrelated entries; failed downloads leave the existing tree untouched.
+- nuke-core: Launch wrappers always stage isolated per-launch plugin trees so later profile downloads cannot disturb an
+  active IDE, and Electron shared development rejects empty or partial plugin directories instead of defaulting them.
 - nuke-cad: Sketch tools show names and step-by-step prompts as you draw, with a compact palette for narrow panes.
 - nuke-cad: Click a ribbon section name to see every command. Section names stay readable as you resize the viewport.
 - nuke-cad: Feature rows keep Edit visible and group other actions in a keyboard-accessible menu so names fit in narrow panels.

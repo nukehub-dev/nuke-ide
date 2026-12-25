@@ -34,13 +34,25 @@ onboarding only for `disabled` and warnings with Retry for actual readiness fail
 IDs (Python, debugpy, Python environments and the Jupyter pack, including transitive plugins such as
 `ms-python.debugpy`) to exact versions and Open VSX `.vsix` URLs. Transitive provider versions are never floated.
 
-`yarn download:plugins` with no profile keeps the pinned compatibility superset (`legacy` plan) so both the
-native runtime default and explicit legacy/rollback builds can launch from one standard download. Set
-`NUKE_PLUGIN_PROFILE` or `--profile` to download a profile-specific subset: `legacy` downloads both provider
-suites, `bridge` keeps only the Jupyter suite, `native-with-python` keeps only the Python suite, and
-`native`/`minimal` download only the built-in Theia pack and icon theme. Download verification, staging, browser
-launch, Docker startup and packaged Electron runtime verification all enforce the same pinned versions, required
-providers and complete dependency closure, so a stale or incomplete plugin tree cannot pass one path only.
+`yarn download:plugins` with no profile resolves the default `native` plan and downloads only the built-in Theia
+extension pack and icon theme, including the built-in `.ipynb` serializer, notebook renderers and Python grammar
+plugins; no Microsoft providers are fetched. Explicit compatibility downloads resolve their pinned providers from
+`scripts/compatibility-plugins.json`: `NUKE_PLUGIN_PROFILE=legacy yarn download:plugins` (or `--profile legacy`)
+downloads both Microsoft provider suites for the explicit `legacy` compatibility route and rollback builds, `bridge`
+downloads only the Jupyter suite, and `native-with-python` downloads only the Python suite; `minimal` downloads only
+the built-ins.
+
+Downloads run in an isolated sibling directory seeded from the current plugin tree, refuse symlinked or
+non-directory plugin roots, and validate the complete selected profile inventory — required built-ins, provider pins,
+allowed plugin inventory, symlink refusal, and `main`, `browser` and notebook-renderer entrypoints — before replacing
+anything. Only after that verification succeeds is `plugins/` atomically swapped with the verified tree; a failed
+download or verification removes the isolated directory and leaves the existing shared tree untouched. Cleanup only
+omits or removes confirmed build-owned providers whose actual manifest identity is a pinned compatibility provider
+ID forbidden by the selected profile; manifestless or unrelated entries such as `ms-python.notes` and required
+built-ins are preserved, and symlink entries are never followed. Download verification, staging, browser launch,
+Docker startup and packaged Electron runtime verification all enforce the same pinned versions, required providers
+and complete dependency closure for compatibility providers, so a stale or incomplete compatibility plugin tree
+cannot pass one path only.
 
 ## Staging and launch validation
 
@@ -50,25 +62,32 @@ symlinked or unmarked non-empty destinations, symlinked plugin directories, plug
 extension-pack inventory, and missing required providers, and it does not write a success manifest for an
 incomplete profile.
 
-Browser launch validates the staged plugin tree and the generated `lib/extension-set.json` against the selected
-profile and fails closed if a forbidden Microsoft plugin is present directly or through a dependency, a
-profile-required provider is missing, or the extension set is stale or mismatched. The start wrapper also refuses
-conflicting `--plugins`, `THEIA_DEFAULT_PLUGINS` or `THEIA_PLUGINS` arguments from the environment.
+Browser and Electron development launches always stage and verify a fresh per-launch `.plugins-run-<profile>-*`
+plugin tree from the shared downloaded tree instead of launching from the mutable shared directory, so a later
+profile download or cleanup cannot break an active IDE. Launch validates the staged plugin tree and the generated
+`lib/extension-set.json` against the selected profile and fails closed if a forbidden Microsoft plugin is present
+directly or through a dependency, a profile-required provider is missing, or the extension set is stale or
+mismatched. The start wrapper also refuses conflicting `--plugins`, `THEIA_DEFAULT_PLUGINS` or `THEIA_PLUGINS`
+arguments from the environment. Electron shared development mode selects a profile from actual manifest identities
+and verifies the complete pinned inventory; empty, partial, or unverifiable shared directories fail closed instead
+of defaulting to a profile.
 
 For Docker, `NUKE_PLUGIN_PROFILE` defaults to `native` and is a build arg baked into the image together with its
-verified plugin tree and extension-set manifest. A runtime value that disagrees with the baked profile or
-extension set fails closed, as do unknown or empty/whitespace values. Electron production builds download the
-selected profile's pinned plugins first, and packaging validates the generated extension-set manifest for every
-profile including `legacy`; packaged runtime verification checks pinned providers and contents. Docker images and
-Electron packages bake one profile: rolling back a deployed artifact to `legacy` requires installing an artifact
-built with that profile (standard compatibility downloads do not change a baked manifest, and runtime overrides
-that disagree fail closed). See
+verified plugin tree and extension-set manifest. An explicit `NUKE_PLUGIN_PROFILE=legacy` Docker build downloads and
+stages the pinned compatibility providers, while the default native build stages only the built-ins. A runtime value
+that disagrees with the baked profile or extension set fails closed, as do unknown or empty/whitespace values.
+Electron production builds download the selected profile's plugins first (native built-ins by default, or pinned
+compatibility providers with `NUKE_PLUGIN_PROFILE=legacy`), and packaging validates the generated extension-set
+manifest for every profile including `legacy`; packaged runtime verification checks pinned providers and contents.
+Docker images and Electron packages bake one profile: rolling back a deployed artifact to `legacy` requires building
+and installing an artifact with `NUKE_PLUGIN_PROFILE=legacy` (downloading another profile or changing runtime
+overrides does not alter a baked manifest, and conflicting overrides fail closed). See
 [Installation](../../../../docs/installation.md#selecting-extensions-at-build-time) for extension-selection flags
 and Docker build args.
 
 ## Building and switching profiles
 
-Run and stage a profile from a source checkout:
+Run and stage the default native profile from a source checkout:
 
 ```sh
 yarn download:plugins
@@ -76,20 +95,28 @@ yarn build:browser
 yarn --cwd applications/browser start
 ```
 
-The default runtime profile is `native`. The standard `yarn download:plugins` keeps the compatibility superset, so
-the explicit compatibility route can use the same tree without another download:
+The default runtime profile is `native`; standard `yarn download:plugins` downloads only its built-ins. To use the
+explicit `legacy` compatibility route, download the pinned compatibility providers first, then build and launch with
+the matching profile:
 
 ```sh
+NUKE_PLUGIN_PROFILE=legacy yarn download:plugins
+NUKE_PLUGIN_PROFILE=legacy yarn build:browser
 NUKE_PLUGIN_PROFILE=legacy yarn --cwd applications/browser start
 ```
 
-To download a profile-specific subset, set `NUKE_PLUGIN_PROFILE` (or pass `--profile <name>`), for example
-`NUKE_PLUGIN_PROFILE=native yarn download:plugins` fetches only the built-in Theia pack and icon theme. For Docker,
-pass the profile as a build arg; `native` is the default:
+`yarn download:plugins --profile <name>` is equivalent for `legacy`, `bridge`, `native-with-python`, `native` or
+`minimal`. For Docker, pass the profile as a build arg; `native` is the default, and an explicit `legacy` build
+downloads and stages the pinned compatibility providers:
 
 ```sh
 NUKE_PLUGIN_PROFILE=legacy docker compose -f applications/docker/compose.yml up --build
 ```
+
+Electron production builds download and stage the selected profile's plugins first; set `NUKE_PLUGIN_PROFILE=legacy`
+to build a legacy package with the pinned compatibility providers. Packaged Docker images and Electron apps bake one
+profile: rolling back a deployed artifact to `legacy` requires building and installing an artifact with that profile
+and keeping the previous artifact available.
 
 `yarn ext:list` previews extension selection before building. Incompatible combinations fail explicitly:
 `minimal` cannot be combined with `NUKE_EXTENSIONS`, `bridge` requires `nuke-python`, `native` (the default) and

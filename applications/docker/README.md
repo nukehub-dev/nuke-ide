@@ -22,13 +22,15 @@ yarn docker:up
 ## Plugin profile
 
 The image stages and verifies one plugin profile at build time. The default is
-`native`; select the compatibility profile or another verified profile with the forwarded build arg, for
-example `NUKE_PLUGIN_PROFILE=legacy docker compose -f applications/docker/compose.yml up --build`.
-`yarn download:plugins` inside the build follows that explicit profile: `legacy`/`bridge`/
-`native-with-python` use the pinned compatibility manifest for their retained
-Microsoft suites, while `native`/`minimal` fetch only the built-in Theia pack
-and icon theme. Stage validation rejects a plugin tree outside the pinned
-inventory or missing a required provider.
+`native`: the build's standard `yarn download:plugins` downloads only the built-in
+Theia pack and icon theme — including the built-in `.ipynb` serializer, notebook
+renderers and Python grammar plugins — with no Microsoft providers. Select the
+compatibility profile or another verified profile with the forwarded build arg,
+for example `NUKE_PLUGIN_PROFILE=legacy docker compose -f applications/docker/compose.yml up --build`.
+Explicit `legacy`/`bridge`/`native-with-python` builds download the pinned
+compatibility manifest providers for their retained Microsoft suites through that
+build arg, while `minimal` fetches only the built-ins. Stage validation rejects a
+plugin tree outside the pinned inventory or missing a required provider.
 
 The staged profile and the browser `lib/extension-set.json` are baked into the
 image. Container startup runs `node ../../scripts/plugin-profiles.js check-runtime
@@ -37,7 +39,11 @@ image. Container startup runs `node ../../scripts/plugin-profiles.js check-runti
 baked plugin manifest and the extension-set manifest. A mismatch or unknown
 profile fails closed instead of silently loading the wrong providers or native
 extensions, and stale/mismatched extension sets are rejected. A prebuilt image
-cannot switch profiles through a runtime environment variable alone.
+cannot switch profiles through a runtime environment variable alone. To roll back
+a deployed container to the `legacy` compatibility route, build and run an image with
+`NUKE_PLUGIN_PROFILE=legacy` (which downloads and stages the pinned compatibility
+providers) and keep the previous image available; a native-built image cannot switch
+to legacy at runtime.
 
 Build args `NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS` still control optional
 extension pruning (forwarded by `compose.yml`); incompatible profile/extension

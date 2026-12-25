@@ -259,6 +259,18 @@ describe('notebook profile plugin staging', () => {
         expect((error as Error).message).toContain('never download');
         expect(fs.existsSync(out)).toBe(false);
 
+        let legacyError: unknown;
+        try {
+            stageProfilePlugins({ profile: 'legacy', sourceDir: missing, outDir: path.join(root, 'staged-legacy'), repoRoot });
+        } catch (caught) {
+            legacyError = caught;
+        }
+        expect(legacyError).toBeInstanceOf(NotebookHarnessPrerequisiteError);
+        expect((legacyError as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
+        expect((legacyError as Error).message).toContain('NUKE_PLUGIN_PROFILE=legacy yarn download:plugins');
+        expect((legacyError as Error).message).toContain('NUKE_PLUGINS_DIR');
+        expect((legacyError as Error).message).toContain('never download');
+
         const empty = path.join(root, 'empty-plugins');
         fs.mkdirSync(empty, { recursive: true });
         expect(() => assertPluginSourceDirectory(empty)).toThrow(NotebookHarnessPrerequisiteError);
@@ -281,6 +293,22 @@ describe('notebook profile plugin staging', () => {
         expect((error as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
         expect((error as Error).message).toContain('vscode.builtin-notebook-renderers');
         expect((error as Error).message).toContain('yarn download:plugins');
+
+        const legacySource = path.join(root, 'legacy-incomplete');
+        fs.mkdirSync(legacySource, { recursive: true });
+        for (const id of ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme']) {
+            writePlugin(legacySource, id);
+        }
+        let legacyError: unknown;
+        try {
+            stageProfilePlugins({ profile: 'legacy', sourceDir: legacySource, outDir: path.join(root, 'out-legacy'), repoRoot });
+        } catch (caught) {
+            legacyError = caught;
+        }
+        expect(legacyError).toBeInstanceOf(NotebookHarnessPrerequisiteError);
+        expect((legacyError as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
+        expect((legacyError as Error).message).toContain('NUKE_PLUGIN_PROFILE=legacy yarn download:plugins');
+        expect((legacyError as Error).message).toContain('ms-python.python');
     });
 
     it('fails closed on indirect forbidden dependencies and tampered staged manifests', () => {

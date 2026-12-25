@@ -7,9 +7,10 @@
  * (legacy, bridge, native, native-with-python, minimal), stages a build-owned
  * plugin directory from the downloaded plugin tree, and verifies deployed IDs,
  * declared dependency closure, platform artifacts, and mandatory notebook
- * assets before a launch. The runtime default is `native`; `legacy` remains
- * the explicit compatibility route, and `package.json` keeps pinned plugin
- * URLs for the compatibility superset.
+ * assets before a launch. The runtime default is `native`, and standard
+ * downloads default to the same built-in-only profile; explicit `legacy`,
+ * `bridge` and `native-with-python` downloads use the pinned compatibility
+ * manifest for compatibility/rollback builds.
  */
 const fs = require('fs');
 const path = require('path');
@@ -17,10 +18,11 @@ const { REQUIRED: REQUIRED_EXTENSIONS, OPTIONAL: OPTIONAL_EXTENSIONS } = require
 
 const SUPPORTED_PROFILES = ['legacy', 'bridge', 'native', 'native-with-python', 'minimal'];
 const DEFAULT_PROFILE = 'native';
-// Standard downloads keep the compatibility superset so explicit legacy and
-// rollback builds work from one pinned download tree. Profile-specific
-// downloads remain available with --profile / NUKE_PLUGIN_PROFILE.
-const DEFAULT_DOWNLOAD_PROFILE = 'legacy';
+// Standard downloads use the native default: built-in Theia pack and icon
+// theme only, including the .ipynb serializer, notebook renderers and Python
+// grammar. Explicit legacy/bridge/native-with-python downloads use the pinned
+// compatibility manifest for compatibility/rollback builds.
+const DEFAULT_DOWNLOAD_PROFILE = 'native';
 const COMPATIBILITY_PLUGIN_MANIFEST = path.join(__dirname, 'compatibility-plugins.json');
 
 /**
@@ -151,6 +153,21 @@ function resolveProfileName(profileName, options = {}) {
         throw new Error(unknownProfileMessage(profileName));
     }
     return normalized;
+}
+
+/**
+ * Command a user should run to download plugins for a profile. Native is the
+ * standard default; other profiles need an explicit NUKE_PLUGIN_PROFILE.
+ *
+ * @param {string | undefined} profileName
+ * @returns {string}
+ */
+function downloadPluginsCommand(profileName) {
+    const normalized = normalizeProfileName(profileName);
+    if (!normalized || normalized === DEFAULT_DOWNLOAD_PROFILE) {
+        return 'yarn download:plugins';
+    }
+    return `NUKE_PLUGIN_PROFILE=${normalized} yarn download:plugins`;
 }
 
 /**
@@ -415,6 +432,7 @@ function validateCompatibilityPluginPins(profileName, plugins, manifest = loadCo
         installed.set(id, version);
     }
     const requiredProviders = new Set((PROFILES[canonicalName].requiredProviders || []).map(normalizeId));
+    const command = downloadPluginsCommand(canonicalName);
     const errors = [];
     for (const [id, pin] of Object.entries(pins)) {
         const normalized = normalizeId(id);
@@ -424,7 +442,7 @@ function validateCompatibilityPluginPins(profileName, plugins, manifest = loadCo
                 : `Pinned compatibility plugin "${id}" (${pin.version}) is missing for profile "${canonicalName}"`;
             errors.push(
                 `${missing}. Pinned compatibility version is "${pin.version}". ` +
-                    'Run "yarn download:plugins" for this profile to fetch the complete pinned compatibility manifest.'
+                    `Run "${command}" to fetch the complete pinned compatibility manifest for profile "${canonicalName}".`
             );
             continue;
         }
@@ -432,7 +450,7 @@ function validateCompatibilityPluginPins(profileName, plugins, manifest = loadCo
         if (version !== pin.version) {
             errors.push(
                 `Pinned compatibility plugin "${id}" is version "${version ?? 'unknown'}" for profile "${canonicalName}", expected "${pin.version}". ` +
-                    `Remove the stale plugin directory and run "yarn download:plugins" for this profile.`
+                    `Remove the stale plugin directory and run "${command}" for profile "${canonicalName}".`
             );
         }
     }
@@ -566,6 +584,9 @@ function validateDeployedPlugins(profileName, plugins, allowedPluginIds) {
             if (typeof pjson.main === 'string' && files && !manifestEntrypointExists(files, pjson.main)) {
                 errors.push(`plugin "${id}" main entrypoint "${pjson.main}" is missing`);
             }
+            if (typeof pjson.browser === 'string' && files && !manifestEntrypointExists(files, pjson.browser)) {
+                errors.push(`plugin "${id}" browser entrypoint "${pjson.browser}" is missing`);
+            }
         }
     }
     for (const required of REQUIRED_PLUGINS) {
@@ -637,8 +658,21 @@ function collectPluginTreeFiles(root, action) {
  */
 function verifyPluginDirectory(profileName, dir, rootPackagePath) {
     const canonicalName = resolveProfileName(profileName, { allowUnset: false });
-    if (!fs.existsSync(dir)) {
-        throw new Error(`Plugin directory does not exist: ${dir}`);
+    /** @type {import('fs').Stats} */
+    let dirStats;
+    try {
+        dirStats = fs.lstatSync(path.resolve(dir));
+    } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+            throw new Error(`Plugin directory does not exist: ${dir}`);
+        }
+        throw error;
+    }
+    if (dirStats.isSymbolicLink()) {
+        throw new Error(`Refusing to verify symlinked plugin directory: ${dir}`);
+    }
+    if (!dirStats.isDirectory()) {
+        throw new Error(`Plugin directory is not a directory: ${dir}`);
     }
     /** @type {Array<{ id: string; version?: string; packageJson?: any; files?: Set<string> }>} */
     const plugins = [];
@@ -834,7 +868,7 @@ function stagePluginDirectory(profileName, rootPackagePath, sourceDir, outDir) {
             if (!allowedIds.has(id)) {
                 throw new Error(
                     `Unexpected plugin "${id}" is outside the pinned plugin inventory for profile "${resolved.name}". ` +
-                        'Remove stale or unpinned plugin directories and run "yarn download:plugins".'
+                        `Remove stale or unpinned plugin directories and run "${downloadPluginsCommand(resolved.name)}".`
                 );
             }
             fs.cpSync(sourceRoot, path.join(parsedOut, entryName), { recursive: true });
@@ -844,7 +878,7 @@ function stagePluginDirectory(profileName, rootPackagePath, sourceDir, outDir) {
         if (!verification.valid) {
             throw new Error(
                 `Plugin profile "${profileName}" staging failed verification:\n${verification.errors.join('\n')}\n` +
-                    'Run "yarn download:plugins" to refresh the pinned Open VSX plugin tree for this profile.'
+                    `Run "${downloadPluginsCommand(resolved.name)}" to refresh the pinned Open VSX plugin tree for profile "${resolved.name}".`
             );
         }
         const manifest = {
@@ -940,12 +974,13 @@ function checkRuntimePluginProfile(dir, options = {}) {
 }
 
 /**
- * Resolve the pinned download plan for a profile. An unset download plan uses
- * the compatibility superset (`legacy`) so both the native default and the
- * explicit legacy compatibility route can launch from one standard download.
- * The legacy profile keeps both Microsoft provider suites, bridge keeps the
- * Jupyter suite, native-with-python keeps the Python suite, and native/minimal
- * fetch only the built-in Theia pack and icon theme when requested explicitly.
+ * Resolve the pinned download plan for a profile. Unset/empty profiles default
+ * to `native`, which fetches only the built-in Theia extension pack and icon
+ * theme (the pack preserves the built-in .ipynb serializer, notebook renderers
+ * and Python grammar). Explicit legacy downloads keep both Microsoft provider
+ * suites from the pinned compatibility manifest for rollback/compatibility;
+ * bridge keeps the Jupyter suite, native-with-python keeps the Python suite,
+ * and minimal fetches only the built-ins.
  *
  * @param {{ profileName?: string; envProfile?: string; rootPackagePath?: string; repoRoot?: string; compatibilityManifestPath?: string; compatibilityManifest?: ReturnType<typeof loadCompatibilityPluginManifest> }} [options]
  */
@@ -980,6 +1015,9 @@ function resolveDownloadPlan(options = {}) {
         theiaPluginsDir: rootPackage.theiaPluginsDir || 'plugins',
         plugins: plan.plugins,
         excludeIds,
+        forbiddenIds: plan.forbiddenIds,
+        forbiddenPrefixes: plan.forbiddenPrefixes,
+        requiredIds: plan.requiredIds,
         compatibilityPins
     };
 }
@@ -1014,18 +1052,19 @@ function readInstalledPluginVersion(pluginsDir, id) {
  * @param {ReturnType<typeof resolveDownloadPlan>} plan
  */
 function verifyDownloadedCompatibilityPlugins(plan) {
+    const command = downloadPluginsCommand(plan.profile);
     const errors = [];
     for (const [id, pin] of Object.entries(plan.compatibilityPins)) {
         const version = readInstalledPluginVersion(plan.pluginsDir, id);
         if (!version) {
             errors.push(
                 `Pinned compatibility plugin "${id}" (${pin.version}) is missing from ${plan.pluginsDir} for profile "${plan.profile}". ` +
-                    'Run "yarn download:plugins" to fetch the pinned profile manifest.'
+                    `Run "${command}" to fetch the pinned profile manifest.`
             );
         } else if (version !== pin.version) {
             errors.push(
                 `Pinned compatibility plugin "${id}" is version "${version}" in ${plan.pluginsDir}, expected "${pin.version}" for profile "${plan.profile}". ` +
-                    `Remove the stale plugin directory and run "yarn download:plugins".`
+                    `Remove the stale plugin directory and run "${command}".`
             );
         }
     }
@@ -1044,13 +1083,14 @@ function verifyDownloadedCompatibilityPlugins(plan) {
  * @param {ReturnType<typeof resolveDownloadPlan>} plan
  */
 function checkExistingCompatibilityPluginVersions(plan) {
+    const command = downloadPluginsCommand(plan.profile);
     const errors = [];
     for (const [id, pin] of Object.entries(plan.compatibilityPins)) {
         const version = readInstalledPluginVersion(plan.pluginsDir, id);
         if (version && version !== pin.version) {
             errors.push(
                 `Pinned compatibility plugin "${id}" is version "${version}" in ${plan.pluginsDir}, expected "${pin.version}" for profile "${plan.profile}". ` +
-                    `Remove ${path.join(plan.pluginsDir, id)} and run "yarn download:plugins" again.`
+                    `Remove ${path.join(plan.pluginsDir, id)} and run "${command}" again.`
             );
         }
     }
@@ -1273,6 +1313,7 @@ module.exports = {
     REQUIRED_EXTENSIONS,
     normalizeProfileName,
     resolveProfileName,
+    downloadPluginsCommand,
     loadCompatibilityPluginManifest,
     mergeCompatibilityPlugins,
     resolvePluginProfileFromRootPackage,

@@ -210,6 +210,39 @@ describe('plugin profiles', () => {
         expect(validateDeployedPlugins('native', brokenRenderer).errors.some((e) => e.includes('renderer entrypoint'))).toBe(true);
     });
 
+    it('fails closed when a string browser entrypoint is missing and accepts present files', () => {
+        const withProvider = deployedPlugins(PROVIDER_IDS).map((plugin) =>
+            plugin.id === 'ms-toolsai.jupyter'
+                ? {
+                      ...plugin,
+                      packageJson: {
+                          ...plugin.packageJson,
+                          main: './dist/extension.node.proxy.js',
+                          browser: './dist/extension.web.bundle.js'
+                      },
+                      files: new Set()
+                  }
+                : plugin
+        );
+        const missing = validateDeployedPlugins('legacy', withProvider);
+        expect(missing.valid).toBe(false);
+        expect(missing.errors).toEqual(
+            expect.arrayContaining([
+                expect.stringContaining('plugin "ms-toolsai.jupyter" main entrypoint "./dist/extension.node.proxy.js" is missing'),
+                expect.stringContaining('plugin "ms-toolsai.jupyter" browser entrypoint "./dist/extension.web.bundle.js" is missing')
+            ])
+        );
+        const present = withProvider.map((plugin) =>
+            plugin.id === 'ms-toolsai.jupyter'
+                ? {
+                      ...plugin,
+                      files: new Set(['dist/extension.node.proxy.js', 'dist/extension.web.bundle.js'])
+                  }
+                : plugin
+        );
+        expect(validateDeployedPlugins('legacy', present).valid).toBe(true);
+    });
+
     it('stages only allowed plugins and verifies the staged tree', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
         try {
@@ -307,6 +340,10 @@ describe('plugin profiles', () => {
             const out = path.join(dir, 'staged-native');
             stagePluginDirectory('native', root, source, out);
             expect(verifyPluginDirectory('native', out, root).valid).toBe(true);
+
+            const symlinkedRoot = path.join(dir, 'staged-native-link');
+            fs.symlinkSync(out, symlinkedRoot, 'dir');
+            expect(() => verifyPluginDirectory('native', symlinkedRoot, root)).toThrow(/Refusing to verify symlinked plugin directory/);
 
             const externalParent = path.join(dir, 'external');
             writePlugin(externalParent, 'ms-python.python');
@@ -632,6 +669,43 @@ describe('plugin profiles', () => {
         expect(packResult.errors.some((error) => error.includes('references a forbidden Microsoft plugin: ms-toolsai.jupyter'))).toBe(true);
     });
 
+    it('verifies string browser entrypoints for retained provider and built-in plugins', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const tree = createPluginSource(dir);
+            writePlugin(tree, 'ms-toolsai.jupyter', { browser: './dist/extension.web.bundle.js' });
+            const missingJupyterBrowser = verifyPluginDirectory('legacy', tree);
+            expect(missingJupyterBrowser.valid).toBe(false);
+            expect(
+                missingJupyterBrowser.errors.some((error) =>
+                    error.includes('plugin "ms-toolsai.jupyter" browser entrypoint "./dist/extension.web.bundle.js" is missing')
+                )
+            ).toBe(true);
+            const jupyterDist = path.join(tree, 'ms-toolsai.jupyter', 'dist');
+            fs.mkdirSync(jupyterDist, { recursive: true });
+            fs.writeFileSync(path.join(jupyterDist, 'extension.web.bundle.js'), '// fixture\n');
+            expect(verifyPluginDirectory('legacy', tree).valid).toBe(true);
+
+            writePlugin(tree, 'vscode.ipynb', {
+                main: './dist/ipynbMain.node.js',
+                browser: './dist/browser/ipynbMain.browser.js'
+            });
+            const missingIpynbBrowser = verifyPluginDirectory('legacy', tree);
+            expect(missingIpynbBrowser.valid).toBe(false);
+            expect(
+                missingIpynbBrowser.errors.some((error) =>
+                    error.includes('plugin "vscode.ipynb" browser entrypoint "./dist/browser/ipynbMain.browser.js" is missing')
+                )
+            ).toBe(true);
+            fs.mkdirSync(path.join(tree, 'vscode.ipynb', 'dist', 'browser'), { recursive: true });
+            fs.writeFileSync(path.join(tree, 'vscode.ipynb', 'dist', 'ipynbMain.node.js'), '// fixture\n');
+            fs.writeFileSync(path.join(tree, 'vscode.ipynb', 'dist', 'browser', 'ipynbMain.browser.js'), '// fixture\n');
+            expect(verifyPluginDirectory('legacy', tree).valid).toBe(true);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     it('fails closed on malformed or missing manifests and missing main entrypoints', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
         try {
@@ -775,15 +849,18 @@ describe('pinned compatibility plugin manifest', () => {
         expect(manifest.excludedExtensionIds).toEqual(expect.arrayContaining(['ms-python.vscode-pylance']));
     });
 
-    it('resolves profile-scoped download plans without fetching Microsoft plugins for native/minimal', () => {
+    it('defaults downloads to native built-ins and keeps explicit legacy rollback pins', () => {
         const rootPackagePath = path.resolve(process.cwd(), 'package.json');
         const legacy = resolveDownloadPlan({ profileName: 'legacy', rootPackagePath });
         const bridgePlan = resolveDownloadPlan({ profileName: ' bridge ', rootPackagePath });
         const nativeWithPython = resolveDownloadPlan({ profileName: 'NATIVE-WITH-PYTHON', rootPackagePath });
         const native = resolveDownloadPlan({ profileName: 'native', rootPackagePath });
         const minimal = resolveDownloadPlan({ profileName: 'minimal', rootPackagePath });
+        const defaultPlan = resolveDownloadPlan({ profileName: undefined, rootPackagePath });
+        const envDefaultPlan = resolveDownloadPlan({ envProfile: undefined, rootPackagePath });
+        const emptyDefaultPlan = resolveDownloadPlan({ profileName: '   ', rootPackagePath });
 
-        for (const plan of [legacy, bridgePlan, nativeWithPython, native, minimal]) {
+        for (const plan of [legacy, bridgePlan, nativeWithPython, native, minimal, defaultPlan, envDefaultPlan, emptyDefaultPlan]) {
             expect(Object.keys(plan.plugins)).toEqual(
                 expect.arrayContaining(['eclipse-theia.builtin-extension-pack', 'pkief.material-icon-theme'])
             );
@@ -797,25 +874,33 @@ describe('pinned compatibility plugin manifest', () => {
 
         expect(Object.keys(legacy.plugins)).toEqual(expect.arrayContaining(COMPATIBILITY_PROVIDER_IDS));
         expect(Object.keys(legacy.compatibilityPins).sort()).toEqual([...COMPATIBILITY_PROVIDER_IDS].sort());
+        expect(legacy.forbiddenIds).toEqual([]);
+        expect(legacy.forbiddenPrefixes).toEqual([]);
         expect(Object.keys(bridgePlan.plugins).filter((id) => id.startsWith('ms-python.'))).toEqual([]);
         expect(Object.keys(bridgePlan.plugins).filter((id) => id.startsWith('ms-toolsai.'))).toEqual(
             COMPATIBILITY_PROVIDER_IDS.filter((id) => id.startsWith('ms-toolsai.'))
         );
+        expect(bridgePlan.forbiddenPrefixes).toEqual(['ms-python.']);
         expect(
             Object.keys(nativeWithPython.plugins)
                 .filter((id) => id.startsWith('ms-python.'))
                 .sort()
         ).toEqual(COMPATIBILITY_PROVIDER_IDS.filter((id) => id.startsWith('ms-python.')).sort());
         expect(Object.keys(nativeWithPython.plugins).filter((id) => id.startsWith('ms-toolsai.'))).toEqual([]);
-        for (const plan of [native, minimal]) {
+        expect(nativeWithPython.forbiddenPrefixes).toEqual(['ms-toolsai.']);
+        for (const plan of [native, minimal, defaultPlan, envDefaultPlan, emptyDefaultPlan]) {
+            expect(plan.profile).toBe(plan === minimal ? 'minimal' : 'native');
             expect(Object.keys(plan.plugins).some((id) => id.startsWith('ms-python.') || id.startsWith('ms-toolsai.'))).toBe(false);
             expect(plan.compatibilityPins).toEqual({});
+            expect(plan.forbiddenIds).toEqual(['ms-python.python', 'ms-toolsai.jupyter']);
+            expect(plan.forbiddenPrefixes).toEqual(['ms-python.', 'ms-toolsai.']);
+            expect(plan.requiredIds).toEqual(
+                expect.arrayContaining(['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'])
+            );
         }
-        // Standard downloads keep the compatibility superset for legacy and rollback builds.
-        expect(resolveDownloadPlan({ profileName: undefined, rootPackagePath }).profile).toBe('legacy');
         expect(resolveProfileName(undefined)).toBe('native');
         expect(DEFAULT_PROFILE).toBe('native');
-        expect(DEFAULT_DOWNLOAD_PROFILE).toBe('legacy');
+        expect(DEFAULT_DOWNLOAD_PROFILE).toBe('native');
         expect(() => resolveDownloadPlan({ profileName: 'mystery', rootPackagePath })).toThrow(
             /Unknown plugin profile "mystery"\. Known profiles: legacy, bridge, native, native-with-python, minimal/
         );

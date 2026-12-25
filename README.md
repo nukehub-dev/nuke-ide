@@ -45,12 +45,19 @@ optional/build-time-selectable extensions.
 git clone https://github.com/nukehub-dev/nuke-ide.git
 cd nuke-ide
 yarn                      # install dependencies and build all extensions
-yarn download:plugins     # download pinned plugins (compatibility superset for native + legacy)
+yarn download:plugins     # download native built-ins (no Microsoft providers)
 yarn build:browser        # bundle the browser frontend
 yarn start:browser        # serve on http://localhost:3000 (native profile default)
 ```
 
-The default runtime profile is `native`: native notebook execution and Nuke Python editor actions, with no Microsoft providers staged. `yarn download:plugins` with no profile keeps the pinned compatibility superset so explicit `legacy` builds and rollback work from the same download; set `NUKE_PLUGIN_PROFILE` (or `--profile`) to download a profile-specific subset. Start the legacy compatibility route with `NUKE_PLUGIN_PROFILE=legacy yarn start:browser`. See the [Notebook compatibility guide](extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, personal plugin conflicts, and build, staging and rollback details.
+The default runtime profile is `native`: native notebook execution and Nuke Python editor actions, with no Microsoft providers staged. Standard `yarn download:plugins` downloads only the native built-ins — the Theia extension pack and icon theme, including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins — and no Microsoft Python/Jupyter providers. Downloads build and verify a complete isolated plugin tree (refusing symlinked plugin roots and incomplete entrypoints) before atomically replacing `plugins/`; only confirmed build-owned incompatible Microsoft providers are omitted, so unrelated entries stay and a failed download leaves the existing tree untouched. Each launch stages its own isolated plugin tree, so downloading another profile cannot disrupt an active IDE. For the explicit `legacy` compatibility route or a rollback build, download the pinned compatibility providers and launch with the matching profile:
+
+```bash
+NUKE_PLUGIN_PROFILE=legacy yarn download:plugins
+NUKE_PLUGIN_PROFILE=legacy yarn start:browser
+```
+
+`yarn download:plugins --profile legacy` is equivalent; `bridge` and `native-with-python` use their own explicit profile downloads. Packaged Docker and Electron artifacts bake one profile: build them with `NUKE_PLUGIN_PROFILE=legacy` for a compatibility rollback and keep the previous artifact, as a packaged native app cannot switch profiles at runtime. See the [Notebook compatibility guide](extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, personal plugin conflicts, and build, staging and rollback details.
 
 ### Electron desktop application
 

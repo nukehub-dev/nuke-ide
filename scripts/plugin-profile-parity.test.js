@@ -10,7 +10,15 @@ import {
     normalizePluginProfile
 } from '../extensions/nuke-core/src/common/nuke-plugin-profile.ts';
 import { NUKE_PLUGIN_PROFILES as HARNESS_PROFILES } from '../tests/ui/notebook-profile-launcher.ts';
-import { DEFAULT_DOWNLOAD_PROFILE, DEFAULT_PROFILE, PROFILES, SUPPORTED_PROFILES, resolveProfileName } from './plugin-profiles.js';
+import {
+    DEFAULT_DOWNLOAD_PROFILE,
+    DEFAULT_PROFILE,
+    PROFILES,
+    SUPPORTED_PROFILES,
+    loadCompatibilityPluginManifest,
+    resolveDownloadPlan,
+    resolveProfileName
+} from './plugin-profiles.js';
 import { PLUGIN_PROFILES, OPTIONAL, computeExclusion } from './with-extension-set.js';
 import { resolveStartPlan } from './start-with-plugin-profile.js';
 import { configureElectronPluginEnvironment } from '../applications/electron/scripts/electron-plugin-runtime.js';
@@ -83,26 +91,38 @@ describe('plugin profile contract parity', () => {
         expect(() => isNukePythonActionOwnerProfile('mystery')).toThrow(expected);
     });
 
-    it('defaults unset/empty/whitespace runtime profiles to native while downloads keep the compatibility superset', () => {
+    it('defaults unset/empty/whitespace runtime and download profiles to native while explicit legacy keeps pinned providers', () => {
         expect(DEFAULT_PROFILE).toBe('native');
-        expect(DEFAULT_DOWNLOAD_PROFILE).toBe('legacy');
+        expect(DEFAULT_DOWNLOAD_PROFILE).toBe('native');
+        const rootPackagePath = path.resolve(process.cwd(), 'package.json');
         for (const value of [undefined, '', '   ']) {
             expect(normalizePluginProfile(value)).toBe('native');
             expect(resolveProfileName(value)).toBe('native');
         }
+        for (const options of [{}, { profileName: undefined }, { profileName: '' }, { profileName: '   ' }, { envProfile: undefined }]) {
+            const downloadPlan = resolveDownloadPlan({ ...options, rootPackagePath });
+            expect(downloadPlan.profile, JSON.stringify(options)).toBe('native');
+            expect(Object.keys(downloadPlan.plugins).some((id) => id.startsWith('ms-python.') || id.startsWith('ms-toolsai.'))).toBe(false);
+            expect(downloadPlan.compatibilityPins).toEqual({});
+        }
+        const legacyPlan = resolveDownloadPlan({ profileName: 'legacy', rootPackagePath });
+        const compatibilityIds = Object.keys(loadCompatibilityPluginManifest().plugins);
+        expect(legacyPlan.profile).toBe('legacy');
+        expect(Object.keys(legacyPlan.plugins)).toEqual(expect.arrayContaining(compatibilityIds));
+        expect(Object.keys(legacyPlan.compatibilityPins).sort()).toEqual([...compatibilityIds].sort());
         expect(computeExclusion(Object.keys(OPTIONAL), {}).excluded).toEqual(['nukelab-integration']);
         const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-profile-shared-'));
         try {
             const sharedEnv = {};
-            expect(
+            expect(() =>
                 configureElectronPluginEnvironment({
                     isPackaged: false,
                     env: sharedEnv,
                     argv: [],
                     devPluginsDir: sharedDir
                 })
-            ).toMatchObject({ mode: 'dev-shared', profile: 'native' });
-            expect(sharedEnv.NUKE_PLUGIN_PROFILE).toBe('native');
+            ).toThrow(/complete verified "native" plugin profile[\s\S]*required plugin "vscode\.ipynb" is missing/);
+            expect(sharedEnv).toEqual({});
         } finally {
             fs.rmSync(sharedDir, { recursive: true, force: true });
         }

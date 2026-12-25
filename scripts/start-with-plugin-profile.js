@@ -2,21 +2,21 @@
 /**
  * Start a Theia app with a verified plugin profile.
  *
- * Unset NUKE_PLUGIN_PROFILE resolves to the native default. The wrapper reuses
- * the shared `plugins` directory only when it already verifies for that
- * profile; otherwise it stages and verifies a fresh per-launch directory so a
- * second launch cannot erase an active tree, passes the normalized profile to
- * the backend and removes only its own staging directory on exit.
+ * Unset NUKE_PLUGIN_PROFILE resolves to the native default. Launch always
+ * stages and verifies a fresh per-launch plugin directory from the shared
+ * `plugins` download, so a subsequent download cannot remove or replace
+ * plugins under an active IDE. The wrapper passes the normalized profile to
+ * the backend and removes only its own staging directory on exit or error.
  */
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const {
+    downloadPluginsCommand,
     normalizeProfileName,
     resolveProfileName,
     stagePluginDirectory,
-    validateProfileExtensionSet,
-    verifyPluginDirectory
+    validateProfileExtensionSet
 } = require('./plugin-profiles.js');
 
 const APP_NAMES = ['browser', 'electron'];
@@ -57,7 +57,7 @@ function resolveStartPlan(options) {
     }
     const sharedPluginsDir = path.resolve(repoRoot, 'plugins');
     if (!fs.existsSync(sharedPluginsDir) || !fs.statSync(sharedPluginsDir).isDirectory()) {
-        throw new Error(`No downloaded plugins at ${sharedPluginsDir}. Run "yarn download:plugins" first.`);
+        throw new Error(`No downloaded plugins at ${sharedPluginsDir}. Run "${downloadPluginsCommand(effectiveProfile)}" first.`);
     }
     const extensionSetPath = path.join(appDir, 'lib', 'extension-set.json');
     const extensionSet = validateProfileExtensionSet(effectiveProfile, extensionSetPath);
@@ -74,19 +74,15 @@ function resolveStartPlan(options) {
 }
 
 /**
- * Reuse the shared plugin tree when it already verifies for the effective
- * profile; otherwise stage a build-owned per-launch tree. The caller owns
- * cleanup of staged trees.
+ * Always stage and verify a fresh per-launch plugin tree from the shared
+ * downloaded tree, so launches never reference the mutable shared directory.
+ * The caller owns cleanup of the staged tree.
  *
  * @param {ReturnType<typeof resolveStartPlan>} plan
  * @param {string} repoRoot
  */
 function stageLaunchPlugins(plan, repoRoot) {
     const profile = plan.profile || plan.effectiveProfile;
-    const sharedVerification = verifyPluginDirectory(profile, plan.sharedPluginsDir, plan.rootPackagePath);
-    if (sharedVerification.valid) {
-        return { pluginsDir: plan.sharedPluginsDir, staged: false };
-    }
     const stagingRoot = fs.mkdtempSync(path.join(repoRoot, `.plugins-run-${profile}-`));
     try {
         stagePluginDirectory(profile, plan.rootPackagePath, plan.sharedPluginsDir, stagingRoot);

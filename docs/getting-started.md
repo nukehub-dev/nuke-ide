@@ -31,6 +31,8 @@ Welcome to NukeIDE! This guide will help you get up and running quickly.
    yarn download:plugins
    ```
 
+   Standard `yarn download:plugins` installs only the default `native` built-ins — the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins, with no Microsoft providers. Compatibility profiles use an explicit profile download, for example `NUKE_PLUGIN_PROFILE=legacy yarn download:plugins` before launching with `NUKE_PLUGIN_PROFILE=legacy`.
+
 See the [Installation](installation.md) page for detailed platform-specific instructions and troubleshooting.
 
 ## Running NukeIDE
