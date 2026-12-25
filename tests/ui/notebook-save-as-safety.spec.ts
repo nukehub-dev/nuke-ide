@@ -6,18 +6,18 @@ import {
     NotebookHarnessPrerequisiteError,
     ensureNotebookPythonTarget,
     filterPageErrors,
-    launchNotebookProfile,
+    launchNotebook,
     notebookOutputText,
-    preflightNotebookProfile,
+    preflightNotebook,
     readNotebookFile,
     scanNotebookServerErrors,
     selectTargetRowIndex,
     writeNativeSmokeNotebook,
     writeNotebook,
     writeWorkspaceSettings,
-    type NotebookProfileLauncher,
+    type NotebookLauncher,
     type NotebookPythonTarget
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from './helpers';
 
 /**
@@ -31,7 +31,7 @@ import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from
  * conditional overwrite RPC, and explicit overwrite confirmation for a
  * normalized existing destination.
  *
- * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_PROFILE_E2E.md`.
+ * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_E2E.md`.
  */
 
 test.skip(
@@ -58,15 +58,14 @@ function prepareClassicWorkspace(workspace: string): void {
 
 test.describe('notebook Save As safety', () => {
     test('keeps late edits while the write acknowledgement is delayed, then retries Save As', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -149,15 +148,14 @@ test.describe('notebook Save As safety', () => {
     });
 
     test('preserves a file created by another writer after the destination check and asks for another name', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -243,15 +241,14 @@ test.describe('notebook Save As safety', () => {
     });
 
     test('requires overwrite confirmation for a normalized existing destination and preserves it on cancel', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -301,15 +298,14 @@ test.describe('notebook Save As safety', () => {
     });
 
     test('re-prompts when an explicitly confirmed normalized destination changes before the write', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -398,15 +394,14 @@ test.describe('notebook Save As safety', () => {
     });
 
     test('re-prompts when an existing normalized destination changes immediately after overwrite consent', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -493,15 +488,14 @@ test.describe('notebook Save As safety', () => {
     test('re-prompts when an existing normalized destination is replaced same-size immediately before the conditional overwrite', async ({
         page
     }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -609,16 +603,15 @@ test.describe('notebook Save As safety', () => {
     test('re-prompts when an existing normalized destination is replaced with matching size and timestamp before the conditional overwrite', async ({
         page
     }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
         const stamp = new Date('2026-01-01T00:00:00.000Z');
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -725,15 +718,14 @@ test.describe('notebook Save As safety', () => {
     });
 
     test('re-prompts and keeps a directory replacement at its original pathname during Save As', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -823,17 +815,16 @@ test.describe('notebook Save As safety', () => {
 
     test('retains asynchronous execution output that arrives while the write acknowledgement is delayed', async ({ page }, testInfo) => {
         test.setTimeout(240_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let target: NotebookPythonTarget | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             target = await ensureNotebookPythonTarget();
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 pythonTargetPath: target.executable,
@@ -939,7 +930,7 @@ test.describe('notebook Save As safety', () => {
                     await target.cleanup({ preserve: !completed && !skipped && process.env[NUKE_KEEP_NOTEBOOK_ARTIFACTS_ENV] === '1' });
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }
@@ -947,15 +938,14 @@ test.describe('notebook Save As safety', () => {
     });
 
     test('reports the saved snapshot and does not resurrect a source closed while writing', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -1317,7 +1307,7 @@ function filterSaveAsPageErrors(messages: readonly string[]): string[] {
 }
 
 async function finalizeLauncher(
-    launcher: NotebookProfileLauncher | undefined,
+    launcher: NotebookLauncher | undefined,
     pageErrors: readonly string[],
     completed: boolean,
     skipped: boolean,
@@ -1344,12 +1334,10 @@ async function finalizeLauncher(
         try {
             const result = await launcher.cleanup({ preserve: failed });
             if (result.preservedPath) {
-                console.log(`[notebook-profile] preserved artifacts at ${result.preservedPath}`);
+                console.log(`[notebook] preserved artifacts at ${result.preservedPath}`);
             }
         } catch (cleanupError) {
-            console.warn(
-                `[notebook-profile] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
-            );
+            console.warn(`[notebook] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
         }
     }
 }

@@ -63,7 +63,7 @@ Common issues and how to fix them. If you're stuck after working through this gu
    - `auto` — hides once the environment is configured (intended behavior)
    - `never` — always hidden
    - `always` — forces it to show
-2. **If using the MS Python extension**, set `nuke.showStatusBar` to `"auto"` or `"always"`. The MS extension may be taking status bar space.
+2. **If using a personally installed MS Python extension**, set `nuke.showStatusBar` to `"auto"` or `"always"`. The MS extension may be taking status bar space.
 3. **Reload the window** (`Ctrl+Shift+P` → "Developer: Reload Window") if you just changed the setting.
 
 > **Tip:** Even when the status bar is hidden, all functionality is available via the Command Palette (`Ctrl+Shift+P`) under the "Nuke:" prefix.
@@ -121,23 +121,26 @@ Common issues and how to fix them. If you're stuck after working through this gu
 
 ---
 
-## Conflicts with Microsoft Python Extension
+## Conflicts with a Personally Installed Microsoft Python Extension
+
+NukeIDE does not bundle Microsoft Python or Jupyter compatibility providers. Nuke Notebook and Nuke Python are the native execution providers, and a personally installed Microsoft Python extension is left untouched. If you install it personally, it can overlap the NukeIDE Python experience.
 
 **Symptoms:**
 
 - Two Python indicators in the status bar
-- Confusion about which environment is "active"
+- Confusion about which environment is "active" or duplicate editor actions
 
 **Fixes:**
 
-| Goal                                     | What to do                                                                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Avoid duplicate status bars              | Set `nuke.showStatusBar` to `"auto"` (default). Nuke Core hides its indicator once configured; MS Python extension takes over. |
-| Use MS Python for IntelliSense/debugging | Keep it installed and configured normally.                                                                                     |
-| Use Nuke Core for nuclear workflows      | Use "Nuke:" commands for environment creation, OpenMC validation, health checks, and package installs.                         |
-| Hide Nuke Core completely                | Set `nuke.showStatusBar` to `"never"` and use Command Palette for all Nuke actions.                                            |
+| Goal                                  | What to do                                                                                                                               |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Avoid duplicate status bars           | Set `nuke.showStatusBar` to `"auto"` (default). Nuke Core hides its indicator once configured.                                           |
+| Use NukeIDE's Python tools            | Use Nuke Python for file execution, completion, pytest, debugging and language-server commands, and Nuke Notebook for `.ipynb` sessions. |
+| Use your personal MS Python extension | Keep it installed for other editors or workspaces; if it duplicates actions in NukeIDE, disable it in NukeIDE's extensions view.         |
+| Use Nuke Core for nuclear workflows   | Use "Nuke:" commands for environment creation, OpenMC validation, health checks, and package installs.                                   |
+| Hide Nuke Core completely             | Set `nuke.showStatusBar` to `"never"` and use Command Palette for all Nuke actions.                                                      |
 
-> **Tip:** The two extensions complement each other. MS Python handles the language server; Nuke Core handles nuclear-specific environment validation and tooling.
+> **Tip:** Do not uninstall your personal extension. If you need the removed Microsoft Python/Jupyter compatibility providers inside NukeIDE, keep and use the previous released NukeIDE artifact for rollback.
 
 ---
 
@@ -167,7 +170,7 @@ If you're still stuck, run through this list before filing an issue:
 - [ ] The Python path I configured actually exists (verified in a terminal)
 - [ ] I tried reloading the window (`Developer: Reload Window`)
 - [ ] I checked the **Nuke Core** output channel (`View → Output`)
-- [ ] I know whether the MS Python extension is also installed
+- [ ] I know whether a personally installed MS Python extension is also present
 - [ ] For install failures, I read the full terminal output including the last error line
 
 **If you file an issue, include:**

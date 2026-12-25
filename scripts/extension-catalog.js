@@ -3,8 +3,8 @@
  * Single source of truth for the NukeIDE extension selection registry.
  *
  * `with-extension-set.js` writes `applications/<app>/lib/extension-set.json`
- * from this catalog, and `plugin-profiles.js` validates that manifest against
- * the selected plugin profile at launch and packaging time.
+ * from this catalog, and `plugin-inventory.js` validates that manifest at
+ * launch and packaging time.
  */
 
 /** Extensions every app needs; never pruned. */

@@ -30,14 +30,12 @@
  *
  * The Theia connection client forwards output/exit events into
  * {@link handleOutput}/{@link handleExit}; commands and the output controller
- * subscribe to the exposed events. Profile info also drives the
- * `nukePython.toolsActive` context key used to gate visible editor actions.
+ * subscribe to the exposed events.
  *
  * @module nuke-python/browser
  */
 
-import { inject, injectable } from '@theia/core/shared/inversify';
-import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
+import { injectable } from '@theia/core/shared/inversify';
 import { Emitter, Event } from '@theia/core/lib/common';
 import {
     NukePythonBackendServiceInterface,
@@ -70,7 +68,6 @@ import {
     PythonLintRequest,
     PythonLintResult,
     PythonOutputEvent,
-    PythonProfileInfo,
     PythonReplExecuteRequest,
     PythonReplExecuteResult,
     PythonReplStartRequest,
@@ -84,16 +81,9 @@ import {
     PytestRunResult
 } from '../common/nuke-python-protocol';
 
-/** Context key consumers use to gate visible Nuke Python editor actions. */
-export const NUKE_PYTHON_TOOLS_ACTIVE_KEY = 'nukePython.toolsActive';
-
 @injectable()
 export class NukePythonFrontendService {
-    @inject(ContextKeyService)
-    protected readonly contextKeyService!: ContextKeyService;
-
     protected backend: NukePythonBackendServiceInterface | undefined;
-    protected toolsActiveKey: ReturnType<ContextKeyService['createKey']> | undefined;
 
     private readonly outputEmitter = new Emitter<PythonOutputEvent>();
     /** Streamed output/exit events from the backend connection. */
@@ -103,17 +93,12 @@ export class NukePythonFrontendService {
     /** Process exit events from the backend connection. */
     readonly onExit: Event<PythonExitEvent> = this.exitEmitter.event;
 
-    private readonly profileInfoEmitter = new Emitter<PythonProfileInfo>();
-    /** Profile info after each successful backend profile query. */
-    readonly onDidChangeProfileInfo: Event<PythonProfileInfo> = this.profileInfoEmitter.event;
-
     private readonly languageServerEventEmitter = new Emitter<PythonLanguageServerEvent>();
     /** Diagnostics and status events from the active language server session. */
     readonly onLanguageServerEvent: Event<PythonLanguageServerEvent> = this.languageServerEventEmitter.event;
 
     setBackend(backend: NukePythonBackendServiceInterface): void {
         this.backend = backend;
-        void this.refreshProfileContextKey();
     }
 
     /** Forward a backend output event to frontend subscribers. */
@@ -129,28 +114,6 @@ export class NukePythonFrontendService {
     /** Forward a backend language server event to frontend subscribers. */
     handleLanguageServerEvent(event: PythonLanguageServerEvent): void {
         this.languageServerEventEmitter.fire(event);
-    }
-
-    /** Read profile info and refresh the `nukePython.toolsActive` context key. */
-    async getProfileInfo(): Promise<PythonProfileInfo> {
-        try {
-            const info = await this.requireBackend().getProfileInfo();
-            this.setToolsActive(info.nukeToolsActive === true);
-            this.profileInfoEmitter.fire(info);
-            return info;
-        } catch (error) {
-            this.setToolsActive(false);
-            throw error;
-        }
-    }
-
-    /** Best-effort profile refresh used on connection setup. */
-    async refreshProfileContextKey(): Promise<PythonProfileInfo | undefined> {
-        try {
-            return await this.getProfileInfo();
-        } catch {
-            return undefined;
-        }
     }
 
     async runFile(request: PythonRunRequest): Promise<PythonRunStart> {
@@ -244,24 +207,7 @@ export class NukePythonFrontendService {
     dispose(): void {
         this.outputEmitter.dispose();
         this.exitEmitter.dispose();
-        this.profileInfoEmitter.dispose();
         this.languageServerEventEmitter.dispose();
-    }
-
-    protected setToolsActive(active: boolean): void {
-        const service = this.contextKeyService;
-        if (!service || typeof service.createKey !== 'function') {
-            return;
-        }
-        try {
-            if (!this.toolsActiveKey) {
-                this.toolsActiveKey = service.createKey(NUKE_PYTHON_TOOLS_ACTIVE_KEY, active);
-            } else {
-                this.toolsActiveKey.set(active);
-            }
-        } catch {
-            // Context key updates must never break Python RPC handling.
-        }
     }
 
     protected requireBackend(): NukePythonBackendServiceInterface {

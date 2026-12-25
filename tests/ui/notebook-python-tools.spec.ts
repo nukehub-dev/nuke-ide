@@ -5,21 +5,21 @@ import {
     NotebookHarnessPrerequisiteError,
     ensureNotebookPythonTarget,
     filterPageErrors,
-    launchNotebookProfile,
-    preflightNotebookProfile,
+    launchNotebook,
+    preflightNotebook,
     scanNotebookServerErrors,
     writeWorkspacePythonSettings,
-    type NotebookProfileLauncher,
+    type NotebookLauncher,
     type NotebookPythonTarget
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from './helpers';
 
 /**
- * Opt-in real-browser evidence for the Nuke Python native-profile tools:
+ * Opt-in real-browser evidence for the Nuke Python tools:
  * target-aware completion/hover/definition, Theia Test Explorer pytest
  * integration and the Nuke-owned debugpy configuration.
  *
- * Enable with NUKE_NOTEBOOK_E2E=1; see tests/ui/NOTEBOOK_PROFILE_E2E.md.
+ * Enable with NUKE_NOTEBOOK_E2E=1; see tests/ui/NOTEBOOK_E2E.md.
  */
 
 test.skip(
@@ -70,9 +70,9 @@ async function expandTestTreeRow(page: Page, text: string): Promise<void> {
     await expect(view.locator('.theia-TreeNode', { hasText: text }).first()).toBeVisible();
 }
 
-test('native profile Python language server: explicit start, status and stop with a fake server', async ({ page }, testInfo) => {
+test('Python language server: explicit start, status and stop with a fake server', async ({ page }, testInfo) => {
     test.setTimeout(180_000);
-    let launcher: NotebookProfileLauncher | undefined;
+    let launcher: NotebookLauncher | undefined;
     let target: NotebookPythonTarget | undefined;
     let completed = false;
     let skipped = false;
@@ -80,7 +80,7 @@ test('native profile Python language server: explicit start, status and stop wit
     const lspFile = 'lsp_smoke.py';
 
     try {
-        const preflight = preflightNotebookProfile({ profile: 'native' });
+        const preflight = preflightNotebook();
         target = await ensureNotebookPythonTarget();
         const fakeServer = path.join(
             preflight.repoRoot,
@@ -90,8 +90,7 @@ test('native profile Python language server: explicit start, status and stop wit
             'fixtures',
             'fake-python-language-server.cjs'
         );
-        launcher = await launchNotebookProfile({
-            profile: preflight.profile,
+        launcher = await launchNotebook({
             pluginsSourceDir: preflight.pluginsSourceDir,
             repoRoot: preflight.repoRoot,
             pythonTargetPath: target.executable,
@@ -155,20 +154,19 @@ test('native profile Python language server: explicit start, status and stop wit
     }
 });
 
-test('native profile Python editor tools: completion, Test Explorer and debugpy', async ({ page }, testInfo) => {
+test('Python editor tools: completion, Test Explorer and debugpy', async ({ page }, testInfo) => {
     test.setTimeout(300_000);
-    let launcher: NotebookProfileLauncher | undefined;
+    let launcher: NotebookLauncher | undefined;
     let target: NotebookPythonTarget | undefined;
     let completed = false;
     let skipped = false;
     const pageErrors = collectErrors(page);
 
     try {
-        const preflight = preflightNotebookProfile({ profile: 'native' });
+        const preflight = preflightNotebook();
         target = await ensureNotebookPythonTarget();
         const pythonPath = target.executable;
-        launcher = await launchNotebookProfile({
-            profile: preflight.profile,
+        launcher = await launchNotebook({
             pluginsSourceDir: preflight.pluginsSourceDir,
             repoRoot: preflight.repoRoot,
             pythonTargetPath: pythonPath,
@@ -291,12 +289,10 @@ test('native profile Python editor tools: completion, Test Explorer and debugpy'
             try {
                 const result = await launcher.cleanup({ preserve: failed });
                 if (result.preservedPath) {
-                    console.log(`[notebook-profile] preserved artifacts at ${result.preservedPath}`);
+                    console.log(`[notebook] preserved artifacts at ${result.preservedPath}`);
                 }
             } catch (cleanupError) {
-                console.warn(
-                    `[notebook-profile] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
-                );
+                console.warn(`[notebook] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
             }
         }
         if (target) {
@@ -304,7 +300,7 @@ test('native profile Python editor tools: completion, Test Explorer and debugpy'
                 await target.cleanup({ preserve: failed && process.env.NUKE_KEEP_NOTEBOOK_ARTIFACTS === '1' });
             } catch (cleanupError) {
                 console.warn(
-                    `[notebook-profile] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                    `[notebook] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                 );
             }
         }

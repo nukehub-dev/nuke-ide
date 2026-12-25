@@ -1,12 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import {
-    NotebookHarnessPrerequisiteError,
-    launchNotebookProfile,
-    preflightNotebookProfile,
-    type NotebookProfileLauncher
-} from './notebook-profile-launcher';
+import { NotebookHarnessPrerequisiteError, launchNotebook, preflightNotebook, type NotebookLauncher } from './notebook-launcher';
 import {
     WORKBENCH_SHIELDING_NOTEBOOK,
     assertCleanWorkbenchErrors,
@@ -104,14 +99,13 @@ test.describe('notebook workbench integrated redesign', () => {
         page
     }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -604,14 +598,13 @@ test.describe('notebook workbench integrated redesign', () => {
 
     test('panes resize with keyboard, collapse independently, and use dismissible sheets at narrow widths', async ({ page }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -828,14 +821,13 @@ test.describe('notebook workbench integrated redesign', () => {
         page
     }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -938,14 +930,13 @@ test.describe('notebook workbench integrated redesign', () => {
 
     test('shows reviewed notebook inputs only when provenance is declared and keeps plain notebooks clean', async ({ page }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -1020,14 +1011,13 @@ test.describe('notebook workbench integrated redesign', () => {
         page
     }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),

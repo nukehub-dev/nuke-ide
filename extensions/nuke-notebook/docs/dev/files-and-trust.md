@@ -112,7 +112,7 @@ conditional backend write/recovery results, unavailable exclusivity/overwrite/ve
 write/close failures with competing destinations, equal-size/timestamp replacement and same-inode
 edits, directory rejection and inspection/rename races, hard-link publication and discoverable
 conflict restoration on real files. The tracked browser regression spec is
-`tests/ui/notebook-save-as-safety.spec.ts` (see `tests/ui/NOTEBOOK_PROFILE_E2E.md`). Electron native
+`tests/ui/notebook-save-as-safety.spec.ts`. Electron native
 dialog behavior and cross-platform case normalization still need packaged-host verification.
 
 ## Save reliability

@@ -111,7 +111,7 @@ function fakeSessionState(overrides: Partial<RuntimeSessionStateLike> = {}): Run
 function fakeProps(overrides?: {
     readonly model?: Record<string, unknown>;
     readonly session?: RuntimeSessionStateLike | undefined;
-    readonly variant?: 'native' | 'compatibility' | 'profile-disabled' | 'helper-missing' | 'readiness-error';
+    readonly variant?: 'native' | 'helper-missing' | 'readiness-error';
 }): WorkbenchNotebookRuntimeStatusProps {
     const model =
         overrides?.model ??
@@ -123,21 +123,9 @@ function fakeProps(overrides?: {
     const commands = new Map(ALL_COMMANDS.map((id) => [id, { id, label: id }]));
     const commandMap: Map<string, { id: string; label: string }> = commands;
     const variant = overrides?.variant ?? 'native';
-    const kernel =
-        variant === 'compatibility'
-            ? { label: 'Jupyter Kernel', extensionId: 'ms-toolsai.jupyter' }
-            : variant === 'native'
-              ? { label: 'study-py', extensionId: 'nuke-notebook', implementsInterrupt: true }
-              : undefined;
+    const kernel = variant === 'native' ? { label: 'study-py', extensionId: 'nuke-notebook', implementsInterrupt: true } : undefined;
     const session = overrides && 'session' in overrides ? overrides.session : variant === 'native' ? fakeSessionState() : undefined;
-    const readinessState =
-        variant === 'helper-missing'
-            ? 'helper-unavailable'
-            : variant === 'readiness-error'
-              ? 'error'
-              : variant === 'profile-disabled' || variant === 'compatibility'
-                ? 'disabled'
-                : 'enabled';
+    const readinessState = variant === 'helper-missing' ? 'helper-unavailable' : variant === 'readiness-error' ? 'error' : 'enabled';
     return {
         notebookModel: model as unknown as WorkbenchNotebookRuntimeStatusProps['notebookModel'],
         commandRegistry: {
@@ -158,7 +146,6 @@ function fakeProps(overrides?: {
             getNotebookEditorModel: (uri: { toString(): string }) => (uri.toString() === URI ? model : undefined)
         } as unknown as WorkbenchNotebookRuntimeStatusProps['notebookService'],
         kernelController: {
-            isNativeExecutionEnabled: () => variant === 'native',
             getReadinessState: () => readinessState,
             refreshKernels: vi.fn(async () => undefined)
         } as unknown as WorkbenchNotebookRuntimeStatusProps['kernelController'],
@@ -283,19 +270,6 @@ describe('RuntimeStatusBanner markup and accessibility', () => {
         expect(html).toContain('nuke-notebook-workbench-runtime-action-primary');
     });
 
-    it('renders neutral provider guidance without warning styling or native lifecycle actions', () => {
-        const html = renderBanner({ providerState: 'profile-disabled' });
-        expect(html).toContain('Select a kernel to run this notebook');
-        expect(html).toContain('nuke-notebook-workbench-runtime-neutral');
-        expect(html).toContain('nuke-notebook-workbench-runtime-state-provider-onboarding');
-        expect(html).not.toContain('nuke-notebook-workbench-runtime-warning');
-        expect(html).not.toContain('Native notebook execution is unavailable');
-        expect(html).toContain('aria-label="Select Kernel"');
-        expect(html).not.toContain('Restart Notebook Kernel');
-        expect(html).not.toContain('Shutdown Notebook Session');
-        expect(html).not.toContain('aria-label="Interrupt"');
-    });
-
     it('renders warning banners for helper and backend readiness failures with Retry only', () => {
         for (const [providerState, stateClass, title] of [
             ['unavailable', 'provider-unavailable', 'Notebook runtime is unavailable'],
@@ -311,31 +285,6 @@ describe('RuntimeStatusBanner markup and accessibility', () => {
             expect(html).not.toContain('aria-label="Restart Notebook Kernel"');
             expect(html).not.toContain('aria-label="Interrupt"');
         }
-    });
-
-    it('renders failed-cell summaries ahead of neutral onboarding guidance', () => {
-        const html = renderBanner({
-            providerState: 'profile-disabled',
-            cells: [
-                cell(1, 'a = 1'),
-                cell(2, 'raise ValueError("saved")', {
-                    outputs: [
-                        {
-                            outputs: [
-                                {
-                                    mime: 'application/vnd.code.notebook.error',
-                                    data: { toString: () => JSON.stringify({ ename: 'ValueError', evalue: 'saved', traceback: [] }) }
-                                }
-                            ]
-                        }
-                    ]
-                })
-            ]
-        });
-        expect(html).toContain('Cell 2 failed');
-        expect(html).toContain('ValueError: saved');
-        expect(html).toContain('aria-label="Jump to Failure"');
-        expect(html).not.toContain('Select a kernel to run this notebook');
     });
 
     it('renders read-only and untrusted explanations without execution actions', () => {
@@ -396,7 +345,7 @@ describe('WorkbenchNotebookRuntimeStatus integration surface', () => {
         expect(replaced).not.toContain('Notebook runtime status');
     });
 
-    it('renders compatibility failed-cell summaries and navigation without native lifecycle controls', () => {
+    it('renders failed-cell summaries and navigation with traceback actions', () => {
         const failedCells = [
             cell(1, 'a = 1'),
             cell(2, '1 / 0', {
@@ -420,44 +369,30 @@ describe('WorkbenchNotebookRuntimeStatus integration surface', () => {
                 ]
             })
         ];
-        const compatibilityFailure = renderToStaticMarkup(
+        const failedCell = renderToStaticMarkup(
             React.createElement(
                 WorkbenchNotebookRuntimeStatus,
                 fakeProps({
-                    variant: 'compatibility',
+                    variant: 'native',
+                    session: undefined,
                     model: { uri: { toString: () => URI }, cells: failedCells, readOnly: false }
                 })
             )
         );
-        expect(compatibilityFailure).toContain('aria-label="Notebook runtime status"');
-        expect(compatibilityFailure).toContain('Cell 2 failed');
-        expect(compatibilityFailure).toContain('ZeroDivisionError: division by zero');
-        expect(compatibilityFailure).toContain('aria-label="Jump to Failure"');
-        expect(compatibilityFailure).toContain('aria-label="Show Traceback"');
-        expect(compatibilityFailure).toContain('aria-label="Copy Traceback"');
-        expect(compatibilityFailure).not.toContain('aria-label="Interrupt"');
-        expect(compatibilityFailure).not.toContain('aria-label="Restart Notebook Kernel"');
-        expect(compatibilityFailure).not.toContain('aria-label="Shutdown Notebook Session"');
-        expect(compatibilityFailure).not.toContain('aria-label="Select Kernel"');
-        expect(compatibilityFailure).not.toContain('aria-label="Retry"');
+        expect(failedCell).toContain('aria-label="Notebook runtime status"');
+        expect(failedCell).toContain('Cell 2 failed');
+        expect(failedCell).toContain('ZeroDivisionError: division by zero');
+        expect(failedCell).toContain('aria-label="Jump to Failure"');
+        expect(failedCell).toContain('aria-label="Show Traceback"');
+        expect(failedCell).toContain('aria-label="Copy Traceback"');
+        expect(failedCell).not.toContain('aria-label="Interrupt"');
+        expect(failedCell).not.toContain('aria-label="Restart Notebook Kernel"');
+        expect(failedCell).not.toContain('aria-label="Shutdown Notebook Session"');
+        expect(failedCell).not.toContain('aria-label="Select Kernel"');
+        expect(failedCell).not.toContain('aria-label="Retry"');
     });
 
-    it('hides native runtime UI in compatibility mode and maps profile-disabled, helper-missing, and readiness-error states', () => {
-        const compatibility = renderToStaticMarkup(
-            React.createElement(WorkbenchNotebookRuntimeStatus, fakeProps({ variant: 'compatibility' }))
-        );
-        expect(compatibility).not.toContain('Notebook runtime status');
-        expect(compatibility).not.toContain('aria-label="Interrupt"');
-
-        const profileDisabled = renderToStaticMarkup(
-            React.createElement(WorkbenchNotebookRuntimeStatus, fakeProps({ variant: 'profile-disabled' }))
-        );
-        expect(profileDisabled).toContain('Select a kernel to run this notebook');
-        expect(profileDisabled).not.toContain('Native notebook execution is unavailable');
-        expect(profileDisabled).not.toContain('nuke-notebook-workbench-runtime-warning');
-        expect(profileDisabled).toContain('aria-label="Select Kernel"');
-        expect(profileDisabled).not.toContain('aria-label="Restart Notebook Kernel"');
-
+    it('maps helper-missing and readiness-error states', () => {
         const helperMissing = renderToStaticMarkup(
             React.createElement(WorkbenchNotebookRuntimeStatus, fakeProps({ variant: 'helper-missing' }))
         );

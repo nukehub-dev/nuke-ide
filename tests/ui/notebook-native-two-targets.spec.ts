@@ -6,39 +6,39 @@ import {
     NATIVE_TWO_TARGET_NOTEBOOK,
     NUKE_KEEP_NOTEBOOK_ARTIFACTS_ENV,
     NotebookHarnessPrerequisiteError,
-    assertProfilePlugins,
+    assertPlugins,
     createTwoNotebookPythonTargets,
     describePythonTarget,
     ensureNotebookPythonTarget,
     filterPageErrors,
-    launchNotebookProfile,
+    launchNotebook,
     linkWorkspacePythonVenv,
     notebookOutputText,
-    preflightNotebookProfile,
+    preflightNotebook,
     readNotebookFile,
     scanNotebookServerErrors,
     selectTargetRowIndex,
     writeNativeTwoTargetNotebook,
     writeWorkspaceSettings,
     type NotebookDocument,
-    type NotebookProfileLauncher,
+    type NotebookLauncher,
     type NotebookPythonTarget,
     type NotebookPythonTargetPair
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 import { collectErrors, openFileByQuickOpen, waitForWorkbench } from './helpers';
 
 /**
  * Opt-in real-browser evidence for distinct native notebook targets sharing a
  * Python binary (two disposable copies with different target markers).
  *
- * Launches its own isolated browser backend with the `native` plugin profile
- * and a disposable workspace containing a standard notebook plus a workspace
- * venv link to the second target. Verifies naming/selection/toolbar display,
+ * Launches its own isolated browser backend with a staged built-in plugin
+ * directory and a disposable workspace containing a standard notebook plus a
+ * workspace venv link to the second target. Verifies naming/selection/toolbar display,
  * target-specific execution (`nuke_target_marker.TARGET` + `sys.executable`),
  * variable reset after switching targets, saved nbformat 4.5 output/IDs/counts,
  * dirty-close cancellation, and external-modification save conflicts.
  *
- * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_PROFILE_E2E.md`.
+ * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_E2E.md`.
  */
 
 test.skip(
@@ -48,23 +48,21 @@ test.skip(
 
 const SAVED_OUTPUT_TEXT = 'saved passive output before execution';
 const REQUIRED_PLUGINS = ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'];
-const FORBIDDEN_PLUGINS = ['ms-python.python', 'ms-toolsai.jupyter'];
 
-test.describe('native notebook profile target switching', () => {
+test.describe('native notebook target switching', () => {
     test('runs on two disposable targets, switches with confirmation, and preserves saved nbformat output', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let targets: NotebookPythonTargetPair | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             targets = await createTwoNotebookPythonTargets();
             const betaRelativeExecutable = path.relative(targets.beta.envPath, targets.beta.executable);
             let betaWorkspaceExecutable = '';
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 pythonTargetPath: targets.alpha.executable,
@@ -83,12 +81,9 @@ test.describe('native notebook profile target switching', () => {
             });
             expect(betaWorkspaceExecutable, 'beta workspace executable path was prepared').toBeTruthy();
 
-            const pluginIds = assertProfilePlugins(launcher.stagedPluginsDir, 'native', preflight.repoRoot);
+            const pluginIds = assertPlugins(launcher.stagedPluginsDir, preflight.repoRoot);
             for (const required of REQUIRED_PLUGINS) {
                 expect(pluginIds, `required staged plugin ${required} missing`).toContain(required);
-            }
-            for (const forbidden of FORBIDDEN_PLUGINS) {
-                expect(pluginIds, `forbidden plugin ${forbidden} present in native staging`).not.toContain(forbidden);
             }
 
             const workspace = launcher.workspace;
@@ -230,11 +225,11 @@ test.describe('native notebook profile target switching', () => {
                 try {
                     const result = await launcher.cleanup({ preserve: failed });
                     if (result.preservedPath) {
-                        console.log(`[notebook-profile] preserved artifacts at ${result.preservedPath}`);
+                        console.log(`[notebook] preserved artifacts at ${result.preservedPath}`);
                     }
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }
@@ -243,7 +238,7 @@ test.describe('native notebook profile target switching', () => {
                     await targets.cleanup({ preserve: failed && process.env[NUKE_KEEP_NOTEBOOK_ARTIFACTS_ENV] === '1' });
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }
@@ -251,17 +246,16 @@ test.describe('native notebook profile target switching', () => {
     });
 
     test('cancels a dirty close prompt and keeps dirty state on an external save conflict', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let target: NotebookPythonTarget | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             target = await ensureNotebookPythonTarget();
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 pythonTargetPath: target.executable,
@@ -359,11 +353,11 @@ test.describe('native notebook profile target switching', () => {
                 try {
                     const result = await launcher.cleanup({ preserve: failed });
                     if (result.preservedPath) {
-                        console.log(`[notebook-profile] preserved artifacts at ${result.preservedPath}`);
+                        console.log(`[notebook] preserved artifacts at ${result.preservedPath}`);
                     }
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }
@@ -372,7 +366,7 @@ test.describe('native notebook profile target switching', () => {
                     await target.cleanup({ preserve: failed && process.env[NUKE_KEEP_NOTEBOOK_ARTIFACTS_ENV] === '1' });
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }

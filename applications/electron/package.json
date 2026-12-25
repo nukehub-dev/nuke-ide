@@ -112,7 +112,7 @@
     "bundle": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode development",
     "bundle:prod": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode production",
     "rebuild": "theia rebuild:electron --cacheRoot .. --modules node-pty,native-keymap,find-git-repositories,drivelist,keytar,ssh2",
-    "start": "node ../../scripts/start-with-plugin-profile.js electron",
+    "start": "node ../../scripts/start-with-isolated-plugins.js electron",
     "watch": "yarn rebuild && theia build --watch --mode development",
     "dist": "yarn stage:plugins && electron-builder",
     "dist:dir": "yarn stage:plugins && electron-builder --dir",

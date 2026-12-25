@@ -5,20 +5,20 @@ import * as path from 'path';
 import { collectErrors, openFileByQuickOpen, waitForWorkbench } from './helpers';
 import {
     NotebookHarnessPrerequisiteError,
-    assertProfilePlugins,
+    assertPlugins,
     ensureNotebookPythonTarget,
     filterPageErrors,
-    launchNotebookProfile,
+    launchNotebook,
     notebookOutputText,
-    preflightNotebookProfile,
+    preflightNotebook,
     readNotebookFile,
     scanNotebookServerErrors,
     selectTargetRowIndex,
     writeWorkspaceSettings,
     type NotebookDocument,
-    type NotebookProfileLauncher,
+    type NotebookLauncher,
     type NotebookPythonTarget
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 import {
     JupyterLabHarnessPrerequisiteError,
     ensureJupyterLabInteropReady,
@@ -33,7 +33,7 @@ import {
 
 /**
  * Opt-in real-browser two-way interoperability evidence with a real
- * JupyterLab 4 server/UI and the native NukeIDE notebook profile.
+ * JupyterLab 4 server/UI and the native NukeIDE notebook workbench.
  *
  * Direction 1: create/run/save a standard notebook in JupyterLab UI, reopen it
  * in NukeIDE (passive output before execution), edit an input, Run All, save,
@@ -56,7 +56,7 @@ import {
  * Cell ids, attachments, metadata and MIME alternatives are checked for
  * semantic preservation; writer-specific normalization is recorded separately.
  *
- * Enable with NUKE_NOTEBOOK_E2E=1. See tests/ui/NOTEBOOK_PROFILE_E2E.md.
+ * Enable with NUKE_NOTEBOOK_E2E=1. See tests/ui/NOTEBOOK_E2E.md.
  */
 
 test.skip(
@@ -71,7 +71,6 @@ const UI_NOTEBOOK = 'ui-created.ipynb';
 const PROVENANCE_ARTIFACT = 'provenance-probe.nuke-cad';
 const RICH_FALLBACK_MIME = 'application/vnd.example.nuke-unsupported+json';
 const NATIVE_REQUIRED_PLUGINS = ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers'];
-const NATIVE_FORBIDDEN_PLUGINS = ['ms-python.python', 'ms-toolsai.jupyter'];
 
 const NUKE_MARKDOWN_CELL_ID = 'nuke-jl-md-001';
 const NUKE_SETUP_CELL_ID = 'nuke-jl-setup-001';
@@ -94,7 +93,7 @@ interface InteropReport {
 test.describe('JupyterLab interoperability', () => {
     test('round-trips standard notebooks with real JupyterLab UI and native Nuke execution', async ({ page }, testInfo) => {
         test.setTimeout(600_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let target: NotebookPythonTarget | undefined;
         let jupyterlabServer: JupyterLabInteropServer | undefined;
         let sharedRoot: string | undefined;
@@ -145,7 +144,7 @@ test.describe('JupyterLab interoperability', () => {
         };
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             const jupyterlab = ensureJupyterLabInteropReady();
             report.versions = jupyterlab.versions;
             console.log(`[notebook-jupyterlab-interop] versions ${JSON.stringify(jupyterlab.versions)}`);
@@ -281,20 +280,16 @@ test.describe('JupyterLab interoperability', () => {
             await closeJupyterLabNotebook(jlPage, JL_NOTEBOOK);
             await jlPage.close();
 
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 workspace,
                 pythonTargetPath: target.executable,
                 testOutputDir: testInfo.outputPath()
             });
-            const pluginIds = assertProfilePlugins(launcher.stagedPluginsDir, 'native', preflight.repoRoot);
+            const pluginIds = assertPlugins(launcher.stagedPluginsDir, preflight.repoRoot);
             for (const required of NATIVE_REQUIRED_PLUGINS) {
                 expect(pluginIds, `required staged plugin ${required} missing`).toContain(required);
-            }
-            for (const forbidden of NATIVE_FORBIDDEN_PLUGINS) {
-                expect(pluginIds, `forbidden plugin ${forbidden} present in native staging`).not.toContain(forbidden);
             }
 
             await page.goto(launcher.url);
@@ -487,7 +482,7 @@ test.describe('JupyterLab interoperability', () => {
             await closeJupyterLabNotebook(jlNukePage, NUKE_NOTEBOOK);
             await jlNukePage.close();
 
-            // Reopen in NukeIDE native profile, verify the edit and run fresh.
+            // Reopen in NukeIDE, verify the edit and run fresh.
             await openFileByQuickOpen(page, NUKE_NOTEBOOK);
             await expect(page.locator('.theia-notebook-main-container')).toBeVisible({ timeout: 60_000 });
             await expect(page.locator('.theia-notebook-cell')).toHaveCount(3);
@@ -639,7 +634,7 @@ test.describe('JupyterLab interoperability', () => {
         page
     }, testInfo) => {
         test.setTimeout(600_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let target: NotebookPythonTarget | undefined;
         let jupyterlabServer: JupyterLabInteropServer | undefined;
         let sharedRoot: string | undefined;
@@ -692,7 +687,7 @@ test.describe('JupyterLab interoperability', () => {
         };
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             const jupyterlab = ensureJupyterLabInteropReady();
             report.versions = jupyterlab.versions;
             console.log(`[notebook-jupyterlab-interop] versions ${JSON.stringify(jupyterlab.versions)}`);
@@ -725,20 +720,16 @@ test.describe('JupyterLab interoperability', () => {
                 pythonExecutable: jupyterlab.executable
             });
 
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 workspace,
                 pythonTargetPath: target.executable,
                 testOutputDir: testInfo.outputPath()
             });
-            const pluginIds = assertProfilePlugins(launcher.stagedPluginsDir, 'native', preflight.repoRoot);
+            const pluginIds = assertPlugins(launcher.stagedPluginsDir, preflight.repoRoot);
             for (const required of NATIVE_REQUIRED_PLUGINS) {
                 expect(pluginIds, `required staged plugin ${required} missing`).toContain(required);
-            }
-            for (const forbidden of NATIVE_FORBIDDEN_PLUGINS) {
-                expect(pluginIds, `forbidden plugin ${forbidden} present in native staging`).not.toContain(forbidden);
             }
 
             await page.goto(launcher.url);
@@ -912,7 +903,7 @@ test.describe('JupyterLab interoperability', () => {
             await closeJupyterLabNotebook(jlUiPage, UI_NOTEBOOK);
             await jlUiPage.close();
 
-            // Reopen in NukeIDE native profile, verify the edit and run fresh.
+            // Reopen in NukeIDE, verify the edit and run fresh.
             await openFileByQuickOpen(page, UI_NOTEBOOK);
             await expect(page.locator('.theia-notebook-main-container')).toBeVisible({ timeout: 60_000 });
             await expect(page.locator('.theia-notebook-cell')).toHaveCount(3);

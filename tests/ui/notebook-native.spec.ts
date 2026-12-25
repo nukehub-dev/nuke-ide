@@ -6,59 +6,58 @@ import {
     NATIVE_SMOKE_NOTEBOOK,
     NUKE_KEEP_NOTEBOOK_ARTIFACTS_ENV,
     NotebookHarnessPrerequisiteError,
-    assertProfilePlugins,
+    assertPlugins,
     ensureNotebookPythonTarget,
     filterPageErrors,
-    launchNotebookProfile,
+    launchNotebook,
     notebookOutputText,
-    preflightNotebookProfile,
+    preflightNotebook,
     readNotebookFile,
     scanNotebookServerErrors,
     selectTargetRowIndex,
     writeNativeSmokeNotebook,
     writeWorkspaceSettings,
     type NotebookDocument,
-    type NotebookProfileLauncher,
+    type NotebookLauncher,
     type NotebookPythonTarget
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 import { collectErrors, openFileByQuickOpen, waitForWorkbench } from './helpers';
 
 /**
- * Opt-in real-browser evidence for the native notebook profile.
+ * Opt-in real-browser evidence for native notebook execution.
  *
- * Launches its own disposable browser backend with the `native` plugin profile,
- * a temp workspace containing `native-smoke.ipynb`, and a disposable Python
- * target configured through workspace `.nuke-ide/settings.json`. It verifies
- * passive saved-output rendering, explicit target selection, stock Run All
- * execution, standard nbformat 4.5 save output, Monaco edit persistence,
- * kernel restart clearing variables, and clean shutdown.
+ * Launches its own disposable browser backend with a staged built-in plugin
+ * directory, a temp workspace containing `native-smoke.ipynb`, and a
+ * disposable Python target configured through workspace
+ * `.nuke-ide/settings.json`. It verifies passive saved-output rendering,
+ * explicit target selection, stock Run All execution, standard nbformat 4.5
+ * save output, Monaco edit persistence, kernel restart clearing variables, and
+ * clean shutdown.
  *
- * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_PROFILE_E2E.md`.
+ * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_E2E.md`.
  */
 
 test.skip(
     !process.env.NUKE_NOTEBOOK_E2E,
-    'set NUKE_NOTEBOOK_E2E=1 to run the native notebook profile E2E (also needs a built browser bundle, downloaded plugins, and a Python notebook target)'
+    'set NUKE_NOTEBOOK_E2E=1 to run the native notebook E2E (also needs a built browser bundle, downloaded plugins, and a Python notebook target)'
 );
 
 const SAVED_OUTPUT_TEXT = 'saved passive output before execution';
 const EDITED_COMMENT = '# edited in ui';
 const REQUIRED_PLUGINS = ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'];
-const FORBIDDEN_PLUGINS = ['ms-python.python', 'ms-toolsai.jupyter'];
 
-test.describe('native notebook profile', () => {
+test.describe('native notebook execution', () => {
     test('runs, saves, edits, and restarts a notebook with native execution', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let target: NotebookPythonTarget | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             target = await ensureNotebookPythonTarget();
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 pythonTargetPath: target.executable,
@@ -70,12 +69,9 @@ test.describe('native notebook profile', () => {
                 }
             });
 
-            const pluginIds = assertProfilePlugins(launcher.stagedPluginsDir, 'native', preflight.repoRoot);
+            const pluginIds = assertPlugins(launcher.stagedPluginsDir, preflight.repoRoot);
             for (const required of REQUIRED_PLUGINS) {
                 expect(pluginIds, `required staged plugin ${required} missing`).toContain(required);
-            }
-            for (const forbidden of FORBIDDEN_PLUGINS) {
-                expect(pluginIds, `forbidden plugin ${forbidden} present in native staging`).not.toContain(forbidden);
             }
 
             const workspace = launcher.workspace;
@@ -202,11 +198,11 @@ test.describe('native notebook profile', () => {
                 try {
                     const result = await launcher.cleanup({ preserve: failed });
                     if (result.preservedPath) {
-                        console.log(`[notebook-profile] preserved artifacts at ${result.preservedPath}`);
+                        console.log(`[notebook] preserved artifacts at ${result.preservedPath}`);
                     }
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }
@@ -215,7 +211,7 @@ test.describe('native notebook profile', () => {
                     await target.cleanup({ preserve: failed && process.env[NUKE_KEEP_NOTEBOOK_ARTIFACTS_ENV] === '1' });
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] python target cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }

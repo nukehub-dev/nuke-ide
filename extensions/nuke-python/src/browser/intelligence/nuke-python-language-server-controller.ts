@@ -181,27 +181,6 @@ export class NukePythonLanguageServerController {
                     return { ok: false, error: this.pendingStartError(token) };
                 }
             }
-            let profile;
-            try {
-                profile = await this.frontend.getProfileInfo();
-            } catch {
-                return {
-                    ok: false,
-                    error: workspaceErrorMessage('failed', 'Could not read the Nuke Python plugin profile.')
-                };
-            }
-            if (!this.isPendingStartCurrent(token)) {
-                return { ok: false, error: this.pendingStartError(token) };
-            }
-            if (!profile?.nukeToolsActive) {
-                return {
-                    ok: false,
-                    error: workspaceErrorMessage(
-                        'denied',
-                        'The Python language server requires the Nuke Python action-owner profile (bridge or native).'
-                    )
-                };
-            }
             let result: PythonLanguageServerStartResult;
             try {
                 result = await this.frontend.startLanguageServer({

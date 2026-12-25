@@ -10,9 +10,9 @@ import {
     writeNotebook,
     writeWorkspaceSettings,
     type NotebookDocument,
-    type NotebookProfileLauncher,
+    type NotebookLauncher,
     type NotebookPythonTarget
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 import { openFileByQuickOpen, runCommand } from './helpers';
 
 /**
@@ -1634,7 +1634,7 @@ export interface CleanErrorResult {
     readonly baselineCellToolbarReact: number;
 }
 
-export function assertCleanWorkbenchErrors(pageErrors: readonly string[], launchers: readonly NotebookProfileLauncher[]): CleanErrorResult {
+export function assertCleanWorkbenchErrors(pageErrors: readonly string[], launchers: readonly NotebookLauncher[]): CleanErrorResult {
     const baselineDep0205 = pageErrors.filter(isKnownBaselineDep0205).length;
     const baselinePunycode = pageErrors.filter(isKnownBaselinePunycodeDeprecation).length;
     const baselineCellToolbarReact = pageErrors.filter(isKnownBaselineCellToolbarReactWarning).length;
@@ -1681,7 +1681,7 @@ export function annotateBaselineNoise(testInfo: TestInfo, result: CleanErrorResu
 export async function finalizeWorkbenchResources(
     testInfo: TestInfo,
     pageErrors: readonly string[],
-    launchers: ReadonlyArray<NotebookProfileLauncher | undefined>,
+    launchers: ReadonlyArray<NotebookLauncher | undefined>,
     targets: ReadonlyArray<NotebookPythonTarget | undefined>,
     failed: boolean
 ): Promise<void> {

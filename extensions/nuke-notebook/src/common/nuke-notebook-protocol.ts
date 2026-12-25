@@ -278,14 +278,10 @@ export type NotebookEventPayload =
 
 export type NotebookServerEvent = NotebookEventEnvelope & NotebookEventPayload;
 
-/** Backend runtime/profile readiness for this connection. */
+/** Backend runtime readiness for this connection. */
 export interface NotebookRuntimeInfo {
     ready: boolean;
     message?: string;
-    /** Active Open VSX plugin profile from NUKE_PLUGIN_PROFILE (defaults to native). */
-    profile?: string;
-    /** True when a native notebook execution profile (`native` or `native-with-python`) owns execution. */
-    nativeExecution?: boolean;
 }
 
 /** Request to create a new notebook file without replacing an existing path. */

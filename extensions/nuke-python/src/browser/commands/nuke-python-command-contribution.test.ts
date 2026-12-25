@@ -213,7 +213,6 @@ function createHarness(options: Partial<HarnessState> = {}) {
     const outputListeners: ((event: any) => void)[] = [];
     const exitListeners: ((event: any) => void)[] = [];
     const frontend = {
-        getProfileInfo: vi.fn(async (): Promise<any> => ({ profile: 'native', nukeToolsActive: true })),
         runFile: vi.fn(async (): Promise<any> => ({ ok: true, runId: 'run-1' })),
         startRepl: vi.fn(async (): Promise<any> => ({ ok: true, replId: 'repl-1' })),
         executeRepl: vi.fn(async (): Promise<any> => ({ ok: true })),
@@ -338,7 +337,7 @@ function createHarness(options: Partial<HarnessState> = {}) {
 }
 
 describe('NukePythonCommandContribution', () => {
-    it('registers all commands always and gates visible menu/toolbar actions on profile and python language', () => {
+    it('registers all commands always and scopes visible menu/toolbar actions to python editors', () => {
         const harness = createHarness();
         expect([...harness.registeredCommands.keys()].sort()).toEqual(
             [
@@ -370,18 +369,13 @@ describe('NukePythonCommandContribution', () => {
             pythonMenuActions
                 .filter((entry) => entry.item.commandId.startsWith('nuke.python.') && entry.item.when === undefined)
                 .map((entry) => entry.item.commandId)
-        ).toHaveLength(10);
-        expect(
-            pythonMenuActions
-                .filter((entry) => entry.item.when === 'nukePython.toolsActive')
-                .map((entry) => entry.item.commandId)
-                .sort()
-        ).toEqual(['nuke.python.showLanguageServerStatus', 'nuke.python.startLanguageServer', 'nuke.python.stopLanguageServer']);
+        ).toHaveLength(13);
+        expect(pythonMenuActions.every((entry) => entry.item.when === undefined)).toBe(true);
         const editorMenuActions = harness.menuActions.filter((entry) => entry.path[0] === 'editor_context_menu');
         expect(editorMenuActions.length).toBe(9);
-        expect(editorMenuActions.every((entry) => entry.item.when === 'nukePython.toolsActive && editorLangId == python')).toBe(true);
+        expect(editorMenuActions.every((entry) => entry.item.when === 'editorLangId == python')).toBe(true);
         expect(harness.toolbarItems.length).toBe(5);
-        expect(harness.toolbarItems.every((item) => item.when === 'nukePython.toolsActive && resourceLangId == python')).toBe(true);
+        expect(harness.toolbarItems.every((item) => item.when === 'resourceLangId == python')).toBe(true);
     });
 
     it('runs the active Python file with configured structured arguments and output header', async () => {
@@ -845,12 +839,6 @@ describe('NukePythonCommandContribution', () => {
         await untrusted.run('startLanguageServer');
         expect(untrusted.messageService.error).toHaveBeenCalledWith('The Python language server requires a trusted workspace.');
         expect(untrusted.languageServerController.start).not.toHaveBeenCalled();
-
-        const legacyProfile = createHarness();
-        legacyProfile.frontend.getProfileInfo.mockResolvedValue({ profile: 'legacy', nukeToolsActive: false });
-        await legacyProfile.run('startLanguageServer');
-        expect(legacyProfile.messageService.error).toHaveBeenCalledWith(expect.stringContaining('action-owner profile'));
-        expect(legacyProfile.languageServerController.start).not.toHaveBeenCalled();
 
         const noWorkspace = createHarness();
         noWorkspace.workspaceService.roots = Promise.resolve([]);

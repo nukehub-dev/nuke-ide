@@ -4,14 +4,14 @@ import * as path from 'path';
 import {
     NotebookHarnessPrerequisiteError,
     filterPageErrors,
-    launchNotebookProfile,
-    preflightNotebookProfile,
+    launchNotebook,
+    preflightNotebook,
     readNotebookFile,
     scanNotebookServerErrors,
     writeNativeSmokeNotebook,
     writeWorkspaceSettings,
-    type NotebookProfileLauncher
-} from './notebook-profile-launcher';
+    type NotebookLauncher
+} from './notebook-launcher';
 import { collectErrors, runCommand, waitForWorkbench } from './helpers';
 
 /**
@@ -24,7 +24,7 @@ import { collectErrors, runCommand, waitForWorkbench } from './helpers';
  * the existing notebook bytes through cancellation and overwrite-confirmation
  * cancellation, and save a new notebook through Save As.
  *
- * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_PROFILE_E2E.md`.
+ * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_E2E.md`.
  */
 
 test.skip(
@@ -38,15 +38,14 @@ const OMITTED_SUFFIX_NOTEBOOK = 'saved-without-suffix.ipynb';
 
 test.describe('notebook creation safety', () => {
     test('creates untitled notebooks without overwriting existing files and exposes one create command', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -250,11 +249,11 @@ test.describe('notebook creation safety', () => {
                 try {
                     const result = await launcher.cleanup({ preserve: failed });
                     if (result.preservedPath) {
-                        console.log(`[notebook-profile] preserved artifacts at ${result.preservedPath}`);
+                        console.log(`[notebook] preserved artifacts at ${result.preservedPath}`);
                     }
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }

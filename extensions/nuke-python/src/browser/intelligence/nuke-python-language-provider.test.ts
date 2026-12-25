@@ -92,9 +92,8 @@ import { NukePythonLanguageServerState } from './nuke-python-language-server-sta
 
 const TARGET = { id: 'target-1', kind: 'venv' as const, displayName: 'Project', revision: 'rev-1' };
 
-function createHarness(profileInfo: { nukeToolsActive: boolean } = { nukeToolsActive: true }) {
+function createHarness() {
     const frontend = {
-        getProfileInfo: vi.fn(async () => ({ profile: 'native', ...profileInfo })),
         complete: vi.fn(async () => ({
             ok: true,
             items: [{ label: 'sum', kind: 'function', detail: 'def sum', documentation: 'Sum values', insertText: 'sum' }]
@@ -134,16 +133,7 @@ beforeEach(() => {
 });
 
 describe('NukePythonLanguageProvider', () => {
-    it('does not register providers when Nuke Python does not own editor actions', async () => {
-        const { provider } = createHarness({ nukeToolsActive: false });
-        await provider.initialize();
-        expect(mocks.registerCompletionItemProvider).not.toHaveBeenCalled();
-        expect(mocks.registerHoverProvider).not.toHaveBeenCalled();
-        expect(mocks.registerDefinitionProvider).not.toHaveBeenCalled();
-        provider.dispose();
-    });
-
-    it('registers target-aware completion, hover and definition providers when active', async () => {
+    it('registers target-aware completion, hover and definition providers', async () => {
         const { provider, frontend } = createHarness();
         await provider.initialize();
         expect(mocks.registerCompletionItemProvider).toHaveBeenCalledWith('python', expect.any(Object));

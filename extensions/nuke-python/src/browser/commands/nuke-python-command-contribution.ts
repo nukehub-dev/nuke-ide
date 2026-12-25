@@ -29,10 +29,7 @@
  * Commands, menus and editor toolbar contributions for Nuke Python.
  *
  * Commands are always registered for the palette. Visible editor context menu
- * and toolbar actions are gated on `nukePython.toolsActive`, which is true
- * only in the `bridge` and `native` action-owner profiles: `legacy` and
- * `native-with-python` keep the Microsoft Python plugin in charge and
- * `minimal` prunes optional native extensions. No command executes Python
+ * and toolbar actions are shown for Python editors. No command executes Python
  * work on workbench boot or folder open.
  *
  * @module nuke-python/browser/commands
@@ -87,7 +84,6 @@ import {
     NUKE_PYTHON_COMMAND_IDS,
     NUKE_PYTHON_COMMAND_LABELS,
     RUFF_MARKER_OWNER,
-    TOOLS_MENU_ACTIVE_WHEN,
     validatePytestInputTarget
 } from './nuke-python-command-model';
 
@@ -251,7 +247,7 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
     registerMenus(menus: MenuModelRegistry): void {
         const pythonMenu = [...NukeMenus.TOOLS, '8_python'];
         menus.registerSubmenu(pythonMenu, 'Python');
-        const entries: { command: Command; order: string; when?: string }[] = [
+        const entries: { command: Command; order: string }[] = [
             { command: NUKE_PYTHON_COMMANDS.runFile, order: 'a' },
             { command: NUKE_PYTHON_COMMANDS.runSelection, order: 'b' },
             { command: NUKE_PYTHON_COMMANDS.startRepl, order: 'c' },
@@ -262,16 +258,15 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
             { command: NUKE_PYTHON_COMMANDS.lintDocument, order: 'h' },
             { command: NUKE_PYTHON_COMMANDS.discoverTests, order: 'i' },
             { command: NUKE_PYTHON_COMMANDS.runTests, order: 'j' },
-            { command: NUKE_PYTHON_COMMANDS.startLanguageServer, order: 'k', when: TOOLS_MENU_ACTIVE_WHEN },
-            { command: NUKE_PYTHON_COMMANDS.stopLanguageServer, order: 'l', when: TOOLS_MENU_ACTIVE_WHEN },
-            { command: NUKE_PYTHON_COMMANDS.showLanguageServerStatus, order: 'm', when: TOOLS_MENU_ACTIVE_WHEN }
+            { command: NUKE_PYTHON_COMMANDS.startLanguageServer, order: 'k' },
+            { command: NUKE_PYTHON_COMMANDS.stopLanguageServer, order: 'l' },
+            { command: NUKE_PYTHON_COMMANDS.showLanguageServerStatus, order: 'm' }
         ];
         for (const entry of entries) {
             menus.registerMenuAction(pythonMenu, {
                 commandId: entry.command.id,
                 label: entry.command.label,
-                order: entry.order,
-                ...(entry.when ? { when: entry.when } : {})
+                order: entry.order
             });
         }
         const editorMenu = [...EDITOR_CONTEXT_MENU, 'nuke_python'];
@@ -1118,16 +1113,6 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
             return;
         }
         if (!(await this.ensureTrusted('The Python language server'))) {
-            return;
-        }
-        let profile;
-        try {
-            profile = await this.frontend.getProfileInfo();
-        } catch {
-            profile = undefined;
-        }
-        if (!profile?.nukeToolsActive) {
-            await this.messageService.error('The Python language server requires the Nuke Python action-owner profile (bridge or native).');
             return;
         }
         const target = await this.resolveActiveTarget();

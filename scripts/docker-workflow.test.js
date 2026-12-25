@@ -84,59 +84,64 @@ function fakeNodeScript(body) {
     return `#!${process.execPath}\n${body}`;
 }
 
-describe('Docker workflow plugin profile coverage', () => {
-    it('builds and smokes legacy and native profiles through a profile matrix', () => {
+describe('Docker workflow', () => {
+    it('builds and smoke tests a single image without plugin profiles', () => {
         const workflow = read('.github/workflows/docker.yml');
-        expect(workflow).toMatch(/fail-fast:\s*false/);
-        expect(workflow).toMatch(/plugin_profile:\s*legacy\s*\n\s*mismatch_profile:\s*native/);
-        expect(workflow).toMatch(/plugin_profile:\s*native\s*\n\s*mismatch_profile:\s*legacy/);
-        expect(workflow).toContain('snapshot_artifact: dependency-snapshot\n');
-        expect(workflow).toContain('snapshot_artifact: dependency-snapshot-native\n');
-        expect(workflow).toContain('IMAGE: nuke-ide:${{ matrix.plugin_profile }}');
-        expect(workflow).toContain('NUKE_PLUGIN_PROFILE: ${{ matrix.plugin_profile }}');
-        expect(workflow).toContain('--build-arg NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE"');
-        expect(workflow).toContain('-e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE"');
-        expect(workflow).toContain('name: ${{ matrix.snapshot_artifact }}');
+        expect(workflow).not.toMatch(/matrix/i);
+        expect(workflow).not.toMatch(/plugin[ _-]?profile/i);
+        expect(workflow).toMatch(/^  build-and-smoke-test:$/m);
+        expect(workflow).toContain('IMAGE: nuke-ide:latest');
+        expect(workflow).toContain('name: dependency-snapshot');
+        expect(workflow).not.toContain('dependency-snapshot-native');
+        expect(workflow).toContain("'scripts/plugin-inventory.js'");
+        expect(workflow).toContain("'scripts/download-plugins.js'");
+        expect(workflow).toContain('name: Build image');
+        expect(workflow).toContain('docker build');
     });
 
-    it('verifies runtime profile matching, fail-closed mismatch, and profile plugin inventory', () => {
+    it('verifies the runtime plugin contract and deployed inventory manifest', () => {
         const workflow = read('.github/workflows/docker.yml');
-        expect(workflow).toContain('check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json');
-        expect(workflow).toContain('does not match the deployed plugin profile');
-        expect(workflow).toContain('printf "%s" "$NUKE_PLUGIN_PROFILE"');
-        expect(workflow).toMatch(/ms-\(python\|toolsai\)/);
-        expect(workflow).toContain('ms-python.python');
-        expect(workflow).toContain('ms-toolsai.jupyter');
-        expect(workflow).toContain('vscode.ipynb');
-        expect(workflow).toContain('vscode.builtin-notebook-renderers');
-        expect(workflow).toContain('pkief.material-icon-theme');
-        expect(workflow).toContain('notebookExecution !== true');
-        expect(workflow).toContain('notebookExecution !== false');
+        expect(workflow).toContain(
+            'node ../../scripts/plugin-inventory.js check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json'
+        );
+        expect(workflow).toContain('plugins/.nuke-plugins.json');
+        expect(workflow).toContain('manifest.schema !== 1');
+        expect(workflow).toContain('JSON.stringify(listed) !== JSON.stringify(dirs)');
+        for (const id of ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme']) {
+            expect(workflow).toContain(id);
+        }
         expect(workflow).toContain('Smoke test the IDE server');
-        expect(workflow).toMatch(/docker run -d -[^\n]*-e NUKE_PLUGIN_PROFILE="\$NUKE_PLUGIN_PROFILE"/);
+        expect(workflow).toMatch(/docker run -d -[^\n]*-p 3000:3000 "\$IMAGE"/);
     });
 
-    it('keeps scheduled failure reporting and native product defaults', () => {
+    it('keeps scheduled failure reporting and profile-free container wiring', () => {
         const workflow = read('.github/workflows/docker.yml');
         expect(workflow).toContain('needs: [build-and-smoke-test]');
         expect(workflow).toContain("if: failure() && github.event_name == 'schedule'");
         expect(workflow).toContain("const title = 'Weekly docker smoke build failed';");
         expect(workflow).toContain("const labels = ['ci', 'upstream-regression'];");
+        expect(workflow).toContain('Verify deployed plugin inventory');
+        expect(workflow).toContain('Smoke test the converter stack');
+        expect(workflow).toContain('"Verify deployed plugin inventory" and "Smoke test the converter stack" steps first');
+        expect(workflow).toContain('dependency-snapshot');
+        expect(workflow).toContain('artifact against the last green one');
 
         const dockerfile = read('applications/docker/Dockerfile');
-        const profileDefaults = dockerfile.match(/^ARG NUKE_PLUGIN_PROFILE=.+$/gm) || [];
-        expect(profileDefaults).toEqual(['ARG NUKE_PLUGIN_PROFILE=native', 'ARG NUKE_PLUGIN_PROFILE=native']);
+        expect(dockerfile).not.toMatch(/profile/i);
+        expect(dockerfile).toContain('node scripts/plugin-inventory.js stage --source plugins --out .plugins-runtime');
+        expect(dockerfile).toContain('test -f plugins/.nuke-plugins.json');
+        expect(dockerfile).toContain(
+            'node ../../scripts/plugin-inventory.js check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json'
+        );
+        expect(dockerfile).toContain('exec node ../../node_modules/.bin/theia start');
 
         const compose = read('applications/docker/compose.yml');
-        const forwardedDefaults = compose.match(/NUKE_PLUGIN_PROFILE: \$\{NUKE_PLUGIN_PROFILE:-native\}/g) || [];
-        expect(forwardedDefaults).toHaveLength(2);
-
-        const pluginProfiles = read('scripts/plugin-profiles.js');
-        expect(pluginProfiles).toContain("const DEFAULT_PROFILE = 'native';");
-        expect(pluginProfiles).toContain("const DEFAULT_DOWNLOAD_PROFILE = 'native';");
+        expect(compose).not.toMatch(/profile/i);
+        expect(compose).toMatch(/NUKE_EXTENSIONS: \$\{NUKE_EXTENSIONS:-\}/);
+        expect(compose).toMatch(/NUKE_EXCLUDE_EXTENSIONS: \$\{NUKE_EXCLUDE_EXTENSIONS:-\}/);
     });
 
-    it('caches profile-native plugins for all Electron packaging platforms', () => {
+    it('caches plugins with profile-free keys for all Electron packaging platforms', () => {
         const workflow = read('.github/workflows/build.yml');
         const pluginCacheKeys = workflow
             .split('\n')
@@ -144,12 +149,11 @@ describe('Docker workflow plugin profile coverage', () => {
             .map((line) => line.trim());
         expect(pluginCacheKeys).toHaveLength(3);
         for (const key of pluginCacheKeys) {
-            expect(key).toContain('-plugins-v4-');
-            expect(key).toContain("${{ env.NUKE_PLUGIN_PROFILE || 'native' }}");
-            expect(key).not.toContain('legacy');
-            expect(key).toContain("${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}");
+            expect(key).toBe(
+                "key: ${{ runner.os }}-${{ runner.arch }}-plugins-v5-${{ hashFiles('package.json', 'scripts/plugin-inventory.js') }}"
+            );
         }
-        expect(workflow).not.toContain("|| 'legacy'");
+        expect(workflow).not.toContain('legacy');
     });
 
     it.skipIf(process.platform === 'win32')(
@@ -193,8 +197,7 @@ if (argv.includes('-i')) {
                     env: {
                         ...process.env,
                         PATH: `${hostBin}:${process.env.PATH || ''}`,
-                        NUKE_PLUGIN_PROFILE: 'native',
-                        IMAGE: 'nuke-ide:native',
+                        IMAGE: 'nuke-ide:latest',
                         DOCKER_CAPTURE_DIR: captureDir
                     },
                     encoding: 'utf8'
@@ -208,16 +211,15 @@ if (argv.includes('-i')) {
                         'run',
                         '--rm',
                         '-i',
-                        '-e',
-                        'NUKE_PLUGIN_PROFILE=native',
                         '-w',
                         '/opt/nuke-ide',
                         '--entrypoint',
                         '/bin/bash',
-                        'nuke-ide:native',
+                        'nuke-ide:latest',
                         '-se'
                     ])
                 );
+                expect(argv).not.toContain('-e');
                 expect(argv).not.toContain('-c');
                 const containerScript = fs.readFileSync(path.join(captureDir, 'stdin.sh'), 'utf8');
                 expect(containerScript).toContain("pip install -q pytest\npython - <<'PY'\n");

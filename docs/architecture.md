@@ -74,6 +74,8 @@ Many extensions rely on Python backends:
 2. Extensions spawn Python processes via RPC to perform heavy computation (OpenMC runs, VTK file conversion, mesh processing); the frontend renders VTK output natively with three.js.
 3. Output is streamed back to the IDE and displayed in terminals or custom widgets.
 
+Notebook and Python workflows are native: `nuke-notebook` runs standard `.ipynb` files through local Python target sessions and `nuke-python` owns Python file actions and intelligence. NukeIDE ships no Microsoft Python/Jupyter compatibility providers or plugin profiles; the app loads a single pinned built-in Open VSX plugin inventory (built-in extension pack and icon theme) staged per launch. Unsupported Jupyter workflows use external JupyterLab, and personally installed extensions stay untouched. See [Compatibility and trust](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin inventory](../extensions/nuke-notebook/docs/dev/plugin-inventory.md).
+
 ## Documentation Architecture
 
 NukeIDE's documentation is read **inside the IDE** by the native docs widget (`extensions/nuke-docs`, opened via Help → Documentation):

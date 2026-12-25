@@ -8,14 +8,16 @@ import { classifyReadinessResponse, isNativeExecutionAvailable, subscribeNoteboo
 
 describe('notebook readiness helpers', () => {
     it('classifies well-formed readiness responses', () => {
-        expect(classifyReadinessResponse({ ready: true, nativeExecution: true })).toBe('enabled');
-        expect(classifyReadinessResponse({ ready: true, nativeExecution: true, profile: 'native', message: 'Ready' })).toBe('enabled');
-        expect(classifyReadinessResponse({ ready: false, nativeExecution: true, profile: 'native' })).toBe('helper-unavailable');
-        expect(classifyReadinessResponse({ ready: false, nativeExecution: false, profile: 'legacy' })).toBe('disabled');
-        expect(classifyReadinessResponse({ ready: true, nativeExecution: true, futureField: 1 })).toBe('enabled');
+        expect(classifyReadinessResponse({ ready: true })).toBe('enabled');
+        expect(classifyReadinessResponse({ ready: true, message: 'Local Python helper available' })).toBe('enabled');
+        expect(classifyReadinessResponse({ ready: false })).toBe('helper-unavailable');
+        expect(classifyReadinessResponse({ ready: false, message: 'Local Python helper script is unavailable.' })).toBe(
+            'helper-unavailable'
+        );
+        expect(classifyReadinessResponse({ ready: true, futureField: 1 })).toBe('enabled');
     });
 
-    it('classifies malformed or contradictory readiness responses as errors', () => {
+    it('classifies malformed readiness responses as errors', () => {
         const malformed: unknown[] = [
             null,
             undefined,
@@ -24,14 +26,10 @@ describe('notebook readiness helpers', () => {
             'ready',
             42,
             true,
-            { ready: true },
-            { nativeExecution: true },
-            { ready: 'true', nativeExecution: true },
-            { ready: true, nativeExecution: 'true' },
-            { ready: 1, nativeExecution: 0 },
-            { ready: true, nativeExecution: false },
-            { ready: false, nativeExecution: false, message: 7 },
-            { ready: false, nativeExecution: false, profile: null }
+            { ready: 'true' },
+            { ready: true, message: 7 },
+            { ready: false, message: null },
+            { message: 'ready' }
         ];
         for (const response of malformed) {
             expect(classifyReadinessResponse(response), JSON.stringify(response)).toBe('error');

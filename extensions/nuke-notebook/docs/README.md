@@ -7,8 +7,8 @@ Native scientific notebooks in NukeIDE. Nuke Notebook uses the existing **Jupyte
 - [Notebooks](user/notebooks.md) — Workbench interface, creating and opening notebooks, selecting an environment, running cells, saving and keyboard shortcuts.
 - [Scientific results](user/results.md) — outline navigation, output actions, charts, tables, pins and comparisons.
 - [Analysis recipes](user/analysis-recipes.md) — Analyze in Notebook handoffs for OpenMC, CAD, FESTIM, OpenFOAM and Visualizer.
-- [Compatibility and trust](user/compatibility.md) — Classic fallback, plugin profiles and execution providers, personal plugin conflicts, standard Jupyter interoperability, external JupyterLab fallback and passive-output safety.
-- [Plugin profiles](dev/profiles.md) — profile matrix, pinned compatibility downloads, staging/launch validation, extension-set pruning and personal plugin rules.
+- [Compatibility and trust](user/compatibility.md) — Classic fallback, native execution and plugin inventory, personal plugin handling, standard Jupyter interoperability, external JupyterLab fallback and passive-output safety.
+- [Plugin inventory](dev/plugin-inventory.md) — single built-in plugin inventory, isolated download verification, per-launch staging, packaged runtime validation and minimal builds.
 - [Native controller](dev/native-controller.md) — Theia kernel adapter, execution queue and document identity.
 - [Runtime](dev/runtime.md) — Python helper framing, target execution, lifecycle and cleanup.
 - [Files and trust](dev/files-and-trust.md) — standard nbformat contract, reliable saves and passive output policy.
@@ -17,10 +17,10 @@ Native scientific notebooks in NukeIDE. Nuke Notebook uses the existing **Jupyte
 ## Quick start
 
 1. Open an existing standard `.ipynb` file or create one with **New Jupyter Notebook**; existing notebooks open without conversion. Notebooks use the **Workbench** interface by default. Set `"nuke.notebook.interface": "classic"` in user settings or `.nuke-ide/settings.json` and reopen the notebook to keep the stock Theia toolbar. Invalid preference values and Workbench render failures fall back to Classic automatically.
-2. Select a Python environment with **Select Kernel**. In native execution profiles (`native` and `native-with-python`), **Nuke Notebook: Choose Notebook Environment** opens the Nuke target picker with target path, Python version, notebook readiness and explicit install preview; **Nuke Notebook: Use Workspace Environment** switches to the workspace environment.
+2. Select a Python environment with **Select Kernel**. Native notebook execution is the only runtime route: **Nuke Notebook: Choose Notebook Environment** opens the Nuke target picker with target path, Python version, notebook readiness and explicit install preview; **Nuke Notebook: Use Workspace Environment** switches to the workspace environment.
 3. Run a cell or **Run All**. The notebook stays on its live interpreter until you explicitly switch; switching asks before losing variables.
 4. Save (or use **Save As** for an untitled notebook) and reopen the file in NukeIDE or JupyterLab. Code, Markdown, raw cells, cell IDs, metadata and saved outputs round-trip as standard nbformat 4.
 
-See [Notebooks](user/notebooks.md) for keyboard shortcuts and saving details, and [Compatibility and trust](user/compatibility.md) for fallback, profiles and unsupported workflows.
+See [Notebooks](user/notebooks.md) for keyboard shortcuts and saving details, and [Compatibility and trust](user/compatibility.md) for fallback, plugin inventory, personal plugin handling and unsupported workflows.
 
 Nuke Notebook is optional and can be excluded with `NUKE_EXCLUDE_EXTENSIONS=nuke-notebook`. Existing Jupyter servers and non-Python kernels stay editable; native execution is limited to verified local Python targets.

@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v4-${{ env.NUKE_PLUGIN_PROFILE || 'native' }}-${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v5-${{ hashFiles('package.json', 'scripts/plugin-inventory.js') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -144,7 +144,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v4-${{ env.NUKE_PLUGIN_PROFILE || 'native' }}-${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v5-${{ hashFiles('package.json', 'scripts/plugin-inventory.js') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: plugins
-          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v4-${{ env.NUKE_PLUGIN_PROFILE || 'native' }}-${{ hashFiles('package.json', 'scripts/compatibility-plugins.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-plugins-v5-${{ hashFiles('package.json', 'scripts/plugin-inventory.js') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile

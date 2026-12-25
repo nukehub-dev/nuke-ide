@@ -28,8 +28,7 @@
 /**
  * Target-aware Monaco language providers for standalone Python editors.
  *
- * Registers completion, hover and definition providers only when the active
- * plugin profile gives Nuke Python visible action ownership (bridge/native).
+ * Registers completion, hover and definition providers for Python editors.
  * Providers resolve the selected Core target for every request, send the
  * unsaved editor source to the backend helper, and never expose interpreter
  * paths or mutate documents.
@@ -93,18 +92,9 @@ export class NukePythonLanguageProvider implements Disposable {
     private registered = false;
     private disposed = false;
 
-    /** Register providers after confirming the backend profile is an action-owner profile. */
+    /** Register the Monaco completion, hover and definition providers. */
     async initialize(): Promise<void> {
         if (this.registered || this.disposed) {
-            return;
-        }
-        let info;
-        try {
-            info = await this.frontend.getProfileInfo();
-        } catch {
-            return;
-        }
-        if (this.disposed || !info?.nukeToolsActive || this.registered) {
             return;
         }
         this.registered = true;

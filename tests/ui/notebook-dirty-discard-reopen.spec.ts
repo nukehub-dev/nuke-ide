@@ -3,14 +3,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     NotebookHarnessPrerequisiteError,
-    launchNotebookProfile,
-    preflightNotebookProfile,
+    launchNotebook,
+    preflightNotebook,
     readNotebookFile,
     scanNotebookServerErrors,
     writeNotebook,
     writeWorkspaceSettings,
-    type NotebookProfileLauncher
-} from './notebook-profile-launcher';
+    type NotebookLauncher
+} from './notebook-launcher';
 import { collectErrors, openFileByQuickOpen, waitForWorkbench } from './helpers';
 import {
     annotateBaselineNoise,
@@ -29,7 +29,7 @@ import {
  * Quick Open; reopening must resolve the new model and all cell URIs and show
  * the original disk content.
  *
- * Enable with NUKE_NOTEBOOK_E2E=1; see tests/ui/NOTEBOOK_PROFILE_E2E.md.
+ * Enable with NUKE_NOTEBOOK_E2E=1; see tests/ui/NOTEBOOK_E2E.md.
  */
 
 test.skip(
@@ -44,15 +44,14 @@ const ORIGINAL_CELL_TEXT = 'print("original cell 9")';
 
 test.describe('notebook dirty discard reopen', () => {
     test('discards dirty changes on close and reopens the original notebook without stale model state', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),

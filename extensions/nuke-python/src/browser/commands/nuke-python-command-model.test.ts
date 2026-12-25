@@ -48,7 +48,6 @@ import {
     NUKE_PYTHON_COMMAND_CATEGORY,
     NUKE_PYTHON_COMMAND_IDS,
     NUKE_PYTHON_COMMAND_LABELS,
-    TOOLS_MENU_ACTIVE_WHEN,
     validatePytestInputTarget
 } from './nuke-python-command-model';
 
@@ -60,7 +59,7 @@ const TARGET: PythonTargetRef = {
 };
 
 describe('nuke-python command model', () => {
-    it('defines the expected command ids, labels, and gated when expressions', () => {
+    it('defines the expected command ids, labels, and python-only when expressions', () => {
         expect(NUKE_PYTHON_COMMAND_IDS).toEqual({
             runFile: 'nuke.python.runFile',
             runSelection: 'nuke.python.runSelection',
@@ -92,11 +91,8 @@ describe('nuke-python command model', () => {
             'Stop Python Language Server',
             'Show Python Language Server Status'
         ]);
-        expect(EDITOR_TOOLBAR_WHEN).toContain('nukePython.toolsActive');
-        expect(EDITOR_TOOLBAR_WHEN).toContain('python');
-        expect(EDITOR_MENU_WHEN).toContain('nukePython.toolsActive');
-        expect(EDITOR_MENU_WHEN).toContain('editorLangId == python');
-        expect(TOOLS_MENU_ACTIVE_WHEN).toBe('nukePython.toolsActive');
+        expect(EDITOR_TOOLBAR_WHEN).toBe('resourceLangId == python');
+        expect(EDITOR_MENU_WHEN).toBe('editorLangId == python');
     });
 
     it('detects notebook cells and python documents', () => {

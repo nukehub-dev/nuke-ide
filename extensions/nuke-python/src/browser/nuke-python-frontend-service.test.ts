@@ -27,32 +27,11 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@theia/core/lib/browser/context-key-service', () => ({ ContextKeyService: Symbol('ContextKeyService') }));
-
 import type { NukePythonBackendServiceInterface } from '../common/nuke-python-protocol';
-import { NUKE_PYTHON_TOOLS_ACTIVE_KEY, NukePythonFrontendService } from './nuke-python-frontend-service';
-
-function createContextKeys() {
-    const values = new Map<string, unknown>();
-    const keys: { key: string; get: () => unknown; set: ReturnType<typeof vi.fn> }[] = [];
-    const createKey = vi.fn((key: string, initial: unknown) => {
-        values.set(key, initial);
-        const record = {
-            key,
-            get: () => values.get(key),
-            set: vi.fn((value: unknown) => {
-                values.set(key, value);
-            })
-        };
-        keys.push(record);
-        return record;
-    });
-    return { createKey, keys, values };
-}
+import { NukePythonFrontendService } from './nuke-python-frontend-service';
 
 function createBackend(overrides: Partial<NukePythonBackendServiceInterface> = {}): NukePythonBackendServiceInterface {
     return {
-        getProfileInfo: vi.fn(async () => ({ profile: 'native', nukeToolsActive: true })),
         runFile: vi.fn(async () => ({ ok: true, runId: 'run-1' })),
         startRepl: vi.fn(async () => ({ ok: true, replId: 'repl-1' })),
         executeRepl: vi.fn(async () => ({ ok: true })),
@@ -80,30 +59,8 @@ function createBackend(overrides: Partial<NukePythonBackendServiceInterface> = {
 }
 
 describe('NukePythonFrontendService', () => {
-    it('updates the nukePython.toolsActive context key from profile info', async () => {
-        const service = new NukePythonFrontendService();
-        const context = createContextKeys();
-        (service as unknown as { contextKeyService: typeof context }).contextKeyService = context;
-        const backend = createBackend();
-        service.setBackend(backend);
-        expect(await service.getProfileInfo()).toEqual({ profile: 'native', nukeToolsActive: true });
-        expect(context.createKey).toHaveBeenCalledWith(NUKE_PYTHON_TOOLS_ACTIVE_KEY, true);
-        expect(context.values.get(NUKE_PYTHON_TOOLS_ACTIVE_KEY)).toBe(true);
-
-        (backend.getProfileInfo as ReturnType<typeof vi.fn>).mockResolvedValue({ profile: 'legacy', nukeToolsActive: false });
-        expect(await service.refreshProfileContextKey()).toEqual({ profile: 'legacy', nukeToolsActive: false });
-        expect(context.values.get(NUKE_PYTHON_TOOLS_ACTIVE_KEY)).toBe(false);
-        expect(context.keys[0].set).toHaveBeenCalledWith(false);
-
-        (backend.getProfileInfo as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('lost'));
-        expect(await service.refreshProfileContextKey()).toBeUndefined();
-        expect(context.values.get(NUKE_PYTHON_TOOLS_ACTIVE_KEY)).toBe(false);
-    });
-
     it('forwards output/exit events and delegates RPC methods', async () => {
         const service = new NukePythonFrontendService();
-        const context = createContextKeys();
-        (service as unknown as { contextKeyService: typeof context }).contextKeyService = context;
         const backend = createBackend();
         service.setBackend(backend);
         const outputs: unknown[] = [];
@@ -168,8 +125,6 @@ describe('NukePythonFrontendService', () => {
 
     it('forwards language server events and delegates language server RPCs', async () => {
         const service = new NukePythonFrontendService();
-        const context = createContextKeys();
-        (service as unknown as { contextKeyService: typeof context }).contextKeyService = context;
         const backend = createBackend();
         service.setBackend(backend);
         const events: unknown[] = [];
@@ -221,13 +176,6 @@ describe('NukePythonFrontendService', () => {
         await expect(service.runFile({ targetId: 't', targetRevision: 'r', scriptPath: '/a.py', args: [], cwd: '/w' })).rejects.toThrow(
             /unavailable/
         );
-        expect(await service.refreshProfileContextKey()).toBeUndefined();
         service.dispose();
-    });
-
-    it('tolerates missing context key support', async () => {
-        const service = new NukePythonFrontendService();
-        service.setBackend(createBackend());
-        expect(await service.refreshProfileContextKey()).toEqual({ profile: 'native', nukeToolsActive: true });
     });
 });

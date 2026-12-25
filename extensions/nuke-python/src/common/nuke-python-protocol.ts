@@ -257,12 +257,6 @@ export interface PytestRunResult {
     error?: string;
 }
 
-export interface PythonProfileInfo {
-    profile: string;
-    /** True when Nuke Python owns visible editor actions in the active profile (`bridge` and `native`). */
-    nukeToolsActive: boolean;
-}
-
 export interface PythonOutputEvent {
     schema: number;
     id: string;
@@ -287,7 +281,6 @@ export interface NukePythonClient {
 }
 
 export interface NukePythonBackendServiceInterface {
-    getProfileInfo(): Promise<PythonProfileInfo>;
     runFile(request: PythonRunRequest): Promise<PythonRunStart>;
     startRepl(request: PythonReplStartRequest): Promise<PythonReplStartResult>;
     executeRepl(request: PythonReplExecuteRequest): Promise<PythonReplExecuteResult>;

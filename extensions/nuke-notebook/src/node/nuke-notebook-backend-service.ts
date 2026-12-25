@@ -60,7 +60,6 @@ import {
     NotebookRuntimeInfo
 } from '../common/nuke-notebook-protocol';
 import type { PythonTargetResolution } from 'nuke-core/lib/common/python-target-protocol';
-import { isNativeNotebookExecutionProfile, normalizePluginProfile, NukePluginProfile } from 'nuke-core/lib/common/nuke-plugin-profile';
 import { createNotebookError, NotebookEventEmitter, NotebookSessionSupervisor } from './notebook-session-supervisor';
 import { createNotebookFileExclusive, readNotebookFileVersion, replaceNotebookFileConditional } from './notebook-file-writer';
 
@@ -84,56 +83,23 @@ function sanitizeEnvironment(environment: unknown): Record<string, string> {
 export class NotebookConnectionService implements NukeNotebookBackendServiceInterface {
     readonly ownerId: string;
 
-    protected readonly profile: NukePluginProfile;
-    protected readonly nativeExecution: boolean;
-
     constructor(
         private readonly supervisor: NotebookSessionSupervisor,
         private readonly lookup: PythonTargetLookup,
         private readonly client: NukeNotebookClient,
-        ownerId?: string,
-        options?: { profile?: string; nativeExecution?: boolean }
+        ownerId?: string
     ) {
         this.ownerId = ownerId && ownerId.length > 0 ? ownerId : randomUUID();
-        // Resolve the profile once per connection so readiness and execution
-        // gating can never disagree. The production module passes the resolved
-        // profile explicitly; direct construction derives it from the current
-        // environment.
-        this.profile = normalizePluginProfile(options?.profile ?? process.env.NUKE_PLUGIN_PROFILE);
-        this.nativeExecution = options?.nativeExecution ?? isNativeNotebookExecutionProfile(this.profile);
     }
 
     async getReadiness(): Promise<NotebookRuntimeInfo> {
-        const profile = this.profile;
-        const nativeExecution = this.nativeExecution;
         if (this.supervisor.isHelperAvailable()) {
-            return {
-                ready: nativeExecution,
-                message: nativeExecution
-                    ? 'Local Python helper available'
-                    : `Native notebook execution is off in the "${profile}" plugin profile.`,
-                profile,
-                nativeExecution
-            };
+            return { ready: true, message: 'Local Python helper available' };
         }
-        return {
-            ready: false,
-            message: 'Local Python helper script is unavailable.',
-            profile,
-            nativeExecution
-        };
+        return { ready: false, message: 'Local Python helper script is unavailable.' };
     }
 
     async startSession(request: StartSessionRequest): Promise<StartSessionResult> {
-        if (!this.nativeExecution) {
-            return {
-                ok: false,
-                error: createNotebookError(
-                    'unsupported',
-                    'Native notebook execution is disabled in this plugin profile. Use the compatible Jupyter route or start with NUKE_PLUGIN_PROFILE=native or native-with-python.'
-                )
-            };
-        }
         if (!request || request.workspaceTrusted !== true) {
             return { ok: false, error: createNotebookError('denied', 'Notebook execution requires a trusted workspace.') };
         }

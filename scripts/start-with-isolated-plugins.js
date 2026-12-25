@@ -1,29 +1,22 @@
 // @ts-check
 /**
- * Start a Theia app with a verified plugin profile.
+ * Start a Theia app with an isolated per-launch plugin directory.
  *
- * Unset NUKE_PLUGIN_PROFILE resolves to the native default. Launch always
- * stages and verifies a fresh per-launch plugin directory from the shared
- * `plugins` download, so a subsequent download cannot remove or replace
- * plugins under an active IDE. The wrapper passes the normalized profile to
- * the backend and removes only its own staging directory on exit or error.
+ * Launch always stages and verifies a fresh per-launch plugin directory from
+ * the shared `plugins` download, so a subsequent download cannot remove or
+ * replace plugins under an active IDE. The wrapper removes only its own
+ * staging directory on exit or error.
  */
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const {
-    downloadPluginsCommand,
-    normalizeProfileName,
-    resolveProfileName,
-    stagePluginDirectory,
-    validateProfileExtensionSet
-} = require('./plugin-profiles.js');
+const { downloadPluginsCommand, stagePluginDirectory, validateExtensionSet } = require('./plugin-inventory.js');
 
 const APP_NAMES = ['browser', 'electron'];
 
 /**
- * Validate inputs and resolve profile/plugin source expectations without
- * deleting or spawning anything.
+ * Validate inputs and resolve launch inputs without deleting or spawning
+ * anything.
  *
  * @param {{
  *   repoRoot: string;
@@ -35,7 +28,7 @@ const APP_NAMES = ['browser', 'electron'];
 function resolveStartPlan(options) {
     const { repoRoot, appDirName, passthroughArgs = [], env = process.env } = options;
     if (!appDirName) {
-        throw new Error('Usage: node scripts/start-with-plugin-profile.js <browser|electron> [theia args...]');
+        throw new Error('Usage: node scripts/start-with-isolated-plugins.js <browser|electron> [theia args...]');
     }
     if (!APP_NAMES.includes(appDirName)) {
         throw new Error(`Unknown application "${appDirName}". Known applications: ${APP_NAMES.join(', ')}`);
@@ -44,30 +37,23 @@ function resolveStartPlan(options) {
     if (!fs.existsSync(path.join(appDir, 'package.json'))) {
         throw new Error(`Application directory is missing a package.json: ${appDir}`);
     }
-    const rawProfile = env.NUKE_PLUGIN_PROFILE;
-    const explicitProfile = normalizeProfileName(rawProfile);
-    const effectiveProfile = resolveProfileName(rawProfile, { allowUnset: true });
     if (passthroughArgs.some((arg) => arg === '--plugins' || String(arg).startsWith('--plugins='))) {
-        throw new Error('Refusing duplicate plugin source: omit --plugins when using start-with-plugin-profile.js');
+        throw new Error('Refusing duplicate plugin source: omit --plugins when using start-with-isolated-plugins.js');
     }
     for (const key of ['THEIA_DEFAULT_PLUGINS', 'THEIA_PLUGINS']) {
         if (typeof env[key] === 'string' && env[key].trim()) {
-            throw new Error(`Refusing conflicting plugin source from ${key}; unset it before starting a profile launch`);
+            throw new Error(`Refusing conflicting plugin source from ${key}; unset it before starting`);
         }
     }
     const sharedPluginsDir = path.resolve(repoRoot, 'plugins');
     if (!fs.existsSync(sharedPluginsDir) || !fs.statSync(sharedPluginsDir).isDirectory()) {
-        throw new Error(`No downloaded plugins at ${sharedPluginsDir}. Run "${downloadPluginsCommand(effectiveProfile)}" first.`);
+        throw new Error(`No downloaded plugins at ${sharedPluginsDir}. Run "${downloadPluginsCommand()}" first.`);
     }
     const extensionSetPath = path.join(appDir, 'lib', 'extension-set.json');
-    const extensionSet = validateProfileExtensionSet(effectiveProfile, extensionSetPath);
+    const extensionSet = validateExtensionSet(extensionSetPath);
     return {
         appDir,
-        profile: effectiveProfile,
-        explicitProfile: explicitProfile || undefined,
-        effectiveProfile,
         extensionSet,
-        rawProfile,
         sharedPluginsDir,
         rootPackagePath: path.resolve(repoRoot, 'package.json')
     };
@@ -82,10 +68,9 @@ function resolveStartPlan(options) {
  * @param {string} repoRoot
  */
 function stageLaunchPlugins(plan, repoRoot) {
-    const profile = plan.profile || plan.effectiveProfile;
-    const stagingRoot = fs.mkdtempSync(path.join(repoRoot, `.plugins-run-${profile}-`));
+    const stagingRoot = fs.mkdtempSync(path.join(repoRoot, '.plugins-run-'));
     try {
-        stagePluginDirectory(profile, plan.rootPackagePath, plan.sharedPluginsDir, stagingRoot);
+        stagePluginDirectory(plan.rootPackagePath, plan.sharedPluginsDir, stagingRoot);
         return { pluginsDir: stagingRoot, staged: true };
     } catch (error) {
         fs.rmSync(stagingRoot, { recursive: true, force: true });
@@ -102,8 +87,6 @@ function main() {
     const relativePlugins = path.relative(plan.appDir, staged.pluginsDir).split(path.sep).join('/');
     const theiaBin = path.resolve(repoRoot, 'node_modules', '@theia', 'cli', 'bin', 'theia.js');
     const args = [theiaBin, 'start', `--plugins=local-dir:${relativePlugins}`, ...passthrough];
-    const childEnv = { ...process.env, NUKE_PLUGIN_PROFILE: plan.profile };
-    const child = spawn(process.execPath, args, { cwd: plan.appDir, stdio: 'inherit', env: childEnv });
     const cleanup = () => {
         if (staged.staged) {
             try {
@@ -113,11 +96,18 @@ function main() {
             }
         }
     };
+    let child;
+    try {
+        child = spawn(process.execPath, args, { cwd: plan.appDir, stdio: 'inherit', env: { ...process.env } });
+    } catch (error) {
+        cleanup();
+        throw error;
+    }
     const forward = (/** @type {NodeJS.Signals} */ signal) => child.kill(signal);
     process.on('SIGINT', () => forward('SIGINT'));
     process.on('SIGTERM', () => forward('SIGTERM'));
     child.on('error', (error) => {
-        console.error(`[start-with-plugin-profile] failed to launch Theia: ${error.message}`);
+        console.error(`[start-with-isolated-plugins] failed to launch Theia: ${error.message}`);
         cleanup();
         process.exitCode = 1;
     });
@@ -137,7 +127,7 @@ if (require.main === module) {
     try {
         main();
     } catch (error) {
-        console.error(`[start-with-plugin-profile] ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`[start-with-isolated-plugins] ${error instanceof Error ? error.message : String(error)}`);
         process.exit(1);
     }
 }

@@ -25,9 +25,9 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Rich results keep a canonical persisted MIME bundle separate from display projections; pins and comparisons are in-memory and never dirty the notebook. Provider/MIME selection is host-owned policy.
 - Requirements live in `src/common/packages.json` and mirror `extensions/nuke-core/src/common/package-registry.json` and `applications/docker/environment.yml`.
 - The `NotebookEnvironmentDeletionParticipant` registers with Core's `NukeEnvironmentDeletionRegistry` to report active notebook sessions using an environment before Core deletes it; matching uses target display name/path and never exposes executable launch records or stops sessions itself.
-- Native execution UI activates for the default `native` and `native-with-python` profiles; `legacy`/`bridge` keep the existing
-  Jupyter plugin route and `minimal` prunes optional native tools. Kernel registration waits for positive backend readiness
-  (`ready` and native execution enabled) and fails closed otherwise. See `docs/dev/native-controller.md` and `docs/dev/runtime.md`.
+- Native notebook execution is the only runtime route: there are no plugin profiles and no compatibility fallback route.
+  Kernel registration waits for positive backend readiness (`ready: true`) and fails closed while pending, helper-unavailable
+  or error. See `docs/dev/native-controller.md` and `docs/dev/runtime.md`.
 - `nuke.notebook.interface` (unset/`workbench` default, explicit `classic` opt-out) is read when a notebook editor is
   created and captured per editor; never recreate or migrate an open model on preference change. Invalid/unreadable values,
   preference-read failures and Workbench shell/toolbar render failures fall back safely to Classic for that editor.
@@ -35,22 +35,15 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   widget/model/serializer/Monaco/viewport mounted in an editor-local header/outline/viewport/inspector grid, preserves
   stock/contributed actions, uses scoped theme-token CSS, real accessible buttons, shared `Tooltip` and local-only layout
   preferences. See `docs/dev/notebook-ux.md#workbench-interface`.
-- Plugin profile staging and verification tools must refuse overlapping source/destination trees, symlinked or unmarked
+- Plugin inventory staging and verification tools must refuse overlapping source/destination trees, symlinked or unmarked
   non-empty outputs, symlinked plugin directories at any depth and plugins outside the pinned extension-pack inventory
   instead of deleting or copying them.
-  Standard `yarn download:plugins` resolves the default native built-ins only (built-in `.ipynb` serializer, notebook
-  renderers and Python grammar kept; no Microsoft providers), downloads into an isolated verified directory, and only
-  replaces `plugins/` after complete selected-inventory checks (required plugins, entrypoints, pins, allowed inventory,
-  symlink refusal); cleanup only omits/prunes confirmed build-owned pinned providers while preserving unrelated entries,
-  and symlinked plugin roots are refused. Compatibility providers come from the pinned manifest
-  (`scripts/compatibility-plugins.json`) through explicit profile downloads such as
-  `NUKE_PLUGIN_PROFILE=legacy yarn download:plugins` (or `--profile legacy`) for the explicit compatibility route and
-  rollback builds, and every retained provider must match its exact pinned version/complete closure across download,
-  staging, launch and packaged runtime; launches stage isolated per-launch trees so active IDEs survive later downloads,
-  `native` is the default runtime profile, `legacy` remains explicit compatibility, reject unknown profiles, and
-  validate profile/extension-set parity at launch and packaging.
-- Profile and compatibility docs live in `docs/user/compatibility.md` and `docs/dev/profiles.md`; keep their profile
-  matrix, download manifest, launch validation, personal plugin conflicts and unsupported-workflow boundaries in sync.
+  Standard `yarn download:plugins` resolves the built-in `.ipynb` serializer, notebook renderers and Python grammar only
+  (no retired `ms-python.`/`ms-toolsai.` providers), downloads into an isolated verified directory, and only replaces
+  `plugins/` after complete inventory checks (required plugins, entrypoints, allowed inventory, dependencies, symlink
+  refusal); unrelated entries such as private projects are preserved and symlinked plugin roots are refused. Launches
+  stage isolated per-launch trees so active IDEs survive later downloads; there are no plugin profiles or compatibility
+  provider downloads.
 - `@theia/notebook` and `@theia/plugin-ext` lifecycle, dirty-discard, cell-list performance, output-webview and cell-document disposal fixes
   are carried by `patches/@theia+notebook+1.78.0.patch` and `patches/@theia+plugin-ext+1.78.0.patch` (applied by
   `postinstall` via `patch-package`); keep `src/**`/`lib/**` changes consistent with shipped-lib regression tests and
@@ -86,11 +79,10 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Workbench runtime status derives only established state (suggested kernel never connected), sanitizes saved error
   summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, hides healthy
   startup/idle strips already represented in the selector, and ignores delayed events after model/session/target
-  replacement. Profile-disabled readiness shows neutral onboarding; missing helper (`helper-unavailable`) and failed
-  or malformed probes (`error`) warn with Retry, while failed cells/sessions take precedence over neutral onboarding.
-  Compatibility kernels keep failed-cell summaries and Jump to Failure visible while hiding native lifecycle actions.
-  Saved error MIME outputs count as failed for navigation; pin notifications use friendly title/cell descriptions without
-  MIME identifiers. Helper/transport failure recovery restart starts a fresh session on the same target without replaying cells.
+  replacement. Missing helper (`helper-unavailable`) and failed or malformed probes (`error`) warn with Retry, while
+  failed cells and session errors take precedence over the hidden no-target state. Saved error MIME outputs count as
+  failed for navigation; pin notifications use friendly title/cell descriptions without MIME identifiers.
+  Helper/transport failure recovery restart starts a fresh session on the same target without replaying cells.
 
 ## Work Guidance
 

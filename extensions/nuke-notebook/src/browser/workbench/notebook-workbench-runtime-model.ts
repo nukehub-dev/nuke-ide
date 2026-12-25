@@ -64,14 +64,13 @@ export const RUNTIME_LIMITS = {
 /** Theia's `NotebookCellExecutionState.Executing` numeric value. */
 export const RUNTIME_EXECUTION_STATE_EXECUTING = 3;
 
-export type RuntimeProviderState = 'ready' | 'checking' | 'compatibility' | 'profile-disabled' | 'unavailable' | 'error';
+export type RuntimeProviderState = 'ready' | 'checking' | 'unavailable' | 'error';
 
 export type WorkspaceTrustState = 'trusted' | 'untrusted' | 'unknown';
 
 export type RuntimeStateKind =
     | 'hidden'
     | 'provider-checking'
-    | 'provider-onboarding'
     | 'provider-unavailable'
     | 'provider-error'
     | 'no-target'
@@ -430,17 +429,10 @@ function hasSavedOutput(cells: readonly RuntimeCellLike[]): boolean {
     return cells.some((cell) => cellHasOutputs(cell));
 }
 
-/**
- * Resolve provider/profile availability from the kernel controller surface.
- * A non-native kernel provider is delegated to Theia; native-disabled profiles
- * without a compatible provider expose an honest unavailable state.
- */
+/** Resolve provider availability from the kernel controller surface. */
 export function resolveRuntimeProviderState(input: {
     readonly hasController?: boolean;
     readonly readinessState?: string;
-    readonly nativeExecutionEnabled?: boolean;
-    readonly selectedKernelExtensionId?: string;
-    readonly suggestedKernelExtensionId?: string;
 }): RuntimeProviderState {
     if (!input.hasController) {
         return 'ready';
@@ -458,24 +450,7 @@ export function resolveRuntimeProviderState(input: {
     if (readiness === 'error') {
         return 'error';
     }
-    if (readiness === 'disabled') {
-        return providerWithoutNativeExecution(input);
-    }
-    if (input.nativeExecutionEnabled === false) {
-        return providerWithoutNativeExecution(input);
-    }
     return 'ready';
-}
-
-function providerWithoutNativeExecution(input: {
-    readonly selectedKernelExtensionId?: string;
-    readonly suggestedKernelExtensionId?: string;
-}): RuntimeProviderState {
-    const extensionId = input.selectedKernelExtensionId ?? input.suggestedKernelExtensionId;
-    if (extensionId && extensionId !== 'nuke-notebook') {
-        return 'compatibility';
-    }
-    return 'profile-disabled';
 }
 
 /** Read workspace trust from the Theia context key without resolving it here. */
@@ -1178,7 +1153,7 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
     const idle = buildIdle(cells);
     const skippedCount =
         input.skippedCellCount ??
-        (provider !== 'compatibility' && (sessionState?.error || sessionState?.status === 'failed')
+        (sessionState?.error || sessionState?.status === 'failed'
             ? uniqueFiniteNumbers(sessionState?.queuedCellHandles).length || undefined
             : undefined);
     const sessionStatus = typeof sessionState?.status === 'string' ? sessionState.status.trim().toLowerCase() : undefined;
@@ -1248,26 +1223,6 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
             actions: compactActions([input.workspaceTrust === 'untrusted' ? manageTrustAction(input) : undefined]),
             icon: 'codicon-shield'
         };
-    }
-
-    if (provider === 'compatibility') {
-        if (effectiveFailure) {
-            // The compatibility provider owns execution lifecycle, so keep the
-            // failure summary/navigation and local traceback actions while
-            // suppressing native session-error, activity, stale and onboarding
-            // states plus all native lifecycle controls.
-            const compatibilityBase: RuntimePresentationBase = {
-                provider,
-                target,
-                failure: effectiveFailure,
-                ...(effectiveFailure.skippedCount && effectiveFailure.skippedCount > 0
-                    ? { skippedCount: effectiveFailure.skippedCount }
-                    : {}),
-                idle
-            };
-            return buildFailedCellPresentation(input, compatibilityBase, effectiveFailure);
-        }
-        return hidden('codicon-server-environment');
     }
 
     if (provider === 'checking') {
@@ -1419,24 +1374,6 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
                 })
             ]),
             icon: 'codicon-warning'
-        };
-    }
-
-    if (provider === 'profile-disabled' && !bound && !liveSession) {
-        // Native readiness can be off while a compatibility Jupyter kernel is
-        // available (the explicit legacy profile). Treat this as onboarding
-        // guidance rather than a warning until an actual execution failure.
-        return {
-            ...base,
-            state: 'provider-onboarding',
-            visible: true,
-            tone: 'neutral',
-            title: 'Select a kernel to run this notebook',
-            detail: idle.savedOutputPresent
-                ? 'Saved outputs are readable without a kernel. Choose one when you are ready to run cells.'
-                : 'Choose a kernel from the toolbar when you are ready to run cells.',
-            actions: compactActions([selectKernelAction(input, 'primary')]),
-            icon: 'codicon-server-environment'
         };
     }
 

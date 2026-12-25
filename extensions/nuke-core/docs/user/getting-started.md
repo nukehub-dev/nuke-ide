@@ -79,13 +79,13 @@ Nuke Core shows the active Python environment in the bottom status bar.
 
 Control when the status bar appears with `nuke.showStatusBar`:
 
-| Mode             | Behavior                                                             | Best for                                 |
-| ---------------- | -------------------------------------------------------------------- | ---------------------------------------- |
-| `auto` (default) | Shows only when environment is **not** configured; hides once set up | Using alongside MS Python extension      |
-| `always`         | Always visible                                                       | Prefer quick-click environment switching |
-| `never`          | Hidden; use Command Palette only                                     | Minimal UI preference                    |
+| Mode             | Behavior                                                             | Best for                                                   |
+| ---------------- | -------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `auto` (default) | Shows only when environment is **not** configured; hides once set up | Using alongside a personally installed MS Python extension |
+| `always`         | Always visible                                                       | Prefer quick-click environment switching                   |
+| `never`          | Hidden; use Command Palette only                                     | Minimal UI preference                                      |
 
-> **Tip:** Set to `"auto"` if you also use the Microsoft Python extension. This avoids duplicate status bar items.
+> **Tip:** Set to `"auto"` if you also use a personally installed Microsoft Python extension. This avoids duplicate status bar items. NukeIDE does not bundle Microsoft Python/Jupyter compatibility providers; personal extensions are left untouched.
 
 ---
 

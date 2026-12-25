@@ -7,22 +7,17 @@ import * as os from 'os';
 import * as path from 'path';
 
 /**
- * Profile-aware Playwright launcher for opt-in native notebook execution
- * evidence.
+ * Opt-in Playwright launcher for real-browser notebook execution evidence.
  *
- * Every launch owns a disposable plugin-profile staging directory, workspace,
- * Theia config directory, runtime/temp/Jupyter roots and log file. It never
- * reuses a developer server or personal plugin/config directories, never
- * downloads plugins, and kills only the exact process group it started.
+ * Every launch owns a disposable staged plugin directory, workspace, Theia
+ * config directory, runtime/temp/Jupyter roots and log file. It never reuses
+ * a developer server or personal plugin/config directories, never downloads
+ * plugins, and kills only the exact process group it started.
  *
  * No app-side test hooks are required or added: the app is launched through
  * its normal browser backend entry point with a build-owned plugin directory
- * and `NUKE_PLUGIN_PROFILE`.
+ * and `THEIA_DEFAULT_PLUGINS`.
  */
-
-export const NUKE_PLUGIN_PROFILES = ['legacy', 'bridge', 'native', 'native-with-python', 'minimal'] as const;
-export type NotebookProfileName = (typeof NUKE_PLUGIN_PROFILES)[number];
-export const DEFAULT_NOTEBOOK_PROFILE: NotebookProfileName = 'native';
 
 export const NOTEBOOK_SERVER_HOST = '127.0.0.1';
 export const NATIVE_SMOKE_NOTEBOOK = 'native-smoke.ipynb';
@@ -73,55 +68,43 @@ export class NotebookHarnessPrerequisiteError extends Error {
     }
 }
 
-export interface PluginProfilePlan {
-    readonly name: string;
-    readonly description: string;
-    readonly notebookExecution: boolean;
-    readonly nativeExtensions?: string[];
+export interface PluginInventoryPlan {
+    readonly rootPackagePath: string;
     readonly plugins: Record<string, string>;
     readonly excludeIds: string[];
-    readonly forbiddenIds: string[];
-    readonly forbiddenPrefixes?: string[];
     readonly requiredIds: string[];
-    readonly excludeIdsFromRoot: string[];
 }
 
-export interface StagedPluginProfileManifest {
+export interface StagedPluginManifest {
     readonly schema: number;
-    readonly profile: string;
-    readonly description: string;
-    readonly notebookExecution: boolean;
-    readonly nativeExtensions?: string[];
-    readonly forbiddenIds: string[];
-    readonly forbiddenPrefixes?: string[];
-    readonly requiredIds: string[];
     readonly plugins: string[];
+    readonly warnings: string[];
+    readonly requiredIds: string[];
 }
 
 export interface PluginDirectoryVerification {
     readonly valid: boolean;
     readonly errors: string[];
+    readonly warnings: string[];
     readonly installedIds: string[];
 }
 
-interface PluginProfilesModule {
-    readonly SUPPORTED_PROFILES: string[];
+interface PluginInventoryModule {
     readonly REQUIRED_PLUGINS: string[];
-    resolveProfileName(value: string | undefined, options?: { allowUnset?: boolean }): string;
-    resolvePluginProfile(profileName: string, rootPackage: Record<string, unknown>): PluginProfilePlan;
-    resolvePluginProfileFromRootPackage(profileName: string, rootPackagePath: string): PluginProfilePlan;
-    verifyPluginDirectory(profileName: string, dir: string, rootPackagePath?: string): PluginDirectoryVerification;
-    stagePluginDirectory(profileName: string, rootPackagePath: string, sourceDir: string, outDir: string): StagedPluginProfileManifest;
+    resolvePluginPlanFromRootPackage(rootPackagePath: string): PluginInventoryPlan;
+    verifyPluginDirectory(dir: string, rootPackagePath?: string): PluginDirectoryVerification;
+    stagePluginDirectory(rootPackagePath: string, sourceDir: string, outDir: string): StagedPluginManifest;
 }
 
-const pluginModules = new Map<string, PluginProfilesModule>();
+const PLUGIN_INVENTORY_MANIFEST = '.nuke-plugins.json';
+const pluginModules = new Map<string, PluginInventoryModule>();
 
 /** Walk up from `startDir` until the NukeIDE repository root is found. */
 export function findRepoRoot(startDir = process.cwd()): string {
     let current = path.resolve(startDir);
     for (;;) {
         if (
-            fs.existsSync(path.join(current, 'scripts', 'plugin-profiles.js')) &&
+            fs.existsSync(path.join(current, 'scripts', 'plugin-inventory.js')) &&
             fs.existsSync(path.join(current, 'applications', 'browser')) &&
             fs.existsSync(path.join(current, 'package.json'))
         ) {
@@ -135,21 +118,15 @@ export function findRepoRoot(startDir = process.cwd()): string {
     }
 }
 
-/** Validate/normalize a profile name against the shared build-owned profile registry. */
-export function assertNotebookProfileName(value: string | undefined, repoRoot = findRepoRoot()): NotebookProfileName {
-    const pluginProfiles = loadPluginProfiles(repoRoot);
-    return pluginProfiles.resolveProfileName(value, { allowUnset: false }) as NotebookProfileName;
-}
-
-function loadPluginProfiles(repoRoot: string): PluginProfilesModule {
+function loadPluginInventory(repoRoot: string): PluginInventoryModule {
     const cached = pluginModules.get(repoRoot);
     if (cached) {
         return cached;
     }
     const requireFromRoot = createRequire(path.join(repoRoot, 'package.json'));
-    const loaded = requireFromRoot(path.join(repoRoot, 'scripts', 'plugin-profiles.js')) as PluginProfilesModule;
+    const loaded = requireFromRoot(path.join(repoRoot, 'scripts', 'plugin-inventory.js')) as PluginInventoryModule;
     if (!loaded || typeof loaded.stagePluginDirectory !== 'function' || typeof loaded.verifyPluginDirectory !== 'function') {
-        throw new Error(`scripts/plugin-profiles.js at ${repoRoot} does not export the expected staging/verification API`);
+        throw new Error(`scripts/plugin-inventory.js at ${repoRoot} does not export the expected staging/verification API`);
     }
     pluginModules.set(repoRoot, loaded);
     return loaded;
@@ -176,54 +153,49 @@ function normalizePluginId(id: string): string {
         .toLowerCase();
 }
 
-function pluginSourceGuidance(sourceDir: string, profile: string = DEFAULT_NOTEBOOK_PROFILE): string {
-    const normalized = profile.trim().toLowerCase();
-    const command =
-        normalized && normalized !== DEFAULT_NOTEBOOK_PROFILE
-            ? `NUKE_PLUGIN_PROFILE=${normalized} yarn download:plugins`
-            : 'yarn download:plugins';
+function pluginSourceGuidance(sourceDir: string): string {
     return (
         `Open VSX plugins are not available at ${sourceDir}. ` +
-        `Run "${command}" once (or set NUKE_PLUGINS_DIR to an already downloaded plugin directory), ` +
+        `Run "yarn download:plugins" once (or set NUKE_PLUGINS_DIR to an already downloaded plugin directory), ` +
         'then rerun with NUKE_NOTEBOOK_E2E=1. Tests never download plugins.'
     );
 }
 
 /** Fail with actionable guidance when the downloaded plugin tree is absent or empty. */
-export function assertPluginSourceDirectory(sourceDir: string, profile: string = DEFAULT_NOTEBOOK_PROFILE): void {
+export function assertPluginSourceDirectory(sourceDir: string): void {
     const resolved = path.resolve(sourceDir);
     let stats: fs.Stats;
     try {
         stats = fs.statSync(resolved);
     } catch {
-        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved, profile));
+        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved));
     }
     if (!stats.isDirectory()) {
-        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved, profile));
+        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved));
     }
     const hasPlugin = fs
         .readdirSync(resolved, { withFileTypes: true })
         .some((entry) => entry.isDirectory() && findPluginPackageJson(path.join(resolved, entry.name)) !== undefined);
     if (!hasPlugin) {
-        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved, profile));
+        throw new NotebookHarnessPrerequisiteError('missing-plugins', pluginSourceGuidance(resolved));
     }
 }
 
-export function readStagedProfileManifest(stagedDir: string): StagedPluginProfileManifest {
-    const manifestPath = path.join(stagedDir, '.nuke-plugin-profile.json');
+export function readStagedPluginManifest(stagedDir: string): StagedPluginManifest {
+    const manifestPath = path.join(stagedDir, PLUGIN_INVENTORY_MANIFEST);
     if (!fs.existsSync(manifestPath)) {
-        throw new Error(`Staged plugin directory ${stagedDir} has no .nuke-plugin-profile.json manifest`);
+        throw new Error(`Staged plugin directory ${stagedDir} has no ${PLUGIN_INVENTORY_MANIFEST} manifest`);
     }
     let parsed: unknown;
     try {
         parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
     } catch (error) {
-        throw new Error(`Invalid staged profile manifest at ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(`Invalid staged plugin manifest at ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error(`Staged profile manifest at ${manifestPath} must be a JSON object`);
+        throw new Error(`Staged plugin manifest at ${manifestPath} must be a JSON object`);
     }
-    return parsed as StagedPluginProfileManifest;
+    return parsed as StagedPluginManifest;
 }
 
 function findPluginPackageJson(pluginRoot: string): string | undefined {
@@ -265,87 +237,73 @@ export function inspectPluginIdentities(stagedDir: string): string[] {
 }
 
 /**
- * Verify a staged plugin directory and its profile manifest, returning the
+ * Verify a staged plugin directory and its inventory manifest, returning the
  * sorted installed plugin IDs. Logs are never treated as the source of truth.
  */
-export function assertProfilePlugins(stagedDir: string, profile: string, repoRoot = findRepoRoot()): string[] {
-    const profileName = assertNotebookProfileName(profile);
+export function assertPlugins(stagedDir: string, repoRoot = findRepoRoot()): string[] {
     const resolved = path.resolve(stagedDir);
-    const pluginProfiles = loadPluginProfiles(repoRoot);
+    const pluginInventory = loadPluginInventory(repoRoot);
     const rootPackagePath = path.join(repoRoot, 'package.json');
-    const verification = pluginProfiles.verifyPluginDirectory(profileName, resolved, rootPackagePath);
+    const verification = pluginInventory.verifyPluginDirectory(resolved, rootPackagePath);
     const errors = [...verification.errors];
-    const manifest = readStagedProfileManifest(resolved);
+    const manifest = readStagedPluginManifest(resolved);
     if (manifest.schema !== 1) {
         errors.push(`unexpected staged manifest schema ${String(manifest.schema)} (expected 1)`);
-    }
-    if (normalizePluginId(manifest.profile) !== profileName) {
-        errors.push(`staged manifest profile "${String(manifest.profile)}" does not match requested "${profileName}"`);
     }
     const installed = [...verification.installedIds].map(normalizePluginId).sort();
     const listed = Array.isArray(manifest.plugins) ? manifest.plugins.map(normalizePluginId).sort() : [];
     if (JSON.stringify(listed) !== JSON.stringify(installed)) {
         errors.push(`staged manifest plugin list [${listed.join(', ')}] does not match staged directory [${installed.join(', ')}]`);
     }
-    const plan = pluginProfiles.resolvePluginProfileFromRootPackage(profileName, rootPackagePath);
-    const forbidden = new Set(plan.forbiddenIds.map(normalizePluginId));
-    const forbiddenPrefixes = Array.isArray(plan.forbiddenPrefixes) ? plan.forbiddenPrefixes.map(normalizePluginId) : [];
-    for (const id of installed) {
-        if (forbidden.has(id) || forbiddenPrefixes.some((prefix) => id.startsWith(prefix))) {
-            errors.push(`forbidden plugin "${id}" is staged for profile "${profileName}"`);
-        }
+    const plan = pluginInventory.resolvePluginPlanFromRootPackage(rootPackagePath);
+    const manifestRequired = Array.isArray(manifest.requiredIds) ? manifest.requiredIds.map(normalizePluginId).sort() : [];
+    const planRequired = [...plan.requiredIds].map(normalizePluginId).sort();
+    if (JSON.stringify(manifestRequired) !== JSON.stringify(planRequired)) {
+        errors.push('staged manifest requiredIds do not match the pinned plugin inventory');
     }
     for (const required of plan.requiredIds) {
         if (!installed.includes(normalizePluginId(required))) {
-            errors.push(`required plugin "${required}" is missing from staged profile "${profileName}"`);
-        }
-    }
-    const manifestForbidden = Array.isArray(manifest.forbiddenIds) ? manifest.forbiddenIds.map(normalizePluginId).sort() : [];
-    if (JSON.stringify(manifestForbidden) !== JSON.stringify([...plan.forbiddenIds].map(normalizePluginId).sort())) {
-        errors.push(`staged manifest forbiddenIds do not match profile "${profileName}"`);
-    }
-    if (plan.forbiddenPrefixes && Array.isArray(manifest.forbiddenPrefixes)) {
-        const manifestPrefixes = manifest.forbiddenPrefixes.map(normalizePluginId).sort();
-        if (JSON.stringify(manifestPrefixes) !== JSON.stringify([...forbiddenPrefixes].sort())) {
-            errors.push(`staged manifest forbiddenPrefixes do not match profile "${profileName}"`);
+            errors.push(`required plugin "${required}" is missing from staged plugin inventory`);
         }
     }
     if (errors.length > 0) {
-        throw new Error(`Staged plugin directory ${resolved} is not a valid "${profileName}" profile:\n- ${errors.join('\n- ')}`);
+        throw new Error(`Staged plugin directory ${resolved} is not a valid plugin inventory:\n- ${errors.join('\n- ')}`);
     }
     return installed;
 }
 
-export interface StageProfilePluginsOptions {
-    readonly profile?: NotebookProfileName;
+export interface StagePluginsOptions {
     readonly sourceDir: string;
     readonly outDir: string;
     readonly repoRoot?: string;
 }
 
 /**
- * Stage a build-owned plugin profile from an already downloaded plugin tree
- * using scripts/plugin-profiles.js. Never downloads anything and never
+ * Stage a build-owned plugin directory from an already downloaded plugin tree
+ * using scripts/plugin-inventory.js. Never downloads anything and never
  * mutates the source tree.
  */
-export function stageProfilePlugins(options: StageProfilePluginsOptions): StagedPluginProfileManifest {
+export function stagePlugins(options: StagePluginsOptions): StagedPluginManifest {
     const repoRoot = options.repoRoot ?? findRepoRoot();
-    const profile = assertNotebookProfileName(options.profile ?? DEFAULT_NOTEBOOK_PROFILE);
     const sourceDir = path.resolve(options.sourceDir);
     const outDir = path.resolve(options.outDir);
-    assertPluginSourceDirectory(sourceDir, profile);
-    const pluginProfiles = loadPluginProfiles(repoRoot);
-    let manifest: StagedPluginProfileManifest;
+    assertPluginSourceDirectory(sourceDir);
+    const pluginInventory = loadPluginInventory(repoRoot);
+    let manifest: StagedPluginManifest;
     try {
-        manifest = pluginProfiles.stagePluginDirectory(profile, path.join(repoRoot, 'package.json'), sourceDir, outDir);
+        manifest = pluginInventory.stagePluginDirectory(path.join(repoRoot, 'package.json'), sourceDir, outDir);
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (/required plugin .* is missing/i.test(message) || /plugin directory does not exist/i.test(message)) {
-            throw new NotebookHarnessPrerequisiteError('missing-plugins', `${message}\n${pluginSourceGuidance(sourceDir, profile)}`);
+        if (
+            /required plugin .* is missing/i.test(message) ||
+            /plugin directory does not exist/i.test(message) ||
+            /plugin manifest is missing/i.test(message)
+        ) {
+            throw new NotebookHarnessPrerequisiteError('missing-plugins', `${message}\n${pluginSourceGuidance(sourceDir)}`);
         }
         throw error;
     }
-    assertProfilePlugins(outDir, profile, repoRoot);
+    assertPlugins(outDir, repoRoot);
     return manifest;
 }
 
@@ -523,17 +481,15 @@ export function buildBackendArgs(options: { workspace: string; port: number; sta
 
 export interface BackendEnvironmentOptions {
     readonly layout: IsolatedLayout;
-    readonly profile: NotebookProfileName | string;
     readonly baseEnv?: NodeJS.ProcessEnv;
     readonly extraEnv?: NodeJS.ProcessEnv;
 }
 
 /**
- * Build the isolated backend environment: profile plugin directory, temp
+ * Build the isolated backend environment: staged plugin directory, temp
  * Theia config, runtime/TMP/Jupyter roots and home all stay inside the layout.
  */
 export function buildBackendEnv(options: BackendEnvironmentOptions): NodeJS.ProcessEnv {
-    const profile = assertNotebookProfileName(options.profile);
     const { layout } = options;
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(options.baseEnv ?? process.env)) {
@@ -544,11 +500,9 @@ export function buildBackendEnv(options: BackendEnvironmentOptions): NodeJS.Proc
     delete env.THEIA_PLUGINS;
     delete env.THEIA_DEFAULT_PLUGINS;
     delete env.THEIA_CONFIG_DIR;
-    delete env.NUKE_PLUGIN_PROFILE;
     delete env.NUKE_NOTEBOOK_TEST_PYTHON;
     env.THEIA_CONFIG_DIR = layout.configDir;
     env.THEIA_DEFAULT_PLUGINS = `local-dir:${layout.stagedPluginsDir}`;
-    env.NUKE_PLUGIN_PROFILE = profile;
     env.XDG_RUNTIME_DIR = layout.runtimeDir;
     env.TMPDIR = layout.tmpDir;
     env.TMP = layout.tmpDir;
@@ -626,31 +580,26 @@ export function assertNotebookBundleReady(
     return { backendMain, frontendBundle, frontendIndex, extensionSetPath };
 }
 
-export interface NotebookProfilePreflight {
+export interface NotebookPreflight {
     readonly repoRoot: string;
-    readonly profile: NotebookProfileName;
     readonly pluginsSourceDir: string;
     readonly bundle: NotebookBundlePrerequisites;
 }
 
-/** Resolve repo root, validate profile, bundle and downloaded plugin source. */
-export function preflightNotebookProfile(
+/** Resolve repo root, bundle and downloaded plugin source. */
+export function preflightNotebook(
     options: {
-        profile?: NotebookProfileName;
         pluginsSourceDir?: string;
         repoRoot?: string;
         requireNotebookExtension?: boolean;
     } = {}
-): NotebookProfilePreflight {
+): NotebookPreflight {
     const repoRoot = options.repoRoot ?? findRepoRoot();
-    const profile = assertNotebookProfileName(options.profile ?? DEFAULT_NOTEBOOK_PROFILE);
     const pluginsSourceDir = path.resolve(options.pluginsSourceDir ?? process.env[NUKE_PLUGINS_DIR_ENV] ?? path.join(repoRoot, 'plugins'));
-    // The minimal profile is a deliberately pruned bundle and must launch
-    // without requiring optional notebook/Python native extensions.
-    const requireNotebookExtension = options.requireNotebookExtension ?? profile !== 'minimal';
+    const requireNotebookExtension = options.requireNotebookExtension ?? true;
     const bundle = assertNotebookBundleReady(repoRoot, { requireNotebookExtension });
-    assertPluginSourceDirectory(pluginsSourceDir, profile);
-    return { repoRoot, profile, pluginsSourceDir, bundle };
+    assertPluginSourceDirectory(pluginsSourceDir);
+    return { repoRoot, pluginsSourceDir, bundle };
 }
 
 /** Bounded in-memory tail of server stdout/stderr. */
@@ -1608,7 +1557,7 @@ export function writeNotebookTargetMarker(envRoot: string, marker: string, optio
     if (!isPathInside(root, markerPath)) {
         throw new Error(`Marker path escapes Python environment ${root}: ${markerPath}`);
     }
-    fs.writeFileSync(markerPath, `# Generated by the notebook profile E2E harness.\nTARGET = ${JSON.stringify(marker)}\n`, 'utf-8');
+    fs.writeFileSync(markerPath, `# Generated by the notebook E2E harness.\nTARGET = ${JSON.stringify(marker)}\n`, 'utf-8');
     return markerPath;
 }
 
@@ -1886,24 +1835,21 @@ function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<boole
     });
 }
 
-export interface NotebookProfileLauncher {
+export interface NotebookLauncher {
     readonly url: string;
     readonly workspace: string;
     readonly configDir: string;
     readonly stagedPluginsDir: string;
     readonly port: number;
-    readonly profile: NotebookProfileName;
     readonly rootDir: string;
     readonly logPath: string;
-    readonly pluginIds: string[];
     logs(): string;
     stop(): Promise<void>;
     cleanup(options?: { preserve?: boolean }): Promise<CleanupLayoutResult>;
 }
 
-export interface NotebookProfileLaunchOptions {
+export interface NotebookLaunchOptions {
     readonly app?: 'browser';
-    readonly profile?: NotebookProfileName;
     readonly pluginsSourceDir?: string;
     /** Use an existing workspace directory instead of the disposable default. */
     readonly workspace?: string;
@@ -1928,21 +1874,19 @@ export interface NotebookProfileLaunchOptions {
 }
 
 /**
- * Launch an isolated real browser backend for one plugin profile. The caller
- * must call `cleanup()` in a finally block; `cleanup()` also stops the server.
+ * Launch an isolated real browser backend. The caller must call `cleanup()` in
+ * a finally block; `cleanup()` also stops the server.
  */
-export async function launchNotebookProfile(options: NotebookProfileLaunchOptions = {}): Promise<NotebookProfileLauncher> {
+export async function launchNotebook(options: NotebookLaunchOptions = {}): Promise<NotebookLauncher> {
     const app = options.app ?? 'browser';
     if (app !== 'browser') {
-        throw new Error(`Unsupported app "${String(app)}"; only "browser" is supported by the notebook profile harness`);
+        throw new Error(`Unsupported app "${String(app)}"; only "browser" is supported by the notebook harness`);
     }
-    const requestedProfile = options.profile ?? DEFAULT_NOTEBOOK_PROFILE;
-    const preflight = preflightNotebookProfile({
-        profile: requestedProfile,
+    const preflight = preflightNotebook({
         pluginsSourceDir: options.pluginsSourceDir,
         repoRoot: options.repoRoot
     });
-    const { repoRoot, profile, pluginsSourceDir, bundle } = preflight;
+    const { repoRoot, pluginsSourceDir, bundle } = preflight;
     const layout = createIsolatedLayout({
         baseDir: options.tempBaseDir,
         workspace: options.workspace
@@ -1952,7 +1896,6 @@ export async function launchNotebookProfile(options: NotebookProfileLaunchOption
     let logFd: number | undefined;
     let stopped = false;
     let cleanupResult: CleanupLayoutResult | undefined;
-    let pluginIds: string[] = [];
     let port = 0;
 
     const appendLog = (chunk: Buffer | string) => {
@@ -2021,9 +1964,7 @@ export async function launchNotebookProfile(options: NotebookProfileLaunchOption
         }
         await stop();
         const preserveRequested = cleanupOptions.preserve === true;
-        const artifactDir = options.testOutputDir
-            ? path.join(path.resolve(options.testOutputDir), 'notebook-profile-artifacts')
-            : undefined;
+        const artifactDir = options.testOutputDir ? path.join(path.resolve(options.testOutputDir), 'notebook-artifacts') : undefined;
         cleanupResult = cleanupIsolatedLayout(layout, {
             preserve: preserveRequested,
             ...(artifactDir ? { artifactDir } : {})
@@ -2034,8 +1975,7 @@ export async function launchNotebookProfile(options: NotebookProfileLaunchOption
     try {
         // Stage plugins into the disposable layout before spawning anything.
         try {
-            stageProfilePlugins({
-                profile,
+            stagePlugins({
                 sourceDir: pluginsSourceDir,
                 outDir: layout.stagedPluginsDir,
                 repoRoot
@@ -2046,7 +1986,7 @@ export async function launchNotebookProfile(options: NotebookProfileLaunchOption
             }
             throw error;
         }
-        pluginIds = assertProfilePlugins(layout.stagedPluginsDir, profile, repoRoot);
+        assertPlugins(layout.stagedPluginsDir, repoRoot);
         if (options.prepareWorkspace) {
             await options.prepareWorkspace(layout.workspace);
         }
@@ -2062,7 +2002,6 @@ export async function launchNotebookProfile(options: NotebookProfileLaunchOption
         });
         const env = buildBackendEnv({
             layout,
-            profile,
             extraEnv: options.extraEnv
         });
         logFd = fs.openSync(layout.logPath, 'a');
@@ -2079,16 +2018,14 @@ export async function launchNotebookProfile(options: NotebookProfileLaunchOption
         spawned.stderr?.on('data', appendLog);
         spawned.on('error', (error) => appendLog(`[launcher] backend spawn error: ${error.message}\n`));
         await waitForServerReady(url, spawned, () => logBuffer.toString(), options.readinessTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
-        const launcher: NotebookProfileLauncher = {
+        const launcher: NotebookLauncher = {
             url,
             workspace: layout.workspace,
             configDir: layout.configDir,
             stagedPluginsDir: layout.stagedPluginsDir,
             port,
-            profile,
             rootDir: layout.rootDir,
             logPath: layout.logPath,
-            pluginIds,
             logs: () => logBuffer.toString(),
             stop,
             cleanup
@@ -2137,8 +2074,7 @@ export function scanNotebookServerErrors(logs: string): string[] {
         /Failed to start the backend application/i,
         /Unhandled (Promise )?Rejection/i,
         /Uncaught (Error|Exception)/i,
-        /forbidden plugin/i,
-        /plugin profile[^\n]*(failed|invalid|missing)/i,
+        /plugin (?:inventory|staging)[^\n]*(failed|invalid|missing)/i,
         /EADDRINUSE/i
     ];
     const hits: string[] = [];

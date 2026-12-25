@@ -3,40 +3,36 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     NotebookHarnessPrerequisiteError,
-    assertProfilePlugins,
+    assertPlugins,
     filterPageErrors,
-    launchNotebookProfile,
-    preflightNotebookProfile,
+    launchNotebook,
+    preflightNotebook,
     scanNotebookServerErrors,
     writeNotebook,
-    type NotebookProfileLauncher
-} from './notebook-profile-launcher';
+    type NotebookLauncher
+} from './notebook-launcher';
 import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from './helpers';
 
 /**
  * Opt-in evidence for a genuinely pruned application bundle.
  *
- * Unlike the profile matrix (which launches the full browser bundle with a
- * staged plugin tree), this spec requires `applications/browser` to have been
- * built with `NUKE_PLUGIN_PROFILE=minimal`, which removes optional native
- * extensions from the bundle itself. It verifies Core boot, stock `.ipynb`
- * opening/creation through the required built-in plugin, and the absence of
- * dead Nuke Notebook/Nuke Python UI.
+ * Unlike the full browser bundle (which stages a plugin tree alongside all
+ * optional extensions), this spec requires `applications/browser` to have been
+ * built with `NUKE_EXTENSIONS=none`, which removes optional extensions from
+ * the bundle itself. It verifies Core boot, stock `.ipynb` opening/creation
+ * through the required built-in plugin, and the absence of dead Nuke
+ * Notebook/Nuke Python UI.
  *
  * Build and run:
- *   NUKE_PLUGIN_PROFILE=minimal yarn build:browser
+ *   NUKE_EXTENSIONS=none yarn build:browser
  *   NUKE_MINIMAL_BUNDLE_E2E=1 npx playwright test -c playwright.notebook.config.ts \
  *     tests/ui/notebook-minimal-bundle.spec.ts
  * Restore the default browser bundle afterwards (`yarn build:browser`).
  */
 
-test.skip(
-    !process.env.NUKE_MINIMAL_BUNDLE_E2E,
-    'set NUKE_MINIMAL_BUNDLE_E2E=1 with a browser bundle built using NUKE_PLUGIN_PROFILE=minimal'
-);
+test.skip(!process.env.NUKE_MINIMAL_BUNDLE_E2E, 'set NUKE_MINIMAL_BUNDLE_E2E=1 with a browser bundle built using NUKE_EXTENSIONS=none');
 
 const REQUIRED_PLUGINS = ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'];
-const PYTHON_OR_JUPYTER = ['ms-python.python', 'ms-toolsai.jupyter'];
 
 interface ExtensionSetManifest {
     included?: unknown;
@@ -63,28 +59,27 @@ function filterMinimalBundlePageErrors(messages: readonly string[]): string[] {
 
 test.describe('minimal pruned browser bundle', () => {
     test('boots Core without optional notebook/Python extensions and keeps stock notebook support', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'minimal', requireNotebookExtension: false });
+            const preflight = preflightNotebook({ requireNotebookExtension: false });
             const manifest = readExtensionSetManifest(preflight.repoRoot);
             const included = Array.isArray(manifest?.included)
                 ? manifest.included.filter((entry): entry is string => typeof entry === 'string')
                 : [];
             if (included.includes('nuke-notebook') || included.includes('nuke-python')) {
                 skipped = true;
-                test.skip(true, 'requires a pruned minimal bundle: run "NUKE_PLUGIN_PROFILE=minimal yarn build:browser" first');
+                test.skip(true, 'requires a pruned minimal bundle: run "NUKE_EXTENSIONS=none yarn build:browser" first');
                 return;
             }
             expect(included, 'minimal bundle must keep required Core extensions').toEqual(
                 expect.arrayContaining(['nuke-core', 'nuke-essentials'])
             );
 
-            launcher = await launchNotebookProfile({
-                profile: 'minimal',
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -96,12 +91,9 @@ test.describe('minimal pruned browser bundle', () => {
                 }
             });
 
-            const pluginIds = assertProfilePlugins(launcher.stagedPluginsDir, 'minimal', preflight.repoRoot);
+            const pluginIds = assertPlugins(launcher.stagedPluginsDir, preflight.repoRoot);
             for (const required of REQUIRED_PLUGINS) {
                 expect(pluginIds, `minimal required built-in ${required}`).toContain(required);
-            }
-            for (const forbidden of PYTHON_OR_JUPYTER) {
-                expect(pluginIds, `minimal forbidden provider ${forbidden}`).not.toContain(forbidden);
             }
 
             await page.goto(launcher.url);
@@ -171,11 +163,11 @@ test.describe('minimal pruned browser bundle', () => {
                 try {
                     const result = await launcher.cleanup({ preserve: failed });
                     if (result.preservedPath) {
-                        console.log(`[notebook-profile] preserved artifacts at ${result.preservedPath}`);
+                        console.log(`[notebook] preserved artifacts at ${result.preservedPath}`);
                     }
                 } catch (cleanupError) {
                     console.warn(
-                        `[notebook-profile] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+                        `[notebook] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
                     );
                 }
             }

@@ -1,10 +1,10 @@
 import { defineConfig } from '@playwright/test';
 
 /**
- * Opt-in Playwright configuration for native notebook profile evidence.
+ * Opt-in Playwright configuration for native notebook evidence.
  *
  * Unlike the default UI smoke config there is no `webServer`: each spec
- * launches its own isolated browser backend with a disposable plugin profile,
+ * launches its own isolated browser backend with a disposable plugin tree,
  * workspace, config directory and free loopback port. Run with:
  *
  *   NUKE_NOTEBOOK_E2E=1 npx playwright test -c playwright.notebook.config.ts
@@ -14,7 +14,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
     testDir: './tests/ui',
     testMatch: /notebook-.*\.spec\.ts/,
-    outputDir: './test-results/notebook-profile',
+    outputDir: './test-results/notebook',
     timeout: 180_000,
     expect: { timeout: 30_000 },
     retries: 0,

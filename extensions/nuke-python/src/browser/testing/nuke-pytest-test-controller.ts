@@ -28,8 +28,7 @@
 /**
  * Theia Test Explorer controller backed by the Nuke Python pytest service.
  *
- * The controller registers only in profiles where Nuke Python owns visible
- * editor tools, lists discovered tests by file, executes explicit selections
+ * The controller lists discovered tests by file, executes explicit selections
  * with the selected Core target and workspace root, and maps the controlled
  * pytest event stream into test run state/output.
  *

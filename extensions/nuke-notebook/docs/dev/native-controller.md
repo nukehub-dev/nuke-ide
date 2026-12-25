@@ -1,10 +1,9 @@
 # Native Notebook Controller
 
 The native notebook frontend runs standard `.ipynb` cells through Theia's stock notebook UI without
-`ms-toolsai.jupyter` or `ms-python.python`. Only `vscode.ipynb` serializes notebooks; all execution goes
-through opaque Python target ids/revisions and connection-scoped backend sessions. Native execution is gated by
-`isNativeNotebookExecutionProfile` (`native` — the default profile — and `native-with-python`); explicit
-`legacy` and `bridge` keep the Jupyter plugin route and `minimal` prunes optional native tools.
+Microsoft Jupyter or Python providers. Only `vscode.ipynb` serializes notebooks; all execution goes
+through opaque Python target ids/revisions and connection-scoped backend sessions. Native execution is
+the only runtime route: there are no plugin profiles and no compatibility fallback provider.
 
 ## Frontend Pieces
 
@@ -57,18 +56,17 @@ through opaque Python target ids/revisions and connection-scoped backend session
   For a sole auto-suggested target, the session service prompts with `QuickPickService` before the first
   spawn unless the target/kernel was explicitly confirmed. Explicit picker selections are observed via
   `onDidChangeSelectedKernel`; auto-selection during stock execution is ignored via a microtask guard.
-  With the backend RPC available, registration waits for a positive `{ready: true, nativeExecution: true}`
-  readiness response; pending, rejected, disabled or helper-unavailable readiness registers no kernels,
-  environment-change events never trigger an implicit registration while disabled, and an explicit
-  refresh re-probes readiness before registering. The backend connection resolves its plugin profile
-  once at connection creation so readiness and execution gating always agree.
+  With the backend RPC available, registration waits for a positive `{ready: true}` readiness response;
+  pending, rejected, helper-unavailable or malformed readiness registers no kernels, environment-change
+  events never trigger an implicit registration while unavailable, and an explicit refresh re-probes
+  readiness before registering.
   `getReadinessState()` and `onDidChangeReadiness` expose the
-  `unknown`/`pending`/`enabled`/`disabled`/`helper-unavailable`/`error` resolution to the Workbench
-  runtime banner. Profile-disabled (`disabled`) maps to neutral kernel-selection onboarding, while
-  `helper-unavailable` (native profile with a missing helper) and `error` (rejected or malformed
-  readiness probe) render warnings with Retry; `isNativeExecutionEnabled()` is false in every
-  non-enabled state. After a helper/transport failure clears the live session, an explicit confirmed
-  restart starts a fresh session on the same confirmed target without replaying cells.
+  `unknown`/`pending`/`enabled`/`helper-unavailable`/`error` resolution to the Workbench runtime banner.
+  `helper-unavailable` (missing helper) and `error` (rejected or malformed readiness probe) render
+  warnings with Retry; `isNativeExecutionEnabled()` is false in every non-enabled state. With no bound
+  kernel or live session the banner stays hidden and the toolbar exposes **Select Kernel**. After a
+  helper/transport failure clears the live session, an explicit confirmed restart starts a fresh session
+  on the same confirmed target without replaying cells.
 
 ## DI Bindings
 

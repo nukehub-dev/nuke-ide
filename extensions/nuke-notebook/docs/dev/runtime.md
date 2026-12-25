@@ -4,7 +4,7 @@ Developer contract for native local notebook execution. The browser-facing wire 
 
 ## Components
 
-- `src/node/nuke-notebook-backend-service.ts` — `NotebookConnectionService` implements `NukeNotebookBackendServiceInterface` per frontend connection, owns an opaque connection-scoped `ownerId`, resolves exact Python targets through `PythonTargetLookup.resolveExactTarget`, and forwards client events through `NukeNotebookClient.onEvent`. `getReadiness()` checks that the helper script exists and gates `ready`/`nativeExecution` on `isNativeNotebookExecutionProfile` (`native` and `native-with-python`); it never spawns anything. `onDidClose()`/`disposeOwner()` release that connection's sessions.
+- `src/node/nuke-notebook-backend-service.ts` — `NotebookConnectionService` implements `NukeNotebookBackendServiceInterface` per frontend connection, owns an opaque connection-scoped `ownerId`, resolves exact Python targets through `PythonTargetLookup.resolveExactTarget`, and forwards client events through `NukeNotebookClient.onEvent`. `getReadiness()` checks that the helper script exists and returns `{ ready: true }` when available or `{ ready: false, message }` otherwise; it never spawns anything. `onDidClose()`/`disposeOwner()` release that connection's sessions.
 - `src/node/notebook-session-supervisor.ts` — `NotebookSessionSupervisor` owns helper processes, session/document caps, trust checks, batch queueing, event envelopes, output validation/limits, and cleanup. It has a no-arg constructor and `configure(...)` for tests/wiring.
 - `src/node/framed-transport.ts` — length-prefixed JSON framing shared with the helper boundary.
 - `python/notebook_helper.py` — runs under the selected target interpreter and owns one local Jupyter kernel through `jupyter_client`'s `AsyncKernelManager` with an in-memory `KernelSpec` (`argv = [sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"]`). No global kernelspec or Jupyter server is used.
@@ -69,4 +69,4 @@ Developer contract for native local notebook execution. The browser-facing wire 
 ## Tests
 
 - TypeScript: `src/node/framed-transport.test.ts`, `src/node/notebook-session-supervisor.test.ts`, `src/node/nuke-notebook-backend-service.test.ts` via `npx vitest run ...`.
-- Python: `tests/python/test_notebook_helper.py` covers framing, MIME/limit/clear-output state machines, and dependency checks in the minimal profile. The real helper/kernel integration test auto-runs when `jupyter_client` and `ipykernel` are importable and skips otherwise.
+- Python: `tests/python/test_notebook_helper.py` covers framing, MIME/limit/clear-output state machines, and dependency checks in the minimal Python dependency environment. The real helper/kernel integration test auto-runs when `jupyter_client` and `ipykernel` are importable and skips otherwise.

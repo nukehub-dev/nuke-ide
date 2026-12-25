@@ -26,15 +26,14 @@
 // *****************************************************************************
 
 /**
- * Registers the Nuke pytest Test Explorer controller only when the active
- * plugin profile gives Nuke Python visible action ownership. Registration
- * performs no interpreter probe or pytest collection.
+ * Registers the Nuke pytest Test Explorer controller after layout readiness.
+ * Registration performs no interpreter probe or pytest collection.
  *
  * @module nuke-python/browser/testing
  */
 
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
-import { Disposable, Event } from '@theia/core/lib/common';
+import { Disposable } from '@theia/core/lib/common';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
@@ -67,7 +66,6 @@ export class NukePytestTestContribution implements TestContribution, Disposable 
 
     protected controller: NukePytestTestController | undefined;
     protected registration: Disposable | undefined;
-    protected profileSubscription: Disposable | undefined;
     protected pendingRegistration = false;
     protected disposed = false;
     protected initialized = false;
@@ -77,31 +75,6 @@ export class NukePytestTestContribution implements TestContribution, Disposable 
             return;
         }
         this.initialized = true;
-        const frontendWithProfileEvent = this.frontend as {
-            onDidChangeProfileInfo?: Event<{ profile: string; nukeToolsActive: boolean }>;
-        };
-        if (typeof frontendWithProfileEvent.onDidChangeProfileInfo === 'function') {
-            this.profileSubscription = frontendWithProfileEvent.onDidChangeProfileInfo((info) => {
-                if (info?.nukeToolsActive) {
-                    this.scheduleControllerRegistration(service);
-                }
-            });
-        }
-        void this.initialize(service);
-    }
-
-    protected async initialize(service: TestService): Promise<void> {
-        let profileInfo;
-        try {
-            profileInfo = await this.frontend.getProfileInfo();
-        } catch {
-            // Backend proxy may not be attached yet; the profile event above
-            // registers the controller once the connection resolves.
-            return;
-        }
-        if (this.disposed || !profileInfo?.nukeToolsActive) {
-            return;
-        }
         this.scheduleControllerRegistration(service);
     }
 
@@ -160,8 +133,6 @@ export class NukePytestTestContribution implements TestContribution, Disposable 
         }
         this.disposed = true;
         this.pendingRegistration = false;
-        this.profileSubscription?.dispose();
-        this.profileSubscription = undefined;
         this.registration?.dispose();
         this.registration = undefined;
         this.controller?.dispose();

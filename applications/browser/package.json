@@ -106,7 +106,7 @@
   "scripts": {
     "bundle": "yarn rebuild && theia build --mode development",
     "rebuild": "theia rebuild:browser --cacheRoot ..",
-    "start": "node ../../scripts/start-with-plugin-profile.js browser",
+    "start": "node ../../scripts/start-with-isolated-plugins.js browser",
     "watch": "yarn rebuild && theia build --watch --mode development"
   },
   "theia": {

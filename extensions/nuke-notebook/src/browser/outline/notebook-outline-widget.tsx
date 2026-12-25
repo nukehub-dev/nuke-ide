@@ -541,7 +541,7 @@ export class NotebookOutlineWidget extends ReactWidget {
 
     protected async runSection(handles: readonly number[]): Promise<void> {
         if (!isNativeExecutionAvailable(this.kernelController)) {
-            void this.messageService.info('Native notebook execution is unavailable in this profile.');
+            void this.messageService.info('Native notebook execution is unavailable.');
             return;
         }
         const editor = this.activeEditor;

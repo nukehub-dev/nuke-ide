@@ -78,8 +78,7 @@ export default new ContainerModule((bind: interfaces.Bind) => {
         .toDynamicValue((ctx) => ({
             onStart: () => {
                 // Resolve the lazy RPC proxy once on startup so the frontend
-                // service attaches to the backend and refreshes the
-                // profile-derived `nukePython.toolsActive` context key.
+                // service attaches to the backend, and register language providers.
                 ctx.container.get(NukePythonBackendService);
                 void ctx.container.get(NukePythonLanguageProvider).initialize();
             }

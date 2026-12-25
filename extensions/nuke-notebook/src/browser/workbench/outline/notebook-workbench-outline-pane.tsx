@@ -898,7 +898,7 @@ const NotebookWorkbenchOutlinePaneView: React.FC<NotebookWorkbenchOutlinePanePro
 
     const runSection = async (): Promise<void> => {
         if (!nativeExecutionEnabled) {
-            notify('Native notebook execution is unavailable in this profile.', 'info');
+            notify('Native notebook execution is unavailable.', 'info');
             return;
         }
         const action = outline.sectionAction;

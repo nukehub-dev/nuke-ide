@@ -32,31 +32,24 @@
  * @module nuke-notebook/browser/kernel
  */
 
-export type NotebookKernelReadinessState = 'unknown' | 'pending' | 'enabled' | 'disabled' | 'helper-unavailable' | 'error';
+export type NotebookKernelReadinessState = 'unknown' | 'pending' | 'enabled' | 'helper-unavailable' | 'error';
 
 /**
- * Classify a backend readiness response. Both `ready` and `nativeExecution`
- * must be booleans; optional `message`/`profile` fields are validated when
- * present. Malformed or contradictory payloads fail closed as `error` rather
- * than being mistaken for a profile-disabled runtime.
+ * Classify a backend readiness response. `ready` must be a boolean and the
+ * optional `message` a string when present; malformed payloads fail closed as
+ * `error` rather than being mistaken for a readiness result.
  */
 export function classifyReadinessResponse(response: unknown): NotebookKernelReadinessState {
     if (!response || typeof response !== 'object' || Array.isArray(response)) {
         return 'error';
     }
     const info = response as Record<string, unknown>;
-    const { ready, nativeExecution, message, profile } = info;
-    if (typeof ready !== 'boolean' || typeof nativeExecution !== 'boolean') {
+    const { ready, message } = info;
+    if (typeof ready !== 'boolean') {
         return 'error';
     }
     if (message !== undefined && typeof message !== 'string') {
         return 'error';
-    }
-    if (profile !== undefined && typeof profile !== 'string') {
-        return 'error';
-    }
-    if (!nativeExecution) {
-        return ready ? 'error' : 'disabled';
     }
     return ready ? 'enabled' : 'helper-unavailable';
 }

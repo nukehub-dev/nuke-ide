@@ -19,40 +19,45 @@ yarn docker:build
 yarn docker:up
 ```
 
-## Plugin profile
+## Plugin inventory and extension selection
 
-The image stages and verifies one plugin profile at build time. The default is
-`native`: the build's standard `yarn download:plugins` downloads only the built-in
-Theia pack and icon theme — including the built-in `.ipynb` serializer, notebook
-renderers and Python grammar plugins — with no Microsoft providers. Select the
-compatibility profile or another verified profile with the forwarded build arg,
-for example `NUKE_PLUGIN_PROFILE=legacy docker compose -f applications/docker/compose.yml up --build`.
-Explicit `legacy`/`bridge`/`native-with-python` builds download the pinned
-compatibility manifest providers for their retained Microsoft suites through that
-build arg, while `minimal` fetches only the built-ins. Stage validation rejects a
-plugin tree outside the pinned inventory or missing a required provider.
+The image stages and verifies the default built-in plugin inventory at build
+time. Standard `yarn download:plugins` downloads only the built-in Theia pack
+and Material icon theme — including the built-in `.ipynb` serializer
+(`vscode.ipynb`), Python grammar (`vscode.python`), notebook renderers
+(`vscode.builtin-notebook-renderers`) and icon theme
+(`pkief.material-icon-theme`). No Microsoft Python or Jupyter compatibility
+providers are downloaded or pinned. The verified tree is baked into `plugins/`
+with a `.nuke-plugins.json` manifest (schema 1) listing the deployed plugin IDs.
 
-The staged profile and the browser `lib/extension-set.json` are baked into the
-image. Container startup runs `node ../../scripts/plugin-profiles.js check-runtime
+The browser `lib/extension-set.json` manifest is baked into the image as well.
+Container startup runs `node ../../scripts/plugin-inventory.js check-runtime
 --dir ../../plugins --extension-set ./lib/extension-set.json` from
-`applications/browser` before Theia starts, checking the runtime `NUKE_PLUGIN_PROFILE` against both the
-baked plugin manifest and the extension-set manifest. A mismatch or unknown
-profile fails closed instead of silently loading the wrong providers or native
-extensions, and stale/mismatched extension sets are rejected. A prebuilt image
-cannot switch profiles through a runtime environment variable alone. To roll back
-a deployed container to the `legacy` compatibility route, build and run an image with
-`NUKE_PLUGIN_PROFILE=legacy` (which downloads and stages the pinned compatibility
-providers) and keep the previous image available; a native-built image cannot switch
-to legacy at runtime.
+`applications/browser` before Theia starts, validating the baked plugin
+inventory against the deployed plugin directories and verifying the
+extension-set manifest. A missing, stale, or mismatched inventory or extension
+set fails closed instead of silently loading unexpected plugins or native
+extensions.
 
-Build args `NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS` still control optional
-extension pruning (forwarded by `compose.yml`); incompatible profile/extension
-combinations fail at build time.
+Optional extensions are selected at build time with `NUKE_EXTENSIONS` /
+`NUKE_EXCLUDE_EXTENSIONS`, forwarded by `compose.yml`. By default every
+optional extension is bundled except `nukelab-integration`. Use
+`NUKE_EXTENSIONS=none` for a minimal build containing only the required
+`nuke-core` and `nuke-essentials` extensions, for example
+`NUKE_EXTENSIONS=none docker compose -f applications/docker/compose.yml up --build`,
+or `NUKE_EXTENSIONS=all` to include `nukelab-integration`. Unknown extension
+names and `none` combined with other extension names fail at build time.
+
+There is no runtime plugin profile switch: the plugin inventory and extension
+set are baked into the image. To roll back, run a previous release image
+artifact. Workflows that relied on the removed Microsoft compatibility
+providers should use an external JupyterLab server or run a previous release
+artifact that still bundled those providers.
 
 ## What's inside
 
 - **Stage 1 (build)** — `node:24-bookworm`: `yarn install`, `yarn build:browser`,
-  profile-aware `yarn download:plugins`, then profile staging/verification and
+  `yarn download:plugins`, then plugin inventory staging/verification and
   runtime validation wiring.
 - **Stage 2 (runtime)** — `condaforge/miniforge3` with the `ide` conda env
   (`environment.yml`): Python 3.13, Node 24, OpenMC, VTK,

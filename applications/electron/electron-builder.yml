@@ -53,16 +53,15 @@ files:
 
 # Place plugins and Python scripts outside the ASAR so external processes can access them
 extraResources:
-  - from: .plugins-profile
+  - from: .plugins-staged
     to: app/plugins
     filter:
       - '**/*'
-      - '.nuke-plugin-profile.json'
+      - '.nuke-plugins.json'
   - from: ../../scripts
     to: app/scripts
     filter:
-      - plugin-profiles.js
-      - compatibility-plugins.json
+      - plugin-inventory.js
       - extension-catalog.js
   - from: ../../extensions/nuke-visualizer/python
     to: python/nuke-visualizer

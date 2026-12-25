@@ -5,19 +5,20 @@ import * as path from 'path';
 import { collectErrors, openFileByQuickOpen, waitForWorkbench } from './helpers';
 import {
     NotebookHarnessPrerequisiteError,
+    assertPlugins,
     ensureNotebookPythonTarget,
     filterPageErrors,
-    launchNotebookProfile,
+    launchNotebook,
     notebookOutputText,
-    preflightNotebookProfile,
+    preflightNotebook,
     readNotebookFile,
     scanNotebookServerErrors,
     selectTargetRowIndex,
     writeWorkspaceSettings,
     type NotebookDocument,
-    type NotebookProfileLauncher,
+    type NotebookLauncher,
     type NotebookPythonTarget
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 
 /**
  * Opt-in real-browser evidence for the scientific handoff workflow:
@@ -32,7 +33,7 @@ import {
  * compares notebook output against an independent direct HDF5 read and runs
  * the saved code cells outside NukeIDE.
  *
- * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_PROFILE_E2E.md`.
+ * Enable with `NUKE_NOTEBOOK_E2E=1`; see `tests/ui/NOTEBOOK_E2E.md`.
  */
 
 test.skip(
@@ -45,7 +46,6 @@ const ARTIFACT_RELATIVE_PATH = 'results/statepoint.6.h5';
 const ANALYSIS_NOTEBOOK = 'statepoint-analysis.ipynb';
 const EDITED_LINE = 'print("edited in scientific workflow")';
 const REQUIRED_PLUGINS = ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers'];
-const FORBIDDEN_PLUGINS = ['ms-python.python', 'ms-toolsai.jupyter'];
 
 interface StatepointExpectation {
     readonly runMode: string;
@@ -68,14 +68,14 @@ interface StandaloneRun {
 test.describe('scientific notebook workflow', () => {
     test('analyzes a completed OpenMC statepoint, runs/saves a notebook, and reopens it in Visualizer', async ({ page }, testInfo) => {
         test.setTimeout(600_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let target: NotebookPythonTarget | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             const fixturePath = path.resolve(preflight.repoRoot, FIXTURE_RELATIVE_PATH);
             if (!fs.existsSync(fixturePath)) {
                 throw new Error(`Committed real OpenMC statepoint fixture is missing: ${fixturePath}`);
@@ -85,8 +85,7 @@ test.describe('scientific notebook workflow', () => {
             expect(expectation.runMode).toBe('eigenvalue');
             expect(expectation.talliesPresent).toBe(0);
 
-            launcher = await launchNotebookProfile({
-                profile: preflight.profile,
+            launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 pythonTargetPath: target.executable,
@@ -101,12 +100,9 @@ test.describe('scientific notebook workflow', () => {
                 }
             });
 
-            const pluginIds = launcher.pluginIds;
+            const pluginIds = assertPlugins(launcher.stagedPluginsDir, preflight.repoRoot);
             for (const required of REQUIRED_PLUGINS) {
                 expect(pluginIds, `required staged plugin ${required} missing`).toContain(required);
-            }
-            for (const forbidden of FORBIDDEN_PLUGINS) {
-                expect(pluginIds, `forbidden plugin ${forbidden} present in native staging`).not.toContain(forbidden);
             }
 
             const workspace = launcher.workspace;

@@ -82,9 +82,8 @@ export const NUKE_PYTHON_COMMAND_LABELS = {
 export const NUKE_PYTHON_COMMAND_CATEGORY = 'Nuke Python';
 export const PYTHON_LANGUAGE_ID = 'python';
 export const RUFF_MARKER_OWNER = 'nuke-python-ruff';
-export const EDITOR_TOOLBAR_WHEN = 'nukePython.toolsActive && resourceLangId == python';
-export const EDITOR_MENU_WHEN = 'nukePython.toolsActive && editorLangId == python';
-export const TOOLS_MENU_ACTIVE_WHEN = 'nukePython.toolsActive';
+export const EDITOR_TOOLBAR_WHEN = 'resourceLangId == python';
+export const EDITOR_MENU_WHEN = 'editorLangId == python';
 
 /** True when the URI belongs to a notebook cell rather than a standalone editor. */
 export function isNotebookCellUri(uriString: string | undefined): boolean {

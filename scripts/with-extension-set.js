@@ -10,9 +10,13 @@
  *
  * Selection is driven by environment variables:
  *   NUKE_EXTENSIONS=a,b          allow-list: bundle only these optional extensions
- *                                (`all` = every optional extension)
+ *                                (`all` = every optional extension, `none` = no
+ *                                optional extensions, only required extensions)
  *   NUKE_EXCLUDE_EXTENSIONS=a,b  deny-list: drop these from the default set
  *   (neither set)                default: bundle everything except DEFAULT_EXCLUDED
+ *
+ * Minimal builds that bundle only the required extensions use
+ * `NUKE_EXTENSIONS=none`; there is no plugin profile switch.
  *
  * `nukelab-integration` only applies to NukeLab deployments and is excluded by
  * default; opt in with NUKE_EXTENSIONS=all or by listing it explicitly.
@@ -33,19 +37,9 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL } = require('./extension-catalog.js');
-const { PROFILES, resolveProfileName } = require('./plugin-profiles.js');
 
-/**
- * Plugin profiles constrain native extension selection. The profile specs are
- * owned by scripts/plugin-profiles.js; this projection keeps the existing
- * import surface for scripts and tests.
- */
-const PLUGIN_PROFILES = Object.fromEntries(
-    Object.entries(PROFILES).map(([name, profile]) => [
-        name,
-        { requiredExtensions: [...(profile.requiredExtensions || [])], minimal: profile.minimal === true }
-    ])
-);
+/** Allow-list token selecting no optional extensions (minimal build). */
+const NONE = 'none';
 
 const APP_DIRS = ['applications/browser', 'applications/electron'];
 
@@ -72,11 +66,25 @@ function computeExclusion(availableOptional, env) {
     const notes = [];
     const allowList = parseList(env.NUKE_EXTENSIONS);
     const denyList = parseList(env.NUKE_EXCLUDE_EXTENSIONS);
-    const rawPluginProfileName = env.NUKE_PLUGIN_PROFILE || '';
-    const pluginProfileName = resolveProfileName(rawPluginProfileName, { allowUnset: true });
-    const pluginProfile = PLUGIN_PROFILES[pluginProfileName];
+    const hasNone = allowList.includes(NONE);
+    const otherAllowEntries = allowList.filter((name) => name !== NONE);
 
-    for (const name of [...allowList, ...denyList]) {
+    if (hasNone && otherAllowEntries.length > 0) {
+        throw new Error(`NUKE_EXTENSIONS=none cannot be combined with other extension names or "${ALL}" (got: ${allowList.join(', ')})`);
+    }
+
+    for (const name of allowList) {
+        if (name === ALL || name === NONE) {
+            continue;
+        }
+        if (!known.includes(name)) {
+            throw new Error(`Unknown extension "${name}". Known optional extensions: ${known.join(', ')}`);
+        }
+        if (!availableOptional.includes(name)) {
+            notes.push(`"${name}" is not a dependency of this app; ignoring`);
+        }
+    }
+    for (const name of denyList) {
         if (name === ALL) {
             continue;
         }
@@ -88,30 +96,11 @@ function computeExclusion(availableOptional, env) {
         }
     }
 
-    if (pluginProfile?.minimal) {
-        if (allowList.length > 0) {
-            throw new Error(
-                `NUKE_PLUGIN_PROFILE=minimal cannot be combined with NUKE_EXTENSIONS=${allowList.join(',')}; minimal builds pruned optional extensions`
-            );
-        }
+    if (hasNone) {
         return {
             excluded: [...availableOptional],
-            notes: ['"minimal" plugin profile prunes all optional native extensions']
+            notes: ['NUKE_EXTENSIONS=none excludes all optional extensions; only required extensions are bundled']
         };
-    }
-
-    if (pluginProfile?.requiredExtensions?.length) {
-        for (const required of pluginProfile.requiredExtensions) {
-            if (!availableOptional.includes(required)) {
-                throw new Error(`NUKE_PLUGIN_PROFILE=${pluginProfileName} requires the ${required} extension dependency`);
-            }
-            if (denyList.includes(required) || denyList.includes(ALL)) {
-                throw new Error(`NUKE_PLUGIN_PROFILE=${pluginProfileName} requires ${required} but it is excluded`);
-            }
-            if (allowList.length > 0 && !allowList.includes(ALL) && !allowList.includes(required)) {
-                throw new Error(`NUKE_PLUGIN_PROFILE=${pluginProfileName} requires ${required} in NUKE_EXTENSIONS`);
-            }
-        }
     }
 
     if (allowList.length > 0) {
@@ -313,4 +302,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL, PLUGIN_PROFILES, computeExclusion, parseList };
+module.exports = { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL, NONE, computeExclusion, parseList };

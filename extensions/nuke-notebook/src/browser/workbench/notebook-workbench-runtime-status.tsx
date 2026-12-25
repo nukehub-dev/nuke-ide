@@ -47,7 +47,6 @@ import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/noteb
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NotebookSessionService } from '../notebook-session-service';
 import type { NotebookKernelController } from '../kernel/kernel-controller';
-import { isNativeExecutionAvailable } from '../kernel/notebook-readiness';
 import {
     RUNTIME_EXECUTION_STATE_EXECUTING,
     NotebookRuntimeTracker,
@@ -174,7 +173,6 @@ class RuntimeStatusErrorBoundary extends React.Component<{ readonly children?: R
 }
 
 interface ControllerSurface {
-    isNativeExecutionEnabled?(): boolean;
     refreshKernels?(): Promise<void>;
     getReadinessState?(): string;
     onDidChangeReadiness?: unknown;
@@ -424,16 +422,9 @@ const RuntimeStatusContent: React.FC<WorkbenchNotebookRuntimeStatusProps> = (pro
             readinessState = undefined;
         }
     }
-    let nativeExecutionEnabled: boolean | undefined;
-    if (controller && typeof controller.isNativeExecutionEnabled === 'function') {
-        nativeExecutionEnabled = isNativeExecutionAvailable(controller);
-    }
     const providerState = resolveRuntimeProviderState({
         hasController: !!controller,
-        ...(readinessState !== undefined ? { readinessState } : {}),
-        ...(nativeExecutionEnabled !== undefined ? { nativeExecutionEnabled } : {}),
-        ...(selectedKernel?.extensionId ? { selectedKernelExtensionId: selectedKernel.extensionId } : {}),
-        ...(suggestedKernel?.extensionId ? { suggestedKernelExtensionId: suggestedKernel.extensionId } : {})
+        ...(readinessState !== undefined ? { readinessState } : {})
     });
     const canRefreshProvider = !!(controller && typeof controller.refreshKernels === 'function');
     const sessionState = readApplicableSessionState(notebookModel, props.sessionService, props.notebookService, modelDisposedRef.current);

@@ -7,9 +7,8 @@ on:
       - 'applications/docker/**'
       - 'package.json'
       - 'yarn.lock'
-      - 'scripts/compatibility-plugins.json'
+      - 'scripts/plugin-inventory.js'
       - 'scripts/download-plugins.js'
-      - 'scripts/plugin-profiles.js'
       - 'scripts/with-extension-set.js'
       - '.github/workflows/docker.yml'
   pull_request:
@@ -18,9 +17,8 @@ on:
       - 'applications/docker/**'
       - 'package.json'
       - 'yarn.lock'
-      - 'scripts/compatibility-plugins.json'
+      - 'scripts/plugin-inventory.js'
       - 'scripts/download-plugins.js'
-      - 'scripts/plugin-profiles.js'
       - 'scripts/with-extension-set.js'
       - '.github/workflows/docker.yml'
   schedule:
@@ -39,22 +37,10 @@ permissions:
 
 jobs:
   build-and-smoke-test:
-    name: Build image & smoke test (${{ matrix.plugin_profile }})
+    name: Build image & smoke test
     runs-on: ubuntu-latest
-    strategy:
-      # Validate both profiles even if one fails so legacy and native results stay independent.
-      fail-fast: false
-      matrix:
-        include:
-          - plugin_profile: legacy
-            mismatch_profile: native
-            snapshot_artifact: dependency-snapshot
-          - plugin_profile: native
-            mismatch_profile: legacy
-            snapshot_artifact: dependency-snapshot-native
     env:
-      IMAGE: nuke-ide:${{ matrix.plugin_profile }}
-      NUKE_PLUGIN_PROFILE: ${{ matrix.plugin_profile }}
+      IMAGE: nuke-ide:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -65,71 +51,41 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell
           df -h /
 
-      - name: Build ${{ matrix.plugin_profile }} image
+      - name: Build image
         run: |
           docker build \
             -f applications/docker/Dockerfile \
-            --build-arg NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" \
             -t "$IMAGE" \
             .
 
-      - name: Verify plugin profile runtime contract
-        env:
-          MISMATCH_PROFILE: ${{ matrix.mismatch_profile }}
+      - name: Verify plugin runtime contract
         run: |
           set -euo pipefail
-          baked=$(docker run --rm --entrypoint sh "$IMAGE" -c 'printf "%s" "$NUKE_PLUGIN_PROFILE"')
-          if [ "$baked" != "$NUKE_PLUGIN_PROFILE" ]; then
-            echo "Image baked NUKE_PLUGIN_PROFILE='$baked', expected '$NUKE_PLUGIN_PROFILE'" >&2
-            exit 1
-          fi
-          # Explicit runtime env must match the baked plugin tree and browser extension set.
-          docker run --rm -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" --entrypoint sh "$IMAGE" -c \
-            'node ../../scripts/plugin-profiles.js check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json'
-          # A mismatched runtime override must fail closed before Theia starts.
-          set +e
-          output=$(timeout 30s docker run --rm -e NUKE_PLUGIN_PROFILE="$MISMATCH_PROFILE" "$IMAGE" 2>&1)
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -eq 0 ]; then
-            echo "Container startup unexpectedly allowed NUKE_PLUGIN_PROFILE=$MISMATCH_PROFILE on a $NUKE_PLUGIN_PROFILE image" >&2
-            exit 1
-          fi
-          printf '%s\n' "$output" | grep -F "does not match the deployed plugin profile \"$NUKE_PLUGIN_PROFILE\"" > /dev/null
+          # The baked plugin tree and browser extension set must validate before Theia starts.
+          docker run --rm --entrypoint sh "$IMAGE" -c \
+            'node ../../scripts/plugin-inventory.js check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json'
 
       - name: Verify deployed plugin inventory
         run: |
-          if [ "$NUKE_PLUGIN_PROFILE" = "native" ]; then
-            docker run --rm --entrypoint node -w /opt/nuke-ide "$IMAGE" -e '
-              const fs = require("fs");
-              const manifest = JSON.parse(fs.readFileSync("plugins/.nuke-plugin-profile.json", "utf8"));
-              const dirs = fs.readdirSync("plugins", { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-              const microsoft = dirs.filter((name) => /^ms-(python|toolsai)\./i.test(name));
-              const listedMicrosoft = (manifest.plugins || []).filter((id) => /^ms-(python|toolsai)\./i.test(id));
-              if (manifest.profile !== "native" || manifest.notebookExecution !== true) throw new Error("unexpected profile manifest: " + JSON.stringify(manifest));
-              if (microsoft.length > 0 || listedMicrosoft.length > 0) throw new Error("native profile includes Microsoft plugins: " + [...microsoft, ...listedMicrosoft].join(", "));
-              for (const id of ["vscode.ipynb", "vscode.python", "vscode.builtin-notebook-renderers", "pkief.material-icon-theme"]) {
-                if (!dirs.includes(id)) throw new Error("native profile is missing required plugin directory: " + id);
-              }
-              console.log("native plugin inventory OK: " + dirs.length + " plugin directories, no Microsoft Python/Jupyter plugins");
-            '
-          else
-            docker run --rm --entrypoint node -w /opt/nuke-ide "$IMAGE" -e '
-              const fs = require("fs");
-              const manifest = JSON.parse(fs.readFileSync("plugins/.nuke-plugin-profile.json", "utf8"));
-              const dirs = fs.readdirSync("plugins", { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-              if (manifest.profile !== "legacy" || manifest.notebookExecution !== false) throw new Error("unexpected profile manifest: " + JSON.stringify(manifest));
-              for (const id of ["ms-python.python", "ms-toolsai.jupyter", "vscode.ipynb", "vscode.python"]) {
-                if (!dirs.includes(id)) throw new Error("legacy profile is missing plugin directory: " + id);
-              }
-              console.log("legacy plugin inventory OK: " + dirs.length + " plugin directories");
-            '
-          fi
+          docker run --rm --entrypoint node -w /opt/nuke-ide "$IMAGE" -e '
+            const fs = require("fs");
+            const manifest = JSON.parse(fs.readFileSync("plugins/.nuke-plugins.json", "utf8"));
+            if (manifest.schema !== 1) throw new Error("unexpected plugin inventory manifest schema: " + JSON.stringify(manifest));
+            const ids = Array.isArray(manifest.plugins) ? manifest.plugins.map((entry) => (typeof entry === "string" ? entry : entry && typeof entry.id === "string" ? entry.id : null)) : [];
+            if (ids.length === 0 || ids.some((id) => !id)) throw new Error("invalid plugin inventory manifest: " + JSON.stringify(manifest));
+            const dirs = fs.readdirSync("plugins", { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+            const listed = [...ids].sort();
+            if (JSON.stringify(listed) !== JSON.stringify(dirs)) throw new Error("plugin inventory manifest does not match deployed plugin directories: manifest [" + listed.join(", ") + "] vs deployed [" + dirs.join(", ") + "]");
+            if (JSON.stringify(listed) !== JSON.stringify(dirs)) throw new Error("plugin inventory manifest does not match deployed plugin directories: manifest [" + listed.join(", ") + "] vs deployed [" + dirs.join(", ") + "]");
+            for (const id of ["vscode.ipynb", "vscode.python", "vscode.builtin-notebook-renderers", "pkief.material-icon-theme"]) {
+              if (!dirs.includes(id)) throw new Error("plugin inventory is missing required plugin directory: " + id);
+            }
+            console.log("plugin inventory OK: " + dirs.length + " plugin directories");
+          '
 
       - name: Verify Python backend environment
         run: |
-          docker run --rm -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" --entrypoint python "$IMAGE" -c "
+          docker run --rm --entrypoint python "$IMAGE" -c "
           import numpy, scipy, h5py, matplotlib, pandas, yaml
           import openmc
           import vtk
@@ -153,7 +109,6 @@ jobs:
         # mid-suite.
         run: |
           docker run --rm -i \
-            -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" \
             -w /opt/nuke-ide \
             --entrypoint /bin/bash \
             "$IMAGE" -se <<'PYTEST_SUITE'
@@ -182,9 +137,9 @@ jobs:
 
       - name: Run FESTIM end-to-end suite in image
         # The image carries FESTIM + FEniCSx; the generated model.py must run
-        # for real, not just pass the minimal-profile validators.
+        # for real, not just pass the minimal-dependency validators.
         run: |
-          docker run --rm -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" -w /opt/nuke-ide --entrypoint /bin/bash "$IMAGE" -c "
+          docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash "$IMAGE" -c "
             pip install -q pytest &&
             NUKE_TEST_PYTHON=\$(command -v python) NUKE_E2E_FESTIM=1 \
               python -m pytest -q extensions/festim-studio/tests/e2e
@@ -197,20 +152,20 @@ jobs:
         # conversion end to end through the server.py CLI. This is what
         # catches upstream vtk/OpenMC releases breaking the visualizer.
         run: |
-          docker run --rm -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" --entrypoint python "$IMAGE" \
+          docker run --rm --entrypoint python "$IMAGE" \
             /opt/nuke-ide/applications/docker/render_smoke_test.py
 
       - name: Record resolved dependency versions
         # Snapshot the exact resolution of every green build so a later
         # upstream regression can be diffed against the last-good versions.
         run: |
-          docker run --rm -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" --entrypoint conda "$IMAGE" list -n ide > conda-list.txt
-          docker run --rm -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" --entrypoint pip "$IMAGE" freeze > pip-freeze.txt
+          docker run --rm --entrypoint conda "$IMAGE" list -n ide > conda-list.txt
+          docker run --rm --entrypoint pip "$IMAGE" freeze > pip-freeze.txt
 
       - name: Upload dependency snapshot
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.snapshot_artifact }}
+          name: dependency-snapshot
           path: |
             conda-list.txt
             pip-freeze.txt
@@ -219,21 +174,21 @@ jobs:
       - name: Smoke test the IDE server
         run: |
           set -e
-          container="nuke-ide-test-$NUKE_PLUGIN_PROFILE"
-          docker run -d --name "$container" -e NUKE_PLUGIN_PROFILE="$NUKE_PLUGIN_PROFILE" -p 3000:3000 "$IMAGE"
+          container="nuke-ide-test"
+          docker run -d --name "$container" -p 3000:3000 "$IMAGE"
           trap 'docker rm -f "$container" || true' EXIT
           up=0
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
             if [ "$code" = "200" ]; then
-              echo "IDE ($NUKE_PLUGIN_PROFILE) responded with HTTP 200 after ~$((i * 5))s"
+              echo "IDE responded with HTTP 200 after ~$((i * 5))s"
               up=1
               break
             fi
             sleep 5
           done
           if [ "$up" != "1" ]; then
-            echo "IDE ($NUKE_PLUGIN_PROFILE) did not come up within 300s; container logs:"
+            echo "IDE did not come up within 300s; container logs:"
             docker logs "$container" 2>&1 | tail -50
             exit 1
           fi
@@ -260,7 +215,7 @@ jobs:
               labels: labels.join(','),
             });
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const body = `The weekly docker build & smoke test failed (profile matrix: legacy, native).\n\nRun: ${runUrl}\n\nCheck the failed profile job's "Verify plugin profile runtime contract" and "Smoke test the converter stack" steps first — the converter step exercises the headless VTK converter seam against the latest upstream releases. Diff the run's \`dependency-snapshot\` (legacy) / \`dependency-snapshot-native\` (native) artifacts against the last green ones to identify the breaking release.`;
+            const body = `The weekly docker build & smoke test failed.\n\nRun: ${runUrl}\n\nCheck the failed job's "Verify deployed plugin inventory" and "Smoke test the converter stack" steps first — the converter step exercises the headless VTK converter seam against the latest upstream releases. Diff the run's \`dependency-snapshot\` artifact against the last green one to identify the breaking release.`;
             const open = existing.find((issue) => issue.title === title);
             if (open) {
               await github.rest.issues.createComment({

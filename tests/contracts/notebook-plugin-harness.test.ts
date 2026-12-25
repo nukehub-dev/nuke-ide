@@ -4,23 +4,16 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-    NUKE_PLUGIN_PROFILES as CORE_PLUGIN_PROFILES,
-    isNativeNotebookExecutionProfile,
-    isNukePythonActionOwnerProfile
-} from '../../extensions/nuke-core/src/common/nuke-plugin-profile';
-import {
     BoundedLogBuffer,
     NATIVE_SMOKE_CELL_IDS,
     NATIVE_SMOKE_NOTEBOOK,
-    NUKE_PLUGIN_PROFILES as HARNESS_PLUGIN_PROFILES,
     NATIVE_TWO_TARGET_CELL_IDS,
     NATIVE_TWO_TARGET_NOTEBOOK,
     NOTEBOOK_TARGET_MARKER_MODULE,
     NotebookHarnessPrerequisiteError,
     assertNotebookBundleReady,
-    assertNotebookProfileName,
     assertPluginSourceDirectory,
-    assertProfilePlugins,
+    assertPlugins,
     buildBackendArgs,
     buildBackendEnv,
     cleanupIsolatedLayout,
@@ -38,13 +31,14 @@ import {
     isPathInside,
     linkWorkspacePythonVenv,
     notebookOutputText,
-    preflightNotebookProfile,
+    preflightNotebook,
     readNotebookFile,
+    readStagedPluginManifest,
     resolveContainedPath,
     resolveNotebookTargetSitePackages,
     scanNotebookServerErrors,
     selectTargetRowIndex,
-    stageProfilePlugins,
+    stagePlugins,
     validateServerPort,
     writeNativeSmokeNotebook,
     writeNativeTwoTargetNotebook,
@@ -52,29 +46,43 @@ import {
     writeNotebookTargetMarker,
     writeWorkspacePythonSettings,
     writeWorkspaceSettings
-} from '../ui/notebook-profile-launcher';
+} from '../ui/notebook-launcher';
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const requireFromRoot = createRequire(path.join(repoRoot, 'package.json'));
-const pluginProfiles = requireFromRoot(path.join(repoRoot, 'scripts/plugin-profiles.js')) as {
-    SUPPORTED_PROFILES: string[];
+const pluginInventory = requireFromRoot(path.join(repoRoot, 'scripts/plugin-inventory.js')) as {
     REQUIRED_PLUGINS: string[];
-    resolvePluginProfileFromRootPackage(
-        profileName: string,
-        rootPackagePath: string
-    ): {
-        name: string;
-        description: string;
-        notebookExecution: boolean;
-        nativeExtensions?: string[];
+    PLUGIN_INVENTORY_MANIFEST: string;
+    resolvePluginPlanFromRootPackage(rootPackagePath: string): {
+        rootPackagePath: string;
         plugins: Record<string, string>;
         excludeIds: string[];
-        forbiddenIds: string[];
-        forbiddenPrefixes: string[];
         requiredIds: string[];
-        requiredProviderIds: string[];
-        requiredExtensions: string[];
-        minimal: boolean;
+    };
+    verifyPluginDirectory(
+        dir: string,
+        rootPackagePath?: string
+    ): {
+        valid: boolean;
+        errors: string[];
+        warnings: string[];
+        installedIds: string[];
+    };
+    stagePluginDirectory(
+        rootPackagePath: string,
+        sourceDir: string,
+        outDir: string
+    ): {
+        schema: number;
+        plugins: string[];
+        warnings: string[];
+        requiredIds: string[];
+    };
+    readPluginInventoryManifest(dir: string): {
+        schema: number;
+        plugins: string[];
+        warnings: string[];
+        requiredIds: string[];
     };
 };
 const extensionSelection = requireFromRoot(path.join(repoRoot, 'scripts/with-extension-set.js')) as {
@@ -83,29 +91,7 @@ const extensionSelection = requireFromRoot(path.join(repoRoot, 'scripts/with-ext
     DEFAULT_EXCLUDED: string[];
     computeExclusion(availableOptional: string[], env: NodeJS.ProcessEnv): { excluded: string[]; notes: string[] };
 };
-const EXPECTED_PROVIDER_CONTRACT: Record<string, string[]> = {
-    legacy: ['ms-python.python', 'ms-toolsai.jupyter'],
-    bridge: ['ms-toolsai.jupyter'],
-    native: [],
-    'native-with-python': ['ms-python.python'],
-    minimal: []
-};
-
-const EXPECTED_NATIVE_EXECUTION: Record<string, boolean> = {
-    legacy: false,
-    bridge: false,
-    native: true,
-    'native-with-python': true,
-    minimal: false
-};
-
-const EXPECTED_PYTHON_ACTION_OWNER: Record<string, boolean> = {
-    legacy: false,
-    bridge: true,
-    native: true,
-    'native-with-python': false,
-    minimal: false
-};
+const EXPECTED_BUILTIN_PLUGINS = ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'];
 
 const tempDirs: string[] = [];
 
@@ -179,15 +165,6 @@ function createPluginSource(root: string): string {
         files: { 'out/renderer.js': '// renderer\n' }
     });
     writePlugin(source, 'pkief.material-icon-theme');
-    const compatibility = JSON.parse(fs.readFileSync(path.join(repoRoot, 'scripts', 'compatibility-plugins.json'), 'utf-8')) as {
-        plugins: Record<string, { version: string }>;
-    };
-    for (const [id, pin] of Object.entries(compatibility.plugins)) {
-        writePlugin(source, id, {
-            version: pin.version,
-            files: { 'extension.js': id === 'ms-python.python' ? '// microsoft python\n' : '// microsoft compatibility provider\n' }
-        });
-    }
     return source;
 }
 
@@ -197,58 +174,51 @@ afterEach(() => {
     }
 });
 
-describe('notebook profile plugin staging', () => {
-    it('stages the native profile without Microsoft plugins and validates manifest/IDs', () => {
+describe('notebook plugin inventory staging', () => {
+    it('exports the required built-in plugin inventory', () => {
+        expect(pluginInventory.REQUIRED_PLUGINS).toEqual(EXPECTED_BUILTIN_PLUGINS);
+        expect(pluginInventory.PLUGIN_INVENTORY_MANIFEST).toBe('.nuke-plugins.json');
+        const plan = pluginInventory.resolvePluginPlanFromRootPackage(path.join(repoRoot, 'package.json'));
+        expect(plan.requiredIds).toEqual(EXPECTED_BUILTIN_PLUGINS);
+        expect(plan.plugins).toHaveProperty('eclipse-theia.builtin-extension-pack');
+        expect(plan.plugins).toHaveProperty('pkief.material-icon-theme');
+    });
+
+    it('stages the required built-in inventory and validates manifest/IDs', () => {
         const root = makeTempDir();
         const source = createPluginSource(root);
-        const out = path.join(root, 'staged-native');
+        const out = path.join(root, 'staged');
         writePlugin(source, 'unexpected.extra');
-        expect(() => stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: out, repoRoot })).toThrow(
-            /outside the pinned plugin inventory/
-        );
+        expect(() => stagePlugins({ sourceDir: source, outDir: out, repoRoot })).toThrow(/outside the pinned plugin inventory/);
+        expect(fs.existsSync(out)).toBe(false);
         fs.rmSync(path.join(source, 'unexpected.extra'), { recursive: true, force: true });
-        const manifest = stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: out, repoRoot });
+
+        const manifest = stagePlugins({ sourceDir: source, outDir: out, repoRoot });
         expect(manifest.schema).toBe(1);
-        expect(manifest.profile).toBe('native');
-        expect(manifest.notebookExecution).toBe(true);
-        expect(manifest.requiredIds).toEqual(
-            expect.arrayContaining(['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'])
-        );
-        expect(manifest.plugins).toEqual(expect.arrayContaining(['vscode.ipynb']));
-        expect(manifest.plugins).not.toContain('ms-python.python');
-        expect(manifest.plugins).not.toContain('ms-toolsai.jupyter');
-        expect(fs.existsSync(path.join(out, 'ms-python.python'))).toBe(false);
-        expect(fs.existsSync(path.join(out, 'ms-toolsai.jupyter'))).toBe(false);
-        const ids = assertProfilePlugins(out, 'native', repoRoot);
+        expect(manifest.requiredIds).toEqual(expect.arrayContaining(EXPECTED_BUILTIN_PLUGINS));
+        expect(manifest.plugins).toEqual(expect.arrayContaining(EXPECTED_BUILTIN_PLUGINS));
+        expect(manifest.plugins).not.toContain('unexpected.extra');
+        expect(manifest.warnings).toEqual([]);
+        expect(readStagedPluginManifest(out)).toEqual(manifest);
+        expect(readJson(path.join(out, '.nuke-plugins.json'))).toEqual(manifest);
+        expect(pluginInventory.readPluginInventoryManifest(out)).toEqual(manifest);
+        const verification = pluginInventory.verifyPluginDirectory(out, path.join(repoRoot, 'package.json'));
+        expect(verification.valid).toBe(true);
+        expect(verification.errors).toEqual([]);
+        const ids = assertPlugins(out, repoRoot);
         expect(ids).toEqual([...manifest.plugins].sort());
+        expect(ids).toEqual(verification.installedIds.map((id) => id.toLowerCase()).sort());
         expect(inspectPluginIdentities(out)).toEqual(ids);
-        expect(ids).not.toContain('ms-python.python');
-        expect(ids).not.toContain('ms-toolsai.jupyter');
         expect(ids).toContain('vscode.builtin-notebook-renderers');
     });
 
-    it('keeps bridge/legacy differences explicit', () => {
-        const root = makeTempDir();
-        const source = createPluginSource(root);
-        const bridgeOut = path.join(root, 'staged-bridge');
-        const bridge = stageProfilePlugins({ profile: 'bridge', sourceDir: source, outDir: bridgeOut, repoRoot });
-        expect(bridge.notebookExecution).toBe(false);
-        expect(bridge.plugins).toContain('ms-toolsai.jupyter');
-        expect(bridge.plugins).not.toContain('ms-python.python');
-        const legacyOut = path.join(root, 'staged-legacy');
-        const legacy = stageProfilePlugins({ profile: 'legacy', sourceDir: source, outDir: legacyOut, repoRoot });
-        expect(legacy.plugins).toContain('ms-python.python');
-        expect(legacy.plugins).toContain('ms-toolsai.jupyter');
-        expect(assertProfilePlugins(legacyOut, 'legacy', repoRoot)).toEqual([...legacy.plugins].sort());
-    });
-
-    it('reports missing/empty plugin sources as actionable prerequisites without downloading', () => {
+    it('reports missing/empty plugin sources and missing required builtins as actionable prerequisites without downloading', () => {
         const root = makeTempDir();
         const missing = path.join(root, 'missing-plugins');
         const out = path.join(root, 'staged');
         let error: unknown;
         try {
-            stageProfilePlugins({ profile: 'native', sourceDir: missing, outDir: out, repoRoot });
+            stagePlugins({ sourceDir: missing, outDir: out, repoRoot });
         } catch (caught) {
             error = caught;
         }
@@ -256,94 +226,109 @@ describe('notebook profile plugin staging', () => {
         expect((error as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
         expect((error as Error).message).toContain('yarn download:plugins');
         expect((error as Error).message).toContain('NUKE_NOTEBOOK_E2E=1');
+        expect((error as Error).message).toContain('NUKE_PLUGINS_DIR');
         expect((error as Error).message).toContain('never download');
         expect(fs.existsSync(out)).toBe(false);
-
-        let legacyError: unknown;
-        try {
-            stageProfilePlugins({ profile: 'legacy', sourceDir: missing, outDir: path.join(root, 'staged-legacy'), repoRoot });
-        } catch (caught) {
-            legacyError = caught;
-        }
-        expect(legacyError).toBeInstanceOf(NotebookHarnessPrerequisiteError);
-        expect((legacyError as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
-        expect((legacyError as Error).message).toContain('NUKE_PLUGIN_PROFILE=legacy yarn download:plugins');
-        expect((legacyError as Error).message).toContain('NUKE_PLUGINS_DIR');
-        expect((legacyError as Error).message).toContain('never download');
 
         const empty = path.join(root, 'empty-plugins');
         fs.mkdirSync(empty, { recursive: true });
         expect(() => assertPluginSourceDirectory(empty)).toThrow(NotebookHarnessPrerequisiteError);
+        let emptyError: unknown;
+        try {
+            stagePlugins({ sourceDir: empty, outDir: path.join(root, 'staged-empty'), repoRoot });
+        } catch (caught) {
+            emptyError = caught;
+        }
+        expect(emptyError).toBeInstanceOf(NotebookHarnessPrerequisiteError);
+        expect((emptyError as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
+
+        const incomplete = path.join(root, 'incomplete');
+        fs.mkdirSync(incomplete, { recursive: true });
+        writePlugin(incomplete, 'vscode.ipynb');
+        writePlugin(incomplete, 'vscode.python');
+        writePlugin(incomplete, 'pkief.material-icon-theme');
+        let incompleteError: unknown;
+        try {
+            stagePlugins({ sourceDir: incomplete, outDir: path.join(root, 'out-incomplete'), repoRoot });
+        } catch (caught) {
+            incompleteError = caught;
+        }
+        expect(incompleteError).toBeInstanceOf(NotebookHarnessPrerequisiteError);
+        expect((incompleteError as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
+        expect((incompleteError as Error).message).toContain('vscode.builtin-notebook-renderers');
+        expect((incompleteError as Error).message).toContain('yarn download:plugins');
+        expect(fs.existsSync(path.join(root, 'out-incomplete'))).toBe(false);
     });
 
-    it('treats an incomplete required-plugin tree as a missing-plugin prerequisite', () => {
-        const root = makeTempDir();
-        const source = path.join(root, 'incomplete');
-        fs.mkdirSync(source, { recursive: true });
-        writePlugin(source, 'vscode.ipynb');
-        writePlugin(source, 'vscode.python');
-        writePlugin(source, 'pkief.material-icon-theme');
-        let error: unknown;
-        try {
-            stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: path.join(root, 'out'), repoRoot });
-        } catch (caught) {
-            error = caught;
-        }
-        expect(error).toBeInstanceOf(NotebookHarnessPrerequisiteError);
-        expect((error as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
-        expect((error as Error).message).toContain('vscode.builtin-notebook-renderers');
-        expect((error as Error).message).toContain('yarn download:plugins');
-
-        const legacySource = path.join(root, 'legacy-incomplete');
-        fs.mkdirSync(legacySource, { recursive: true });
-        for (const id of ['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme']) {
-            writePlugin(legacySource, id);
-        }
-        let legacyError: unknown;
-        try {
-            stageProfilePlugins({ profile: 'legacy', sourceDir: legacySource, outDir: path.join(root, 'out-legacy'), repoRoot });
-        } catch (caught) {
-            legacyError = caught;
-        }
-        expect(legacyError).toBeInstanceOf(NotebookHarnessPrerequisiteError);
-        expect((legacyError as NotebookHarnessPrerequisiteError).kind).toBe('missing-plugins');
-        expect((legacyError as Error).message).toContain('NUKE_PLUGIN_PROFILE=legacy yarn download:plugins');
-        expect((legacyError as Error).message).toContain('ms-python.python');
-    });
-
-    it('fails closed on indirect forbidden dependencies and tampered staged manifests', () => {
+    it('fails closed on unexpected staged plugins and tampered manifests', () => {
         const root = makeTempDir();
         const source = createPluginSource(root);
-        writePlugin(source, 'related.python-helper', { extra: { extensionDependencies: ['ms-python.python'] } });
-        let dependencyError: unknown;
-        try {
-            stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: path.join(root, 'bad'), repoRoot });
-        } catch (caught) {
-            dependencyError = caught;
-        }
-        expect(dependencyError).toBeInstanceOf(Error);
-        expect(dependencyError).not.toBeInstanceOf(NotebookHarnessPrerequisiteError);
-        expect((dependencyError as Error).message).toMatch(/forbidden Microsoft plugin/i);
-        fs.rmSync(path.join(source, 'related.python-helper'), { recursive: true, force: true });
-
         const out = path.join(root, 'valid');
-        stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: out, repoRoot });
-        const manifestPath = path.join(out, '.nuke-plugin-profile.json');
-        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as { profile: string };
-        manifest.profile = 'legacy';
+        const manifest = stagePlugins({ sourceDir: source, outDir: out, repoRoot });
+        const manifestPath = path.join(out, '.nuke-plugins.json');
+
+        const missingPluginManifest = { ...manifest, plugins: manifest.plugins.filter((id) => id !== 'vscode.python') };
+        fs.writeFileSync(manifestPath, JSON.stringify(missingPluginManifest, null, 2) + '\n', 'utf-8');
+        expect(() => assertPlugins(out, repoRoot)).toThrow(/plugin list/);
+
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, schema: 2 }, null, 2) + '\n', 'utf-8');
+        expect(() => assertPlugins(out, repoRoot)).toThrow(/schema/);
+
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, requiredIds: ['vscode.ipynb'] }, null, 2) + '\n', 'utf-8');
+        expect(() => assertPlugins(out, repoRoot)).toThrow(/requiredIds/);
+
         fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
-        expect(() => assertProfilePlugins(out, 'native', repoRoot)).toThrow(/does not match requested/);
+        writePlugin(out, 'unexpected.extra');
+        expect(() => assertPlugins(out, repoRoot)).toThrow(/outside the pinned plugin inventory/);
+        fs.rmSync(path.join(out, 'unexpected.extra'), { recursive: true, force: true });
 
-        // Restore manifest, then inject a forbidden plugin directory.
-        stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: out, repoRoot });
-        fs.cpSync(path.join(source, 'ms-python.python'), path.join(out, 'ms-python.python'), { recursive: true });
-        expect(() => assertProfilePlugins(out, 'native', repoRoot)).toThrow(/forbidden plugin|does not match/);
-
-        // Missing manifest and unknown profile fail.
         fs.rmSync(manifestPath);
-        expect(() => assertProfilePlugins(out, 'native', repoRoot)).toThrow(/\.nuke-plugin-profile\.json/);
-        expect(() => assertProfilePlugins(out, 'mystery', repoRoot)).toThrow(/Unknown plugin profile/);
-        expect(assertNotebookProfileName(' NATIVE ')).toBe('native');
+        expect(() => assertPlugins(out, repoRoot)).toThrow(/\.nuke-plugins\.json/);
+    });
+
+    it('refuses symlinked plugin roots and content during staging and verification', () => {
+        const root = makeTempDir();
+        const source = createPluginSource(root);
+        const out = path.join(root, 'staged');
+        stagePlugins({ sourceDir: source, outDir: out, repoRoot });
+
+        const symlinkedRoot = path.join(root, 'staged-link');
+        fs.symlinkSync(out, symlinkedRoot, 'dir');
+        expect(() => assertPlugins(symlinkedRoot, repoRoot)).toThrow(/Refusing to verify symlinked plugin directory/);
+
+        const external = path.join(root, 'external');
+        writePlugin(external, 'example.external');
+        const externalPlugin = path.join(external, 'example.external');
+
+        const linkedChild = path.join(out, 'example.linked');
+        fs.symlinkSync(externalPlugin, linkedChild, 'dir');
+        expect(() => assertPlugins(out, repoRoot)).toThrow(/Refusing to verify symlinked plugin directory/);
+        fs.unlinkSync(linkedChild);
+
+        const nestedLink = path.join(out, 'vscode.ipynb', 'linked-content');
+        fs.symlinkSync(externalPlugin, nestedLink, 'dir');
+        expect(() => assertPlugins(out, repoRoot)).toThrow(/Refusing to verify symlinked plugin content/);
+        fs.unlinkSync(nestedLink);
+
+        const sourceLink = path.join(root, 'source-link');
+        fs.symlinkSync(source, sourceLink, 'dir');
+        expect(() => stagePlugins({ sourceDir: sourceLink, outDir: path.join(root, 'staged-source-link'), repoRoot })).toThrow(
+            /Refusing to stage symlinked plugin directory/
+        );
+
+        fs.symlinkSync(externalPlugin, path.join(source, 'example.linked'), 'dir');
+        expect(() => stagePlugins({ sourceDir: source, outDir: path.join(root, 'staged-child-link'), repoRoot })).toThrow(
+            /Refusing to stage symlinked plugin directory/
+        );
+        fs.unlinkSync(path.join(source, 'example.linked'));
+
+        fs.symlinkSync(externalPlugin, path.join(source, 'vscode.ipynb', 'linked-content'), 'dir');
+        const nestedOut = path.join(root, 'staged-nested-link');
+        expect(() => stagePlugins({ sourceDir: source, outDir: nestedOut, repoRoot })).toThrow(
+            /Refusing to stage symlinked plugin content/
+        );
+        expect(fs.existsSync(nestedOut)).toBe(false);
+        expect(fs.existsSync(path.join(nestedOut, '.nuke-plugins.json'))).toBe(false);
     });
 
     it('supports unpacked VSIX layouts (extension/package.json) end to end', () => {
@@ -356,19 +341,13 @@ describe('notebook profile plugin staging', () => {
             files: { 'out/renderer.js': '// renderer\n' }
         });
         writeNestedVsixPlugin(source, 'pkief.material-icon-theme');
-        writeNestedVsixPlugin(source, 'ms-python.python', { files: { 'extension.js': '// python\n' } });
-        writeNestedVsixPlugin(source, 'ms-toolsai.jupyter', { files: { 'extension.js': '// jupyter\n' } });
         const out = path.join(root, 'staged-nested');
-        const manifest = stageProfilePlugins({ profile: 'native', sourceDir: source, outDir: out, repoRoot });
-        expect(manifest.plugins).toEqual(
-            expect.arrayContaining(['vscode.ipynb', 'vscode.python', 'vscode.builtin-notebook-renderers', 'pkief.material-icon-theme'])
-        );
-        expect(manifest.plugins).not.toContain('ms-python.python');
-        expect(manifest.plugins).not.toContain('ms-toolsai.jupyter');
-        const ids = assertProfilePlugins(out, 'native', repoRoot);
+        const manifest = stagePlugins({ sourceDir: source, outDir: out, repoRoot });
+        expect(manifest.plugins).toEqual(expect.arrayContaining(EXPECTED_BUILTIN_PLUGINS));
+        const ids = assertPlugins(out, repoRoot);
         expect(ids).toEqual([...manifest.plugins].sort());
         expect(inspectPluginIdentities(out)).toEqual(ids);
-        expect(fs.existsSync(path.join(out, 'ms-toolsai.jupyter'))).toBe(false);
+        expect(fs.existsSync(path.join(out, 'vscode.python', 'extension', 'package.json'))).toBe(true);
     });
 
     it('inspectPluginIdentities derives IDs from package.json publisher/name', () => {
@@ -387,109 +366,45 @@ describe('notebook profile plugin staging', () => {
     });
 });
 
-describe('profile ownership and extension-selection contracts', () => {
-    it('keeps build profile registries aligned with Core profile contracts', () => {
-        expect([...HARNESS_PLUGIN_PROFILES]).toEqual([...CORE_PLUGIN_PROFILES]);
-        expect([...pluginProfiles.SUPPORTED_PROFILES]).toEqual([...CORE_PLUGIN_PROFILES]);
-        for (const profile of CORE_PLUGIN_PROFILES) {
-            const plan = pluginProfiles.resolvePluginProfileFromRootPackage(profile, path.join(repoRoot, 'package.json'));
-            expect(plan.name).toBe(profile);
-            expect(plan.requiredProviderIds).toEqual(EXPECTED_PROVIDER_CONTRACT[profile]);
-            expect(plan.notebookExecution).toBe(EXPECTED_NATIVE_EXECUTION[profile]);
-            expect(plan.notebookExecution).toBe(isNativeNotebookExecutionProfile(profile));
-            expect(isNukePythonActionOwnerProfile(profile)).toBe(EXPECTED_PYTHON_ACTION_OWNER[profile]);
-            expect(plan.requiredIds).toEqual(expect.arrayContaining([...pluginProfiles.REQUIRED_PLUGINS, ...plan.requiredProviderIds]));
-        }
-    });
-
-    it('writes staged manifest fields that match the resolved profile contract for every profile', () => {
-        const root = makeTempDir();
-        const source = createPluginSource(root);
-        for (const profile of CORE_PLUGIN_PROFILES) {
-            const plan = pluginProfiles.resolvePluginProfileFromRootPackage(profile, path.join(repoRoot, 'package.json'));
-            const out = path.join(root, `staged-${profile}`);
-            const manifest = stageProfilePlugins({ profile, sourceDir: source, outDir: out, repoRoot });
-            const persisted = readJson(path.join(out, '.nuke-plugin-profile.json')) as Record<string, unknown>;
-            expect(manifest.schema).toBe(1);
-            expect(manifest.profile).toBe(profile);
-            expect(persisted.schema).toBe(1);
-            expect(persisted.profile).toBe(profile);
-            expect(persisted.description).toBe(plan.description);
-            expect(persisted.notebookExecution).toBe(plan.notebookExecution);
-            expect(persisted.notebookExecution).toBe(isNativeNotebookExecutionProfile(profile));
-            expect(persisted.nativeExtensions).toEqual(plan.nativeExtensions);
-            expect(persisted.forbiddenIds).toEqual(plan.forbiddenIds);
-            expect(persisted.forbiddenPrefixes).toEqual(plan.forbiddenPrefixes);
-            expect(persisted.requiredIds).toEqual(plan.requiredIds);
-            expect(manifest.forbiddenIds).toEqual(plan.forbiddenIds);
-            expect(manifest.forbiddenPrefixes).toEqual(plan.forbiddenPrefixes);
-            expect(manifest.requiredIds).toEqual(plan.requiredIds);
-            expect(manifest.notebookExecution).toBe(plan.notebookExecution);
-            const installed = inspectPluginIdentities(out);
-            expect(persisted.plugins).toEqual([...manifest.plugins].sort());
-            expect(persisted.plugins).toEqual(installed);
-            expect(persisted.plugins).toEqual(expect.arrayContaining(pluginProfiles.REQUIRED_PLUGINS));
-            for (const provider of ['ms-python.python', 'ms-toolsai.jupyter']) {
-                if (plan.requiredProviderIds.includes(provider)) {
-                    expect(persisted.plugins).toContain(provider);
-                } else {
-                    expect(persisted.plugins).not.toContain(provider);
-                }
-            }
-        }
-    });
-
-    it('guards minimal and native-profile extension selections before a build', () => {
+describe('extension selection and runtime readiness contracts', () => {
+    it('guards minimal and allow/deny extension selections before a build', () => {
         expect(extensionSelection.REQUIRED).toEqual(['nuke-core', 'nuke-essentials']);
         const optional = Object.keys(extensionSelection.OPTIONAL);
         expect(optional).toEqual(expect.arrayContaining(['nuke-notebook', 'nuke-python']));
         for (const name of extensionSelection.REQUIRED) {
             expect(optional).not.toContain(name);
         }
-        const minimal = extensionSelection.computeExclusion(optional, { NUKE_PLUGIN_PROFILE: 'minimal' });
+        const minimal = extensionSelection.computeExclusion(optional, { NUKE_EXTENSIONS: 'none' });
         for (const name of optional) {
             expect(minimal.excluded).toContain(name);
         }
         expect(minimal.excluded).not.toContain('nuke-core');
         expect(minimal.excluded).not.toContain('nuke-essentials');
-        expect(() => extensionSelection.computeExclusion(optional, { NUKE_PLUGIN_PROFILE: 'minimal', NUKE_EXTENSIONS: 'all' })).toThrow(
-            /minimal/
-        );
-        expect(() =>
-            extensionSelection.computeExclusion(optional, { NUKE_PLUGIN_PROFILE: 'minimal', NUKE_EXTENSIONS: 'nuke-notebook' })
-        ).toThrow(/minimal/);
+        expect(() => extensionSelection.computeExclusion(optional, { NUKE_EXTENSIONS: 'all,none' })).toThrow(/none/);
+        expect(() => extensionSelection.computeExclusion(optional, { NUKE_EXTENSIONS: 'none,nuke-notebook' })).toThrow(/none/);
 
-        for (const profile of ['native', 'native-with-python']) {
-            const base = { NUKE_PLUGIN_PROFILE: profile };
-            const defaultSet = extensionSelection.computeExclusion(optional, base);
-            expect(defaultSet.excluded).not.toContain('nuke-notebook');
-            expect(defaultSet.excluded).not.toContain('nuke-python');
-            for (const required of ['nuke-notebook', 'nuke-python']) {
-                const omitted = required === 'nuke-notebook' ? 'nuke-python' : 'nuke-notebook';
-                expect(() => extensionSelection.computeExclusion(optional, { ...base, NUKE_EXCLUDE_EXTENSIONS: required })).toThrow(
-                    new RegExp(required)
-                );
-                expect(() => extensionSelection.computeExclusion(optional, { ...base, NUKE_EXTENSIONS: omitted })).toThrow(
-                    new RegExp(required)
-                );
-            }
-            expect(() => extensionSelection.computeExclusion(optional, { ...base, NUKE_EXCLUDE_EXTENSIONS: 'all' })).toThrow(
-                /requires nuke-notebook/
-            );
-            const all = extensionSelection.computeExclusion(optional, { ...base, NUKE_EXTENSIONS: 'all' });
-            expect(all.excluded).not.toContain('nuke-notebook');
-            expect(all.excluded).not.toContain('nuke-python');
-            const explicit = extensionSelection.computeExclusion(optional, {
-                ...base,
-                NUKE_EXTENSIONS: 'nuke-notebook,nuke-python,nuke-cad'
-            });
-            expect(explicit.excluded).not.toContain('nuke-notebook');
-            expect(explicit.excluded).not.toContain('nuke-python');
-            expect(explicit.excluded).toContain('nuke-docs');
-        }
+        const defaultSet = extensionSelection.computeExclusion(optional, {});
+        expect(defaultSet.excluded).not.toContain('nuke-notebook');
+        expect(defaultSet.excluded).not.toContain('nuke-python');
+
+        const all = extensionSelection.computeExclusion(optional, { NUKE_EXTENSIONS: 'all' });
+        expect(all.excluded).toEqual([]);
+
+        const explicit = extensionSelection.computeExclusion(optional, {
+            NUKE_EXTENSIONS: 'nuke-notebook,nuke-python,nuke-cad'
+        });
+        expect(explicit.excluded).not.toContain('nuke-notebook');
+        expect(explicit.excluded).not.toContain('nuke-python');
+        expect(explicit.excluded).toContain('nuke-docs');
+
+        const denied = extensionSelection.computeExclusion(optional, { NUKE_EXCLUDE_EXTENSIONS: 'nuke-notebook' });
+        expect(denied.excluded).toContain('nuke-notebook');
+        expect(denied.excluded).not.toContain('nuke-python');
+
+        expect(() => extensionSelection.computeExclusion(optional, { NUKE_EXTENSIONS: 'unknown-extension' })).toThrow(/Unknown extension/);
     });
 
-    it('keeps native kernel registration disabled after readiness reports native execution off', async () => {
+    it('keeps native kernel registration disabled when readiness reports unavailable', async () => {
         vi.resetModules();
         const noopDecorator = (): undefined => undefined;
         const mockIds = [
@@ -568,7 +483,7 @@ describe('profile ownership and extension-selection contracts', () => {
                 }
             };
             internals.backendService = {
-                getReadiness: vi.fn(async () => ({ ready: false, nativeExecution: false, profile: 'legacy' }))
+                getReadiness: vi.fn(async () => ({ ready: false }))
             };
             (controller as unknown as { init(): void }).init();
             await vi.waitFor(() => expect(controller.isNativeExecutionEnabled()).toBe(false));
@@ -868,17 +783,15 @@ describe('isolated layout, URL, environment, cleanup and logs', () => {
                 THEIA_PLUGINS: '/home/developer/personal-plugins',
                 THEIA_CONFIG_DIR: '/home/developer/.theia',
                 THEIA_DEFAULT_PLUGINS: 'local-dir:/home/developer/personal-plugins',
-                NUKE_PLUGIN_PROFILE: 'legacy',
                 NUKE_NOTEBOOK_TEST_PYTHON: '/home/developer/python',
                 TMPDIR: '/home/developer/tmp',
                 XDG_RUNTIME_DIR: '/home/developer/run',
                 JUPYTER_RUNTIME_DIR: '/home/developer/jupyter/runtime',
                 PATH: '/usr/bin'
             };
-            const env = buildBackendEnv({ layout, profile: 'native', baseEnv, extraEnv: { EXTRA_FLAG: '1' } });
+            const env = buildBackendEnv({ layout, baseEnv, extraEnv: { EXTRA_FLAG: '1' } });
             expect(env.THEIA_CONFIG_DIR).toBe(layout.configDir);
             expect(env.THEIA_DEFAULT_PLUGINS).toBe(`local-dir:${layout.stagedPluginsDir}`);
-            expect(env.NUKE_PLUGIN_PROFILE).toBe('native');
             expect(env.XDG_RUNTIME_DIR).toBe(layout.runtimeDir);
             expect(env.TMPDIR).toBe(layout.tmpDir);
             expect(env.JUPYTER_RUNTIME_DIR).toBe(layout.jupyterRuntimeDir);
@@ -938,7 +851,7 @@ describe('isolated layout, URL, environment, cleanup and logs', () => {
             'Theia backend ready',
             '[NukeNotebook] Failed to start notebook session',
             'Failed to start the backend application: boom',
-            'forbidden plugin "ms-python.python" is deployed',
+            'Plugin staging failed verification: missing plugin',
             '[NukeNotebook] Sanitized 1 output item(s) for cell 1.',
             'warning: unrelated deprecation'
         ].join('\n');
@@ -946,7 +859,7 @@ describe('isolated layout, URL, environment, cleanup and logs', () => {
         expect(hits).toEqual([
             '[NukeNotebook] Failed to start notebook session',
             'Failed to start the backend application: boom',
-            'forbidden plugin "ms-python.python" is deployed'
+            'Plugin staging failed verification: missing plugin'
         ]);
 
         expect(isKnownBaselinePageError('l10n bundle missing')).toBe(true);
@@ -1168,11 +1081,15 @@ describe('bundle prerequisites and target matching', () => {
         expect((error as Error).message).toContain('nuke-notebook');
 
         // A genuinely pruned minimal bundle is allowed to omit the optional
-        // notebook extension when the minimal profile is requested explicitly.
+        // notebook extension when requireNotebookExtension is false.
         expect(assertNotebookBundleReady(fakeRepo, { requireNotebookExtension: false }).backendMain).toBe(backendMain);
         let minimalPreflightError: unknown;
         try {
-            preflightNotebookProfile({ repoRoot: fakeRepo, profile: 'minimal', pluginsSourceDir: path.join(fakeRepo, 'no-plugins') });
+            preflightNotebook({
+                repoRoot: fakeRepo,
+                requireNotebookExtension: false,
+                pluginsSourceDir: path.join(fakeRepo, 'no-plugins')
+            });
         } catch (caught) {
             minimalPreflightError = caught;
         }
@@ -1203,7 +1120,7 @@ describe('bundle prerequisites and target matching', () => {
         fs.writeFileSync(backendMain, '// backend\n', 'utf-8');
         let preflightError: unknown;
         try {
-            preflightNotebookProfile({ repoRoot: fakeRepo, pluginsSourceDir: path.join(fakeRepo, 'no-plugins') });
+            preflightNotebook({ repoRoot: fakeRepo, pluginsSourceDir: path.join(fakeRepo, 'no-plugins') });
         } catch (caught) {
             preflightError = caught;
         }

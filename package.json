@@ -22,7 +22,7 @@
     "build:browser": "node scripts/with-extension-set.js applications/browser \"yarn generate:preload && yarn --cwd applications/browser bundle\"",
     "build:electron": "node scripts/with-extension-set.js applications/electron \"yarn generate:preload && yarn --cwd applications/electron bundle\"",
     "ext:list": "node scripts/with-extension-set.js --dry-run",
-    "plugins:profile": "node scripts/plugin-profiles.js",
+    "plugins:inventory": "node scripts/plugin-inventory.js",
     "cad:icons:review": "node scripts/review-cad-icons.mjs",
     "bump-version": "node scripts/bump-version.js",
     "test:python": "python -m pytest",
@@ -41,7 +41,6 @@
     "prepare": "lerna run prepare",
     "postinstall": "theia check:theia-version && patch-package",
     "start:browser": "yarn --cwd applications/browser start",
-    "start:browser:native": "NUKE_PLUGIN_PROFILE=native yarn --cwd applications/browser start",
     "start:electron": "yarn --cwd applications/electron start",
     "watch:browser": "lerna run watch --ignore applications/electron",
     "watch:electron": "lerna run watch --ignore applications/browser",
@@ -86,7 +85,9 @@
     "vscode.theme-solarized-dark",
     "vscode.theme-solarized-light",
     "vscode.theme-tomorrow-night-blue",
-    "vscode.vscode-theme-seti"
+    "vscode.vscode-theme-seti",
+    "vscode.prompt",
+    "vscode.terminal-suggest"
   ],
   "workspaces": [
     "extensions/*",

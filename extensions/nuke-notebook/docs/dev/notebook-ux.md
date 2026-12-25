@@ -50,9 +50,9 @@ not registered here, so the results contribution can register them without dupli
   `listTargetsWithReadiness({ refresh: true })`; Create Environment executes
   `NukeCoreCommands.CREATE_ENVIRONMENT.id` when the Core command is registered.
 
-`Choose Notebook Environment`, **Use Workspace Environment** and **Install Notebook Support** require
-native notebook execution (`native`/`native-with-python`); profiles without native execution report
-that native execution is off and users select a kernel through the active compatibility provider.
+`Choose Notebook Environment`, **Use Workspace Environment** and **Install Notebook Support** use the
+native notebook execution route. There is no compatibility provider fallback; when the native runtime
+is not ready, the commands explain the readiness error and the notebook remains editable.
 
 `Choose Notebook Environment` resolves the active notebook first. Selecting a `ready` target calls
 `NotebookSessionService.selectTargetForNotebook(uri, target, { confirmSwitch: liveSessionExists })`.
@@ -436,18 +436,15 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   Inspect/Refresh, busy/trust/no-session reasons, stale explanations, bounded names/types table and
   Return to Notebook focus.
 
-Workbench mode is independent of plugin profiles and execution ownership; it does not change plugin
-profile defaults (`native` is the default runtime profile; `legacy` is explicit compatibility) or native
-execution gating. The stock built-in pack, `vscode.ipynb`, `vscode.builtin-notebook-renderers` and
-`vscode.python` are never disabled for it.
+Workbench mode is independent of execution ownership; it does not change native execution gating.
+The stock built-in pack, `vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are
+never disabled for it.
 
-When the active profile disables native execution and no compatibility kernel is selected (for example
-on first open in the explicit `legacy` profile), the runtime model renders neutral onboarding guidance
-(`Select a kernel to run this notebook`) with the Select Kernel action rather than a warning. A missing
+Native notebook execution is the only runtime route; there is no compatibility kernel path. A missing
 native helper (`helper-unavailable`) or rejected/malformed readiness probe (`error`) renders a warning
-with Retry; neutral onboarding yields to failed-cell, session-error, activity and stale-output states.
-When a compatibility kernel owns execution, failed-cell summaries and Jump to Failure stay visible while
-native lifecycle actions remain hidden.
+with Retry; failed-cell, session-error, activity and stale-output states take precedence over the hidden
+no-target state. With no bound kernel or live session, the runtime model stays hidden and the toolbar
+exposes **Select Kernel**.
 
 ## Lifecycle and rendering performance
 

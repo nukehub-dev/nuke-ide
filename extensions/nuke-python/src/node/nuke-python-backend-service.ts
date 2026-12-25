@@ -37,7 +37,6 @@
  */
 
 import { randomUUID } from 'crypto';
-import { isNukePythonActionOwnerProfile, normalizePluginProfile } from 'nuke-core/lib/common/nuke-plugin-profile';
 import {
     NukePythonBackendServiceInterface,
     NukePythonClient,
@@ -70,7 +69,6 @@ import {
     PythonLintRequest,
     PythonLintResult,
     PythonOutputEvent,
-    PythonProfileInfo,
     PythonReplExecuteRequest,
     PythonReplExecuteResult,
     PythonReplStartRequest,
@@ -135,14 +133,6 @@ export class NukePythonConnectionService implements NukePythonBackendServiceInte
             } catch {
                 // Client notification failures must not affect backend services.
             }
-        };
-    }
-
-    async getProfileInfo(): Promise<PythonProfileInfo> {
-        const raw = process.env.NUKE_PLUGIN_PROFILE;
-        return {
-            profile: normalizePluginProfile(raw),
-            nukeToolsActive: isNukePythonActionOwnerProfile(raw)
         };
     }
 

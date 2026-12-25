@@ -35,7 +35,6 @@
  */
 export * from './nuke-core-protocol';
 export * from './python-target-protocol';
-export * from './nuke-plugin-profile';
 export * from './nuke-context-action-protocol';
 export * from './nuke-mesh-handoff-protocol';
 export * from './nuke-ai-command-protocol';

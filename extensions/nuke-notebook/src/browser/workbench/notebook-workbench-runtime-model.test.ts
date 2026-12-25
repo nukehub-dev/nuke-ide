@@ -129,139 +129,6 @@ function build(overrides: Partial<RuntimePresentationInput> = {}): RuntimePresen
 }
 
 describe('provider and target states', () => {
-    it('delegates the compatibility profile to Theia and hides native lifecycle actions', () => {
-        const presentation = build({ providerState: 'compatibility' });
-        expect(presentation.state).toBe('hidden');
-        expect(presentation.visible).toBe(false);
-        expect(presentation.provider).toBe('compatibility');
-        expect(presentation.actions).toEqual([]);
-        expect(JSON.stringify(presentation.actions)).not.toMatch(/restart|shutdown|interrupt/i);
-
-        const withFailure = build({
-            providerState: 'compatibility',
-            cells: [cell(1, 'a = 1'), cell(2, 'raise ValueError("bad")', { outputs: errorOutput('ValueError', 'bad') })]
-        });
-        expect(withFailure.state).toBe('failed-cell');
-        expect(withFailure.visible).toBe(true);
-        expect(withFailure.provider).toBe('compatibility');
-        expect(withFailure.failure).toMatchObject({
-            cellHandle: 2,
-            cellNumber: 2,
-            count: 1,
-            exceptionName: 'ValueError',
-            exceptionMessage: 'bad',
-            provenance: 'saved'
-        });
-    });
-
-    it('keeps saved failed-cell summaries and navigation in compatibility mode without native lifecycle actions', () => {
-        const cells = [
-            cell(1, 'a = 1'),
-            cell(2, 'raise ValueError("saved")', {
-                outputs: errorOutput('ValueError', 'saved', ['Traceback (most recent call last):', 'ValueError: saved'])
-            })
-        ];
-        const presentation = build({
-            providerState: 'compatibility',
-            selectedKernel: { label: 'Jupyter Kernel', extensionId: 'ms-toolsai.jupyter' },
-            cells
-        });
-        expect(presentation.state).toBe('failed-cell');
-        expect(presentation.visible).toBe(true);
-        expect(presentation.provider).toBe('compatibility');
-        expect(presentation.tone).toBe('error');
-        expect(presentation.title).toBe('Cell 2 failed');
-        expect(presentation.detail).toContain('Saved output');
-        expect(presentation.detail).toContain('ValueError: saved');
-        expect(presentation.failure).toMatchObject({
-            cellHandle: 2,
-            cellNumber: 2,
-            count: 1,
-            exceptionName: 'ValueError',
-            exceptionMessage: 'saved',
-            provenance: 'saved'
-        });
-        expect(presentation.actions.map((action) => action.label)).toEqual(['Jump to Failure', 'Show Traceback', 'Copy Traceback']);
-        expect(presentation.actions[0].commandId).toBe(RUNTIME_COMMANDS.jumpToFailure);
-        expect(presentation.actions.find((action) => action.id === 'toggle-traceback')?.localAction).toBe('toggle-traceback');
-        expect(presentation.actions.find((action) => action.id === 'copy-traceback')?.localAction).toBe('copy-traceback');
-        for (const action of presentation.actions) {
-            expect(action.label).not.toMatch(/restart|shutdown|interrupt|refresh|select kernel/i);
-            expect(action.id).not.toMatch(/restart|shutdown|interrupt|refresh|select kernel/i);
-        }
-        expect(JSON.stringify(presentation.actions)).not.toMatch(/restart|shutdown|interrupt|refresh|select-kernel/i);
-        expect(presentation.announcement).toEqual({
-            key: 'failed:2:saved:ValueError:saved',
-            text: 'Cell 2 failed: ValueError.'
-        });
-
-        const expanded = build({ providerState: 'compatibility', cells, tracebackExpanded: true });
-        expect(expanded.actions.map((action) => action.label)).toEqual(['Jump to Failure', 'Hide Traceback', 'Copy Traceback']);
-    });
-
-    it('keeps failures visible in compatibility mode without surfacing native session states', () => {
-        const cells = [withOutputs(1, 'a = 1'), cell(2, 'raise ValueError("saved")', { outputs: errorOutput('ValueError', 'saved') })];
-        const presentation = build({
-            providerState: 'compatibility',
-            selectedKernel: { label: 'Jupyter Kernel', extensionId: 'ms-toolsai.jupyter' },
-            cells,
-            sessionState: sessionState({
-                status: 'failed',
-                session: undefined,
-                error: { code: 'kernelExited', message: 'Native kernel exited unexpectedly.' },
-                activeCellHandles: [1],
-                queuedCellHandles: [2]
-            }),
-            staleCellHandles: [1]
-        });
-        expect(presentation.state).toBe('failed-cell');
-        expect(presentation.visible).toBe(true);
-        expect(presentation.provider).toBe('compatibility');
-        expect(presentation.sessionError).toBeUndefined();
-        expect(presentation.sessionStatus).toBeUndefined();
-        expect(presentation.activity).toBeUndefined();
-        expect(presentation.stale).toBeUndefined();
-        expect(presentation.skippedCount).toBeUndefined();
-        expect(presentation.detail).not.toContain('queued');
-        expect(presentation.actions.map((action) => action.label)).toEqual(['Jump to Failure', 'Show Traceback', 'Copy Traceback']);
-        expect(JSON.stringify(presentation.actions)).not.toMatch(/restart|shutdown|interrupt|refresh|select kernel/i);
-    });
-
-    it('shows failures from subsequent execution under a compatibility kernel', () => {
-        const cells = [
-            cell(1, 'a = 1', { internalMetadata: { lastRunSuccess: true }, outputs: [outputText('1')] }),
-            cell(2, '1 / 0', {
-                internalMetadata: { lastRunSuccess: false },
-                outputs: errorOutput('ZeroDivisionError', 'division by zero', [
-                    'Traceback (most recent call last):',
-                    'ZeroDivisionError: division by zero'
-                ])
-            })
-        ];
-        const presentation = build({
-            providerState: 'compatibility',
-            selectedKernel: { label: 'Jupyter Kernel', extensionId: 'ms-toolsai.jupyter' },
-            cells
-        });
-        expect(presentation.provider).toBe('compatibility');
-        expect(presentation.state).toBe('failed-cell');
-        expect(presentation.visible).toBe(true);
-        expect(presentation.title).toBe('Cell 2 failed');
-        expect(presentation.failure).toMatchObject({
-            cellHandle: 2,
-            cellNumber: 2,
-            count: 1,
-            exceptionName: 'ZeroDivisionError',
-            exceptionMessage: 'division by zero',
-            provenance: 'observed'
-        });
-        expect(presentation.detail).toContain('ZeroDivisionError: division by zero');
-        expect(presentation.detail).not.toContain('Saved output');
-        expect(presentation.actions.map((action) => action.label)).toEqual(['Jump to Failure', 'Show Traceback', 'Copy Traceback']);
-        expect(presentation.actions[0].commandId).toBe(RUNTIME_COMMANDS.jumpToFailure);
-        expect(JSON.stringify(presentation.actions)).not.toMatch(/restart|shutdown|interrupt|refresh|select kernel/i);
-    });
-
     it('shows provider checking with an honest retry only when refreshing exists', () => {
         const withRefresh = build({ providerState: 'checking', canRefreshProvider: true });
         expect(withRefresh.state).toBe('provider-checking');
@@ -272,28 +139,6 @@ describe('provider and target states', () => {
 
         const withoutRefresh = build({ providerState: 'checking', canRefreshProvider: false });
         expect(withoutRefresh.actions).toEqual([]);
-    });
-
-    it('shows neutral kernel-selection guidance when the profile disables native execution without a warning or lifecycle actions', () => {
-        const presentation = build({ providerState: 'profile-disabled' });
-        expect(presentation.state).toBe('provider-onboarding');
-        expect(presentation.visible).toBe(true);
-        expect(presentation.tone).toBe('neutral');
-        expect(presentation.title).toBe('Select a kernel to run this notebook');
-        expect(presentation.detail).toBe('Choose a kernel from the toolbar when you are ready to run cells.');
-        expect(presentation.icon).toBe('codicon-server-environment');
-        expect(presentation.actions.map((action) => action.label)).toEqual(['Select Kernel']);
-        const labels = presentation.actions.map((action) => action.label).join(' ');
-        expect(labels).not.toMatch(/restart|shutdown|interrupt/i);
-        expect(presentation.title).not.toMatch(/unavailable|warning/i);
-        expect(presentation.detail).not.toMatch(/unavailable|warning/i);
-
-        const savedOutput = build({ providerState: 'profile-disabled', cells: [withOutputs(1, 'a = 1')] });
-        expect(savedOutput.title).toBe('Select a kernel to run this notebook');
-        expect(savedOutput.detail).toContain('Saved outputs are readable without a kernel.');
-
-        const noCommands = build({ providerState: 'profile-disabled', isCommandAvailable: () => false });
-        expect(noCommands.actions).toEqual([]);
     });
 
     it('warns on helper and readiness failures and offers Retry without native lifecycle or kernel-selection actions', () => {
@@ -326,19 +171,6 @@ describe('provider and target states', () => {
             expect(withoutRefresh.tone).toBe('warning');
             expect(withoutRefresh.actions).toEqual([]);
         }
-    });
-
-    it('keeps saved failed-cell summaries ahead of neutral onboarding guidance', () => {
-        const cells = [cell(1, 'a = 1'), cell(2, 'raise ValueError("saved")', { outputs: errorOutput('ValueError', 'saved') })];
-        const presentation = build({ providerState: 'profile-disabled', cells });
-        expect(presentation.provider).toBe('profile-disabled');
-        expect(presentation.state).toBe('failed-cell');
-        expect(presentation.visible).toBe(true);
-        expect(presentation.tone).toBe('error');
-        expect(presentation.title).toBe('Cell 2 failed');
-        expect(presentation.detail).toContain('Saved output');
-        expect(presentation.detail).toContain('ValueError: saved');
-        expect(presentation.actions.map((action) => action.label)).toContain('Jump to Failure');
     });
 
     it('reports no target/session in the model without treating a suggested kernel as connected', () => {
@@ -1026,33 +858,13 @@ describe('stale output and restrictions', () => {
 describe('pure helpers', () => {
     it('resolves provider state from controller capability', () => {
         expect(resolveRuntimeProviderState({ hasController: false })).toBe('ready');
+        expect(resolveRuntimeProviderState({ hasController: true })).toBe('ready');
         expect(resolveRuntimeProviderState({ hasController: true, readinessState: 'pending' })).toBe('checking');
         expect(resolveRuntimeProviderState({ hasController: true, readinessState: 'unknown' })).toBe('checking');
         expect(resolveRuntimeProviderState({ hasController: true, readinessState: 'enabled' })).toBe('ready');
-        expect(
-            resolveRuntimeProviderState({ hasController: true, readinessState: 'disabled', selectedKernelExtensionId: 'nuke-notebook' })
-        ).toBe('profile-disabled');
         expect(resolveRuntimeProviderState({ hasController: true, readinessState: 'helper-unavailable' })).toBe('unavailable');
-        expect(
-            resolveRuntimeProviderState({
-                hasController: true,
-                readinessState: 'helper-unavailable',
-                selectedKernelExtensionId: 'ms-toolsai.jupyter'
-            })
-        ).toBe('unavailable');
         expect(resolveRuntimeProviderState({ hasController: true, readinessState: 'error' })).toBe('error');
-        expect(
-            resolveRuntimeProviderState({
-                hasController: true,
-                readinessState: 'disabled',
-                selectedKernelExtensionId: 'ms-toolsai.jupyter'
-            })
-        ).toBe('compatibility');
-        expect(
-            resolveRuntimeProviderState({ hasController: true, nativeExecutionEnabled: false, suggestedKernelExtensionId: 'vscode.python' })
-        ).toBe('compatibility');
-        expect(resolveRuntimeProviderState({ hasController: true, nativeExecutionEnabled: false })).toBe('profile-disabled');
-        expect(resolveRuntimeProviderState({ hasController: true, nativeExecutionEnabled: true })).toBe('ready');
+        expect(resolveRuntimeProviderState({ hasController: true, readinessState: 'unexpected' })).toBe('ready');
     });
 
     it('reads workspace trust from context expressions and stays unknown on failure', () => {

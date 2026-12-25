@@ -43,9 +43,8 @@ vi.mock('../nuke-python-output-controller', () => ({ NukePythonOutputController:
 import { NukePytestTestContribution } from './nuke-pytest-test-contribution';
 import { NukePytestTestController } from './nuke-pytest-test-controller';
 
-function createContribution(active: boolean) {
+function createContribution(applicationState?: { state: string; reachedState: ReturnType<typeof vi.fn> }) {
     const frontend = {
-        getProfileInfo: vi.fn(async () => ({ profile: active ? 'native' : 'legacy', nukeToolsActive: active })),
         onOutput: vi.fn(() => ({ dispose: vi.fn() })),
         onExit: vi.fn(() => ({ dispose: vi.fn() }))
     };
@@ -55,71 +54,71 @@ function createContribution(active: boolean) {
         workspaceService: {},
         workspaceTrustService: {},
         nukeCore: {},
-        outputController: {}
+        outputController: {},
+        ...(applicationState ? { applicationState } : {})
     });
     return { contribution, frontend };
 }
 
 describe('NukePytestTestContribution', () => {
-    it('registers the pytest TestController only in profiles where Nuke Python owns actions', async () => {
-        const inactive = createContribution(false);
-        const inactiveService = { registerTestController: vi.fn(() => ({ dispose: vi.fn() })) };
-        inactive.contribution.registerTestControllers(inactiveService as never);
-        await vi.waitFor(() => expect(inactive.frontend.getProfileInfo).toHaveBeenCalled());
-        await Promise.resolve();
-        expect(inactiveService.registerTestController).not.toHaveBeenCalled();
-        inactive.contribution.dispose();
-
-        const active = createContribution(true);
+    it('registers the pytest TestController once and disposes it with the contribution', () => {
+        const { contribution } = createContribution();
         const registration = { dispose: vi.fn() };
-        const activeService = { registerTestController: vi.fn((_controller: unknown) => registration) };
-        active.contribution.registerTestControllers(activeService as never);
-        await vi.waitFor(() => expect(activeService.registerTestController).toHaveBeenCalledTimes(1));
-        const controller = activeService.registerTestController.mock.calls[0][0] as unknown;
+        const service = { registerTestController: vi.fn((_controller: unknown) => registration) };
+        contribution.registerTestControllers(service as never);
+        expect(service.registerTestController).toHaveBeenCalledTimes(1);
+        const controller = service.registerTestController.mock.calls[0][0] as unknown;
         expect(controller).toBeInstanceOf(NukePytestTestController);
-        active.contribution.dispose();
-        expect(registration.dispose).toHaveBeenCalled();
         expect((controller as NukePytestTestController).tests).toEqual([]);
+        contribution.registerTestControllers(service as never);
+        expect(service.registerTestController).toHaveBeenCalledTimes(1);
+        contribution.dispose();
+        expect(registration.dispose).toHaveBeenCalled();
     });
 
-    it('does not register twice and tolerates profile lookup failures', async () => {
-        const failing = createContribution(true);
-        failing.frontend.getProfileInfo.mockRejectedValueOnce(new Error('offline'));
-        const service = { registerTestController: vi.fn() };
-        failing.contribution.registerTestControllers(service as never);
-        await vi.waitFor(() => expect(failing.frontend.getProfileInfo).toHaveBeenCalled());
-        await Promise.resolve();
-        expect(service.registerTestController).not.toHaveBeenCalled();
-
-        const active = createContribution(true);
-        const registration = { dispose: vi.fn() };
-        const activeService = { registerTestController: vi.fn(() => registration) };
-        active.contribution.registerTestControllers(activeService as never);
-        active.contribution.registerTestControllers(activeService as never);
-        await vi.waitFor(() => expect(activeService.registerTestController).toHaveBeenCalledTimes(1));
-        active.contribution.dispose();
-    });
-
-    it('registers when the backend profile arrives after the initial lookup failed', async () => {
-        const failing = createContribution(true);
-        failing.frontend.getProfileInfo.mockRejectedValueOnce(new Error('Python backend is unavailable.'));
-        let listener: ((info: { profile: string; nukeToolsActive: boolean }) => void) | undefined;
-        Object.assign(failing.frontend as unknown as Record<string, unknown>, {
-            onDidChangeProfileInfo: (next: (info: { profile: string; nukeToolsActive: boolean }) => void) => {
-                listener = next;
-                return { dispose: vi.fn() };
-            }
+    it('waits for initialized_layout when the application state is not ready', async () => {
+        let resolveLayout!: () => void;
+        const reached = new Promise<void>((resolve) => {
+            resolveLayout = resolve;
         });
-        const service = { registerTestController: vi.fn(() => ({ dispose: vi.fn() })) };
-        failing.contribution.registerTestControllers(service as never);
-        await vi.waitFor(() => expect(failing.frontend.getProfileInfo).toHaveBeenCalled());
+        const applicationState = {
+            state: 'initializing',
+            reachedState: vi.fn(() => reached)
+        };
+        const { contribution } = createContribution(applicationState);
+        const registration = { dispose: vi.fn() };
+        const service = { registerTestController: vi.fn(() => registration) };
+        contribution.registerTestControllers(service as never);
         expect(service.registerTestController).not.toHaveBeenCalled();
-        listener?.({ profile: 'legacy', nukeToolsActive: false });
-        expect(service.registerTestController).not.toHaveBeenCalled();
-        listener?.({ profile: 'native', nukeToolsActive: true });
-        expect(service.registerTestController).toHaveBeenCalledTimes(1);
-        listener?.({ profile: 'native', nukeToolsActive: true });
-        expect(service.registerTestController).toHaveBeenCalledTimes(1);
+        resolveLayout();
+        await vi.waitFor(() => expect(service.registerTestController).toHaveBeenCalledTimes(1));
+        contribution.dispose();
+        expect(registration.dispose).toHaveBeenCalled();
+    });
+
+    it('does not register after disposal while waiting for layout and tolerates registration errors', async () => {
+        let resolveLayout!: () => void;
+        const reached = new Promise<void>((resolve) => {
+            resolveLayout = resolve;
+        });
+        const disposed = createContribution({
+            state: 'initializing',
+            reachedState: vi.fn(() => reached)
+        });
+        const disposedService = { registerTestController: vi.fn() };
+        disposed.contribution.registerTestControllers(disposedService as never);
+        disposed.contribution.dispose();
+        resolveLayout();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(disposedService.registerTestController).not.toHaveBeenCalled();
+
+        const failing = createContribution();
+        const failingService = {
+            registerTestController: vi.fn(() => {
+                throw new Error('boom');
+            })
+        };
+        expect(() => failing.contribution.registerTestControllers(failingService as never)).not.toThrow();
         failing.contribution.dispose();
     });
 });

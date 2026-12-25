@@ -5,12 +5,12 @@ import * as path from 'path';
 import {
     NotebookHarnessPrerequisiteError,
     ensureNotebookPythonTarget,
-    launchNotebookProfile,
+    launchNotebook,
     notebookOutputText,
-    preflightNotebookProfile,
-    type NotebookProfileLauncher,
+    preflightNotebook,
+    type NotebookLauncher,
     type NotebookPythonTarget
-} from './notebook-profile-launcher';
+} from './notebook-launcher';
 import {
     ACTION_PATTERNS,
     KERNEL_BUTTON_PATTERNS,
@@ -83,8 +83,8 @@ import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from
 /**
  * Opt-in real-browser evidence for the reversible notebook Workbench interface.
  *
- * Every test launches its own disposable browser backend with the native
- * plugin profile and isolated workspace/config/plugins. Workbench is selected
+ * Every test launches its own disposable browser backend with a staged
+ * built-in plugin directory and isolated workspace/config/plugins. Workbench is selected
  * by default when `nuke.notebook.interface` is unset; explicit `classic` opts
  * out to the stock Theia surface, and invalid values fall back to Classic.
  * Interface behavior is driven through real workspace settings, never a test
@@ -92,7 +92,7 @@ import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from
  * `NUKE_NOTEBOOK_TEST_PYTHON` (or the harness-created venv) and skips cleanly
  * when that prerequisite is unavailable.
  *
- * Enable with NUKE_NOTEBOOK_E2E=1; see tests/ui/NOTEBOOK_PROFILE_E2E.md.
+ * Enable with NUKE_NOTEBOOK_E2E=1; see tests/ui/NOTEBOOK_E2E.md.
  */
 
 test.skip(
@@ -199,15 +199,14 @@ async function expectToolbarShowsTarget(
 
 test.describe('notebook workbench interface', () => {
     test('classic baseline characterizes the stock toolbar without starting a kernel', async ({ page }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -267,7 +266,6 @@ test.describe('notebook workbench interface', () => {
             }
 
             await recordWorkbenchEvidence(testInfo, 'classic-baseline-measurements', {
-                profile: app.profile,
                 note: 'Stock Theia notebook toolbar measured at 950px height; no cell was executed or saved.',
                 samples
             });
@@ -299,7 +297,7 @@ test.describe('notebook workbench interface', () => {
         test.setTimeout(300_000);
         const sharedWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-notebook-workbench-shared-'));
         const settingsPath = path.join(sharedWorkspace, '.nuke-ide', 'settings.json');
-        let firstLauncher: NotebookProfileLauncher | undefined;
+        let firstLauncher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
@@ -334,9 +332,8 @@ test.describe('notebook workbench interface', () => {
             const notebookPath = writeWorkbenchSixCellNotebook(sharedWorkspace);
             const originalBytes = fs.readFileSync(notebookPath);
             expect(readInterfacePreference(), 'preference fixture should leave nuke.notebook.interface unset').toBeUndefined();
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const first = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const first = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 workspace: sharedWorkspace,
@@ -497,15 +494,14 @@ test.describe('notebook workbench interface', () => {
     test('workbench toolbar commands, overflow menu, disabled state, and keyboard roving focus work in the real browser', async ({
         page
     }, testInfo) => {
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -801,15 +797,14 @@ test.describe('notebook workbench interface', () => {
 
     test('workbench cell duplicate and conversion protect execution counts and lossy content', async ({ page }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -923,15 +918,14 @@ test.describe('notebook workbench interface', () => {
 
     test('workbench responsive layout, overflow focus, themes, and 200% zoom keep actions reachable', async ({ page }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -1153,15 +1147,14 @@ test.describe('notebook workbench interface', () => {
         page
     }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 testOutputDir: testInfo.outputPath(),
@@ -1300,18 +1293,17 @@ test.describe('notebook workbench interface', () => {
         page
     }, testInfo) => {
         test.setTimeout(300_000);
-        let launcher: NotebookProfileLauncher | undefined;
+        let launcher: NotebookLauncher | undefined;
         let target: NotebookPythonTarget | undefined;
         let completed = false;
         let skipped = false;
         const pageErrors = collectErrors(page);
 
         try {
-            const preflight = preflightNotebookProfile({ profile: 'native' });
+            const preflight = preflightNotebook();
             const pythonTarget = await ensureNotebookPythonTarget();
             target = pythonTarget;
-            const app = await launchNotebookProfile({
-                profile: preflight.profile,
+            const app = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
                 pythonTargetPath: pythonTarget.executable,
@@ -1476,7 +1468,6 @@ test.describe('notebook workbench interface', () => {
 
             await recordWorkbenchEvidence(testInfo, 'workbench-kernel-run', {
                 toolbarAccessibleName: invariants.accessibleName,
-                profile: app.profile,
                 target: {
                     name: pythonTarget.name,
                     nameCandidates: pythonTarget.nameCandidates,

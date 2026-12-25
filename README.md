@@ -45,19 +45,12 @@ optional/build-time-selectable extensions.
 git clone https://github.com/nukehub-dev/nuke-ide.git
 cd nuke-ide
 yarn                      # install dependencies and build all extensions
-yarn download:plugins     # download native built-ins (no Microsoft providers)
+yarn download:plugins     # download the pinned built-in plugin inventory
 yarn build:browser        # bundle the browser frontend
-yarn start:browser        # serve on http://localhost:3000 (native profile default)
+yarn start:browser        # serve on http://localhost:3000
 ```
 
-The default runtime profile is `native`: native notebook execution and Nuke Python editor actions, with no Microsoft providers staged. Standard `yarn download:plugins` downloads only the native built-ins — the Theia extension pack and icon theme, including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins — and no Microsoft Python/Jupyter providers. Downloads build and verify a complete isolated plugin tree (refusing symlinked plugin roots and incomplete entrypoints) before atomically replacing `plugins/`; only confirmed build-owned incompatible Microsoft providers are omitted, so unrelated entries stay and a failed download leaves the existing tree untouched. Each launch stages its own isolated plugin tree, so downloading another profile cannot disrupt an active IDE. For the explicit `legacy` compatibility route or a rollback build, download the pinned compatibility providers and launch with the matching profile:
-
-```bash
-NUKE_PLUGIN_PROFILE=legacy yarn download:plugins
-NUKE_PLUGIN_PROFILE=legacy yarn start:browser
-```
-
-`yarn download:plugins --profile legacy` is equivalent; `bridge` and `native-with-python` use their own explicit profile downloads. Packaged Docker and Electron artifacts bake one profile: build them with `NUKE_PLUGIN_PROFILE=legacy` for a compatibility rollback and keep the previous artifact, as a packaged native app cannot switch profiles at runtime. See the [Notebook compatibility guide](extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, personal plugin conflicts, and build, staging and rollback details.
+Standard `yarn download:plugins` installs only the pinned built-in Theia extension pack and icon theme — including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins — with no Microsoft Python/Jupyter providers or plugin profiles. Downloads verify the complete isolated plugin tree (required built-ins, entrypoints, allowed inventory and symlink refusal) before atomically replacing `plugins/`; unrelated entries stay and a failed download leaves the existing tree untouched. Each launch stages its own isolated plugin tree, so a later download cannot disrupt an active IDE. Native notebook execution and Nuke Python are the only execution and editor-action providers. If you need the removed Microsoft compatibility providers, keep or use a previous released NukeIDE artifact; unsupported Jupyter workflows open in external JupyterLab on the same `.ipynb` files. See the [Notebook compatibility guide](extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin inventory](extensions/nuke-notebook/docs/dev/plugin-inventory.md) for plugin, personal-extension and rollback details.
 
 ### Electron desktop application
 
@@ -77,14 +70,14 @@ backend environments and passes smoke tests in CI.
 
 ### Leaner builds
 
-Extensions are optional at build time. The default `native` profile requires
-`nuke-notebook` and `nuke-python`; include them in custom allow-lists or choose an
-explicit compatible profile for builds that omit them. For example:
+Extensions are optional at build time, independent of the plugin inventory. Use
+extension selection to prune optional extensions — `NUKE_EXTENSIONS=none` is the
+minimal build with only the required `nuke-core` and `nuke-essentials` extensions. For example:
 
 ```bash
+NUKE_EXTENSIONS=none yarn build:browser
 NUKE_EXTENSIONS=nuke-notebook,nuke-python,openmc-studio yarn build:browser
 NUKE_EXCLUDE_EXTENSIONS=openfoam-studio yarn build:browser
-NUKE_PLUGIN_PROFILE=legacy NUKE_EXTENSIONS=openmc-studio yarn build:browser
 yarn ext:list             # preview the resolved extension set
 ```
 

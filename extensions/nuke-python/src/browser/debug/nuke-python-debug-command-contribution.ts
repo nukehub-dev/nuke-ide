@@ -30,8 +30,7 @@
  *
  * Starts a Nuke-owned `nuke-python` launch configuration with the selected
  * Core target id + revision and the current standalone Python file. Visible
- * editor actions share the profile ownership gate so legacy and
- * native-with-python profiles do not duplicate Microsoft Python controls.
+ * editor actions are shown for Python editors.
  *
  * @module nuke-python/browser/debug
  */

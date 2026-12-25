@@ -328,7 +328,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
             return false;
         }
         await this.messageService.info(
-            'Native notebook execution is off in this plugin profile. Use the compatible Jupyter kernel or start NukeIDE with NUKE_PLUGIN_PROFILE=native or native-with-python.'
+            'Native notebook execution is unavailable. Check the notebook runtime status and select Retry to recheck readiness.'
         );
         return true;
     }

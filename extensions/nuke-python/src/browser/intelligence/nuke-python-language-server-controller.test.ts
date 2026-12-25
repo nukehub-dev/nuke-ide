@@ -234,13 +234,12 @@ async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void
     }
 }
 
-function createHarness(options: { profileActive?: boolean } = {}) {
+function createHarness() {
     const eventListeners: Array<(event: PythonLanguageServerEvent) => void> = [];
     const trustListeners: Array<(trusted: boolean) => void> = [];
     const workspaceListeners: Array<() => void> = [];
     const environmentListeners: Array<() => void> = [];
     const frontend = {
-        getProfileInfo: vi.fn(async () => ({ profile: 'native', nukeToolsActive: options.profileActive !== false })),
         startLanguageServer: vi.fn(async (request: any): Promise<any> => ({ ok: true, session: { ...SESSION, ...request } })),
         stopLanguageServer: vi.fn(async () => ({ ok: true, stopped: true, sessionId: SESSION.sessionId })),
         getLanguageServerStatus: vi.fn(async (): Promise<any> => ({
@@ -392,13 +391,10 @@ beforeEach(() => {
 });
 
 describe('NukePythonLanguageServerController', () => {
-    it('does not start anything on construction and denies non-action-owner profiles', async () => {
-        const harness = createHarness({ profileActive: false });
+    it('does not start anything on construction', () => {
+        const harness = createHarness();
         expect(harness.frontend.startLanguageServer).not.toHaveBeenCalled();
         const model = createModel('file:///workspace/a.py');
-        await harness.start();
-        expect(harness.frontend.getProfileInfo).toHaveBeenCalled();
-        expect(harness.frontend.startLanguageServer).not.toHaveBeenCalled();
         expect(mocks.registerHoverProvider).not.toHaveBeenCalled();
         expect(harness.languageServerState.isActive).toBe(false);
         expect(model.__listeners).toHaveLength(0);

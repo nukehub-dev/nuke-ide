@@ -124,14 +124,11 @@ export class NotebookKernelController implements Disposable {
     }
 
     /**
-     * Register native kernels only when the active plugin profile allows native
-     * notebook execution (`native` or `native-with-python`). Legacy/bridge
-     * profiles keep the Microsoft Jupyter plugin as the single visible
-     * execution owner and minimal prunes optional native tools. Without an
-     * injected backend (unit tests or embedded use) the controller keeps its
-     * historical eager behavior. With a backend, registration waits for an
+     * Register native kernels only once the native notebook runtime is ready.
+     * Without an injected backend (unit tests or embedded use) the controller
+     * keeps its eager behavior. With a backend, registration waits for an
      * explicit positive readiness response and fails closed on pending,
-     * rejected or disabled readiness.
+     * rejected, unavailable or malformed readiness.
      */
     protected initializeFromRuntime(): void {
         if (!this.hasRuntimeReadiness()) {
@@ -155,10 +152,9 @@ export class NotebookKernelController implements Disposable {
 
     /**
      * Query backend readiness once, coalescing concurrent callers. Only an
-     * explicit `ready: true` + `nativeExecution: true` response authorizes
-     * registration; malformed, contradictory, disabled or unavailable
-     * responses and rejections clear existing kernels and disable native
-     * execution until a later explicit probe succeeds.
+     * explicit `ready: true` response authorizes registration; malformed or
+     * unavailable responses and rejections clear existing kernels and disable
+     * native execution until a later explicit probe succeeds.
      */
     protected loadRuntimeReadiness(): Promise<boolean> {
         if (this.readinessTask) {
@@ -172,7 +168,7 @@ export class NotebookKernelController implements Disposable {
                 }
                 const state = classifyReadinessResponse(info);
                 if (state === 'error') {
-                    console.warn('[NukeNotebook] Invalid native notebook execution readiness response:', info);
+                    console.warn('[NukeNotebook] Invalid native notebook runtime readiness response:', info);
                 }
                 const enabled = state === 'enabled';
                 this.nativeExecutionEnabled = enabled;
@@ -184,7 +180,7 @@ export class NotebookKernelController implements Disposable {
             })
             .catch((error) => {
                 if (!this.disposed) {
-                    console.warn('[NukeNotebook] Unable to verify native notebook execution readiness:', error);
+                    console.warn('[NukeNotebook] Unable to verify native notebook runtime readiness:', error);
                     this.nativeExecutionEnabled = false;
                     this.setReadinessState('error');
                     this.unregisterAllKernels();
@@ -200,7 +196,7 @@ export class NotebookKernelController implements Disposable {
         return task;
     }
 
-    /** Whether the active profile enables native notebook execution. */
+    /** Whether the native notebook runtime is ready for execution. */
     isNativeExecutionEnabled(): boolean {
         return this.nativeExecutionEnabled;
     }

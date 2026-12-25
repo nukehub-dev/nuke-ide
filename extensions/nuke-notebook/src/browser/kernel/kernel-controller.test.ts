@@ -225,10 +225,10 @@ describe('NotebookKernelController', () => {
 
     it('waits for positive readiness before registering and fails closed while pending', async () => {
         const harness = createHarness();
-        let resolveReadiness: ((value: { ready: boolean; nativeExecution: boolean; profile: string }) => void) | undefined;
+        let resolveReadiness: ((value: { ready: boolean; message?: string }) => void) | undefined;
         const getReadiness = vi.fn(
             () =>
-                new Promise<{ ready: boolean; nativeExecution: boolean; profile: string }>((resolve) => {
+                new Promise<{ ready: boolean; message?: string }>((resolve) => {
                     resolveReadiness = resolve;
                 })
         );
@@ -243,27 +243,27 @@ describe('NotebookKernelController', () => {
         expect(getReadiness).toHaveBeenCalledTimes(1);
         expect(harness.listPythonTargets).not.toHaveBeenCalled();
         expect(harness.registerKernel).not.toHaveBeenCalled();
-        resolveReadiness!({ ready: false, nativeExecution: false, profile: 'legacy' });
+        resolveReadiness!({ ready: false, message: 'Local Python helper script is unavailable.' });
         await explicit;
         expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
-        expect(harness.controller.getReadinessState()).toBe('disabled');
+        expect(harness.controller.getReadinessState()).toBe('helper-unavailable');
         expect(harness.registerKernel).not.toHaveBeenCalled();
         harness.controller.dispose();
     });
 
     it('enables registration only after readiness explicitly allows native execution', async () => {
         const harness = createHarness();
-        let resolveReadiness: ((value: { ready: boolean; nativeExecution: boolean; profile: string }) => void) | undefined;
+        let resolveReadiness: ((value: { ready: boolean; message?: string }) => void) | undefined;
         const getReadiness = vi.fn(
             () =>
-                new Promise<{ ready: boolean; nativeExecution: boolean; profile: string }>((resolve) => {
+                new Promise<{ ready: boolean; message?: string }>((resolve) => {
                     resolveReadiness = resolve;
                 })
         );
         (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
         (harness.controller as unknown as { init(): void }).init();
         await new Promise((resolve) => setTimeout(resolve, 0));
-        resolveReadiness!({ ready: true, nativeExecution: true, profile: 'native' });
+        resolveReadiness!({ ready: true, message: 'Local Python helper available' });
         await vi.waitFor(() => expect(harness.controller.getRegisteredKernels()).toHaveLength(3));
         expect(harness.controller.isNativeExecutionEnabled()).toBe(true);
         expect(harness.controller.getReadinessState()).toBe('enabled');
@@ -274,7 +274,7 @@ describe('NotebookKernelController', () => {
 
     it('does not register native kernels when the helper readiness is unavailable', async () => {
         const harness = createHarness();
-        const getReadiness = vi.fn(async () => ({ ready: false, nativeExecution: true, profile: 'native' }));
+        const getReadiness = vi.fn(async () => ({ ready: false, message: 'Local Python helper script is unavailable.' }));
         (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
         (harness.controller as unknown as { init(): void }).init();
         await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
@@ -287,10 +287,7 @@ describe('NotebookKernelController', () => {
 
     it('fails closed when readiness rejects and retries only on explicit refresh', async () => {
         const harness = createHarness();
-        const getReadiness = vi
-            .fn()
-            .mockRejectedValueOnce(new Error('rpc unavailable'))
-            .mockResolvedValueOnce({ ready: true, nativeExecution: true, profile: 'native' });
+        const getReadiness = vi.fn().mockRejectedValueOnce(new Error('rpc unavailable')).mockResolvedValueOnce({ ready: true });
         (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
         (harness.controller as unknown as { init(): void }).init();
         await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
@@ -318,12 +315,12 @@ describe('NotebookKernelController', () => {
             undefined,
             [],
             'ready',
-            { ready: true },
-            { nativeExecution: true },
-            { ready: 'true', nativeExecution: true },
-            { ready: true, nativeExecution: 'true' },
-            { ready: true, nativeExecution: false },
-            { ready: false, nativeExecution: false, profile: 42 }
+            42,
+            true,
+            { ready: 'true' },
+            { ready: 1 },
+            { ready: true, message: 7 },
+            { ready: false, message: null }
         ];
         for (const response of malformed) {
             const harness = createHarness();
@@ -345,10 +342,7 @@ describe('NotebookKernelController', () => {
     it('recovers from a malformed readiness response on explicit refresh', async () => {
         const harness = createHarness();
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const getReadiness = vi
-            .fn()
-            .mockResolvedValueOnce({})
-            .mockResolvedValueOnce({ ready: true, nativeExecution: true, profile: 'native' });
+        const getReadiness = vi.fn().mockResolvedValueOnce({}).mockResolvedValueOnce({ ready: true });
         (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
         (harness.controller as unknown as { init(): void }).init();
         await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
