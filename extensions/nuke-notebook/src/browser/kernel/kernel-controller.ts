@@ -46,6 +46,7 @@ import {
 } from '../../common/nuke-notebook-protocol';
 import { NotebookSessionService } from '../notebook-session-service';
 import { NativeNotebookKernel, NativeNotebookKernelHost } from './native-notebook-kernel';
+import { classifyReadinessResponse, type NotebookKernelReadinessState } from './notebook-readiness';
 
 interface RegisteredKernel {
     readonly target: PythonTargetRef;
@@ -95,9 +96,9 @@ export class NotebookKernelController implements Disposable {
     protected readonly host: NativeNotebookKernelHost;
     protected refreshTask?: Promise<void>;
     protected readinessTask?: Promise<boolean>;
-    protected readinessState: 'unknown' | 'pending' | 'enabled' | 'disabled' = 'unknown';
-    protected readonly readinessChangedEmitter = new Emitter<'unknown' | 'pending' | 'enabled' | 'disabled'>();
-    readonly onDidChangeReadiness: Event<'unknown' | 'pending' | 'enabled' | 'disabled'> = this.readinessChangedEmitter.event;
+    protected readinessState: NotebookKernelReadinessState = 'unknown';
+    protected readonly readinessChangedEmitter = new Emitter<NotebookKernelReadinessState>();
+    readonly onDidChangeReadiness: Event<NotebookKernelReadinessState> = this.readinessChangedEmitter.event;
     protected initialized = false;
     protected disposed = false;
     protected nativeExecutionEnabled = true;
@@ -154,9 +155,10 @@ export class NotebookKernelController implements Disposable {
 
     /**
      * Query backend readiness once, coalescing concurrent callers. Only an
-     * explicit `nativeExecution === true` response authorizes registration;
-     * every other response or rejection clears existing kernels and disables
-     * native execution until a later explicit probe succeeds.
+     * explicit `ready: true` + `nativeExecution: true` response authorizes
+     * registration; malformed, contradictory, disabled or unavailable
+     * responses and rejections clear existing kernels and disable native
+     * execution until a later explicit probe succeeds.
      */
     protected loadRuntimeReadiness(): Promise<boolean> {
         if (this.readinessTask) {
@@ -168,9 +170,13 @@ export class NotebookKernelController implements Disposable {
                 if (this.disposed) {
                     return false;
                 }
-                const enabled = !!info && info.nativeExecution === true && info.ready === true;
+                const state = classifyReadinessResponse(info);
+                if (state === 'error') {
+                    console.warn('[NukeNotebook] Invalid native notebook execution readiness response:', info);
+                }
+                const enabled = state === 'enabled';
                 this.nativeExecutionEnabled = enabled;
-                this.setReadinessState(enabled ? 'enabled' : 'disabled');
+                this.setReadinessState(state);
                 if (!enabled) {
                     this.unregisterAllKernels();
                 }
@@ -180,7 +186,7 @@ export class NotebookKernelController implements Disposable {
                 if (!this.disposed) {
                     console.warn('[NukeNotebook] Unable to verify native notebook execution readiness:', error);
                     this.nativeExecutionEnabled = false;
-                    this.setReadinessState('disabled');
+                    this.setReadinessState('error');
                     this.unregisterAllKernels();
                 }
                 return false;
@@ -200,11 +206,11 @@ export class NotebookKernelController implements Disposable {
     }
 
     /** Current runtime readiness resolution for Workbench status presentation. */
-    getReadinessState(): 'unknown' | 'pending' | 'enabled' | 'disabled' {
+    getReadinessState(): NotebookKernelReadinessState {
         return this.readinessState;
     }
 
-    protected setReadinessState(state: 'unknown' | 'pending' | 'enabled' | 'disabled'): void {
+    protected setReadinessState(state: NotebookKernelReadinessState): void {
         if (this.readinessState === state) {
             return;
         }

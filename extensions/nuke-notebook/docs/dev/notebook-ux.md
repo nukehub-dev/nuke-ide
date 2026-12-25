@@ -50,6 +50,10 @@ not registered here, so the results contribution can register them without dupli
   `listTargetsWithReadiness({ refresh: true })`; Create Environment executes
   `NukeCoreCommands.CREATE_ENVIRONMENT.id` when the Core command is registered.
 
+`Choose Notebook Environment`, **Use Workspace Environment** and **Install Notebook Support** require
+native notebook execution (`native`/`native-with-python`); profiles without native execution report
+that native execution is off and users select a kernel through the active compatibility provider.
+
 `Choose Notebook Environment` resolves the active notebook first. Selecting a `ready` target calls
 `NotebookSessionService.selectTargetForNotebook(uri, target, { confirmSwitch: liveSessionExists })`.
 When a live session exists and the target differs, a confirmation picker explicitly warns that
@@ -341,7 +345,10 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
 - `workbench/outline/` implements the embedded Notebook Outline pane: numbered heading sections with
   a leading document H1 treated as document label, nested hierarchy, scroll-spy in-view highlight,
   on-demand filter with match announcements and Escape-clears-filter-first behavior, running/failed
-  indicators, jump-to-running/failure and Run Section using existing outline/section models. Outline
+  indicators, jump-to-running/failure and Run Section using existing outline/section models. Run
+  Section and its target markers are hidden and refused before dispatch when native execution is
+  unavailable; the Classic outline widget applies the same gate and rechecks readiness on dispatch.
+  Outline
   rows share one roving tab stop with Arrow/Home/End focus movement while heading disclosure controls
   remain individually focusable. The model
   keeps `currentKey` (in-view/active row) separate from `runTargetKey`/`isRunTarget` (the selected
@@ -430,13 +437,17 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   Return to Notebook focus.
 
 Workbench mode is independent of plugin profiles and execution ownership; it does not change plugin
-profile defaults (`legacy` remains the default) or native execution gating. The stock built-in pack,
-`vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are never disabled for it.
+profile defaults (`native` is the default runtime profile; `legacy` is explicit compatibility) or native
+execution gating. The stock built-in pack, `vscode.ipynb`, `vscode.builtin-notebook-renderers` and
+`vscode.python` are never disabled for it.
 
-When native execution is unavailable and no compatibility kernel is selected (for example on first open
-in the default `legacy` profile), the runtime model renders neutral onboarding guidance (`Select a kernel
-to run this notebook`) with the Select Kernel action rather than a warning; warnings stay reserved for
-actual failures and broken readiness.
+When the active profile disables native execution and no compatibility kernel is selected (for example
+on first open in the explicit `legacy` profile), the runtime model renders neutral onboarding guidance
+(`Select a kernel to run this notebook`) with the Select Kernel action rather than a warning. A missing
+native helper (`helper-unavailable`) or rejected/malformed readiness probe (`error`) renders a warning
+with Retry; neutral onboarding yields to failed-cell, session-error, activity and stale-output states.
+When a compatibility kernel owns execution, failed-cell summaries and Jump to Failure stay visible while
+native lifecycle actions remain hidden.
 
 ## Lifecycle and rendering performance
 

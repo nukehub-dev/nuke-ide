@@ -21,7 +21,7 @@ FROM docker.io/library/node:24-bookworm AS build
 # and plugin profile for staging/verification (scripts/plugin-profiles.js).
 ARG NUKE_EXTENSIONS
 ARG NUKE_EXCLUDE_EXTENSIONS
-ARG NUKE_PLUGIN_PROFILE=legacy
+ARG NUKE_PLUGIN_PROFILE=native
 ENV NUKE_EXTENSIONS=$NUKE_EXTENSIONS \
     NUKE_EXCLUDE_EXTENSIONS=$NUKE_EXCLUDE_EXTENSIONS \
     NUKE_PLUGIN_PROFILE=$NUKE_PLUGIN_PROFILE
@@ -102,7 +102,7 @@ RUN /opt/conda/envs/ide/bin/pip install --no-deps build123d==0.9.1 ocpsvg==0.6.0
 # Built application (browser bundle, extensions, verified profile plugins, node_modules)
 WORKDIR /opt/nuke-ide
 COPY --from=build /opt/nuke-ide /opt/nuke-ide
-ARG NUKE_PLUGIN_PROFILE=legacy
+ARG NUKE_PLUGIN_PROFILE=native
 ENV NUKE_PLUGIN_PROFILE=$NUKE_PLUGIN_PROFILE
 
 # Headless VTK + unbuffered Python output for backend log scraping.

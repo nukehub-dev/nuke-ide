@@ -16,17 +16,17 @@ Nuke-generated analysis inserts standard Markdown and code cells. Optional prove
 }
 ```
 
-Close and reopen the notebook to apply the change. Changing the preference never converts, migrates or recreates an open notebook; split editors created before and after the change can keep their own Classic or Workbench interface. Invalid or unreadable preference values, preference-read failures and Workbench shell or toolbar render failures fall back safely to Classic for that editor. Workbench is independent of plugin profiles and execution ownership; `legacy` remains the default plugin profile. See [Notebooks](notebooks.md) for Workbench behavior and keyboard shortcuts and [Scientific results](results.md) for outline, pins and comparisons.
+Close and reopen the notebook to apply the change. Changing the preference never converts, migrates or recreates an open notebook; split editors created before and after the change can keep their own Classic or Workbench interface. Invalid or unreadable preference values, preference-read failures and Workbench shell or toolbar render failures fall back safely to Classic for that editor. Workbench is independent of plugin profiles and execution ownership; `native` is the default runtime profile and `legacy` remains the explicit compatibility profile. See [Notebooks](notebooks.md) for Workbench behavior and keyboard shortcuts and [Scientific results](results.md) for outline, pins and comparisons.
 
 ## Plugin profiles and execution providers
 
-Native extension selection (`NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS`) and Open VSX plugin selection (`NUKE_PLUGIN_PROFILE`) are independent. The shipped default keeps the existing Microsoft Python and Jupyter plugin baseline (`legacy`) until the compatibility gates below pass. Build-owned profiles stage a separate verified plugin directory without touching personal plugin folders:
+Native extension selection (`NUKE_EXTENSIONS` / `NUKE_EXCLUDE_EXTENSIONS`) and Open VSX plugin selection (`NUKE_PLUGIN_PROFILE`) are independent. The shipped default is `native` (Nuke Notebook execution and Nuke Python editor actions, with no Microsoft providers staged); `legacy` remains available as the explicit compatibility route with the Microsoft Python and Jupyter baseline. Standard plugin downloads keep the pinned compatibility providers so explicit `legacy` builds and rollback work from one download. Build-owned profiles stage a separate verified plugin directory without touching personal plugin folders:
 
 | Profile              | Python plugin | Jupyter plugin | Native execution | Nuke Python editor actions |
 | -------------------- | ------------- | -------------- | ---------------- | -------------------------- |
-| `legacy` (default)   | present       | present        | off              | Microsoft Python           |
+| `legacy`             | present       | present        | off              | Microsoft Python           |
 | `bridge`             | absent        | present        | off              | Nuke Python                |
-| `native`             | absent        | absent         | on               | Nuke Python                |
+| `native` (default)   | absent        | absent         | on               | Nuke Python                |
 | `native-with-python` | present       | absent         | on               | Microsoft Python           |
 | `minimal`            | absent        | absent         | pruned           | pruned                     |
 
@@ -34,7 +34,7 @@ Native notebook execution is enabled only in `native` and `native-with-python`. 
 
 Each profile also declares the provider plugins it requires: `legacy` requires `ms-python.python` and `ms-toolsai.jupyter`; `bridge` requires `ms-toolsai.jupyter`; `native-with-python` requires `ms-python.python`; `native` and `minimal` require neither. Staging and verification fail closed with a clear missing-provider error when the downloaded plugin tree lacks a required provider or a staged directory is verified under an incompatible profile, and staging does not write a success manifest for an incomplete profile. Every pinned compatibility provider retained by the profile must also match its exact manifest version and be present (including transitive providers such as `ms-python.debugpy`): download verification, staging, browser launch, Docker startup and packaged Electron runtime verification all enforce the same compatibility pins, so stale or incomplete plugin trees cannot pass one path only.
 
-Native kernels register only after a positive readiness response (`ready` and native execution enabled); pending, rejected or disabled readiness waits without registering. Build-owned profiles, pinned compatibility downloads, staging, launch validation and extension-set pruning are covered in [Plugin profiles](../dev/profiles.md).
+Native kernels register only after a positive readiness response (`ready` and native execution enabled); pending, rejected, malformed or disabled readiness waits without registering. The Workbench runtime banner treats profile-disabled native execution as neutral kernel-selection onboarding, while a missing native Python helper or failed or malformed backend readiness request shows a warning with **Retry**; failed cells and sessions stay visible instead of being replaced by onboarding. When a Microsoft Jupyter kernel owns execution, failed-cell summaries and **Jump to Failure** remain available while native lifecycle controls stay hidden. Build-owned profiles, pinned compatibility downloads, staging, launch validation and extension-set pruning are covered in [Plugin profiles](../dev/profiles.md).
 
 ### Personal Python and Jupyter plugins
 
@@ -53,12 +53,22 @@ Deleting a Core environment asks registered consumers about live work first. Act
 
 ## Interoperability gates
 
-Removing `ms-toolsai.jupyter` from the default bundle requires both real JupyterLab round trips:
+The default `native` runtime still treats both real JupyterLab round trips as required compatibility gates for `.ipynb` interoperability and for changes to notebook saving or output behavior:
 
 1. Create, run and save a notebook in JupyterLab, edit and run it in NukeIDE, then reopen and rerun it in JupyterLab.
 2. Create, run and save a portable notebook in NukeIDE with a standard rich-output fallback, edit and run it in JupyterLab, then reopen it in NukeIDE. Repeat with optional Nuke metadata stripped.
 
-Both directions must validate with `nbformat`, preserve untouched cell IDs, attachments, MIME alternatives and metadata semantically, and show no silent content loss. A headless client test supplements the UI checks and runs in a dedicated CI workflow that installs `jupyterlab`, `jupyter_server`, `nbclient`, `nbformat`, `jupyter_client` and `ipykernel` and fails if any interoperability test skips. Each platform and packaged shell has its own gate; an unresolved data-loss bug or a skipped platform keeps that target on its previous default.
+Both directions must validate with `nbformat`, preserve untouched cell IDs, attachments, MIME alternatives and metadata semantically, and show no silent content loss. A headless client test supplements the UI checks and runs in a dedicated CI workflow that installs `jupyterlab`, `jupyter_server`, `nbclient`, `nbformat`, `jupyter_client` and `ipykernel` and fails if any interoperability test skips. Each platform and packaged shell has its own gate. An unresolved data-loss bug or a skipped platform gate is a release risk that must be resolved before the affected change ships; it does not silently restore an old default, and the explicit compatibility rollback below remains available.
+
+### Packaged builds and rollback
+
+Source checkouts can switch to the compatibility route without another download because the standard plugin download keeps the pinned Microsoft providers:
+
+```sh
+NUKE_PLUGIN_PROFILE=legacy yarn --cwd applications/browser start
+```
+
+Docker images and packaged Electron apps bake a single verified plugin profile into the artifact. A Docker image checks at startup that the runtime `NUKE_PLUGIN_PROFILE` (or its default `native`) matches the baked plugin tree and extension set. An Electron package carries `.nuke-plugin-profile.json` beside `resources/app/plugins`; that manifest is authoritative and a conflicting runtime profile override fails closed. Keeping compatibility providers in the standard download therefore helps source launches and builds, but it does not make a packaged native app switchable to legacy at runtime. To roll back an installed Docker or Electron deployment to compatibility, build and install an image or package with `NUKE_PLUGIN_PROFILE=legacy` (or `bridge` / `native-with-python` for one provider suite) and keep the previous packaged artifact available for rollback. Do not edit the packaged plugin directory or override `NUKE_PLUGIN_PROFILE` on a native package; both are rejected.
 
 ## Workspace trust and passive output
 
@@ -84,4 +94,4 @@ python -m pip install "jupyterlab>=4.2,<5"
 jupyter lab path/to/notebook.ipynb
 ```
 
-You can also use the `legacy` profile, which retains Microsoft Jupyter and Python providers. Non-Python notebooks remain editable with their metadata preserved, and their languages are never executed as Python. See [Interoperability gates](#interoperability-gates) for the two-way round-trip requirements.
+You can also use the `legacy` compatibility profile (`NUKE_PLUGIN_PROFILE=legacy`), which retains Microsoft Jupyter and Python providers; the standard plugin download includes its pinned providers. Non-Python notebooks remain editable with their metadata preserved, and their languages are never executed as Python. See [Interoperability gates](#interoperability-gates) for the two-way round-trip requirements.

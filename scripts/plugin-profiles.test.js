@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+    DEFAULT_DOWNLOAD_PROFILE,
+    DEFAULT_PROFILE,
     PROFILES,
     REQUIRED_PLUGINS,
     SUPPORTED_PROFILES,
@@ -13,6 +15,7 @@ import {
     resolveDownloadPlan,
     resolvePluginProfile,
     resolvePluginProfileFromRootPackage,
+    resolveProfileName,
     stagePluginDirectory,
     validateDeployedPlugins,
     validateProfileExtensionSet,
@@ -295,6 +298,68 @@ describe('plugin profiles', () => {
         }
     });
 
+    it('rejects symlinked plugin directories and nested symlinks during verification', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const source = createPluginSource(dir);
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+            const out = path.join(dir, 'staged-native');
+            stagePluginDirectory('native', root, source, out);
+            expect(verifyPluginDirectory('native', out, root).valid).toBe(true);
+
+            const externalParent = path.join(dir, 'external');
+            writePlugin(externalParent, 'ms-python.python');
+            const externalPlugin = path.join(externalParent, 'ms-python.python');
+
+            const linkedProvider = path.join(out, 'ms-python.python');
+            fs.symlinkSync(externalPlugin, linkedProvider, 'dir');
+            expect(() => verifyPluginDirectory('native', out, root)).toThrow(/Refusing to verify symlinked plugin directory/);
+            expect(() => checkRuntimePluginProfile(out, { envProfile: 'native', rootPackagePath: root })).toThrow(/symlink/i);
+            fs.unlinkSync(linkedProvider);
+
+            fs.symlinkSync(externalPlugin, path.join(out, 'vscode.ipynb', 'linked-provider'), 'dir');
+            expect(() => verifyPluginDirectory('native', out, root)).toThrow(/Refusing to verify symlinked plugin content/);
+            expect(() => checkRuntimePluginProfile(out, { envProfile: 'native', rootPackagePath: root })).toThrow(/symlink/i);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects symlinked plugin directories in source without creating a staged tree', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
+        try {
+            const root = path.join(dir, 'package.json');
+            fs.writeFileSync(root, JSON.stringify(rootPackage));
+
+            const source = createPluginSource(path.join(dir, 'top-level'), []);
+            const externalParent = path.join(dir, 'external');
+            writePlugin(externalParent, 'ms-python.python');
+            fs.symlinkSync(path.join(externalParent, 'ms-python.python'), path.join(source, 'ms-python.python'), 'dir');
+            const out = path.join(dir, 'staged-top-level');
+            expect(() => stagePluginDirectory('native', root, source, out)).toThrow(/Refusing to stage symlinked plugin directory/);
+            expect(fs.existsSync(out)).toBe(false);
+            expect(fs.existsSync(path.join(out, '.nuke-plugin-profile.json'))).toBe(false);
+
+            const nestedSource = createPluginSource(path.join(dir, 'nested'), []);
+            const nestedExternalParent = path.join(dir, 'nested-external');
+            writePlugin(nestedExternalParent, 'ms-toolsai.jupyter');
+            fs.symlinkSync(
+                path.join(nestedExternalParent, 'ms-toolsai.jupyter'),
+                path.join(nestedSource, 'vscode.ipynb', 'linked-provider'),
+                'dir'
+            );
+            const nestedOut = path.join(dir, 'staged-nested');
+            expect(() => stagePluginDirectory('native', root, nestedSource, nestedOut)).toThrow(
+                /Refusing to stage symlinked plugin content/
+            );
+            expect(fs.existsSync(nestedOut)).toBe(false);
+            expect(fs.existsSync(path.join(nestedOut, '.nuke-plugin-profile.json'))).toBe(false);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     it('fails staging without a success manifest when a source tree is missing a required provider', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-plugin-profile-'));
         try {
@@ -413,11 +478,16 @@ describe('plugin profiles', () => {
             const matched = checkRuntimePluginProfile(out, { envProfile: ' Legacy ', rootPackagePath: root });
             expect(matched.profile).toBe('legacy');
             expect(matched.installedIds).toContain('ms-python.python');
-            expect(checkRuntimePluginProfile(out, { envProfile: undefined, rootPackagePath: root }).profile).toBe('legacy');
+            expect(() => checkRuntimePluginProfile(out, { envProfile: undefined, rootPackagePath: root })).toThrow(
+                /resolves to profile "native".*does not match the deployed plugin profile "legacy"/
+            );
+            expect(checkRuntimePluginProfile(out, { envProfile: 'legacy', rootPackagePath: root }).profile).toBe('legacy');
             expect(() => checkRuntimePluginProfile(out, { envProfile: 'native', rootPackagePath: root })).toThrow(
                 /does not match the deployed plugin profile "legacy"/
             );
-            expect(checkRuntimePluginProfile(out, { envProfile: '   ', rootPackagePath: root }).profile).toBe('legacy');
+            expect(() => checkRuntimePluginProfile(out, { envProfile: '   ', rootPackagePath: root })).toThrow(
+                /resolves to profile "native".*does not match the deployed plugin profile "legacy"/
+            );
             expect(() => checkRuntimePluginProfile(out, { envProfile: 'bogus', rootPackagePath: root })).toThrow(/Unknown plugin profile/);
 
             const nativeOut = path.join(dir, 'staged-native');
@@ -425,9 +495,9 @@ describe('plugin profiles', () => {
             expect(checkRuntimePluginProfile(nativeOut, { envProfile: 'native', rootPackagePath: root }).profile).toBe('native');
             for (const emptyOverride of ['', '   ', undefined]) {
                 expect(
-                    () => checkRuntimePluginProfile(nativeOut, { envProfile: emptyOverride, rootPackagePath: root }),
-                    `empty runtime override ${JSON.stringify(emptyOverride)} must not pass as native`
-                ).toThrow(/resolves to profile "legacy".*does not match the deployed plugin profile "native"/);
+                    checkRuntimePluginProfile(nativeOut, { envProfile: emptyOverride, rootPackagePath: root }).profile,
+                    `empty runtime override ${JSON.stringify(emptyOverride)} resolves to the native default`
+                ).toBe('native');
             }
             expect(() => checkRuntimePluginProfile(path.join(dir, 'missing'), { envProfile: 'legacy' })).toThrow(/manifest is missing/);
 
@@ -741,7 +811,11 @@ describe('pinned compatibility plugin manifest', () => {
             expect(Object.keys(plan.plugins).some((id) => id.startsWith('ms-python.') || id.startsWith('ms-toolsai.'))).toBe(false);
             expect(plan.compatibilityPins).toEqual({});
         }
+        // Standard downloads keep the compatibility superset for legacy and rollback builds.
         expect(resolveDownloadPlan({ profileName: undefined, rootPackagePath }).profile).toBe('legacy');
+        expect(resolveProfileName(undefined)).toBe('native');
+        expect(DEFAULT_PROFILE).toBe('native');
+        expect(DEFAULT_DOWNLOAD_PROFILE).toBe('legacy');
         expect(() => resolveDownloadPlan({ profileName: 'mystery', rootPackagePath })).toThrow(
             /Unknown plugin profile "mystery"\. Known profiles: legacy, bridge, native, native-with-python, minimal/
         );

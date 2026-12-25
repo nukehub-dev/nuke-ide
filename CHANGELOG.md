@@ -56,8 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupt, restart, shutdown, safe saves, passive output policy, outline navigation, frozen pins and explicit comparisons.
 - nuke-notebook: Analyze in Notebook recipes preview and insert editable Markdown and Python cells for OpenMC statepoints,
   CAD models, FESTIM CSVs and OpenFOAM series without running simulations or installing packages.
-- nuke-notebook: Plugin profiles stage and verify build-owned plugin trees while legacy defaults keep both Microsoft plugins
-  and native execution off until the JupyterLab compatibility gates pass.
+- nuke-notebook: Plugin profiles stage and verify build-owned plugin trees for the default `native` runtime and explicit `legacy` compatibility.
 - nuke-notebook: Two-way JupyterLab interoperability tests run in a dedicated CI gate that fails if required packages would skip them.
 - nuke-notebook: Deleting an environment warns about active notebook sessions using it before deletion proceeds.
 - nuke-python: Python files gain target-aware completion, hover and go-to-definition, pytest Test Explorer integration and
@@ -73,7 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - nuke-cad: New Document adds search, category filters and shape drawings to help you find components and example projects.
-- nuke-core: Unknown `NUKE_PLUGIN_PROFILE` values fail with an actionable error instead of silently falling back to legacy.
+- nuke-core: Unknown `NUKE_PLUGIN_PROFILE` values fail with an actionable error instead of silently falling back.
+- nuke-core: `native` is the default plugin profile with native notebook execution and Nuke Python actions; `legacy` remains explicit compatibility and standard downloads keep pinned compatibility providers.
 - nuke-cad: Sketch tools show names and step-by-step prompts as you draw, with a compact palette for narrow panes.
 - nuke-cad: Click a ribbon section name to see every command. Section names stay readable as you resize the viewport.
 - nuke-cad: Feature rows keep Edit visible and group other actions in a keyboard-accessible menu so names fit in narrow panels.
@@ -122,12 +122,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
 - nuke-core: Plugin staging rejects plugins outside the pinned inventory, Docker startup rejects a mismatched or empty/whitespace `NUKE_PLUGIN_PROFILE` against baked plugins, Electron verifies packaged plugin contents and pruned minimal packages, and CI plugin caches use exact pinned keys.
 - nuke-core: Packaged Electron apps unpack every extension Python backend so notebook, CAD, FESTIM, OpenFOAM and Python helper tools launch from installed builds.
+- nuke-core: Electron shared development launches identify plugin suites from actual manifest identities and reject partial or unverified shared plugin directories instead of silently choosing a mismatched profile.
 - nuke-essentials: The status bar compacts spacing and truncates long labels at narrow and 200%-zoomed widths so shell chrome no longer widens the document or clips rightmost controls.
 - nuke-notebook: New Jupyter Notebook opens an untitled notebook without overwriting existing files, exposes one creation action and normalizes `.ipynb` suffixes on Save As.
 - nuke-notebook: Save As keeps newer edits/outputs and open sources, binds overwrite consent to the observed file version, and preserves competing or concurrently replaced files.
 - nuke-notebook: Save As detects equal-size/timestamp replacements, requires Electron overwrite confirmation for occupied names, preserves open-handle and symlink conflicts as visible recovery copies, and keeps folder replacements in place.
 - nuke-notebook: Analysis provenance metadata is saved inside the notebook's standard metadata and remains removable without changing cells or rerun behavior.
-- nuke-notebook: Native kernels register only after verified profile readiness, and plugin staging refuses overlapping, symlinked or unmarked destinations instead of deleting them.
+- nuke-notebook: Native kernels register only after verified profile readiness, and plugin staging or verification rejects symlinked, overlapping or unmarked plugin trees instead of deleting them.
+- nuke-notebook: Outline Run Section is hidden and refused before execution state changes when native execution is unavailable, and Workbench runtime warnings distinguish missing helpers or failed or malformed readiness checks from neutral profile onboarding while keeping failed-cell summaries visible.
+- nuke-notebook: Failed-cell summaries and Jump to Failure stay visible after selecting a Microsoft Jupyter kernel, without native lifecycle controls.
 - nuke-notebook: Explicit Restart after a helper crash or lost connection starts a fresh session on the same confirmed environment without replaying cells, and saved error outputs count as failed for failure navigation.
 - nuke-notebook: Duplicating a cell clears its saved execution count and outputs, and conversions that would drop Markdown attachments or code outputs are disabled with an explanation instead of losing data on save.
 - nuke-notebook: Workbench keyboard navigation fixes Enter activation on in-cell output/chart controls, preserves modified Enter shortcuts and split-editor scope for Escape capture, and fixes sheet/menu focus return, parameter Apply focus retention, and accessible contrast/ARIA state across themes and forced colors.

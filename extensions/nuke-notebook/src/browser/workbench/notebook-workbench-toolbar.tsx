@@ -56,6 +56,7 @@ import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { NOTEBOOK_COMMANDS, NOTEBOOK_LABELS } from '../../common/notebook-commands';
 import { NOTEBOOK_COMMAND_LABELS } from '../ux/notebook-command-labels';
 import { NotebookKernelController } from '../kernel/kernel-controller';
+import { isNativeExecutionAvailable } from '../kernel/notebook-readiness';
 import { NotebookSessionService } from '../notebook-session-service';
 import type { NotebookSessionState } from '../notebook-session-service';
 import {
@@ -912,6 +913,9 @@ const WorkbenchNotebookMainToolbarView: React.FC<WorkbenchNotebookMainToolbarPro
                 }
             });
         }
+        if (props.kernelController) {
+            keep((listener: () => void) => props.kernelController!.onDidChangeReadiness(listener), schedule);
+        }
         const modelExtras = props.notebookModel as unknown as { onDidDispose?: unknown };
         keep(modelExtras.onDidDispose, () => {
             modelDisposedRef.current = true;
@@ -941,7 +945,8 @@ const WorkbenchNotebookMainToolbarView: React.FC<WorkbenchNotebookMainToolbarPro
         props.commandRegistry,
         props.contextKeyService,
         props.sessionService,
-        props.executionStateService
+        props.executionStateService,
+        props.kernelController
     ]);
 
     const buildViewModel = (measuredWidth: number | undefined): WorkbenchToolbarViewModel => {
@@ -1005,15 +1010,7 @@ const WorkbenchNotebookMainToolbarView: React.FC<WorkbenchNotebookMainToolbarPro
             }
         }
 
-        let nativeExecutionEnabled = true;
-        const controller = props.kernelController;
-        if (controller && typeof controller.isNativeExecutionEnabled === 'function') {
-            try {
-                nativeExecutionEnabled = controller.isNativeExecutionEnabled() !== false;
-            } catch {
-                nativeExecutionEnabled = true;
-            }
-        }
+        const nativeExecutionEnabled = isNativeExecutionAvailable(props.kernelController);
 
         const kernelConnectionState = (selectedKernel as unknown as { connectionState?: unknown } | undefined)?.connectionState;
         const selectedKernelLike = selectedKernel
@@ -1381,6 +1378,7 @@ export class WorkbenchNotebookMainToolbarRenderer extends NotebookMainToolbarRen
                         editorNode={editorNode}
                         context={context}
                         runtimeStatus={runtimeStatus}
+                        kernelController={this.notebookKernelController}
                         renderToolbar={(layout: DerivedWorkbenchLayout, paneIds) => (
                             <WorkbenchNotebookMainToolbar
                                 {...toolbarElements}

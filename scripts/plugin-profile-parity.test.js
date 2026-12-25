@@ -10,7 +10,7 @@ import {
     normalizePluginProfile
 } from '../extensions/nuke-core/src/common/nuke-plugin-profile.ts';
 import { NUKE_PLUGIN_PROFILES as HARNESS_PROFILES } from '../tests/ui/notebook-profile-launcher.ts';
-import { PROFILES, SUPPORTED_PROFILES, resolveProfileName } from './plugin-profiles.js';
+import { DEFAULT_DOWNLOAD_PROFILE, DEFAULT_PROFILE, PROFILES, SUPPORTED_PROFILES, resolveProfileName } from './plugin-profiles.js';
 import { PLUGIN_PROFILES, OPTIONAL, computeExclusion } from './with-extension-set.js';
 import { resolveStartPlan } from './start-with-plugin-profile.js';
 import { configureElectronPluginEnvironment } from '../applications/electron/scripts/electron-plugin-runtime.js';
@@ -73,7 +73,7 @@ describe('plugin profile contract parity', () => {
     it('rejects unknown profiles with the same actionable error in Core and scripts', () => {
         const expected =
             'Unknown plugin profile "mystery". Known profiles: legacy, bridge, native, native-with-python, minimal. ' +
-            'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use legacy.';
+            'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use native.';
         expect(() => normalizePluginProfile('mystery')).toThrow(expected);
         expect(() => resolveProfileName('mystery')).toThrow(expected);
         expect(() => computeExclusion(Object.keys(OPTIONAL), { NUKE_PLUGIN_PROFILE: 'mystery' })).toThrow(expected);
@@ -83,21 +83,29 @@ describe('plugin profile contract parity', () => {
         expect(() => isNukePythonActionOwnerProfile('mystery')).toThrow(expected);
     });
 
-    it('defaults unset/empty/whitespace profiles to legacy everywhere', () => {
+    it('defaults unset/empty/whitespace runtime profiles to native while downloads keep the compatibility superset', () => {
+        expect(DEFAULT_PROFILE).toBe('native');
+        expect(DEFAULT_DOWNLOAD_PROFILE).toBe('legacy');
         for (const value of [undefined, '', '   ']) {
-            expect(normalizePluginProfile(value)).toBe('legacy');
-            expect(resolveProfileName(value)).toBe('legacy');
+            expect(normalizePluginProfile(value)).toBe('native');
+            expect(resolveProfileName(value)).toBe('native');
         }
         expect(computeExclusion(Object.keys(OPTIONAL), {}).excluded).toEqual(['nukelab-integration']);
-        const sharedEnv = {};
-        expect(
-            configureElectronPluginEnvironment({
-                isPackaged: false,
-                env: sharedEnv,
-                argv: [],
-                devPluginsDir: os.tmpdir()
-            }).mode
-        ).toBe('dev-shared');
+        const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-profile-shared-'));
+        try {
+            const sharedEnv = {};
+            expect(
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env: sharedEnv,
+                    argv: [],
+                    devPluginsDir: sharedDir
+                })
+            ).toMatchObject({ mode: 'dev-shared', profile: 'native' });
+            expect(sharedEnv.NUKE_PLUGIN_PROFILE).toBe('native');
+        } finally {
+            fs.rmSync(sharedDir, { recursive: true, force: true });
+        }
     });
 
     it('validates launch and Electron packaging extension sets identically for all profiles and variants', () => {

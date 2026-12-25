@@ -17,7 +17,7 @@ Native scientific notebooks in NukeIDE. Nuke Notebook uses the existing **Jupyte
 ## Quick start
 
 1. Open an existing standard `.ipynb` file or create one with **New Jupyter Notebook**; existing notebooks open without conversion. Notebooks use the **Workbench** interface by default. Set `"nuke.notebook.interface": "classic"` in user settings or `.nuke-ide/settings.json` and reopen the notebook to keep the stock Theia toolbar. Invalid preference values and Workbench render failures fall back to Classic automatically.
-2. Select a Python environment with **Select Kernel** (or **Nuke Notebook: Choose Notebook Environment**). NukeIDE shows the target path, Python version and notebook readiness before a process starts.
+2. Select a Python environment with **Select Kernel**. In native execution profiles (`native` and `native-with-python`), **Nuke Notebook: Choose Notebook Environment** opens the Nuke target picker with target path, Python version, notebook readiness and explicit install preview; **Nuke Notebook: Use Workspace Environment** switches to the workspace environment.
 3. Run a cell or **Run All**. The notebook stays on its live interpreter until you explicitly switch; switching asks before losing variables.
 4. Save (or use **Save As** for an untitled notebook) and reopen the file in NukeIDE or JupyterLab. Code, Markdown, raw cells, cell IDs, metadata and saved outputs round-trip as standard nbformat 4.
 

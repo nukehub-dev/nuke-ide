@@ -4,11 +4,13 @@
  *
  * The legacy/bridge/native-with-python compatibility providers come from the
  * pinned compatibility manifest, never from Theia's floating extensionPack
- * resolution. native/minimal download only the built-in Theia pack and icon
- * theme. The wrapper writes a temporary package.json for Theia's downloader
- * with the resolved manifest and explicit exclusions, fails hard on download
- * errors, and verifies that pinned compatibility plugins land at their exact
- * versions.
+ * resolution. An unset download plan keeps the compatibility superset (legacy)
+ * so the native default and explicit legacy compatibility route can launch
+ * from one standard download; explicit native/minimal plans download only the
+ * built-in Theia pack and icon theme. The wrapper writes a temporary
+ * package.json for Theia's downloader with the resolved manifest and explicit
+ * exclusions, fails hard on download errors, and verifies that pinned
+ * compatibility plugins land at their exact versions.
  */
 const fs = require('fs');
 const os = require('os');

@@ -235,6 +235,7 @@ describe('NotebookKernelController', () => {
         (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
         (harness.controller as unknown as { init(): void }).init();
         expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+        expect(harness.controller.getReadinessState()).toBe('pending');
         expect(harness.envListeners).toHaveLength(1);
         harness.envListeners[0]();
         const explicit = harness.controller.refreshKernels();
@@ -245,6 +246,7 @@ describe('NotebookKernelController', () => {
         resolveReadiness!({ ready: false, nativeExecution: false, profile: 'legacy' });
         await explicit;
         expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+        expect(harness.controller.getReadinessState()).toBe('disabled');
         expect(harness.registerKernel).not.toHaveBeenCalled();
         harness.controller.dispose();
     });
@@ -264,6 +266,7 @@ describe('NotebookKernelController', () => {
         resolveReadiness!({ ready: true, nativeExecution: true, profile: 'native' });
         await vi.waitFor(() => expect(harness.controller.getRegisteredKernels()).toHaveLength(3));
         expect(harness.controller.isNativeExecutionEnabled()).toBe(true);
+        expect(harness.controller.getReadinessState()).toBe('enabled');
         expect(harness.listPythonTargets).toHaveBeenCalledTimes(1);
         expect(harness.registerKernel).toHaveBeenCalledTimes(3);
         harness.controller.dispose();
@@ -275,7 +278,7 @@ describe('NotebookKernelController', () => {
         (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
         (harness.controller as unknown as { init(): void }).init();
         await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await vi.waitFor(() => expect(harness.controller.getReadinessState()).toBe('helper-unavailable'));
         expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
         expect(harness.listPythonTargets).not.toHaveBeenCalled();
         expect(harness.registerKernel).not.toHaveBeenCalled();
@@ -291,7 +294,7 @@ describe('NotebookKernelController', () => {
         (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
         (harness.controller as unknown as { init(): void }).init();
         await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await vi.waitFor(() => expect(harness.controller.getReadinessState()).toBe('error'));
         expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
         expect(harness.listPythonTargets).not.toHaveBeenCalled();
         expect(harness.registerKernel).not.toHaveBeenCalled();
@@ -304,6 +307,68 @@ describe('NotebookKernelController', () => {
         await harness.controller.refreshKernels();
         expect(getReadiness).toHaveBeenCalledTimes(2);
         expect(harness.registerKernel).toHaveBeenCalledTimes(3);
+        expect(harness.controller.getReadinessState()).toBe('enabled');
+        harness.controller.dispose();
+    });
+
+    it('treats malformed readiness responses as errors without registering kernels', async () => {
+        const malformed: unknown[] = [
+            {},
+            null,
+            undefined,
+            [],
+            'ready',
+            { ready: true },
+            { nativeExecution: true },
+            { ready: 'true', nativeExecution: true },
+            { ready: true, nativeExecution: 'true' },
+            { ready: true, nativeExecution: false },
+            { ready: false, nativeExecution: false, profile: 42 }
+        ];
+        for (const response of malformed) {
+            const harness = createHarness();
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            const getReadiness = vi.fn(async () => response);
+            (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
+            (harness.controller as unknown as { init(): void }).init();
+            await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
+            await vi.waitFor(() => expect(harness.controller.getReadinessState()).toBe('error'));
+            expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+            expect(harness.listPythonTargets).not.toHaveBeenCalled();
+            expect(harness.registerKernel).not.toHaveBeenCalled();
+            expect(warn).toHaveBeenCalled();
+            warn.mockRestore();
+            harness.controller.dispose();
+        }
+    });
+
+    it('recovers from a malformed readiness response on explicit refresh', async () => {
+        const harness = createHarness();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const getReadiness = vi
+            .fn()
+            .mockResolvedValueOnce({})
+            .mockResolvedValueOnce({ ready: true, nativeExecution: true, profile: 'native' });
+        (harness.controller as unknown as Record<string, unknown>).backendService = { getReadiness };
+        (harness.controller as unknown as { init(): void }).init();
+        await vi.waitFor(() => expect(getReadiness).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(harness.controller.getReadinessState()).toBe('error'));
+        expect(harness.controller.isNativeExecutionEnabled()).toBe(false);
+        expect(harness.listPythonTargets).not.toHaveBeenCalled();
+        expect(harness.registerKernel).not.toHaveBeenCalled();
+        // Environment events must not trigger implicit re-probing.
+        harness.envListeners[0]();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(getReadiness).toHaveBeenCalledTimes(1);
+        expect(harness.registerKernel).not.toHaveBeenCalled();
+        // An explicit refresh re-probes readiness and registers once valid.
+        await harness.controller.refreshKernels();
+        expect(getReadiness).toHaveBeenCalledTimes(2);
+        expect(harness.controller.getReadinessState()).toBe('enabled');
+        expect(harness.controller.isNativeExecutionEnabled()).toBe(true);
+        expect(harness.controller.getRegisteredKernels()).toHaveLength(3);
+        expect(harness.registerKernel).toHaveBeenCalledTimes(3);
+        warn.mockRestore();
         harness.controller.dispose();
     });
 

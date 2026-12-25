@@ -137,6 +137,7 @@ export interface BuildEmbeddedOutlineInput {
     readonly collapsedKeys?: ReadonlySet<string>;
     readonly inputs?: readonly NotebookInputItem[];
     readonly sectionUnavailableReason?: string;
+    readonly runSectionAvailable?: boolean;
 }
 
 interface TreeEntry {
@@ -570,7 +571,7 @@ export function buildEmbeddedOutlineModel(input: BuildEmbeddedOutlineInput): Emb
     });
     const runningHandle = findCellWithState(cells, states, ['running'], undefined, 'next');
     const failureHandle = findCellWithState(cells, states, ['failed'], undefined, 'next');
-    const sectionAction = buildSectionAction(input, documentKey, outlineCells, cells);
+    const sectionAction = input.runSectionAvailable === false ? undefined : buildSectionAction(input, documentKey, outlineCells, cells);
     const runTargetKey = resolveRunTargetKey(outline, sectionAction, input.selectedHandle);
     const currentRows = rows.map((row) => ({
         ...row,

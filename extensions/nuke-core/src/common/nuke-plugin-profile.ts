@@ -30,8 +30,9 @@
  *
  * Profiles answer two independent questions:
  *
- * - Native notebook execution: `native` and `native-with-python` replace the
- *   Jupyter plugin route with Nuke Notebook's local Python execution.
+ * - Native notebook execution: `native` (default) and `native-with-python`
+ *   replace the Jupyter plugin route with Nuke Notebook's local Python
+ *   execution; `legacy` and `bridge` retain the compatibility Jupyter route.
  * - Nuke Python visible editor actions: `bridge` and `native` only. `legacy`
  *   and `native-with-python` retain the Microsoft Python plugin as the visible
  *   editor-action owner (avoiding duplicate controls), while `minimal` prunes
@@ -45,18 +46,18 @@ export type NukePluginProfile = (typeof NUKE_PLUGIN_PROFILES)[number];
 
 /**
  * Normalize an environment value consistently with the build and launch
- * scripts. Unset/empty/whitespace resolves to the legacy default; unknown
+ * scripts. Unset/empty/whitespace resolves to the native default; unknown
  * values fail with an actionable error instead of silently falling back.
  */
 export function normalizePluginProfile(value: string | undefined): NukePluginProfile {
     const normalized = (value || '').trim().toLowerCase();
     if (!normalized) {
-        return 'legacy';
+        return 'native';
     }
     if (!(NUKE_PLUGIN_PROFILES as readonly string[]).includes(normalized)) {
         throw new Error(
             `Unknown plugin profile "${String(value ?? '')}". Known profiles: ${NUKE_PLUGIN_PROFILES.join(', ')}. ` +
-                'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use legacy.'
+                'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use native.'
         );
     }
     return normalized as NukePluginProfile;

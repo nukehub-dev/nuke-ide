@@ -345,6 +345,16 @@ describe('embedded Workbench outline model', () => {
         });
         expect(unavailable.sectionAction?.enabled).toBe(false);
         expect(unavailable.sectionAction?.disabledReason).toBe('This notebook is read-only.');
+
+        const nativeDisabled = buildEmbeddedOutlineModel({
+            documentKey: 'doc-1',
+            cells,
+            selectedHandle: 13,
+            runSectionAvailable: false
+        });
+        expect(nativeDisabled.sectionAction).toBeUndefined();
+        expect(nativeDisabled.runTargetKey).toBeUndefined();
+        expect(nativeDisabled.rows.some((row) => row.isRunTarget)).toBe(false);
     });
 
     it('hides collapsed children but reveals matching children during filtering', () => {

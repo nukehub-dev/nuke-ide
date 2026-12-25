@@ -39,7 +39,7 @@
  */
 
 import * as React from '@theia/core/shared/react';
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { ApplicationShell } from '@theia/core/lib/browser';
 import { MessageService } from '@theia/core/lib/common/message-service';
@@ -50,6 +50,8 @@ import { NotebookExecutionStateService } from '@theia/notebook/lib/browser/servi
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/notebook-cell-model';
 import { NotebookSessionService } from '../notebook-session-service';
+import { NotebookKernelController } from '../kernel/kernel-controller';
+import { isNativeExecutionAvailable, subscribeNotebookReadiness } from '../kernel/notebook-readiness';
 import { getModelId } from '../notebook-document-identity';
 import { buildNotebookOutline, pruneCollapsedKeys, toggleCollapsedKey } from '../results/notebook-outline-model';
 import type { OutlineCellLike, OutlineCellState, OutlineModel } from '../results/notebook-outline-model';
@@ -267,6 +269,10 @@ export class NotebookOutlineWidget extends ReactWidget {
     @inject(MessageService)
     protected readonly messageService: MessageService;
 
+    @inject(NotebookKernelController)
+    @optional()
+    protected readonly kernelController?: NotebookKernelController;
+
     protected activeEditor?: NotebookEditorWidget;
     protected activeModel?: NotebookModel;
     protected preferredModel?: NotebookModel;
@@ -318,6 +324,9 @@ export class NotebookOutlineWidget extends ReactWidget {
         this.sessionDisposables.push(this.sessionService.onDidChangeSessions(() => this.refresh()));
         this.sessionDisposables.push(this.executionStateService.onDidChangeExecution(() => this.refresh()));
         this.toDispose.push(this.sessionDisposables);
+        this.toDispose.push({
+            dispose: subscribeNotebookReadiness(this.kernelController, () => this.refresh())
+        });
         this.refresh();
     }
 
@@ -474,26 +483,28 @@ export class NotebookOutlineWidget extends ReactWidget {
         });
         const runningHandle = findCellWithState(cells as unknown as NavigationCellLike[], states, ['running'], undefined, 'next');
         const failureHandle = findCellWithState(cells as unknown as NavigationCellLike[], states, ['failed'], undefined, 'next');
-        const resolution = resolveRunSectionHandles(documentKey, outlineCells, selectedHandle);
         let sectionAction: OutlineSectionAction | undefined;
-        if (resolution.source === 'section') {
-            sectionAction = {
-                label: `Section: ${resolution.headingTitle ?? 'Heading'} · ${resolution.handles.length} code ${
-                    resolution.handles.length === 1 ? 'cell' : 'cells'
-                }`,
-                handles: resolution.handles
-            };
-        } else if (resolution.source === 'cell') {
-            sectionAction = {
-                label: 'Current code cell',
-                handles: resolution.handles
-            };
-        } else if (resolution.headingKey) {
-            sectionAction = {
-                label: `Section: ${resolution.headingTitle ?? 'Heading'} · 0 code cells`,
-                handles: [],
-                disabledReason: 'This section has no code cells to run.'
-            };
+        if (isNativeExecutionAvailable(this.kernelController)) {
+            const resolution = resolveRunSectionHandles(documentKey, outlineCells, selectedHandle);
+            if (resolution.source === 'section') {
+                sectionAction = {
+                    label: `Section: ${resolution.headingTitle ?? 'Heading'} · ${resolution.handles.length} code ${
+                        resolution.handles.length === 1 ? 'cell' : 'cells'
+                    }`,
+                    handles: resolution.handles
+                };
+            } else if (resolution.source === 'cell') {
+                sectionAction = {
+                    label: 'Current code cell',
+                    handles: resolution.handles
+                };
+            } else if (resolution.headingKey) {
+                sectionAction = {
+                    label: `Section: ${resolution.headingTitle ?? 'Heading'} · 0 code cells`,
+                    handles: [],
+                    disabledReason: 'This section has no code cells to run.'
+                };
+            }
         }
         this.documentKey = documentKey;
         this.outline = outline;
@@ -529,6 +540,10 @@ export class NotebookOutlineWidget extends ReactWidget {
     }
 
     protected async runSection(handles: readonly number[]): Promise<void> {
+        if (!isNativeExecutionAvailable(this.kernelController)) {
+            void this.messageService.info('Native notebook execution is unavailable in this profile.');
+            return;
+        }
         const editor = this.activeEditor;
         const model = editor?.model;
         if (!editor || !model || handles.length === 0) {

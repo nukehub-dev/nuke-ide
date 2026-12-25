@@ -37,9 +37,11 @@ describe('computeExclusion', () => {
     });
 
     it('keeps only the allow-listed extensions and pulls in their closure', () => {
-        const { excluded, notes } = computeExclusion(BROWSER, { NUKE_EXTENSIONS: 'openmc-studio' });
+        const { excluded, notes } = computeExclusion(BROWSER, { NUKE_EXTENSIONS: 'nuke-notebook,nuke-python,openmc-studio' });
         expect(excluded).toEqual(expect.arrayContaining(['nuke-docs', 'nuke-fileinfo', 'nuke-sysmon', 'nukelab-integration']));
         expect(excluded).not.toContain('openmc-studio');
+        expect(excluded).not.toContain('nuke-notebook');
+        expect(excluded).not.toContain('nuke-python');
         expect(excluded).not.toContain('nuke-visualizer');
         expect(notes.some((note) => note.includes('nuke-visualizer'))).toBe(true);
     });
@@ -63,6 +65,7 @@ describe('computeExclusion', () => {
 
     it('rejects incompatible plugin profile and extension requests', () => {
         expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'minimal', NUKE_EXTENSIONS: 'nuke-notebook' })).toThrow(/minimal/);
+        expect(() => computeExclusion(BROWSER, { NUKE_EXCLUDE_EXTENSIONS: 'nuke-notebook' })).toThrow(/nuke-notebook/);
         expect(() => computeExclusion(BROWSER, { NUKE_PLUGIN_PROFILE: 'native', NUKE_EXCLUDE_EXTENSIONS: 'nuke-notebook' })).toThrow(
             /nuke-notebook/
         );

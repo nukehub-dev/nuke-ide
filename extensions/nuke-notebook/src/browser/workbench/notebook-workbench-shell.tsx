@@ -37,6 +37,8 @@
 
 import * as React from '@theia/core/shared/react';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
+import type { NotebookKernelController } from '../kernel/kernel-controller';
+import { isNativeExecutionAvailable, subscribeNotebookReadiness } from '../kernel/notebook-readiness';
 import { NotebookWorkbenchContext } from './notebook-workbench-context';
 import { WorkbenchPaneSeparator } from './layout/notebook-workbench-separator';
 import { WORKBENCH_LAYOUT_LIMITS } from './layout/notebook-workbench-layout-model';
@@ -51,6 +53,7 @@ export interface WorkbenchNotebookShellProps {
     readonly context: NotebookWorkbenchContext;
     readonly renderToolbar: (layout: DerivedWorkbenchLayout, paneIds: WorkbenchPaneIds) => React.ReactNode;
     readonly runtimeStatus: React.ReactNode;
+    readonly kernelController?: NotebookKernelController;
 }
 
 export interface WorkbenchPaneIds {
@@ -100,9 +103,18 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
         [instanceId]
     );
     const [layout, setLayout] = React.useState<DerivedWorkbenchLayout>(() => context.layout.getLayout());
+    const [nativeExecutionEnabled, setNativeExecutionEnabled] = React.useState(() => isNativeExecutionAvailable(props.kernelController));
     const initialOutlineDeferRef = React.useRef(true);
     const layoutRef = React.useRef(layout);
     layoutRef.current = layout;
+
+    React.useEffect(() => {
+        const controller = props.kernelController;
+        setNativeExecutionEnabled(isNativeExecutionAvailable(controller));
+        return subscribeNotebookReadiness(controller, () => {
+            setNativeExecutionEnabled(isNativeExecutionAvailable(controller));
+        });
+    }, [props.kernelController]);
 
     if (context.model !== props.notebookModel || context.editorNode !== props.editorNode) {
         context.attach(props.notebookModel, props.editorNode);
@@ -459,6 +471,7 @@ export const WorkbenchNotebookShell: React.FC<WorkbenchNotebookShellProps> = (pr
                             onClose={closeOutlinePane}
                             layoutMode={layout.outlineMode}
                             deferRows={initialOutlineDeferRef.current}
+                            nativeExecutionEnabled={nativeExecutionEnabled}
                         />
                     </PaneErrorBoundary>
                     {outlineInline && (

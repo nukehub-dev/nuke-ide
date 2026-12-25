@@ -250,4 +250,20 @@ describe('NotebookWorkbenchOutlinePane markup', () => {
         expect(html).toContain('aria-label="Jump to failure"');
         expect(html).toContain('aria-label="Close outline"');
     });
+
+    it('hides Run Section and run-target markers when native execution is unavailable', () => {
+        const cells = [cell(10, 1, '## Compare shields'), cell(11, 2, 'limit = 20')];
+        const html = renderToStaticMarkup(
+            React.createElement(NotebookWorkbenchOutlinePane, {
+                context: makeContext({ cells, selectedHandle: 10 }),
+                onClose: vi.fn(),
+                layoutMode: 'inline',
+                nativeExecutionEnabled: false
+            })
+        );
+        expect(html).toContain('Compare shields');
+        expect(html).not.toContain('Run Section');
+        expect(html).not.toContain('nuke-notebook-workbench-outline-run-target');
+        expect(html).not.toContain('nuke-notebook-workbench-outline-run-row');
+    });
 });

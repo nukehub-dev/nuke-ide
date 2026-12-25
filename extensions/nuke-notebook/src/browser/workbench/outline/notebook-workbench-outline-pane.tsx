@@ -57,6 +57,8 @@ export interface NotebookWorkbenchOutlinePaneProps {
     readonly layoutMode: 'hidden' | 'inline' | 'sheet';
     /** Defer rendering the full row list until after the first shell paint. */
     readonly deferRows?: boolean;
+    /** Native execution availability; Run Section is hidden and refused when false. */
+    readonly nativeExecutionEnabled?: boolean;
 }
 
 function safeDocumentKey(context: NotebookWorkbenchContext, model: { readonly uri?: { toString(): string } } | undefined): string {
@@ -281,7 +283,8 @@ const NotebookWorkbenchOutlinePaneView: React.FC<NotebookWorkbenchOutlinePanePro
     context,
     onClose,
     layoutMode,
-    deferRows = false
+    deferRows = false,
+    nativeExecutionEnabled = true
 }) => {
     const [contentVersion, bumpContent] = React.useReducer((value: number) => value + 1, 0);
     const [, bumpSelection] = React.useReducer((value: number) => value + 1, 0);
@@ -665,6 +668,7 @@ const NotebookWorkbenchOutlinePaneView: React.FC<NotebookWorkbenchOutlinePanePro
                 showCode: false,
                 collapsedKeys,
                 inputs,
+                runSectionAvailable: nativeExecutionEnabled,
                 ...(sectionUnavailableReason ? { sectionUnavailableReason } : {})
             }),
         [
@@ -680,6 +684,7 @@ const NotebookWorkbenchOutlinePaneView: React.FC<NotebookWorkbenchOutlinePanePro
             collapsedKeys,
             inputs,
             sectionUnavailableReason,
+            nativeExecutionEnabled,
             contentVersion
         ]
     );
@@ -892,6 +897,10 @@ const NotebookWorkbenchOutlinePaneView: React.FC<NotebookWorkbenchOutlinePanePro
     }, [rowsReady, outline.rows, rovingRowKey, handleRowClick, toggleCollapse, handleRowFocus, registerRow]);
 
     const runSection = async (): Promise<void> => {
+        if (!nativeExecutionEnabled) {
+            notify('Native notebook execution is unavailable in this profile.', 'info');
+            return;
+        }
         const action = outline.sectionAction;
         const liveModel = context.model;
         if (!action || !action.enabled || action.handles.length === 0) {

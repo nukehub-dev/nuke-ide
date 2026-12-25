@@ -282,7 +282,7 @@ export type NotebookServerEvent = NotebookEventEnvelope & NotebookEventPayload;
 export interface NotebookRuntimeInfo {
     ready: boolean;
     message?: string;
-    /** Active Open VSX plugin profile from NUKE_PLUGIN_PROFILE (defaults to legacy). */
+    /** Active Open VSX plugin profile from NUKE_PLUGIN_PROFILE (defaults to native). */
     profile?: string;
     /** True when a native notebook execution profile (`native` or `native-with-python`) owns execution. */
     nativeExecution?: boolean;

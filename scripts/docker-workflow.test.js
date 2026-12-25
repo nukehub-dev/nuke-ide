@@ -116,7 +116,7 @@ describe('Docker workflow plugin profile coverage', () => {
         expect(workflow).toMatch(/docker run -d -[^\n]*-e NUKE_PLUGIN_PROFILE="\$NUKE_PLUGIN_PROFILE"/);
     });
 
-    it('keeps scheduled failure reporting and legacy product defaults', () => {
+    it('keeps scheduled failure reporting and native product defaults', () => {
         const workflow = read('.github/workflows/docker.yml');
         expect(workflow).toContain('needs: [build-and-smoke-test]');
         expect(workflow).toContain("if: failure() && github.event_name == 'schedule'");
@@ -125,14 +125,15 @@ describe('Docker workflow plugin profile coverage', () => {
 
         const dockerfile = read('applications/docker/Dockerfile');
         const profileDefaults = dockerfile.match(/^ARG NUKE_PLUGIN_PROFILE=.+$/gm) || [];
-        expect(profileDefaults).toEqual(['ARG NUKE_PLUGIN_PROFILE=legacy', 'ARG NUKE_PLUGIN_PROFILE=legacy']);
+        expect(profileDefaults).toEqual(['ARG NUKE_PLUGIN_PROFILE=native', 'ARG NUKE_PLUGIN_PROFILE=native']);
 
         const compose = read('applications/docker/compose.yml');
-        const forwardedDefaults = compose.match(/NUKE_PLUGIN_PROFILE: \$\{NUKE_PLUGIN_PROFILE:-legacy\}/g) || [];
+        const forwardedDefaults = compose.match(/NUKE_PLUGIN_PROFILE: \$\{NUKE_PLUGIN_PROFILE:-native\}/g) || [];
         expect(forwardedDefaults).toHaveLength(2);
 
         const pluginProfiles = read('scripts/plugin-profiles.js');
-        expect(pluginProfiles).toContain("const DEFAULT_PROFILE = 'legacy';");
+        expect(pluginProfiles).toContain("const DEFAULT_PROFILE = 'native';");
+        expect(pluginProfiles).toContain("const DEFAULT_DOWNLOAD_PROFILE = 'legacy';");
     });
 
     it.skipIf(process.platform === 'win32')(

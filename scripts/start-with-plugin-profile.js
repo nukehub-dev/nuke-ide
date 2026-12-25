@@ -2,11 +2,11 @@
 /**
  * Start a Theia app with a verified plugin profile.
  *
- * With no NUKE_PLUGIN_PROFILE the app keeps the shared `plugins` directory but
- * verifies it as the legacy profile first. With a profile set, the wrapper
- * stages and verifies a fresh per-launch directory so a second launch cannot
- * erase an active tree, passes the normalized profile to the backend and
- * removes only its own staging directory on exit.
+ * Unset NUKE_PLUGIN_PROFILE resolves to the native default. The wrapper reuses
+ * the shared `plugins` directory only when it already verifies for that
+ * profile; otherwise it stages and verifies a fresh per-launch directory so a
+ * second launch cannot erase an active tree, passes the normalized profile to
+ * the backend and removes only its own staging directory on exit.
  */
 const fs = require('fs');
 const path = require('path');
@@ -63,7 +63,8 @@ function resolveStartPlan(options) {
     const extensionSet = validateProfileExtensionSet(effectiveProfile, extensionSetPath);
     return {
         appDir,
-        profile: explicitProfile ? effectiveProfile : undefined,
+        profile: effectiveProfile,
+        explicitProfile: explicitProfile || undefined,
         effectiveProfile,
         extensionSet,
         rawProfile,
@@ -73,25 +74,22 @@ function resolveStartPlan(options) {
 }
 
 /**
- * Stage a build-owned per-launch plugin tree. The caller owns cleanup.
+ * Reuse the shared plugin tree when it already verifies for the effective
+ * profile; otherwise stage a build-owned per-launch tree. The caller owns
+ * cleanup of staged trees.
  *
  * @param {ReturnType<typeof resolveStartPlan>} plan
  * @param {string} repoRoot
  */
 function stageLaunchPlugins(plan, repoRoot) {
-    if (!plan.profile) {
-        const verification = verifyPluginDirectory(plan.effectiveProfile || 'legacy', plan.sharedPluginsDir, plan.rootPackagePath);
-        if (!verification.valid) {
-            throw new Error(
-                `Shared plugin directory ${plan.sharedPluginsDir} failed ${plan.effectiveProfile || 'legacy'} profile verification:\n${verification.errors.join('\n')}\n` +
-                    'Run "yarn download:plugins" to refresh the pinned Open VSX plugin tree.'
-            );
-        }
+    const profile = plan.profile || plan.effectiveProfile;
+    const sharedVerification = verifyPluginDirectory(profile, plan.sharedPluginsDir, plan.rootPackagePath);
+    if (sharedVerification.valid) {
         return { pluginsDir: plan.sharedPluginsDir, staged: false };
     }
-    const stagingRoot = fs.mkdtempSync(path.join(repoRoot, `.plugins-run-${plan.profile}-`));
+    const stagingRoot = fs.mkdtempSync(path.join(repoRoot, `.plugins-run-${profile}-`));
     try {
-        stagePluginDirectory(plan.profile, plan.rootPackagePath, plan.sharedPluginsDir, stagingRoot);
+        stagePluginDirectory(profile, plan.rootPackagePath, plan.sharedPluginsDir, stagingRoot);
         return { pluginsDir: stagingRoot, staged: true };
     } catch (error) {
         fs.rmSync(stagingRoot, { recursive: true, force: true });
@@ -108,12 +106,7 @@ function main() {
     const relativePlugins = path.relative(plan.appDir, staged.pluginsDir).split(path.sep).join('/');
     const theiaBin = path.resolve(repoRoot, 'node_modules', '@theia', 'cli', 'bin', 'theia.js');
     const args = [theiaBin, 'start', `--plugins=local-dir:${relativePlugins}`, ...passthrough];
-    const childEnv = { ...process.env };
-    if (plan.profile) {
-        childEnv.NUKE_PLUGIN_PROFILE = plan.profile;
-    } else {
-        delete childEnv.NUKE_PLUGIN_PROFILE;
-    }
+    const childEnv = { ...process.env, NUKE_PLUGIN_PROFILE: plan.profile };
     const child = spawn(process.execPath, args, { cwd: plan.appDir, stdio: 'inherit', env: childEnv });
     const cleanup = () => {
         if (staged.staged) {

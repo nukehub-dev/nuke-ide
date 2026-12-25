@@ -25,8 +25,8 @@ All files under `extensions/nuke-python/` except generated artifacts (`lib/`, `n
 
 - Follow `extensions/AGENTS.md` for layout, DI, CSS and license headers.
 - Coordinator owns module wiring files, manifests, app registration, CI, changelog and docs indexes.
-- Gate visible editor actions on `nukePython.toolsActive`, true only in `bridge` and `native` action-owner profiles; `legacy` and
-  `native-with-python` keep Microsoft Python actions and `minimal` prunes optional native extensions (see `src/common/nuke-plugin-profile.ts`).
+- Gate visible editor actions on `nukePython.toolsActive`, true only in `bridge` and the default `native` action-owner profile;
+  `legacy` and `native-with-python` keep Microsoft Python actions and `minimal` prunes optional native extensions (see `src/common/nuke-plugin-profile.ts`).
 
 ## Verification
 

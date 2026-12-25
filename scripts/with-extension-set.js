@@ -33,7 +33,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL } = require('./extension-catalog.js');
-const { PROFILES, normalizeProfileName, resolveProfileName } = require('./plugin-profiles.js');
+const { PROFILES, resolveProfileName } = require('./plugin-profiles.js');
 
 /**
  * Plugin profiles constrain native extension selection. The profile specs are
@@ -73,9 +73,8 @@ function computeExclusion(availableOptional, env) {
     const allowList = parseList(env.NUKE_EXTENSIONS);
     const denyList = parseList(env.NUKE_EXCLUDE_EXTENSIONS);
     const rawPluginProfileName = env.NUKE_PLUGIN_PROFILE || '';
-    const normalizedProfileName = normalizeProfileName(rawPluginProfileName);
-    const pluginProfileName = normalizedProfileName ? resolveProfileName(rawPluginProfileName, { allowUnset: false }) : undefined;
-    const pluginProfile = pluginProfileName ? PLUGIN_PROFILES[pluginProfileName] : undefined;
+    const pluginProfileName = resolveProfileName(rawPluginProfileName, { allowUnset: true });
+    const pluginProfile = PLUGIN_PROFILES[pluginProfileName];
 
     for (const name of [...allowList, ...denyList]) {
         if (name === ALL) {

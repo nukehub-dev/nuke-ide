@@ -47,6 +47,7 @@ import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/noteb
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NotebookSessionService } from '../notebook-session-service';
 import type { NotebookKernelController } from '../kernel/kernel-controller';
+import { isNativeExecutionAvailable } from '../kernel/notebook-readiness';
 import {
     RUNTIME_EXECUTION_STATE_EXECUTING,
     NotebookRuntimeTracker,
@@ -425,11 +426,7 @@ const RuntimeStatusContent: React.FC<WorkbenchNotebookRuntimeStatusProps> = (pro
     }
     let nativeExecutionEnabled: boolean | undefined;
     if (controller && typeof controller.isNativeExecutionEnabled === 'function') {
-        try {
-            nativeExecutionEnabled = controller.isNativeExecutionEnabled() !== false;
-        } catch {
-            nativeExecutionEnabled = false;
-        }
+        nativeExecutionEnabled = isNativeExecutionAvailable(controller);
     }
     const providerState = resolveRuntimeProviderState({
         hasController: !!controller,

@@ -167,11 +167,140 @@ function configureElectronPluginEnvironment(options) {
     }
     for (const candidate of [options.bundledPluginsDir, options.devPluginsDir]) {
         if (candidate && existsSync(candidate)) {
+            const sharedProfile = detectSharedProfile(candidate, pluginProfiles);
+            env.NUKE_PLUGIN_PROFILE = sharedProfile;
             env.THEIA_DEFAULT_PLUGINS = `local-dir:${candidate}`;
-            return { mode: 'dev-shared', pluginsDir: candidate };
+            return { mode: 'dev-shared', pluginsDir: candidate, profile: sharedProfile };
         }
     }
     return { mode: 'none' };
+}
+
+/**
+ * Read the actual extension identity from a plugin directory's manifest,
+ * supporting both flat (`package.json`) and unpacked VSIX
+ * (`extension/package.json`) layouts.
+ *
+ * @param {string} pluginDir
+ * @returns {string | undefined}
+ */
+function readPluginManifestId(pluginDir) {
+    for (const manifestPath of [path.join(pluginDir, 'package.json'), path.join(pluginDir, 'extension', 'package.json')]) {
+        if (!fs.existsSync(manifestPath)) {
+            continue;
+        }
+        /** @type {any} */
+        let manifest;
+        try {
+            manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+        } catch {
+            return undefined;
+        }
+        if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+            return undefined;
+        }
+        const publisher = typeof manifest.publisher === 'string' ? manifest.publisher : '';
+        const name = typeof manifest.name === 'string' ? manifest.name : '';
+        if (!name) {
+            return undefined;
+        }
+        if (!publisher && name.includes('.')) {
+            return normalizePluginId(name);
+        }
+        return normalizePluginId(publisher ? `${publisher}.${name}` : name);
+    }
+    return undefined;
+}
+
+/**
+ * Find the repository root package adjacent to a shared plugin directory when
+ * one exists, so profile verification also rejects plugins outside the pinned
+ * inventory.
+ *
+ * @param {string} dir
+ * @returns {string | undefined}
+ */
+function findSharedRootPackagePath(dir) {
+    const candidate = path.resolve(dir, '..', 'package.json');
+    if (!fs.existsSync(candidate)) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf-8'));
+        if (
+            parsed &&
+            typeof parsed === 'object' &&
+            !Array.isArray(parsed) &&
+            parsed.theiaPlugins &&
+            typeof parsed.theiaPlugins === 'object' &&
+            !Array.isArray(parsed.theiaPlugins) &&
+            Object.keys(parsed.theiaPlugins).length > 0
+        ) {
+            return candidate;
+        }
+    } catch {
+        // Not a usable repository root package: fall back to profile-only verification.
+    }
+    return undefined;
+}
+
+/**
+ * Match the backend profile to the Microsoft providers actually present in a
+ * shared development plugin directory and verify the complete pinned profile
+ * inventory before selecting it.
+ *
+ * @param {string} dir
+ * @param {{
+ *   resolveProfileName: (value: string | undefined, options?: { allowUnset?: boolean }) => string,
+ *   verifyPluginDirectory: (profileName: string, dir: string, rootPackagePath?: string) => { valid: boolean; errors: string[] }
+ * }} pluginProfiles
+ */
+function detectSharedProfile(dir, pluginProfiles) {
+    let entries;
+    try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+        throw new Error(
+            `Could not read shared Electron development plugin directory ${dir}: ${error instanceof Error ? error.message : String(error)}. ` +
+                'Run "yarn download:plugins" to populate a complete pinned plugin tree, or use an explicit staged profile.'
+        );
+    }
+    if (entries.length === 0) {
+        return pluginProfiles.resolveProfileName(undefined, { allowUnset: true });
+    }
+    let hasPython = false;
+    let hasJupyter = false;
+    for (const entry of entries) {
+        if (!entry.isDirectory()) {
+            continue;
+        }
+        const id = readPluginManifestId(path.join(dir, entry.name));
+        if (!id) {
+            continue;
+        }
+        if (id.startsWith('ms-python.')) {
+            hasPython = true;
+        } else if (id.startsWith('ms-toolsai.')) {
+            hasJupyter = true;
+        }
+    }
+    const candidate = hasPython && hasJupyter ? 'legacy' : hasJupyter ? 'bridge' : hasPython ? 'native-with-python' : 'native';
+    const rootPackagePath = findSharedRootPackagePath(dir);
+    let verification;
+    try {
+        verification = pluginProfiles.verifyPluginDirectory(candidate, dir, rootPackagePath);
+    } catch (error) {
+        verification = { valid: false, errors: [error instanceof Error ? error.message : String(error)] };
+    }
+    if (!verification.valid) {
+        throw new Error(
+            `Shared Electron development plugin directory ${dir} does not contain a complete verified "${candidate}" plugin profile:\n` +
+                `${verification.errors.join('\n')}\n` +
+                'Run "yarn download:plugins" to populate the complete pinned plugin tree, or use an explicit staged profile ' +
+                '(set NUKE_PLUGIN_PROFILE and launch through the profile-aware start wrapper).'
+        );
+    }
+    return candidate;
 }
 
 module.exports = {

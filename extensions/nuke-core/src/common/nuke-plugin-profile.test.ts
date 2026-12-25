@@ -34,16 +34,16 @@ import {
 } from './nuke-plugin-profile';
 
 describe('plugin profile helpers', () => {
-    it('defaults unset/empty values to legacy and rejects unknown values with guidance', () => {
-        expect(normalizePluginProfile(undefined)).toBe('legacy');
-        expect(normalizePluginProfile('')).toBe('legacy');
-        expect(normalizePluginProfile('   ')).toBe('legacy');
+    it('defaults unset/empty values to native and rejects unknown values with guidance', () => {
+        expect(normalizePluginProfile(undefined)).toBe('native');
+        expect(normalizePluginProfile('')).toBe('native');
+        expect(normalizePluginProfile('   ')).toBe('native');
         expect(normalizePluginProfile(' NATIVE ')).toBe('native');
-        for (const variant of ['native', ' NATIVE ', 'bridge', ' Bridge', 'minimal', 'native-with-python']) {
+        for (const variant of ['native', ' NATIVE ', 'bridge', ' Bridge', 'minimal', 'native-with-python', 'legacy']) {
             expect(normalizePluginProfile(variant)).toBe(variant.trim().toLowerCase());
         }
         expect(() => normalizePluginProfile('unknown')).toThrow(
-            /Unknown plugin profile "unknown"\. Known profiles: legacy, bridge, native, native-with-python, minimal/
+            /Unknown plugin profile "unknown"\. Known profiles: legacy, bridge, native, native-with-python, minimal.*use native/
         );
     });
 
@@ -62,9 +62,15 @@ describe('plugin profile helpers', () => {
         }
     });
 
-    it('returns false for unset and non-owning profiles and rejects unknown values', () => {
-        for (const value of [undefined, '', 'minimal']) {
-            expect(isNativeNotebookExecutionProfile(value)).toBe(false);
+    it('treats unset as the native default and rejects unknown values', () => {
+        for (const value of [undefined, '', '   ']) {
+            expect(isNativeNotebookExecutionProfile(value)).toBe(true);
+            expect(isNukePythonActionOwnerProfile(value)).toBe(true);
+        }
+        for (const value of ['legacy', 'bridge', 'native-with-python', 'minimal']) {
+            expect(isNativeNotebookExecutionProfile(value)).toBe(value === 'native-with-python');
+        }
+        for (const value of ['legacy', 'native-with-python', 'minimal']) {
             expect(isNukePythonActionOwnerProfile(value)).toBe(false);
         }
         expect(() => isNativeNotebookExecutionProfile('unknown')).toThrow(/Unknown plugin profile/);

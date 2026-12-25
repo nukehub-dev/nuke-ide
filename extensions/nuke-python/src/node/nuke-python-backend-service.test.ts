@@ -141,7 +141,7 @@ describe('NukePythonConnectionService', () => {
         process.env.NUKE_PLUGIN_PROFILE = 'minimal';
         expect(await fixed.getProfileInfo()).toEqual({ profile: 'minimal', nukeToolsActive: false });
         delete process.env.NUKE_PLUGIN_PROFILE;
-        expect(await fixed.getProfileInfo()).toEqual({ profile: 'legacy', nukeToolsActive: false });
+        expect(await fixed.getProfileInfo()).toEqual({ profile: 'native', nukeToolsActive: true });
         process.env.NUKE_PLUGIN_PROFILE = 'unexpected';
         await expect(fixed.getProfileInfo()).rejects.toThrow(/Unknown plugin profile/);
     });

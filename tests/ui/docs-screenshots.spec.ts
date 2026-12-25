@@ -308,7 +308,8 @@ test.describe('docs screenshots', () => {
         await expect(notebook.locator('.nuke-notebook-workbench-inspector-pane')).toBeVisible({ timeout: 30_000 });
         await expect(notebook.locator('.theia-notebook-cell')).toHaveCount(5);
         await dismissNotifications(page);
-        await expect(notebook.locator('.nuke-notebook-workbench-runtime-neutral')).toContainText('Select a kernel to run this notebook');
+        // The default native profile has no onboarding warning before a kernel is selected.
+        await expect(notebook.locator('.nuke-notebook-workbench-runtime')).toHaveCount(0);
         await expect(notebook.locator('.nuke-notebook-workbench-runtime-warning')).toHaveCount(0);
         await capture(page, 'notebook-workbench', notebook);
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);

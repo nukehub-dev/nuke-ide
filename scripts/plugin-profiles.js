@@ -7,15 +7,20 @@
  * (legacy, bridge, native, native-with-python, minimal), stages a build-owned
  * plugin directory from the downloaded plugin tree, and verifies deployed IDs,
  * declared dependency closure, platform artifacts, and mandatory notebook
- * assets before a launch. Defaults in package.json stay untouched until the
- * corresponding release evidence gates pass.
+ * assets before a launch. The runtime default is `native`; `legacy` remains
+ * the explicit compatibility route, and `package.json` keeps pinned plugin
+ * URLs for the compatibility superset.
  */
 const fs = require('fs');
 const path = require('path');
 const { REQUIRED: REQUIRED_EXTENSIONS, OPTIONAL: OPTIONAL_EXTENSIONS } = require('./extension-catalog.js');
 
 const SUPPORTED_PROFILES = ['legacy', 'bridge', 'native', 'native-with-python', 'minimal'];
-const DEFAULT_PROFILE = 'legacy';
+const DEFAULT_PROFILE = 'native';
+// Standard downloads keep the compatibility superset so explicit legacy and
+// rollback builds work from one pinned download tree. Profile-specific
+// downloads remain available with --profile / NUKE_PLUGIN_PROFILE.
+const DEFAULT_DOWNLOAD_PROFILE = 'legacy';
 const COMPATIBILITY_PLUGIN_MANIFEST = path.join(__dirname, 'compatibility-plugins.json');
 
 /**
@@ -119,15 +124,16 @@ function normalizeProfileName(profileName) {
 function unknownProfileMessage(raw) {
     return (
         `Unknown plugin profile "${String(raw ?? '')}". Known profiles: ${SUPPORTED_PROFILES.join(', ')}. ` +
-        'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use legacy.'
+        'Set NUKE_PLUGIN_PROFILE to one of these values, or leave it unset to use native.'
     );
 }
 
 /**
  * Validate and normalize a profile name consistently across Core, scripts,
  * Electron, Docker and the notebook harness. Unset/empty/whitespace resolves
- * to the legacy default unless `allowUnset` is false; unknown names throw an
- * actionable error instead of silently falling back.
+ * to the native default unless `allowUnset` is false or `defaultProfile`
+ * overrides it; unknown names throw an actionable error instead of silently
+ * falling back.
  *
  * @param {string | undefined} profileName
  * @param {{ allowUnset?: boolean; defaultProfile?: string }} [options]
@@ -591,6 +597,36 @@ function validateDeployedPlugins(profileName, plugins, allowedPluginIds) {
 }
 
 /**
+ * Collect relative file paths under a plugin tree while rejecting symlinks at
+ * any depth. Staging and verification share this fail-closed walk so symlinked
+ * providers or nested content cannot be skipped or followed.
+ *
+ * @param {string} root
+ * @param {'stage' | 'verify'} action
+ * @returns {Set<string>}
+ */
+function collectPluginTreeFiles(root, action) {
+    /** @type {Set<string>} */
+    const files = new Set();
+    const walk = (/** @type {string} */ current, /** @type {string} */ prefix) => {
+        for (const child of fs.readdirSync(current, { withFileTypes: true })) {
+            const rel = prefix ? `${prefix}/${child.name}` : child.name;
+            const full = path.join(current, child.name);
+            if (child.isSymbolicLink()) {
+                throw new Error(`Refusing to ${action} symlinked plugin content: ${full}`);
+            }
+            if (child.isDirectory()) {
+                walk(full, rel);
+            } else if (child.isFile()) {
+                files.add(rel);
+            }
+        }
+    };
+    walk(root, '');
+    return files;
+}
+
+/**
  * Read a staged plugin directory and validate it for the profile. When a root
  * package path is supplied, deployed plugins outside the pinned inventory are
  * rejected as well.
@@ -607,10 +643,14 @@ function verifyPluginDirectory(profileName, dir, rootPackagePath) {
     /** @type {Array<{ id: string; version?: string; packageJson?: any; files?: Set<string> }>} */
     const plugins = [];
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) {
+            throw new Error(`Refusing to verify symlinked plugin directory: ${path.join(dir, entry.name)}`);
+        }
         if (!entry.isDirectory()) {
             continue;
         }
         const root = path.join(dir, entry.name);
+        const treeFiles = collectPluginTreeFiles(root, 'verify');
         const found = findManifest(root);
         if (!found) {
             continue;
@@ -622,20 +662,16 @@ function verifyPluginDirectory(profileName, dir, rootPackagePath) {
         } catch (error) {
             throw new Error(`Invalid plugin manifest at ${found.manifestPath}: ${error instanceof Error ? error.message : String(error)}`);
         }
+        const manifestPrefix = path.relative(root, found.manifestDir).split(path.sep).join('/');
         /** @type {Set<string>} */
         const files = new Set();
-        const walk = (/** @type {string} */ current, /** @type {string} */ prefix) => {
-            for (const child of fs.readdirSync(current, { withFileTypes: true })) {
-                const rel = prefix ? `${prefix}/${child.name}` : child.name;
-                const full = path.join(current, child.name);
-                if (child.isDirectory()) {
-                    walk(full, rel);
-                } else if (child.isFile()) {
-                    files.add(rel);
-                }
+        for (const rel of treeFiles) {
+            if (!manifestPrefix) {
+                files.add(rel);
+            } else if (rel.startsWith(`${manifestPrefix}/`)) {
+                files.add(rel.slice(manifestPrefix.length + 1));
             }
-        };
-        walk(found.manifestDir, '');
+        }
         plugins.push({
             id: packageId(pjson) || entry.name,
             version: typeof pjson.version === 'string' ? pjson.version : undefined,
@@ -743,6 +779,7 @@ function stagePluginDirectory(profileName, rootPackagePath, sourceDir, outDir) {
             continue;
         }
         const sourceRoot = path.join(sourceReal, entry.name);
+        collectPluginTreeFiles(sourceRoot, 'stage');
         const found = findManifest(sourceRoot);
         if (!found) {
             continue;
@@ -903,17 +940,22 @@ function checkRuntimePluginProfile(dir, options = {}) {
 }
 
 /**
- * Resolve the pinned download plan for a profile. The legacy profile keeps
- * both Microsoft provider suites, bridge keeps the Jupyter suite,
- * native-with-python keeps the Python suite, and native/minimal fetch only
- * the built-in Theia pack and icon theme.
+ * Resolve the pinned download plan for a profile. An unset download plan uses
+ * the compatibility superset (`legacy`) so both the native default and the
+ * explicit legacy compatibility route can launch from one standard download.
+ * The legacy profile keeps both Microsoft provider suites, bridge keeps the
+ * Jupyter suite, native-with-python keeps the Python suite, and native/minimal
+ * fetch only the built-in Theia pack and icon theme when requested explicitly.
  *
  * @param {{ profileName?: string; envProfile?: string; rootPackagePath?: string; repoRoot?: string; compatibilityManifestPath?: string; compatibilityManifest?: ReturnType<typeof loadCompatibilityPluginManifest> }} [options]
  */
 function resolveDownloadPlan(options = {}) {
     const rootPackagePath = options.rootPackagePath || path.resolve(__dirname, '..', 'package.json');
     const { rootPackage, compatibilityManifest } = loadPinnedRootPackage(rootPackagePath, options);
-    const profile = resolveProfileName(options.profileName ?? options.envProfile, { allowUnset: true });
+    const profile = resolveProfileName(options.profileName ?? options.envProfile, {
+        allowUnset: true,
+        defaultProfile: DEFAULT_DOWNLOAD_PROFILE
+    });
     const plan = resolvePluginProfile(profile, rootPackage);
     const repoRoot = options.repoRoot || path.dirname(rootPackagePath);
     const pluginsDir = path.resolve(repoRoot, rootPackage.theiaPluginsDir || 'plugins');
@@ -1226,6 +1268,7 @@ module.exports = {
     PROFILES,
     SUPPORTED_PROFILES,
     DEFAULT_PROFILE,
+    DEFAULT_DOWNLOAD_PROFILE,
     REQUIRED_PLUGINS,
     REQUIRED_EXTENSIONS,
     normalizeProfileName,

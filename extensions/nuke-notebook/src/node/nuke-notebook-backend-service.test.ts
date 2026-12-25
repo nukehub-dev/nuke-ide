@@ -92,7 +92,7 @@ describe('NotebookConnectionService', () => {
         let lastService: NotebookConnectionService | undefined;
         try {
             const profiles: Array<[string | undefined, string, boolean]> = [
-                [undefined, 'legacy', false],
+                [undefined, 'native', true],
                 ['legacy', 'legacy', false],
                 ['bridge', 'bridge', false],
                 ['native', 'native', true],

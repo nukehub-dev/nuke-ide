@@ -28,16 +28,27 @@ function writePackagedPlugin(plugins, id, version = COMPATIBILITY[id]?.version ?
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ publisher, name: rest.join('.'), version, contributes: {} }));
 }
 
-function packagedLayout(profile = 'native') {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-electron-plugin-runtime-'));
-    const plugins = path.join(root, 'app', 'plugins');
+function writePluginLayout(plugins, profile) {
     fs.mkdirSync(plugins, { recursive: true });
     const pluginIds = [...REQUIRED_PACKAGED_PLUGINS, ...(PROFILE_PROVIDERS[profile] || [])];
     for (const id of pluginIds) {
         writePackagedPlugin(plugins, id);
     }
+    return pluginIds;
+}
+
+function packagedLayout(profile = 'native') {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-electron-plugin-runtime-'));
+    const plugins = path.join(root, 'app', 'plugins');
+    const pluginIds = writePluginLayout(plugins, profile);
     fs.writeFileSync(path.join(plugins, '.nuke-plugin-profile.json'), JSON.stringify({ schema: 1, profile, plugins: pluginIds }));
     return { root, plugins };
+}
+
+function sharedLayout(profile = 'native') {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `nuke-electron-shared-${profile}-`));
+    writePluginLayout(dir, profile);
+    return dir;
 }
 
 describe('electron-plugin-runtime', () => {
@@ -225,10 +236,169 @@ describe('electron-plugin-runtime', () => {
                     isPackaged: false,
                     env: sharedEnv,
                     argv: [],
-                    devPluginsDir: root
+                    devPluginsDir: plugins
                 })
-            ).toEqual({ mode: 'dev-shared', pluginsDir: root });
-            expect(sharedEnv.THEIA_DEFAULT_PLUGINS).toBe(`local-dir:${root}`);
+            ).toEqual({ mode: 'dev-shared', pluginsDir: plugins, profile: 'native' });
+            expect(sharedEnv.THEIA_DEFAULT_PLUGINS).toBe(`local-dir:${plugins}`);
+            expect(sharedEnv.NUKE_PLUGIN_PROFILE).toBe('native');
+
+            const legacyShared = sharedLayout('legacy');
+            try {
+                const legacyEnv = {};
+                expect(
+                    configureElectronPluginEnvironment({
+                        isPackaged: false,
+                        env: legacyEnv,
+                        argv: [],
+                        devPluginsDir: legacyShared
+                    })
+                ).toEqual({ mode: 'dev-shared', pluginsDir: legacyShared, profile: 'legacy' });
+                expect(legacyEnv.NUKE_PLUGIN_PROFILE).toBe('legacy');
+            } finally {
+                fs.rmSync(legacyShared, { recursive: true, force: true });
+            }
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('selects shared dev profiles only from complete verified layouts', () => {
+        for (const [layoutProfile, expectedProfile] of [
+            ['bridge', 'bridge'],
+            ['native-with-python', 'native-with-python'],
+            ['native', 'native']
+        ]) {
+            const sharedDir = sharedLayout(layoutProfile);
+            try {
+                const env = {};
+                expect(
+                    configureElectronPluginEnvironment({
+                        isPackaged: false,
+                        env,
+                        argv: [],
+                        devPluginsDir: sharedDir
+                    }),
+                    layoutProfile
+                ).toEqual({ mode: 'dev-shared', pluginsDir: sharedDir, profile: expectedProfile });
+                expect(env.NUKE_PLUGIN_PROFILE, layoutProfile).toBe(expectedProfile);
+                expect(env.THEIA_DEFAULT_PLUGINS, layoutProfile).toBe(`local-dir:${sharedDir}`);
+            } finally {
+                fs.rmSync(sharedDir, { recursive: true, force: true });
+            }
+        }
+    });
+
+    it('rejects partial shared dev installations instead of selecting a profile', () => {
+        const partial = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-electron-shared-partial-'));
+        try {
+            writePackagedPlugin(partial, 'ms-python.debugpy');
+            writePackagedPlugin(partial, 'ms-toolsai.jupyter-keymap');
+            const env = {};
+            expect(() =>
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env,
+                    argv: [],
+                    devPluginsDir: partial
+                })
+            ).toThrow(
+                /shared electron development plugin directory[\s\S]*complete verified "legacy" plugin profile[\s\S]*required plugin "vscode\.ipynb" is missing[\s\S]*yarn download:plugins[\s\S]*explicit staged profile/i
+            );
+            expect(env).toEqual({});
+        } finally {
+            fs.rmSync(partial, { recursive: true, force: true });
+        }
+
+        const directoriesOnly = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-electron-shared-dirs-only-'));
+        try {
+            fs.mkdirSync(path.join(directoriesOnly, 'ms-python.python'));
+            fs.mkdirSync(path.join(directoriesOnly, 'ms-toolsai.jupyter'));
+            const env = {};
+            expect(() =>
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env,
+                    argv: [],
+                    devPluginsDir: directoriesOnly
+                })
+            ).toThrow(/complete verified "native" plugin profile[\s\S]*required plugin "vscode\.ipynb" is missing/);
+            expect(env).toEqual({});
+        } finally {
+            fs.rmSync(directoriesOnly, { recursive: true, force: true });
+        }
+    });
+
+    it('identifies shared dev provider suites from manifests rather than directory names', () => {
+        const bridgeWithMismatchedName = sharedLayout('bridge');
+        try {
+            // A directory named for a Python provider must not count as the Python suite
+            // when its actual manifest identity is unrelated.
+            writePackagedPlugin(bridgeWithMismatchedName, 'acme.not-python');
+            fs.renameSync(path.join(bridgeWithMismatchedName, 'acme.not-python'), path.join(bridgeWithMismatchedName, 'ms-python.python'));
+            const env = {};
+            expect(
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env,
+                    argv: [],
+                    devPluginsDir: bridgeWithMismatchedName
+                })
+            ).toEqual({ mode: 'dev-shared', pluginsDir: bridgeWithMismatchedName, profile: 'bridge' });
+            expect(env.NUKE_PLUGIN_PROFILE).toBe('bridge');
+        } finally {
+            fs.rmSync(bridgeWithMismatchedName, { recursive: true, force: true });
+        }
+
+        const nativeWithPythonMismatchedName = sharedLayout('native-with-python');
+        try {
+            writePackagedPlugin(nativeWithPythonMismatchedName, 'acme.not-jupyter');
+            fs.renameSync(
+                path.join(nativeWithPythonMismatchedName, 'acme.not-jupyter'),
+                path.join(nativeWithPythonMismatchedName, 'ms-toolsai.jupyter')
+            );
+            const env = {};
+            expect(
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env,
+                    argv: [],
+                    devPluginsDir: nativeWithPythonMismatchedName
+                })
+            ).toEqual({ mode: 'dev-shared', pluginsDir: nativeWithPythonMismatchedName, profile: 'native-with-python' });
+            expect(env.NUKE_PLUGIN_PROFILE).toBe('native-with-python');
+        } finally {
+            fs.rmSync(nativeWithPythonMismatchedName, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects shared dev plugins outside the adjacent repository root inventory', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-electron-shared-repo-'));
+        const sharedDir = path.join(root, 'plugins');
+        try {
+            writePluginLayout(sharedDir, 'bridge');
+            const repoPkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8'));
+            fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ theiaPlugins: repoPkg.theiaPlugins }));
+            const validEnv = {};
+            expect(
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env: validEnv,
+                    argv: [],
+                    devPluginsDir: sharedDir
+                })
+            ).toEqual({ mode: 'dev-shared', pluginsDir: sharedDir, profile: 'bridge' });
+
+            writePackagedPlugin(sharedDir, 'acme.extra');
+            const env = {};
+            expect(() =>
+                configureElectronPluginEnvironment({
+                    isPackaged: false,
+                    env,
+                    argv: [],
+                    devPluginsDir: sharedDir
+                })
+            ).toThrow(/outside the pinned plugin inventory for profile "bridge"/);
+            expect(env).toEqual({});
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }

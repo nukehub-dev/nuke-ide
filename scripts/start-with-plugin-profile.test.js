@@ -81,14 +81,29 @@ describe('start-with-plugin-profile', () => {
         }
     });
 
-    it('verifies the shared tree for the unset default and stages explicit profiles per launch', () => {
+    it('stages the native default from a compatibility download and reuses a shared tree only when it verifies', () => {
         const { root } = createFakeRepo();
         try {
             const defaultPlan = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} });
-            expect(defaultPlan.profile).toBeUndefined();
+            expect(defaultPlan.profile).toBe('native');
+            expect(defaultPlan.explicitProfile).toBeUndefined();
             const defaultStaged = stageLaunchPlugins(defaultPlan, root);
-            expect(defaultStaged.staged).toBe(false);
-            expect(defaultStaged.pluginsDir).toBe(defaultPlan.sharedPluginsDir);
+            try {
+                expect(defaultStaged.staged).toBe(true);
+                expect(defaultStaged.pluginsDir).not.toBe(defaultPlan.sharedPluginsDir);
+                expect(fs.existsSync(path.join(defaultStaged.pluginsDir, 'ms-python.python'))).toBe(false);
+                const manifest = JSON.parse(fs.readFileSync(path.join(defaultStaged.pluginsDir, '.nuke-plugin-profile.json'), 'utf-8'));
+                expect(manifest.profile).toBe('native');
+            } finally {
+                if (defaultStaged.staged) {
+                    fs.rmSync(defaultStaged.pluginsDir, { recursive: true, force: true });
+                }
+            }
+
+            const legacyPlan = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: ' Legacy ' } });
+            const legacyStaged = stageLaunchPlugins(legacyPlan, root);
+            expect(legacyStaged.staged).toBe(false);
+            expect(legacyStaged.pluginsDir).toBe(legacyPlan.sharedPluginsDir);
 
             const nativePlan = resolveStartPlan({ repoRoot: root, appDirName: 'electron', env: { NUKE_PLUGIN_PROFILE: ' Native ' } });
             const first = stageLaunchPlugins(nativePlan, root);
@@ -111,8 +126,36 @@ describe('start-with-plugin-profile', () => {
 
             const shared = path.join(root, 'plugins');
             fs.rmSync(path.join(shared, 'ms-python.python'), { recursive: true, force: true });
-            const broken = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} });
-            expect(() => stageLaunchPlugins(broken, root)).toThrow(/failed legacy profile verification/);
+            const brokenLegacy = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: 'legacy' } });
+            expect(() => stageLaunchPlugins(brokenLegacy, root)).toThrow(/required plugin "ms-python\.python" is missing/);
+            fs.rmSync(path.join(shared, 'vscode.ipynb'), { recursive: true, force: true });
+            const brokenDefault = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} });
+            expect(() => stageLaunchPlugins(brokenDefault, root)).toThrow(/required plugin "vscode\.ipynb" is missing/);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('fails closed when the shared plugin tree contains a symlinked provider directory', () => {
+        const { root, plugins } = createFakeRepo();
+        try {
+            for (const entry of fs.readdirSync(plugins)) {
+                if (entry.startsWith('ms-python.') || entry.startsWith('ms-toolsai.')) {
+                    fs.rmSync(path.join(plugins, entry), { recursive: true, force: true });
+                }
+            }
+            const external = path.join(root, 'external-ms-python');
+            fs.mkdirSync(external, { recursive: true });
+            fs.writeFileSync(
+                path.join(external, 'package.json'),
+                JSON.stringify({ publisher: 'ms-python', name: 'python', version: '2026.2.0' })
+            );
+            fs.symlinkSync(external, path.join(plugins, 'ms-python.python'), 'dir');
+
+            const plan = resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} });
+            expect(plan.profile).toBe('native');
+            expect(() => stageLaunchPlugins(plan, root)).toThrow(/Refusing to verify symlinked plugin directory/);
+            expect(fs.readdirSync(root).filter((name) => name.startsWith('.plugins-run-'))).toEqual([]);
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }
@@ -122,7 +165,7 @@ describe('start-with-plugin-profile', () => {
         const { root } = createFakeRepo();
         try {
             const browserSet = path.join(root, 'applications', 'browser', 'lib', 'extension-set.json');
-            expect(resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} }).effectiveProfile).toBe('legacy');
+            expect(resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} }).effectiveProfile).toBe('native');
             expect(resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: ' NATIVE ' } }).profile).toBe(
                 'native'
             );
@@ -135,7 +178,10 @@ describe('start-with-plugin-profile', () => {
             expect(() => resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: 'native' } })).toThrow(
                 /requires nuke-notebook/
             );
-            expect(() => resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} })).not.toThrow();
+            expect(() => resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} })).toThrow(/requires nuke-notebook/);
+            expect(resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: 'legacy' } }).profile).toBe(
+                'legacy'
+            );
 
             // Missing or malformed manifests fail closed for legacy too.
             fs.writeFileSync(
@@ -147,6 +193,9 @@ describe('start-with-plugin-profile', () => {
             );
             fs.rmSync(browserSet);
             expect(() => resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} })).toThrow(/Extension-set manifest is missing/);
+            expect(() => resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: { NUKE_PLUGIN_PROFILE: 'legacy' } })).toThrow(
+                /Extension-set manifest is missing/
+            );
             fs.writeFileSync(browserSet, '{ bad json');
             expect(() => resolveStartPlan({ repoRoot: root, appDirName: 'browser', env: {} })).toThrow(/Invalid extension-set manifest/);
         } finally {

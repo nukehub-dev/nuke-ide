@@ -3,8 +3,8 @@
 The native notebook frontend runs standard `.ipynb` cells through Theia's stock notebook UI without
 `ms-toolsai.jupyter` or `ms-python.python`. Only `vscode.ipynb` serializes notebooks; all execution goes
 through opaque Python target ids/revisions and connection-scoped backend sessions. Native execution is gated by
-`isNativeNotebookExecutionProfile` (`native` and `native-with-python` only); `legacy` and `bridge` keep the
-Jupyter plugin route and `minimal` prunes optional native tools.
+`isNativeNotebookExecutionProfile` (`native` — the default profile — and `native-with-python`); explicit
+`legacy` and `bridge` keep the Jupyter plugin route and `minimal` prunes optional native tools.
 
 ## Frontend Pieces
 
@@ -62,9 +62,13 @@ Jupyter plugin route and `minimal` prunes optional native tools.
   environment-change events never trigger an implicit registration while disabled, and an explicit
   refresh re-probes readiness before registering. The backend connection resolves its plugin profile
   once at connection creation so readiness and execution gating always agree.
-  `getReadinessState()` and `onDidChangeReadiness` expose the `unknown`/`pending`/`enabled`/`disabled`
-  resolution to the Workbench runtime banner. After a helper/transport failure clears the live session,
-  an explicit confirmed restart starts a fresh session on the same confirmed target without replaying cells.
+  `getReadinessState()` and `onDidChangeReadiness` expose the
+  `unknown`/`pending`/`enabled`/`disabled`/`helper-unavailable`/`error` resolution to the Workbench
+  runtime banner. Profile-disabled (`disabled`) maps to neutral kernel-selection onboarding, while
+  `helper-unavailable` (native profile with a missing helper) and `error` (rejected or malformed
+  readiness probe) render warnings with Retry; `isNativeExecutionEnabled()` is false in every
+  non-enabled state. After a helper/transport failure clears the live session, an explicit confirmed
+  restart starts a fresh session on the same confirmed target without replaying cells.
 
 ## DI Bindings
 

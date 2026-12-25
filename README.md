@@ -45,12 +45,12 @@ optional/build-time-selectable extensions.
 git clone https://github.com/nukehub-dev/nuke-ide.git
 cd nuke-ide
 yarn                      # install dependencies and build all extensions
-yarn download:plugins     # download the selected profile's pinned plugins (default: legacy)
+yarn download:plugins     # download pinned plugins (compatibility superset for native + legacy)
 yarn build:browser        # bundle the browser frontend
-yarn start:browser        # serve on http://localhost:3000
+yarn start:browser        # serve on http://localhost:3000 (native profile default)
 ```
 
-`yarn download:plugins` and the build/start wrappers read `NUKE_PLUGIN_PROFILE` (`legacy` default; `bridge`, `native`, `native-with-python` and `minimal` are opt-in). See the [Notebook compatibility guide](extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, personal plugin conflicts, and build, staging and rollback details.
+The default runtime profile is `native`: native notebook execution and Nuke Python editor actions, with no Microsoft providers staged. `yarn download:plugins` with no profile keeps the pinned compatibility superset so explicit `legacy` builds and rollback work from the same download; set `NUKE_PLUGIN_PROFILE` (or `--profile`) to download a profile-specific subset. Start the legacy compatibility route with `NUKE_PLUGIN_PROFILE=legacy yarn start:browser`. See the [Notebook compatibility guide](extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, personal plugin conflicts, and build, staging and rollback details.
 
 ### Electron desktop application
 
@@ -70,11 +70,14 @@ backend environments and passes smoke tests in CI.
 
 ### Leaner builds
 
-Extensions are optional at build time. Bundle only what you need, for example:
+Extensions are optional at build time. The default `native` profile requires
+`nuke-notebook` and `nuke-python`; include them in custom allow-lists or choose an
+explicit compatible profile for builds that omit them. For example:
 
 ```bash
-NUKE_EXTENSIONS=openmc-studio yarn build:browser
+NUKE_EXTENSIONS=nuke-notebook,nuke-python,openmc-studio yarn build:browser
 NUKE_EXCLUDE_EXTENSIONS=openfoam-studio yarn build:browser
+NUKE_PLUGIN_PROFILE=legacy NUKE_EXTENSIONS=openmc-studio yarn build:browser
 yarn ext:list             # preview the resolved extension set
 ```
 

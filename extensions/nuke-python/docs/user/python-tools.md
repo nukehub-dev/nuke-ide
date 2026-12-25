@@ -5,7 +5,7 @@ Nuke Python provides Python execution and tooling that follow the interpreter se
 ## Run a Python file
 
 1. Open a saved Python file (`.py`) and select the environment in **Settings → Nuke Utils** or with **Nuke: Switch Environment**.
-2. Run **Nuke Python: Run Python File** from the command palette, the **Tools → Python** menu, the editor context menu, or the file toolbar. Nuke Python owns the visible editor context menu and toolbar actions in the `bridge` and `native` plugin profiles; in `legacy` and `native-with-python` the Microsoft Python plugin keeps those visible actions, and `minimal` prunes optional native extensions.
+2. Run **Nuke Python: Run Python File** from the command palette, the **Tools → Python** menu, the editor context menu, or the file toolbar. Nuke Python owns the visible editor context menu and toolbar actions in the default `native` and `bridge` plugin profiles; in `legacy` and `native-with-python` the Microsoft Python plugin keeps those visible actions, and `minimal` prunes optional native extensions.
 3. Untitled files must be saved as `.py` files first. If the editor has unsaved changes, choose **Save and Run**, **Run Saved Version** (only when a saved file exists on disk) or **Cancel**. Execution revalidates the selected environment and file after the prompt.
 4. Output streams to the **Nuke Python** output channel. The start line shows the selected interpreter target and working directory. Use **Nuke Python: Stop Python** or **Nuke Python: Stop All Python** to stop owned work; exits are reported with exit code or signal, and a SIGKILL exit notes a possible out-of-memory kill. Stopping kills the owned process group, including child processes of the script.
 

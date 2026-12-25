@@ -652,6 +652,38 @@ async function captureScreenshot(page: Page, testInfo: TestInfo, name: string): 
     await testInfo.attach(name, { body: buffer, contentType: 'image/png' });
 }
 
+async function inspectOutlineRunSection(
+    container: Locator,
+    profile: NotebookProfileName
+): Promise<{ visible: boolean; runSectionVisible: boolean; runTargetMarkers: number }> {
+    const toolbar = workbenchToolbar(container);
+    const outlineButton = await requireToolbarButton(toolbar, [/^outline$/i, /\boutline\b/i], 'Outline toolbar control');
+    const outlinePane = container.locator('.nuke-notebook-workbench-outline-pane');
+    // Both panes open by default at wide widths; only click when the pane is closed.
+    if (!(await outlinePane.isVisible().catch(() => false))) {
+        await outlineButton.locator.click();
+    }
+    await expect(outlinePane).toBeVisible({ timeout: 30_000 });
+    await expect(outlinePane.getByRole('heading', { name: 'Notebook outline' })).toBeVisible({ timeout: 15_000 });
+    const runSection = outlinePane.getByRole('button', { name: 'Run Section' });
+    if (profile === 'legacy') {
+        await expect(runSection, 'legacy profile must hide Outline Run Section').toHaveCount(0);
+        await expect(outlinePane.locator('.nuke-notebook-workbench-outline-run-row')).toHaveCount(0);
+        await expect(outlinePane.locator('.nuke-notebook-workbench-outline-run-target-marker')).toHaveCount(0);
+    } else {
+        await expect(runSection, 'native profile exposes Outline Run Section').toBeVisible({ timeout: 15_000 });
+    }
+    const result = {
+        visible: true,
+        runSectionVisible: (await runSection.count()) > 0,
+        runTargetMarkers: await outlinePane.locator('.nuke-notebook-workbench-outline-run-target-marker').count()
+    };
+    const closeButton = await requireToolbarButton(toolbar, [/^outline$/i, /\boutline\b/i], 'Outline toolbar control');
+    await closeButton.locator.click();
+    await expect(outlinePane).toHaveCount(0, { timeout: 10_000 });
+    return result;
+}
+
 for (const profile of PROFILES) {
     test(`${profile} profile defaults to Workbench and completes kernel select, run, edit, save, and reopen`, async ({
         page
@@ -763,6 +795,7 @@ for (const profile of PROFILES) {
             } else {
                 await expect(container.locator('.nuke-notebook-workbench-runtime-warning')).toHaveCount(0);
             }
+            const outlineRunSection = await inspectOutlineRunSection(container, profile);
 
             const selection = await selectKernelThroughWorkbench(page, container, app.workspace, pythonTarget, profile);
             const kernelPresentation = {
@@ -855,6 +888,7 @@ for (const profile of PROFILES) {
                 workspaceSettings,
                 defaultInterfaceUnset: true,
                 initialOnboarding,
+                outlineRunSection,
                 workbenchToolbar: {
                     visible: true,
                     role: await reopenedToolbar.toolbar.getAttribute('role'),

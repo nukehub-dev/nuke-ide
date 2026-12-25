@@ -22,9 +22,9 @@ yarn docker:up
 ## Plugin profile
 
 The image stages and verifies one plugin profile at build time. The default is
-`legacy`; select another verified profile with the forwarded build arg, for
-example `NUKE_PLUGIN_PROFILE=native docker compose -f applications/docker/compose.yml up --build`.
-`yarn download:plugins` inside the build follows that profile: `legacy`/`bridge`/
+`native`; select the compatibility profile or another verified profile with the forwarded build arg, for
+example `NUKE_PLUGIN_PROFILE=legacy docker compose -f applications/docker/compose.yml up --build`.
+`yarn download:plugins` inside the build follows that explicit profile: `legacy`/`bridge`/
 `native-with-python` use the pinned compatibility manifest for their retained
 Microsoft suites, while `native`/`minimal` fetch only the built-in Theia pack
 and icon theme. Stage validation rejects a plugin tree outside the pinned

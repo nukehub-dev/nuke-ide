@@ -2,7 +2,7 @@
 /**
  * Stage a verified plugin profile for Electron packaging.
  *
- * Reads NUKE_PLUGIN_PROFILE (default legacy), stages `plugins/` into
+ * Reads NUKE_PLUGIN_PROFILE (default native), stages `plugins/` into
  * `applications/electron/.plugins-profile` through `plugin-profiles.js`, and
  * checks the Electron extension-set manifest still includes the extensions the
  * profile requires. electron-builder copies the staged directory into

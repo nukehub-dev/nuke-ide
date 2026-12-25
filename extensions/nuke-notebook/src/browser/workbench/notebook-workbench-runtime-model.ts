@@ -64,14 +64,16 @@ export const RUNTIME_LIMITS = {
 /** Theia's `NotebookCellExecutionState.Executing` numeric value. */
 export const RUNTIME_EXECUTION_STATE_EXECUTING = 3;
 
-export type RuntimeProviderState = 'ready' | 'checking' | 'unavailable' | 'compatibility';
+export type RuntimeProviderState = 'ready' | 'checking' | 'compatibility' | 'profile-disabled' | 'unavailable' | 'error';
 
 export type WorkspaceTrustState = 'trusted' | 'untrusted' | 'unknown';
 
 export type RuntimeStateKind =
     | 'hidden'
     | 'provider-checking'
+    | 'provider-onboarding'
     | 'provider-unavailable'
+    | 'provider-error'
     | 'no-target'
     | 'starting'
     | 'queued'
@@ -450,6 +452,12 @@ export function resolveRuntimeProviderState(input: {
     if (readiness === 'enabled') {
         return 'ready';
     }
+    if (readiness === 'helper-unavailable') {
+        return 'unavailable';
+    }
+    if (readiness === 'error') {
+        return 'error';
+    }
     if (readiness === 'disabled') {
         return providerWithoutNativeExecution(input);
     }
@@ -467,7 +475,7 @@ function providerWithoutNativeExecution(input: {
     if (extensionId && extensionId !== 'nuke-notebook') {
         return 'compatibility';
     }
-    return 'unavailable';
+    return 'profile-disabled';
 }
 
 /** Read workspace trust from the Theia context key without resolving it here. */
@@ -1092,6 +1100,8 @@ function buildActivity(
     return undefined;
 }
 
+type RuntimePresentationBase = Omit<RuntimePresentation, 'state' | 'visible' | 'tone' | 'title' | 'detail' | 'actions' | 'icon'>;
+
 /** Build the complete runtime presentation from live, identity-checked inputs. Pure. */
 export function buildRuntimePresentation(input: RuntimePresentationInput): RuntimePresentation {
     const provider = input.providerState ?? 'ready';
@@ -1168,7 +1178,7 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
     const idle = buildIdle(cells);
     const skippedCount =
         input.skippedCellCount ??
-        (sessionState?.error || sessionState?.status === 'failed'
+        (provider !== 'compatibility' && (sessionState?.error || sessionState?.status === 'failed')
             ? uniqueFiniteNumbers(sessionState?.queuedCellHandles).length || undefined
             : undefined);
     const sessionStatus = typeof sessionState?.status === 'string' ? sessionState.status.trim().toLowerCase() : undefined;
@@ -1178,7 +1188,7 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
             ? { ...failure, skippedCount }
             : failure
         : undefined;
-    const base: Omit<RuntimePresentation, 'state' | 'visible' | 'tone' | 'title' | 'detail' | 'actions' | 'icon'> = {
+    const base: RuntimePresentationBase = {
         provider,
         target,
         ...(sessionStatus ? { sessionStatus } : {}),
@@ -1241,6 +1251,22 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
     }
 
     if (provider === 'compatibility') {
+        if (effectiveFailure) {
+            // The compatibility provider owns execution lifecycle, so keep the
+            // failure summary/navigation and local traceback actions while
+            // suppressing native session-error, activity, stale and onboarding
+            // states plus all native lifecycle controls.
+            const compatibilityBase: RuntimePresentationBase = {
+                provider,
+                target,
+                failure: effectiveFailure,
+                ...(effectiveFailure.skippedCount && effectiveFailure.skippedCount > 0
+                    ? { skippedCount: effectiveFailure.skippedCount }
+                    : {}),
+                idle
+            };
+            return buildFailedCellPresentation(input, compatibilityBase, effectiveFailure);
+        }
         return hidden('codicon-server-environment');
     }
 
@@ -1258,20 +1284,28 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
     }
 
     if (provider === 'unavailable') {
-        // Native readiness can be off while a compatibility Jupyter kernel is
-        // available (the shipped legacy profile). Treat this as onboarding
-        // guidance rather than a warning until an actual execution failure.
         return {
             ...base,
             state: 'provider-unavailable',
             visible: true,
-            tone: 'neutral',
-            title: 'Select a kernel to run this notebook',
-            detail: idle.savedOutputPresent
-                ? 'Saved outputs are readable without a kernel. Choose one when you are ready to run cells.'
-                : 'Choose a kernel from the toolbar when you are ready to run cells.',
-            actions: compactActions([selectKernelAction(input, 'primary') ?? chooseEnvironmentAction(input, 'primary')]),
-            icon: 'codicon-server-environment'
+            tone: 'warning',
+            title: 'Notebook runtime is unavailable',
+            detail: 'The local Python notebook helper is unavailable.',
+            actions: compactActions([refreshProviderAction(input, 'Retry')]),
+            icon: 'codicon-warning'
+        };
+    }
+
+    if (provider === 'error') {
+        return {
+            ...base,
+            state: 'provider-error',
+            visible: true,
+            tone: 'warning',
+            title: 'Could not check notebook support',
+            detail: 'The notebook backend readiness request failed.',
+            actions: compactActions([refreshProviderAction(input, 'Retry')]),
+            icon: 'codicon-warning'
         };
     }
 
@@ -1360,53 +1394,7 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
     }
 
     if (effectiveFailure) {
-        const actions = compactActions([
-            makeCommandAction(input, 'jump-to-failure', RUNTIME_COMMANDS.jumpToFailure, 'Jump to Failure', 'Jump to Failure', {
-                variant: 'primary'
-            }),
-            effectiveFailure.traceback
-                ? action(
-                      'toggle-traceback',
-                      input.tracebackExpanded ? 'Hide Traceback' : 'Show Traceback',
-                      input.tracebackExpanded ? 'Hide Traceback' : 'Show Traceback',
-                      { localAction: 'toggle-traceback' }
-                  )
-                : undefined,
-            effectiveFailure.traceback
-                ? action('copy-traceback', 'Copy Traceback', 'Copy Traceback', { localAction: 'copy-traceback' })
-                : undefined
-        ]);
-        const detailParts: string[] = [];
-        if (effectiveFailure.provenance === 'saved') {
-            detailParts.push('Saved output');
-        }
-        const summary = failureSummary(effectiveFailure);
-        if (summary) {
-            detailParts.push(summary);
-        }
-        if (effectiveFailure.count > 1) {
-            detailParts.push(`${effectiveFailure.count} cells failed`);
-        }
-        if (effectiveFailure.skippedCount && effectiveFailure.skippedCount > 0) {
-            detailParts.push(
-                `Stopped after failure; ${effectiveFailure.skippedCount} queued cell${effectiveFailure.skippedCount === 1 ? '' : 's'} not run.`
-            );
-        }
-        const announcement: RuntimeAnnouncementDescriptor = {
-            key: `failed:${effectiveFailure.cellHandle}:${effectiveFailure.provenance}:${effectiveFailure.exceptionName ?? ''}:${effectiveFailure.exceptionMessage ?? ''}`,
-            text: `Cell ${effectiveFailure.cellNumber} failed${effectiveFailure.exceptionName ? `: ${effectiveFailure.exceptionName}` : ''}.`
-        };
-        return {
-            ...base,
-            state: 'failed-cell',
-            visible: true,
-            tone: 'error',
-            title: `Cell ${effectiveFailure.cellNumber} failed`,
-            ...(detailParts.length > 0 ? { detail: boundText(detailParts.join(' · '), 320) } : {}),
-            actions,
-            icon: 'codicon-error',
-            announcement
-        };
+        return buildFailedCellPresentation(input, base, effectiveFailure);
     }
 
     if (stale) {
@@ -1431,6 +1419,24 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
                 })
             ]),
             icon: 'codicon-warning'
+        };
+    }
+
+    if (provider === 'profile-disabled' && !bound && !liveSession) {
+        // Native readiness can be off while a compatibility Jupyter kernel is
+        // available (the explicit legacy profile). Treat this as onboarding
+        // guidance rather than a warning until an actual execution failure.
+        return {
+            ...base,
+            state: 'provider-onboarding',
+            visible: true,
+            tone: 'neutral',
+            title: 'Select a kernel to run this notebook',
+            detail: idle.savedOutputPresent
+                ? 'Saved outputs are readable without a kernel. Choose one when you are ready to run cells.'
+                : 'Choose a kernel from the toolbar when you are ready to run cells.',
+            actions: compactActions([selectKernelAction(input, 'primary')]),
+            icon: 'codicon-server-environment'
         };
     }
 
@@ -1465,6 +1471,56 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
     }
 
     return hidden('codicon-server-environment');
+}
+
+function buildFailedCellPresentation(
+    input: RuntimePresentationInput,
+    base: RuntimePresentationBase,
+    failure: RuntimeFailurePresentation
+): RuntimePresentation {
+    const actions = compactActions([
+        makeCommandAction(input, 'jump-to-failure', RUNTIME_COMMANDS.jumpToFailure, 'Jump to Failure', 'Jump to Failure', {
+            variant: 'primary'
+        }),
+        failure.traceback
+            ? action(
+                  'toggle-traceback',
+                  input.tracebackExpanded ? 'Hide Traceback' : 'Show Traceback',
+                  input.tracebackExpanded ? 'Hide Traceback' : 'Show Traceback',
+                  { localAction: 'toggle-traceback' }
+              )
+            : undefined,
+        failure.traceback ? action('copy-traceback', 'Copy Traceback', 'Copy Traceback', { localAction: 'copy-traceback' }) : undefined
+    ]);
+    const detailParts: string[] = [];
+    if (failure.provenance === 'saved') {
+        detailParts.push('Saved output');
+    }
+    const summary = failureSummary(failure);
+    if (summary) {
+        detailParts.push(summary);
+    }
+    if (failure.count > 1) {
+        detailParts.push(`${failure.count} cells failed`);
+    }
+    if (failure.skippedCount && failure.skippedCount > 0) {
+        detailParts.push(`Stopped after failure; ${failure.skippedCount} queued cell${failure.skippedCount === 1 ? '' : 's'} not run.`);
+    }
+    const announcement: RuntimeAnnouncementDescriptor = {
+        key: `failed:${failure.cellHandle}:${failure.provenance}:${failure.exceptionName ?? ''}:${failure.exceptionMessage ?? ''}`,
+        text: `Cell ${failure.cellNumber} failed${failure.exceptionName ? `: ${failure.exceptionName}` : ''}.`
+    };
+    return {
+        ...base,
+        state: 'failed-cell',
+        visible: true,
+        tone: 'error',
+        title: `Cell ${failure.cellNumber} failed`,
+        ...(detailParts.length > 0 ? { detail: boundText(detailParts.join(' · '), 320) } : {}),
+        actions,
+        icon: 'codicon-error',
+        announcement
+    };
 }
 
 function interruptCommandAction(input: RuntimePresentationInput): RuntimeActionDescriptor | undefined {

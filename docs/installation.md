@@ -209,11 +209,11 @@ cd nuke-ide
 # Install dependencies and build all workspaces
 yarn
 
-# Download the profile's pinned compatibility/built-in plugin bundle (default: legacy)
+# Download the pinned plugin bundle (default: compatibility superset for native + legacy)
 yarn download:plugins
 ```
 
-`yarn download:plugins` follows `NUKE_PLUGIN_PROFILE` (`legacy` default). The compatibility manifest pins all eight Microsoft Python/Jupyter provider IDs to exact versions and Open VSX URLs; `native` and `minimal` download only the built-in Theia pack and icon theme, while `bridge`/`native-with-python` fetch only their retained compatibility suite. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](../extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, build and staging details.
+The default runtime profile is `native` (native notebook execution and Nuke Python editor actions, with no Microsoft providers staged). `yarn download:plugins` with no profile keeps the pinned compatibility superset so explicit `legacy` builds and rollback work from the same download. The compatibility manifest pins all eight Microsoft Python/Jupyter provider IDs to exact versions and Open VSX URLs; set `NUKE_PLUGIN_PROFILE` (or `--profile`) to fetch a profile-specific subset: `legacy` keeps both provider suites, `bridge` keeps only the Jupyter suite, `native-with-python` keeps only the Python suite, and `native`/`minimal` download only the built-in Theia pack and icon theme. Start the compatibility route with `NUKE_PLUGIN_PROFILE=legacy` and matching plugins. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin profiles](../extensions/nuke-notebook/docs/dev/profiles.md) for profile behavior, build and staging details.
 
 The `yarn` command will:
 
@@ -304,8 +304,11 @@ yarn build:browser
 # Everything, including nukelab-integration
 NUKE_EXTENSIONS=all yarn build:browser
 
-# Bundle only the core IDE plus openmc-studio (nuke-visualizer is pulled in automatically)
-NUKE_EXTENSIONS=openmc-studio yarn build:browser
+# Bundle openmc-studio with the native profile's required notebook/Python extensions
+NUKE_EXTENSIONS=nuke-notebook,nuke-python,openmc-studio yarn build:browser
+
+# Custom allow-list without the Nuke Notebook/Python extensions (legacy compatibility profile)
+NUKE_PLUGIN_PROFILE=legacy NUKE_EXTENSIONS=openmc-studio yarn build:browser
 
 # Drop additional extensions from the default set
 NUKE_EXCLUDE_EXTENSIONS=nuke-sysmon yarn build:browser
@@ -314,6 +317,7 @@ NUKE_EXCLUDE_EXTENSIONS=nuke-sysmon yarn build:browser
 - `NUKE_EXTENSIONS` — comma-separated allow-list of optional extensions to bundle (`all` = every optional extension).
 - `NUKE_EXCLUDE_EXTENSIONS` — comma-separated deny-list applied to the default set (ignored when `NUKE_EXTENSIONS` is set).
 - Unset: every extension is bundled except `nukelab-integration`, which only applies to NukeLab deployments and is opt-in.
+- The default `native` profile requires `nuke-notebook` and `nuke-python`; custom allow-lists or deny-lists that omit them need an explicit compatible profile such as `NUKE_PLUGIN_PROFILE=legacy`.
 - `nuke-core` and `nuke-essentials` are required and always ship. Local dependencies resolve automatically: selecting `openmc-studio`, `festim-studio`, or `openfoam-studio` pulls in `nuke-visualizer`; excluding `nuke-visualizer` also drops all three.
 - Run `yarn ext:list` to preview the resolved set per app without building.
 
@@ -323,7 +327,7 @@ The same variables are exposed as Docker build args (also passed through by `com
 NUKE_EXTENSIONS=all yarn docker:build
 ```
 
-The selection only affects the bundled IDE; it does not change the Docker Python environment. `NUKE_PLUGIN_PROFILE` is baked into the image together with its verified plugin tree and extension-set manifest; starting a container with a different runtime value fails immediately instead of loading mismatched plugins or extension sets. Browser launch, Docker startup and Electron packaging all reject unknown profile names instead of silently falling back to `legacy`. The default remains `legacy` until the compatibility gates pass.
+The selection only affects the bundled IDE; it does not change the Docker Python environment. `NUKE_PLUGIN_PROFILE` is baked into the image together with its verified plugin tree and extension-set manifest; starting a container with a different runtime value fails immediately instead of loading mismatched plugins or extension sets. Browser launch, Docker startup and Electron packaging all reject unknown profile names instead of silently falling back. The default runtime profile is `native`; `legacy` remains available as an explicit compatibility profile, and standard plugin downloads include its pinned compatibility providers for legacy and rollback builds.
 
 ## Troubleshooting
 
