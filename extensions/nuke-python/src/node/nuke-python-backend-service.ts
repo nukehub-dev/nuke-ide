@@ -75,6 +75,7 @@ import {
     PythonReplStartResult,
     PythonRunRequest,
     PythonRunStart,
+    PythonSignatureHelpResult,
     PythonStopRequest,
     PythonStopResult,
     PytestDiscoveryResult,
@@ -249,6 +250,14 @@ export class NukePythonConnectionService implements NukePythonBackendServiceInte
             return await this.services.intelligence.definition(request);
         } catch {
             return { ok: false, locations: [], error: 'Python definition lookup failed.' };
+        }
+    }
+
+    async signature(request: PythonIntelligenceRequest): Promise<PythonSignatureHelpResult> {
+        try {
+            return await this.services.intelligence.signature(request);
+        } catch {
+            return { ok: false, signatures: [], error: 'Python signature help failed.' };
         }
     }
 

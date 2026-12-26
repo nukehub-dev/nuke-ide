@@ -35,6 +35,7 @@
 export const NOTEBOOK_COMMANDS = {
     NEW_JUPYTER_NOTEBOOK: 'nuke.notebook.newJupyterNotebook',
     CHOOSE_ENVIRONMENT: 'nuke.notebook.chooseEnvironment',
+    OPEN_IN_JUPYTERLAB: 'nuke.notebook.openInJupyterLab',
     USE_WORKSPACE_ENVIRONMENT: 'nuke.notebook.useWorkspaceEnvironment',
     INSTALL_SUPPORT: 'nuke.notebook.installSupport',
     RESTART: 'nuke.notebook.restart',

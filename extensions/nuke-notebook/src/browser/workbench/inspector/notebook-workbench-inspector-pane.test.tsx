@@ -35,11 +35,13 @@ vi.mock('nuke-essentials/lib/theme/browser/components', () => ({
 
 import { NUKE_NOTEBOOK_METADATA_NAMESPACE } from '../../../common/notebook-file-contract';
 import { NUKE_NOTEBOOK_PARAMETERS_VERSION, computeParameterSourceVersion } from '../../../common/notebook-parameters';
+import type { InspectedVariableDetail } from '../../../common/nuke-notebook-protocol';
 import type { PinnedResult } from '../../results/notebook-results-pins';
 import type { NotebookOutputRecord, ResultOutputProjection } from '../../results/notebook-results-service';
 import type { VariableSnapshotView } from '../../notebook-session-service';
 import type { NotebookWorkbenchContext } from '../notebook-workbench-context';
 import { NotebookWorkbenchInspectorPane } from './notebook-workbench-inspector-pane';
+import { WorkbenchVariableDetail } from './notebook-workbench-variable-detail';
 
 function endpointProjection(): ResultOutputProjection {
     return {
@@ -148,6 +150,9 @@ function makeContext(options: ContextOptions = {}): NotebookWorkbenchContext {
             getVariableSnapshot: () => options.variableSnapshot,
             isInspectingVariables: () => options.inspectingVariables === true,
             inspectVariables: vi.fn(async () => ({ ok: true })),
+            inspectVariableDetail: vi.fn(async () => ({ ok: true })),
+            executeCellsFromKernel: vi.fn(async () => undefined),
+            executeCellsWithOutcome: vi.fn(async () => ({ ok: true, status: 'ok', items: [] })),
             onDidChangeSessions: () => ({ dispose: () => undefined }),
             onDidChangeVariables: () => ({ dispose: () => undefined })
         },
@@ -433,6 +438,205 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(floatHtml).toContain('value="1e-3"');
     });
 
+    it('renders grouped choice, boolean, log-number, run-section and sweep controls for validated schema 2 metadata', () => {
+        const thicknessSource = '# log\nthickness = 10  # cm\n';
+        const materialSource = 'material = "concrete"  # choose\n';
+        const reflectSource = 'reflect = False\n';
+        const metadata = {
+            [NUKE_NOTEBOOK_METADATA_NAMESPACE]: {
+                version: NUKE_NOTEBOOK_PARAMETERS_VERSION,
+                parameters: {
+                    schemaVersion: 2,
+                    recipeId: 'scientific-controls',
+                    recipeVersion: '2',
+                    declarations: [
+                        {
+                            cellId: 'thickness-cell',
+                            name: 'thickness',
+                            label: 'Thickness',
+                            unit: 'cm',
+                            type: 'number',
+                            scale: 'log',
+                            group: 'Shield',
+                            sourceVersion: computeParameterSourceVersion(thicknessSource),
+                            min: 1,
+                            max: 100,
+                            step: 1
+                        },
+                        {
+                            cellId: 'material-cell',
+                            name: 'material',
+                            label: 'Material',
+                            unit: 'material',
+                            type: 'choice',
+                            group: 'Shield',
+                            sourceVersion: computeParameterSourceVersion(materialSource),
+                            options: [
+                                { value: 'concrete', label: 'Concrete' },
+                                { value: 'steel', label: 'Steel' }
+                            ]
+                        },
+                        {
+                            cellId: 'reflect-cell',
+                            name: 'reflect',
+                            label: 'Reflective boundary',
+                            type: 'boolean',
+                            group: 'Boundary',
+                            trueLabel: 'On',
+                            falseLabel: 'Off',
+                            sourceVersion: computeParameterSourceVersion(reflectSource)
+                        }
+                    ]
+                }
+            }
+        };
+        const cells = [
+            {
+                handle: 21,
+                cellKind: 2,
+                language: 'python',
+                source: thicknessSource,
+                metadata: { id: 'thickness-cell' },
+                outputs: [],
+                internalMetadata: {}
+            },
+            {
+                handle: 22,
+                cellKind: 2,
+                language: 'python',
+                source: materialSource,
+                metadata: { id: 'material-cell' },
+                outputs: [],
+                internalMetadata: {}
+            },
+            {
+                handle: 23,
+                cellKind: 2,
+                language: 'python',
+                source: reflectSource,
+                metadata: { id: 'reflect-cell' },
+                outputs: [],
+                internalMetadata: {}
+            }
+        ];
+        const html = renderPane(makeContext({ metadata, cells, selectedHandle: 21 }));
+        expect(html).toContain('Shield');
+        expect(html).toContain('Boundary');
+        expect(html).toContain('Log scale');
+        expect(html).toContain('aria-label="Thickness slider (cm)"');
+        expect(html).toContain('aria-label="Material (material)"');
+        expect(html).toContain('Concrete');
+        expect(html).toContain('Steel');
+        expect(html).toContain('aria-label="Reflective boundary"');
+        expect(html).toContain('type="checkbox"');
+        expect(html).toContain('Off');
+        expect(html).toContain('aria-label="Run section for Thickness"');
+        expect(html).not.toContain('aria-label="Run section for Thickness" aria-disabled="true"');
+        expect(html).toContain('aria-label="Parameter sweep"');
+        expect(html).toContain('aria-label="Sweep parameter"');
+        expect(html).toContain('aria-label="Sweep values"');
+        expect(html).toContain('Pin outputs for comparison');
+        expect(html).toContain('aria-label="Run sweep"');
+        expect(html).not.toContain('title=');
+    });
+
+    it('disables sweep with an explanation when an executable cell precedes the parameter, but allows markdown before it', () => {
+        const parameterSource = 'thickness = 20\n';
+        const metadata = {
+            [NUKE_NOTEBOOK_METADATA_NAMESPACE]: {
+                version: NUKE_NOTEBOOK_PARAMETERS_VERSION,
+                parameters: {
+                    schemaVersion: 1,
+                    recipeId: 'sweep-prerequisite',
+                    recipeVersion: '1',
+                    declarations: [
+                        {
+                            cellId: 'param-cell',
+                            name: 'thickness',
+                            label: 'Thickness',
+                            unit: 'cm',
+                            type: 'number',
+                            sourceVersion: computeParameterSourceVersion(parameterSource),
+                            min: 5,
+                            max: 50,
+                            step: 5
+                        }
+                    ]
+                }
+            }
+        };
+        const headingCell = {
+            handle: 31,
+            cellKind: 1,
+            language: 'markdown',
+            source: '## Sweep',
+            metadata: {},
+            outputs: [],
+            internalMetadata: {}
+        };
+        const noteCell = {
+            handle: 32,
+            cellKind: 1,
+            language: 'markdown',
+            source: 'Notes before the parameter',
+            metadata: {},
+            outputs: [],
+            internalMetadata: {}
+        };
+        const leadingCell = {
+            handle: 33,
+            cellKind: 2,
+            language: 'python',
+            source: 'prepare()\n',
+            metadata: {},
+            outputs: [],
+            internalMetadata: {}
+        };
+        const parameterCell = {
+            handle: 34,
+            cellKind: 2,
+            language: 'python',
+            source: parameterSource,
+            metadata: { id: 'param-cell' },
+            outputs: [],
+            internalMetadata: {}
+        };
+        const calcCell = {
+            handle: 35,
+            cellKind: 2,
+            language: 'python',
+            source: 'run(thickness)\n',
+            metadata: {},
+            outputs: [],
+            internalMetadata: {}
+        };
+        const withSweepState = (cells: readonly Record<string, unknown>[]): NotebookWorkbenchContext => {
+            const context = makeContext({ metadata, cells, selectedHandle: 34 });
+            (context as unknown as { parameterSweep: unknown }).parameterSweep = {
+                state: {
+                    parameterKey: 'param-cell:thickness',
+                    valuesText: '25, 30',
+                    pinOutputs: true,
+                    running: false,
+                    stopRequested: false,
+                    results: []
+                },
+                subscribe: () => ({ dispose: () => undefined })
+            };
+            return context;
+        };
+
+        const blockedHtml = renderPane(withSweepState([headingCell, leadingCell, parameterCell, calcCell]));
+        expect(blockedHtml).toContain('Sweep requires thickness to be the first executable cell in its section');
+        expect(blockedHtml).toMatch(/<button[^>]*aria-label="Run sweep"[^>]*aria-disabled="true"/);
+        expect(blockedHtml).not.toContain('title=');
+
+        const allowedHtml = renderPane(withSweepState([headingCell, noteCell, parameterCell, calcCell]));
+        expect(allowedHtml).not.toContain('Sweep requires thickness to be the first executable cell in its section');
+        expect(allowedHtml).not.toMatch(/<button[^>]*aria-label="Run sweep"[^>]*aria-disabled="true"/);
+        expect(allowedHtml).toContain('25, 30');
+    });
+
     it('renders the Variables tab as an explicit snapshot with availability, stale and bounded-row notes', () => {
         const noSessionContext = makeContext({ activeTab: 'variables' });
         const noSessionHtml = renderPane(noSessionContext);
@@ -442,7 +646,8 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(noSessionHtml).toContain('aria-disabled="true"');
         expect(noSessionHtml).toContain('role="status"');
         expect(noSessionHtml).toContain('No live kernel session.');
-        expect(noSessionHtml).toContain('values are never inspected');
+        expect(noSessionHtml).toContain('safe bounded previews');
+        expect(noSessionHtml).toContain('on-demand array or DataFrame detail preview');
         expect(noSessionHtml).toContain('one fixed silent kernel request');
         expect(noSessionHtml).toContain('does not run notebook cells, add history or emit notebook outputs');
         expect(noSessionHtml).toContain('post_execute may run');
@@ -487,9 +692,11 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(html).toContain('Code ran after this snapshot; refresh to see current variables.');
         expect(html).toContain('one fixed silent kernel request');
         expect(html).toContain('post_execute may run');
-        expect(html).toContain('values are never inspected');
+        expect(html).toContain('safe bounded previews');
         expect(html).not.toMatch(/read-only|read only/i);
         expect(html).toContain('Kernel variable snapshot');
+        expect(html).toContain('aria-label="Search variables"');
+        expect(html).toContain('Inspect variable alpha');
         expect(html).toContain('alpha');
         expect(html).toContain('int');
         expect(html).toContain('items');
@@ -537,5 +744,69 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(inspectingHtml).toContain('Inspecting…');
         expect(inspectingHtml).toContain('aria-label="Inspecting…"');
         expect(inspectingHtml).toContain('aria-disabled="true"');
+    });
+});
+
+describe('WorkbenchVariableDetail truncation notices', () => {
+    const renderDetail = (detail: InspectedVariableDetail): string =>
+        renderToStaticMarkup(React.createElement(WorkbenchVariableDetail, { detail }));
+
+    it('shows a bounded preview notice for truncated scalar and summary details without marking complete ones', () => {
+        for (const kind of ['value', 'summary'] as const) {
+            const truncated = renderDetail({ name: 'x', typeName: 'str', kind, text: 'abcdef…', truncated: true });
+            expect(truncated).toContain('Preview truncated; showing a bounded portion of the value.');
+            expect(truncated).toContain('role="note"');
+
+            const complete = renderDetail({ name: 'x', typeName: 'str', kind, text: 'complete', truncated: false });
+            expect(complete).not.toContain('Preview truncated');
+            expect(complete).not.toContain('role="note"');
+
+            const omitted = renderDetail({ name: 'x', typeName: 'str', kind, text: 'complete' });
+            expect(omitted).not.toContain('Preview truncated');
+            expect(omitted).not.toContain('role="note"');
+        }
+    });
+
+    it('distinguishes table row/column truncation from shortened cell or column text', () => {
+        const dimensionTruncated = renderDetail({
+            name: 'frame',
+            typeName: 'DataFrame',
+            kind: 'table',
+            columns: ['a', 'b'],
+            rows: [['1', '2']],
+            totalRows: 5,
+            totalColumns: 3,
+            truncated: true
+        });
+        expect(dimensionTruncated).toContain('Preview truncated');
+        expect(dimensionTruncated).toContain('Showing first 1 of 5 rows and first 2 of 3 columns.');
+        expect(dimensionTruncated).not.toContain('long cell or column text');
+
+        const textTruncated = renderDetail({
+            name: 'frame',
+            typeName: 'DataFrame',
+            kind: 'table',
+            columns: ['a', 'b'],
+            rows: [['short', '2']],
+            totalRows: 1,
+            totalColumns: 2,
+            truncated: true
+        });
+        expect(textTruncated).toContain('Preview truncated');
+        expect(textTruncated).toContain('Preview truncated: long cell or column text is shortened.');
+        expect(textTruncated).not.toContain('Showing first');
+
+        const complete = renderDetail({
+            name: 'frame',
+            typeName: 'DataFrame',
+            kind: 'table',
+            columns: ['a', 'b'],
+            rows: [['short', '2']],
+            totalRows: 1,
+            totalColumns: 2,
+            truncated: false
+        });
+        expect(complete).not.toContain('Preview truncated');
+        expect(complete).not.toContain('role="note"');
     });
 });

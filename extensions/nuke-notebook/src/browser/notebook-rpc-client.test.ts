@@ -39,6 +39,7 @@ function createFakeBackend() {
         getReadiness: vi.fn(async () => ({ ready: true })),
         startSession: vi.fn(async (_request: StartSessionRequest) => ({ ok: true, session: { sessionId: 'session-1', generation: 1 } })),
         executeBatch: vi.fn(async (request: ExecuteBatchRequest) => ({ ok: true, runId: request.runId })),
+        inputReply: vi.fn(async () => ({ ok: true })),
         inspectVariables: vi.fn(async () => ({
             schemaVersion: 1,
             ok: true,
@@ -195,6 +196,8 @@ describe('NotebookRpcClient', () => {
         expect(client.isRunActive(runId)).toBe(false);
 
         const action = { session: { sessionId: 's', generation: 1 }, document: startRequest.document };
+        expect((await client.inputReply({ ...action, inputId: 'input-1', value: 'blue' })).ok).toBe(true);
+        expect(backend.inputReply).toHaveBeenCalledWith({ ...action, inputId: 'input-1', value: 'blue' });
         expect((await client.interrupt(action)).ok).toBe(true);
         expect((await client.restart(action)).generation).toBe(2);
         expect((await client.shutdown(action)).ok).toBe(true);

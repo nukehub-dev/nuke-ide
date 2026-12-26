@@ -39,9 +39,10 @@
  */
 
 import { CellEditType, CellKind } from '@theia/notebook/lib/common';
-import type { CellData, NotebookCellMetadata } from '@theia/notebook/lib/common';
+import type { CellData, CellMetadataEdit, NotebookCellMetadata } from '@theia/notebook/lib/common';
 import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/notebook-cell-model';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
+import { updateCellMetadataTags } from '../../common/notebook-cell-tags';
 
 export const WORKBENCH_CELL_INLINE_LIMIT = 4;
 /** Compact contextual toolbar keeps only the workbench menus plus overflow. */
@@ -82,6 +83,7 @@ export const WORKBENCH_CELL_LABELS = {
     duplicate: 'Duplicate Cell',
     convertToCode: 'Convert to Code',
     convertToMarkdown: 'Convert to Markdown',
+    editTags: 'Edit Tags',
     changeLanguage: 'Change Language',
     collapseOutput: 'Collapse Output',
     showOutput: 'Show Output',
@@ -97,6 +99,7 @@ export const WORKBENCH_CELL_OPERATION_IDS = {
     duplicate: 'duplicate',
     convertToCode: 'convert-to-code',
     convertToMarkdown: 'convert-to-markdown',
+    editTags: 'edit-tags',
     changeLanguage: 'change-language',
     toggleOutputs: 'toggle-outputs',
     showInResults: 'show-in-results',
@@ -313,7 +316,8 @@ export function buildWorkbenchCellMenu(input: WorkbenchCellMenuInput): CellMenuA
             WORKBENCH_CELL_LABELS.convertToMarkdown,
             'markdown',
             convertToMarkdownReason
-        )
+        ),
+        operationDescriptor(WORKBENCH_CELL_OPERATION_IDS.editTags, WORKBENCH_CELL_LABELS.editTags, 'tag', commonReason)
     ];
     if (input.canChangeLanguage) {
         items.push(
@@ -886,6 +890,29 @@ export function moveCell(model: NotebookModel, cell: NotebookCellModel, directio
  * outputs. Converting a code cell without outputs clears its execution state
  * so a later conversion cannot resurrect a stale execution count.
  */
+/** Apply validated tags (without display truncation) through one undoable metadata edit. */
+export function setCellTags(model: NotebookModel, cell: NotebookCellModel, tags: readonly string[]): CellOperationResult {
+    if (isReadOnlyModel(model)) {
+        return noOpResult(WORKBENCH_CELL_READ_ONLY_REASON);
+    }
+    const index = model.cells.indexOf(cell);
+    if (index < 0) {
+        return noOpResult(WORKBENCH_CELL_MISSING_REASON);
+    }
+    try {
+        const metadata = updateCellMetadataTags(cell.metadata, tags) as NotebookCellMetadata;
+        const edit: CellMetadataEdit = {
+            editType: CellEditType.Metadata,
+            index,
+            metadata
+        };
+        model.applyEdits([edit], true);
+        return { applied: true };
+    } catch {
+        return noOpResult(WORKBENCH_CELL_UNSUPPORTED_REASON);
+    }
+}
+
 export function convertCell(model: NotebookModel, cell: NotebookCellModel, target: CellConvertTarget): CellOperationResult {
     if (isReadOnlyModel(model)) {
         return noOpResult(WORKBENCH_CELL_READ_ONLY_REASON);

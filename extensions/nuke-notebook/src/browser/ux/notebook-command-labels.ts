@@ -42,6 +42,7 @@ export type NotebookCommandKey = keyof typeof NOTEBOOK_COMMANDS;
 export const NOTEBOOK_COMMAND_LABELS: Readonly<Record<NotebookCommandKey, string>> = {
     NEW_JUPYTER_NOTEBOOK: 'New Jupyter Notebook',
     CHOOSE_ENVIRONMENT: 'Choose Notebook Environment',
+    OPEN_IN_JUPYTERLAB: 'Open in JupyterLab',
     USE_WORKSPACE_ENVIRONMENT: 'Use Workspace Environment',
     INSTALL_SUPPORT: 'Install Notebook Support',
     RESTART: 'Restart Notebook Kernel',
@@ -68,6 +69,7 @@ export const NOTEBOOK_COMMAND_LABELS: Readonly<Record<NotebookCommandKey, string
 export const NOTEBOOK_UX_COMMAND_KEYS: readonly NotebookCommandKey[] = [
     'NEW_JUPYTER_NOTEBOOK',
     'CHOOSE_ENVIRONMENT',
+    'OPEN_IN_JUPYTERLAB',
     'USE_WORKSPACE_ENVIRONMENT',
     'INSTALL_SUPPORT',
     'RESTART',

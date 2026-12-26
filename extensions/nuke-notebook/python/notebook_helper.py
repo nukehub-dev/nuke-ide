@@ -49,6 +49,7 @@ import base64
 import importlib.metadata
 import importlib.util
 import json
+import math
 import os
 import platform
 import re
@@ -68,6 +69,8 @@ MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_RICH_ITEM_BYTES = 8 * 1024 * 1024
 MAX_CELL_OUTPUT_BYTES = 16 * 1024 * 1024
 MAX_SOURCE_BYTES = 1024 * 1024
+MAX_INPUT_BYTES = 64 * 1024
+MAX_INPUT_PROMPT_CHARS = 512
 MAX_METADATA_BYTES = 64 * 1024
 MAX_STREAM_BUFFER_BYTES = 4096
 EVENT_FRAME_OVERHEAD = 96 * 1024
@@ -77,7 +80,7 @@ VARIABLE_INSPECT_MAX_ROWS = 100
 VARIABLE_INSPECT_MAX_NAME_LENGTH = 80
 VARIABLE_INSPECT_MAX_RESPONSE_BYTES = 64 * 1024
 VARIABLE_INSPECT_TIMEOUT = 2.0
-VARIABLE_INSPECT_TAG = "nuke-variables-v1"
+VARIABLE_INSPECT_TAG = "nuke-variables-v2"
 VARIABLE_INSPECT_TYPES = frozenset(
     {
         "bool",
@@ -95,45 +98,285 @@ VARIABLE_INSPECT_TYPES = frozenset(
         "object",
     }
 )
+VARIABLE_DETAIL_KINDS = frozenset({"value", "array", "table", "summary", "missing"})
+VARIABLE_DETAIL_MAX_TEXT = 4000
+VARIABLE_DETAIL_MAX_ARRAY_SIDE = 32
+VARIABLE_DETAIL_MAX_SERIES_VALUES = 256
+VARIABLE_DETAIL_MAX_TABLE_ROWS = 12
+VARIABLE_DETAIL_MAX_TABLE_COLUMNS = 8
+
 
 # Fixed expression evaluated through Jupyter's user_expressions channel with an
 # empty silent execute request. That request adds no notebook history or
 # notebook events, but registered IPython execute hooks such as post_execute
-# may run. The expression reads only the namespace mapping and exact built-in
-# str keys, compares exact built-in value types and returns names/coarse type
-# labels. It never calls repr(), str(), len(), attribute access or iteration on
-# user values. Unsupported key names are filtered before sorting and slicing so
-# they cannot crowd out valid rows; truncation reports skipped names.
-VARIABLE_INSPECTION_EXPRESSION = (
-    "(lambda b, shell: (lambda candidates: (lambda names: ["
-    "'nuke-variables-v1', b.len(candidates), "
-    "b.len(names) > 100 or b.len(candidates) > b.len(names), "
-    "[("
-    "name, ("
-    "'NoneType' if shell.user_ns[name] is None else "
-    "'bool' if b.type(shell.user_ns[name]) is b.bool else "
-    "'int' if b.type(shell.user_ns[name]) is b.int else "
-    "'float' if b.type(shell.user_ns[name]) is b.float else "
-    "'complex' if b.type(shell.user_ns[name]) is b.complex else "
-    "'str' if b.type(shell.user_ns[name]) is b.str else "
-    "'bytes' if b.type(shell.user_ns[name]) is b.bytes else "
-    "'list' if b.type(shell.user_ns[name]) is b.list else "
-    "'tuple' if b.type(shell.user_ns[name]) is b.tuple else "
-    "'dict' if b.type(shell.user_ns[name]) is b.dict else "
-    "'set' if b.type(shell.user_ns[name]) is b.set else "
-    "'frozenset' if b.type(shell.user_ns[name]) is b.frozenset else "
-    "'object'"
-    ")) for name in names[:100]]"
-    "])("
-    "b.sorted(name for name in candidates "
-    "if b.len(name) > 0 and b.len(name) <= 80 "
-    "and b.all(b.ord(c) >= 32 and b.ord(c) != 127 for c in name))"
-    "))("
-    "[name for name in shell.user_ns.keys() "
-    "if b.type(name) is b.str and name[:1] != '_' and name not in "
-    "('In', 'Out', 'get_ipython', 'open', 'quit', 'exit')]"
-    "))(__builtins__, __builtins__.__import__('IPython').get_ipython())"
-)
+# may run. The expression reads only namespace keys and safe bounded previews:
+# exact built-in primitives/containers, and exact ndarray/DataFrame/Series types
+# when those libraries are already loaded. Unsupported types get a passive
+# "object" label without reading custom type attributes. It never calls
+# arbitrary user hooks or iterates user objects. Unsupported key names are
+# filtered before sorting and slicing so they cannot crowd out valid rows.
+def build_variable_inspection_expression() -> str:
+    coarse = (
+        "lambda v: ("
+        "'NoneType' if v is None else "
+        "'bool' if b.type(v) is b.bool else "
+        "'int' if b.type(v) is b.int else "
+        "'float' if b.type(v) is b.float else "
+        "'complex' if b.type(v) is b.complex else "
+        "'str' if b.type(v) is b.str else "
+        "'bytes' if b.type(v) is b.bytes else "
+        "'list' if b.type(v) is b.list else "
+        "'tuple' if b.type(v) is b.tuple else "
+        "'dict' if b.type(v) is b.dict else "
+        "'set' if b.type(v) is b.set else "
+        "'frozenset' if b.type(v) is b.frozenset else "
+        "'object')"
+    )
+    type_name = (
+        "lambda v: (lambda t: "
+        "'NoneType' if t is b.type(None) else "
+        "'bool' if t is b.bool else "
+        "'int' if t is b.int else "
+        "'float' if t is b.float else "
+        "'complex' if t is b.complex else "
+        "'str' if t is b.str else "
+        "'bytes' if t is b.bytes else "
+        "'list' if t is b.list else "
+        "'tuple' if t is b.tuple else "
+        "'dict' if t is b.dict else "
+        "'set' if t is b.set else "
+        "'frozenset' if t is b.frozenset else "
+        "'ndarray' if np is not None and t is np.ndarray else "
+        "'DataFrame' if pd is not None and t is pd.DataFrame else "
+        "'Series' if pd is not None and t is pd.Series else "
+        "'object')(b.type(v))"
+    )
+    preview = (
+        "lambda v, t: ("
+        "'None' if v is None else "
+        "b.repr(v)[:60] if t is b.bool or t is b.int or t is b.float or t is b.complex else "
+        "(b.repr(v[:40]) + ('...' if b.len(v) > 40 else '')) if t is b.str else "
+        "('<%d bytes>' % b.len(v)) if t is b.bytes else "
+        "('%d items' % b.len(v)) if t is b.list or t is b.tuple or t is b.set or t is b.frozenset else "
+        "('%d entries' % b.len(v)) if t is b.dict else "
+        "('(' + ', '.join(b.map(b.str, v.shape)) + ') ' + b.str(v.dtype)) "
+        "if np is not None and t is np.ndarray else "
+        "(' \u00d7 '.join(b.map(b.str, v.shape))) if pd is not None and t is pd.DataFrame else "
+        "('%d values' % b.len(v)) if pd is not None and t is pd.Series else "
+        "'object')"
+    )
+    return (
+        "(lambda b, shell, sys, np, pd: (lambda coarse, tname, preview: "
+        "(lambda candidates: (lambda names: ["
+        "'nuke-variables-v2', b.len(candidates), "
+        "b.len(names) > 100 or b.len(candidates) > b.len(names), "
+        "[(name, coarse(shell.user_ns[name]), tname(shell.user_ns[name]), "
+        "preview(shell.user_ns[name], b.type(shell.user_ns[name]))) "
+        "for name in names[:100]]])("
+        "b.sorted(name for name in candidates if b.len(name) > 0 and b.len(name) <= 80 "
+        "and b.all(b.ord(c) >= 32 and b.ord(c) != 127 for c in name))"
+        "))("
+        "[name for name in shell.user_ns.keys() if b.type(name) is b.str "
+        "and name[:1] != '_' and name not in ('In', 'Out', 'get_ipython', 'open', 'quit', 'exit')]"
+        f"))({coarse}, {type_name}, {preview}))("
+        "__builtins__, __builtins__.__import__('IPython').get_ipython(), "
+        "__builtins__.__import__('sys'), __builtins__.__import__('sys').modules.get('numpy'), "
+        "__builtins__.__import__('sys').modules.get('pandas'))"
+    )
+
+
+VARIABLE_INSPECTION_EXPRESSION = build_variable_inspection_expression()
+
+
+def build_variable_detail_expression(name: str) -> str:
+    """Build the fixed, bounded detail expression for one existing variable name."""
+    quoted = repr(name)
+    large_integer_text = (
+        "Integer values exceed the JavaScript safe integer range; numeric preview disabled."
+    )
+    tname = (
+        "lambda t: ("
+        "'NoneType' if t is b.type(None) else "
+        "'bool' if t is b.bool else "
+        "'int' if t is b.int else "
+        "'float' if t is b.float else "
+        "'complex' if t is b.complex else "
+        "'str' if t is b.str else "
+        "'bytes' if t is b.bytes else "
+        "'list' if t is b.list else "
+        "'tuple' if t is b.tuple else "
+        "'dict' if t is b.dict else "
+        "'set' if t is b.set else "
+        "'frozenset' if t is b.frozenset else "
+        "'ndarray' if np is not None and t is np.ndarray else "
+        "'DataFrame' if pd is not None and t is pd.DataFrame else "
+        "'Series' if pd is not None and t is pd.Series else "
+        "'object')"
+    )
+    int_unsafe = "lambda x: b.type(x) is b.int and (x < -9007199254740991 or x > 9007199254740991)"
+    safe_num = (
+        "lambda x: x if (b.type(x) is b.int and -9007199254740991 <= x <= 9007199254740991) "
+        "or (b.type(x) is b.float and math.isfinite(x)) else None"
+    )
+    safe_cell = (
+        "lambda x: None if x is None else (lambda x_type: "
+        "x if x_type is b.bool else "
+        "x if x_type is b.int and -9007199254740991 <= x <= 9007199254740991 else "
+        "b.str(x)[:200] if x_type is b.int else "
+        "(x if math.isfinite(x) else None) if x_type is b.float else "
+        "x[:200] if x_type is b.str else "
+        "b.repr(x)[:200] if x_type is b.complex else "
+        "'<unsupported>')(b.type(x))"
+    )
+    cell_cut = (
+        "lambda x: (lambda x_type: "
+        "b.len(b.str(x)) > 200 if x_type is b.int "
+        "and not (-9007199254740991 <= x <= 9007199254740991) else "
+        "b.len(x) > 200 if x_type is b.str else "
+        "b.len(b.repr(x)) > 200 if x_type is b.complex else "
+        "False)(b.type(x))"
+    )
+    safe_label = (
+        "lambda c: (lambda c_type: "
+        "c[:120] if c_type is b.str else "
+        "b.str(c)[:120] if c_type is b.bool or c_type is b.int "
+        "or c_type is b.float or c_type is b.complex else "
+        "'<column>')(b.type(c))"
+    )
+    label_cut = (
+        "lambda c: (lambda c_type: "
+        "b.len(c) > 120 if c_type is b.str else "
+        "b.len(b.str(c)) > 120 if c_type is b.bool or c_type is b.int "
+        "or c_type is b.float or c_type is b.complex else "
+        "False)(b.type(c))"
+    )
+    ndarray_body = (
+        "(lambda raw: "
+        "json.dumps({'name': name, 'typeName': 'ndarray', 'kind': 'array', "
+        "'shape': shape, 'dtype': dtype, 'values': [safe_num(x) for x in raw], "
+        "'truncated': shape[0] > 256}, ensure_ascii=False, separators=(',', ':')) "
+        "if not b.any(int_unsafe(x) for x in raw) else "
+        "json.dumps({'name': name, 'typeName': 'ndarray', 'kind': 'summary', "
+        "'shape': shape, 'dtype': dtype, 'text': '"
+        + large_integer_text
+        + "'}, ensure_ascii=False, separators=(',', ':'))"
+        ")(v[:256].tolist()) "
+        "if b.len(shape) == 1 and kind in 'iu' else "
+        "(lambda raw: json.dumps({'name': name, 'typeName': 'ndarray', 'kind': 'array', "
+        "'shape': shape, 'dtype': dtype, 'values': [safe_num(x) for x in raw], "
+        "'truncated': shape[0] > 256}, ensure_ascii=False, separators=(',', ':'))"
+        ")(v[:256].tolist()) "
+        "if b.len(shape) == 1 and kind == 'f' else "
+        "(lambda raw: "
+        "json.dumps({'name': name, 'typeName': 'ndarray', 'kind': 'array', "
+        "'shape': shape, 'dtype': dtype, "
+        "'grid': [[safe_num(x) for x in row] for row in raw], "
+        "'truncated': shape[0] > 32 or shape[1] > 32}, "
+        "ensure_ascii=False, separators=(',', ':')) "
+        "if not b.any(int_unsafe(x) for row in raw for x in row) else "
+        "json.dumps({'name': name, 'typeName': 'ndarray', 'kind': 'summary', "
+        "'shape': shape, 'dtype': dtype, 'text': '"
+        + large_integer_text
+        + "'}, ensure_ascii=False, separators=(',', ':'))"
+        ")(v[:32, :32].tolist()) "
+        "if b.len(shape) == 2 and kind in 'iu' else "
+        "(lambda raw: json.dumps({'name': name, 'typeName': 'ndarray', 'kind': 'array', "
+        "'shape': shape, 'dtype': dtype, "
+        "'grid': [[safe_num(x) for x in row] for row in raw], "
+        "'truncated': shape[0] > 32 or shape[1] > 32}, "
+        "ensure_ascii=False, separators=(',', ':'))"
+        ")(v[:32, :32].tolist()) "
+        "if b.len(shape) == 2 and kind == 'f' else "
+        "json.dumps({'name': name, 'typeName': 'ndarray', 'kind': 'summary', "
+        "'shape': shape, 'dtype': dtype, "
+        "'text': '(' + ', '.join(b.map(b.str, shape)) + ') ' + dtype}, "
+        "ensure_ascii=False, separators=(',', ':'))"
+    )
+    ndarray_expr = (
+        "(lambda shape, dtype, kind: "
+        + ndarray_body
+        + ")([b.int(x) for x in v.shape], b.str(v.dtype), v.dtype.kind)"
+    )
+    dataframe_expr = (
+        "json.dumps((lambda columns, shape, cells: "
+        "{'name': name, 'typeName': 'DataFrame', 'kind': 'table', "
+        "'columns': [safe_label(c) for c in columns[:8]], "
+        "'rows': [[safe_cell(x) for x in row] for row in cells], "
+        "'totalRows': shape[0], 'totalColumns': shape[1], "
+        "'truncated': shape[0] > 12 or shape[1] > 8 or "
+        "b.any(label_cut(c) for c in columns[:8]) or "
+        "b.any(cell_cut(x) for row in cells for x in row)})"
+        "(b.list(v.columns), [b.int(x) for x in v.shape], "
+        "v.to_numpy(dtype=object)[:12, :8].tolist()), "
+        "ensure_ascii=False, separators=(',', ':'))"
+    )
+    series_int_expr = (
+        "(lambda raw: "
+        "json.dumps({'name': name, 'typeName': 'Series', 'kind': 'array', "
+        "'shape': [b.len(v)], 'dtype': b.str(v.dtype), "
+        "'values': [safe_num(x) for x in raw], 'truncated': b.len(v) > 256}, "
+        "ensure_ascii=False, separators=(',', ':')) "
+        "if not b.any(int_unsafe(x) for x in raw) else "
+        "json.dumps({'name': name, 'typeName': 'Series', 'kind': 'summary', "
+        "'shape': [b.len(v)], 'dtype': b.str(v.dtype), 'text': '"
+        + large_integer_text
+        + "'}, ensure_ascii=False, separators=(',', ':'))"
+        ")(v.to_numpy(dtype=object)[:256].tolist())"
+    )
+    series_float_expr = (
+        "(lambda raw: json.dumps({'name': name, 'typeName': 'Series', 'kind': 'array', "
+        "'shape': [b.len(v)], 'dtype': b.str(v.dtype), 'values': [safe_num(x) for x in raw], "
+        "'truncated': b.len(v) > 256}, ensure_ascii=False, separators=(',', ':'))"
+        ")(v.to_numpy(dtype=object)[:256].tolist())"
+    )
+    series_summary_expr = (
+        "json.dumps({'name': name, 'typeName': 'Series', 'kind': 'summary', 'shape': [b.len(v)], "
+        "'dtype': b.str(v.dtype), 'text': '%d values' % b.len(v)}, "
+        "ensure_ascii=False, separators=(',', ':'))"
+    )
+    fallback_summary_expr = (
+        "json.dumps({'name': name, 'typeName': tname(t), 'kind': 'summary', "
+        "'text': '<' + tname(t) + '>'}, ensure_ascii=False, separators=(',', ':'))"
+    )
+    return (
+        "(lambda b, shell, sys, np, pd, json, math, name: "
+        "(lambda safe_num, safe_cell, cell_cut, safe_label, label_cut, int_unsafe, tname: "
+        "(lambda present, v: "
+        "json.dumps({'name': name, 'kind': 'missing'}, ensure_ascii=False, separators=(',', ':')) "
+        "if not present else "
+        "(lambda t: ("
+        "json.dumps({'name': name, 'typeName': 'NoneType', 'kind': 'value', 'text': 'None'}, "
+        "ensure_ascii=False, separators=(',', ':')) if v is None else "
+        "(lambda rep: json.dumps({'name': name, 'typeName': tname(t), 'kind': 'value', "
+        "'text': rep[:4000], 'truncated': b.len(rep) > 4000}, "
+        "ensure_ascii=False, separators=(',', ':')))(b.repr(v)) "
+        "if t is b.bool or t is b.int or t is b.float or t is b.complex "
+        "or t is b.str or t is b.bytes else "
+        "(lambda is_np, is_df, is_series: ("
+        + ndarray_expr
+        + " if is_np else "
+        + dataframe_expr
+        + " if is_df else "
+        + series_int_expr
+        + " if is_series and v.dtype.kind in 'iu' else "
+        + series_float_expr
+        + " if is_series and v.dtype.kind == 'f' else "
+        + series_summary_expr
+        + " if is_series else "
+        + fallback_summary_expr
+        + "))(np is not None and t is np.ndarray, "
+        "pd is not None and t is pd.DataFrame, pd is not None and t is pd.Series)"
+        "))(b.type(v))"
+        ")(name in shell.user_ns, shell.user_ns.get(name))"
+        f")({safe_num}, {safe_cell}, {cell_cut}, {safe_label}, {label_cut}, {int_unsafe}, {tname})"
+        ")(__builtins__, "
+        "__builtins__.__import__('IPython').get_ipython(), __builtins__.__import__('sys'), "
+        "__builtins__.__import__('sys').modules.get('numpy'), "
+        "__builtins__.__import__('sys').modules.get('pandas'), "
+        "__builtins__.__import__('json'), __builtins__.__import__('math'), "
+        f"{quoted})"
+    )
+
 
 STDOUT_MIME = "application/vnd.code.notebook.stdout"
 STDERR_MIME = "application/vnd.code.notebook.stderr"
@@ -192,7 +435,7 @@ def parse_variable_summary_literal(text: str) -> tuple[list[dict[str, str]], int
         )
     tag, total, truncated, rows = parsed
     if (
-        tag != VARIABLE_INSPECT_TAG
+        tag not in ("nuke-variables-v1", VARIABLE_INSPECT_TAG)
         or type(total) is not int
         or total < 0
         or type(truncated) is not bool
@@ -201,14 +444,15 @@ def parse_variable_summary_literal(text: str) -> tuple[list[dict[str, str]], int
         raise InspectVariablesError(
             "unsupported", "Variable inspection returned an invalid summary."
         )
+    row_length = 2 if tag == "nuke-variables-v1" else 4
     variables: list[dict[str, str]] = []
     skipped_unsupported_name = False
     for row in rows[:VARIABLE_INSPECT_MAX_ROWS]:
-        if not isinstance(row, (list, tuple)) or len(row) != 2:
+        if not isinstance(row, (list, tuple)) or len(row) != row_length:
             raise InspectVariablesError(
                 "unsupported", "Variable inspection returned an invalid summary."
             )
-        name, type_label = row
+        name, type_label = row[0], row[1]
         if (
             type(name) is not str
             or type(type_label) is not str
@@ -224,7 +468,23 @@ def parse_variable_summary_literal(text: str) -> tuple[list[dict[str, str]], int
         ):
             skipped_unsupported_name = True
             continue
-        variables.append({"name": name, "type": type_label})
+        entry: dict[str, str] = {"name": name, "type": type_label}
+        if row_length == 4:
+            type_name, preview = row[2], row[3]
+            if (
+                type(type_name) is not str
+                or not type_name
+                or len(type_name) > 64
+                or type(preview) is not str
+                or len(preview) > 160
+                or any(ord(char) < 32 or ord(char) == 127 for char in type_name + preview)
+            ):
+                raise InspectVariablesError(
+                    "unsupported", "Variable inspection returned an invalid summary."
+                )
+            entry["typeName"] = type_name
+            entry["preview"] = preview
+        variables.append(entry)
     if total < len(variables):
         raise InspectVariablesError(
             "unsupported", "Variable inspection returned an invalid summary."
@@ -236,6 +496,186 @@ def parse_variable_summary_literal(text: str) -> tuple[list[dict[str, str]], int
         or len(rows) > VARIABLE_INSPECT_MAX_ROWS
     )
     return variables, total, truncated_flag
+
+
+def parse_variable_detail_literal(text: str) -> dict[str, Any]:
+    """Validate one bounded variable detail JSON result encoded as a Python literal."""
+    if not isinstance(text, str) or len(text.encode("utf-8")) > VARIABLE_INSPECT_MAX_RESPONSE_BYTES:
+        raise InspectVariablesError(
+            "outputLimited",
+            "Variable detail exceeded the size limit.",
+            retryable=True,
+            terminal=False,
+        )
+    try:
+        encoded = ast.literal_eval(text)
+        parsed = json.loads(encoded) if isinstance(encoded, str) else None
+    except Exception:
+        parsed = None
+    if not isinstance(parsed, dict):
+        raise InspectVariablesError(
+            "unsupported", "Variable detail is not supported by this kernel."
+        )
+    if parsed.get("kind") == "missing":
+        return {"name": parsed.get("name", ""), "kind": "missing"}
+    name = parsed.get("name")
+    kind = parsed.get("kind")
+    if (
+        not isinstance(name, str)
+        or not name
+        or len(name) > VARIABLE_INSPECT_MAX_NAME_LENGTH
+        or kind not in VARIABLE_DETAIL_KINDS
+    ):
+        raise InspectVariablesError("unsupported", "Variable detail returned an invalid summary.")
+    result: dict[str, Any] = {"name": name, "kind": kind}
+    type_name = parsed.get("typeName")
+    if isinstance(type_name, str) and 0 < len(type_name) <= 64:
+        result["typeName"] = type_name
+    if kind == "value":
+        text_value = parsed.get("text")
+        if not isinstance(text_value, str) or len(text_value) > VARIABLE_DETAIL_MAX_TEXT:
+            raise InspectVariablesError("unsupported", "Variable detail returned an invalid value.")
+        result["text"] = text_value
+        result["truncated"] = parsed.get("truncated") is True
+        return result
+    if kind == "summary":
+        text_value = parsed.get("text")
+        if not isinstance(text_value, str) or len(text_value) > VARIABLE_DETAIL_MAX_TEXT:
+            raise InspectVariablesError(
+                "unsupported", "Variable detail returned an invalid summary."
+            )
+        result["text"] = text_value
+        shape = parsed.get("shape")
+        if shape is not None:
+            if (
+                not isinstance(shape, list)
+                or len(shape) > 8
+                or any(type(dim) is not int or dim < 0 or dim > 1_000_000_000 for dim in shape)
+            ):
+                raise InspectVariablesError(
+                    "unsupported", "Variable detail returned an invalid summary."
+                )
+            result["shape"] = shape
+        dtype = parsed.get("dtype")
+        if isinstance(dtype, str) and len(dtype) <= 64:
+            result["dtype"] = dtype
+        result["truncated"] = parsed.get("truncated") is True
+        return result
+    if kind == "array":
+        shape = parsed.get("shape")
+        if (
+            not isinstance(shape, list)
+            or not shape
+            or len(shape) > 8
+            or any(type(dim) is not int or dim < 0 or dim > 1_000_000_000 for dim in shape)
+        ):
+            raise InspectVariablesError(
+                "unsupported", "Variable detail returned an invalid array shape."
+            )
+        result["shape"] = shape
+        if isinstance(parsed.get("dtype"), str) and len(parsed["dtype"]) <= 64:
+            result["dtype"] = parsed["dtype"]
+        if "values" in parsed:
+            values = parsed.get("values")
+            if not isinstance(values, list) or len(values) > VARIABLE_DETAIL_MAX_SERIES_VALUES:
+                raise InspectVariablesError(
+                    "unsupported", "Variable detail returned invalid array values."
+                )
+            if any(
+                value is not None and (type(value) not in (int, float) or not math.isfinite(value))
+                for value in values
+            ):
+                raise InspectVariablesError(
+                    "unsupported", "Variable detail returned invalid array values."
+                )
+            result["values"] = values
+        if "grid" in parsed:
+            grid = parsed.get("grid")
+            if (
+                not isinstance(grid, list)
+                or len(grid) > VARIABLE_DETAIL_MAX_ARRAY_SIDE
+                or any(
+                    not isinstance(row, list)
+                    or len(row) > VARIABLE_DETAIL_MAX_ARRAY_SIDE
+                    or any(
+                        value is not None
+                        and (type(value) not in (int, float) or not math.isfinite(value))
+                        for value in row
+                    )
+                    for row in grid
+                )
+            ):
+                raise InspectVariablesError(
+                    "unsupported", "Variable detail returned invalid array values."
+                )
+            result["grid"] = grid
+        result["truncated"] = parsed.get("truncated") is True
+        return result
+    if kind == "table":
+        columns = parsed.get("columns")
+        rows = parsed.get("rows")
+        if (
+            not isinstance(columns, list)
+            or len(columns) > VARIABLE_DETAIL_MAX_TABLE_COLUMNS * 2
+            or not isinstance(rows, list)
+            or len(rows) > VARIABLE_DETAIL_MAX_TABLE_ROWS * 2
+            or any(
+                not isinstance(row, list) or len(row) > VARIABLE_DETAIL_MAX_TABLE_COLUMNS * 2
+                for row in rows
+            )
+            or any(
+                cell is not None
+                and (
+                    type(cell) not in (str, int, float, bool)
+                    or (type(cell) is str and len(cell) > 200)
+                    or (type(cell) is float and not math.isfinite(cell))
+                )
+                for row in rows
+                for cell in row
+            )
+        ):
+            raise InspectVariablesError(
+                "unsupported", "Variable detail returned an invalid table preview."
+            )
+        normalized_columns: list[str] = []
+        for column in columns:
+            if type(column) is str:
+                if len(column) > 120:
+                    raise InspectVariablesError(
+                        "unsupported", "Variable detail returned an invalid table preview."
+                    )
+                normalized_columns.append(column)
+            elif type(column) is int:
+                converted = str(column)
+                if len(converted) > 120:
+                    raise InspectVariablesError(
+                        "unsupported", "Variable detail returned an invalid table preview."
+                    )
+                normalized_columns.append(converted)
+            else:
+                raise InspectVariablesError(
+                    "unsupported", "Variable detail returned an invalid table preview."
+                )
+        total_rows = parsed.get("totalRows")
+        total_columns = parsed.get("totalColumns")
+        if (
+            type(total_rows) is not int
+            or total_rows < 0
+            or total_rows > 1_000_000_000
+            or type(total_columns) is not int
+            or total_columns < 0
+            or total_columns > 1_000_000
+        ):
+            raise InspectVariablesError(
+                "unsupported", "Variable detail returned invalid table dimensions."
+            )
+        result["columns"] = normalized_columns
+        result["rows"] = rows
+        result["totalRows"] = total_rows
+        result["totalColumns"] = total_columns
+        result["truncated"] = parsed.get("truncated") is True
+        return result
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -862,6 +1302,7 @@ class KernelRunner:
         self.restarting = False
         self._shutdown_done = False
         self._flush_task: asyncio.Task[Any] | None = None
+        self.pending_input: tuple[str, asyncio.Future[str | None]] | None = None
 
     def emit_event(self, event: dict[str, Any], generation: int | None = None) -> None:
         payload = dict(event)
@@ -1070,6 +1511,7 @@ class KernelRunner:
                 pass
         self.active_cell = None
         self.active_cell_state = None
+        self._resolve_pending_input(None)
         if self._flush_task is not None and not self._flush_task.done():
             self._flush_task.cancel()
         self._flush_task = None
@@ -1356,7 +1798,7 @@ class KernelRunner:
                 source,
                 silent=False,
                 store_history=True,
-                allow_stdin=False,
+                allow_stdin=True,
                 stop_on_error=False,
             )
         except Exception:
@@ -1369,7 +1811,7 @@ class KernelRunner:
         execution_count: int | None = None
         reply: dict[str, Any] | None = None
         idle_seen = False
-        input_error: str | None = None
+        input_cancelled = False
         self._flush_task = asyncio.create_task(self._flush_stream_loop(state))
         failure_reason: str | None = None
         error: dict[str, Any] | None = None
@@ -1399,22 +1841,11 @@ class KernelRunner:
                             cell_record["executionCount"] = count
                     continue
                 if channel == "stdin":
-                    if msg_type == "input_request" and input_error is None:
-                        input_error = "Notebook cells cannot read interactive input."
-                        cell_record["errorEmitted"] = True
-                        state.error(
-                            "StdinNotImplementedError",
-                            input_error,
-                            [f"StdinNotImplementedError: {input_error}"],
+                    if msg_type == "input_request":
+                        cancelled = await self._complete_input_request(
+                            run_id, generation, handle, content, emit
                         )
-                        try:
-                            self.kc.input("")
-                        except Exception:
-                            pass
-                        try:
-                            await self.km.interrupt_kernel()
-                        except Exception:
-                            pass
+                        input_cancelled = input_cancelled or cancelled
                     continue
                 if msg_type == "execute_input":
                     count = content.get("execution_count")
@@ -1518,17 +1949,10 @@ class KernelRunner:
                     if content.get("execution_state") == "idle":
                         idle_seen = True
                 elif msg_type == "input_request":
-                    input_error = "Notebook cells cannot read interactive input."
-                    cell_record["errorEmitted"] = True
-                    try:
-                        self.kc.input("")
-                    except Exception:
-                        pass
-                    state.error(
-                        "StdinNotImplementedError",
-                        input_error,
-                        [f"StdinNotImplementedError: {input_error}"],
+                    cancelled = await self._complete_input_request(
+                        run_id, generation, handle, content, emit
                     )
+                    input_cancelled = input_cancelled or cancelled
         finally:
             if self._flush_task is not None and not self._flush_task.done():
                 self._flush_task.cancel()
@@ -1560,10 +1984,7 @@ class KernelRunner:
         status = "error"
         if cell_record.get("errorEmitted") is not True:
             cell_record["errorEmitted"] = state.error_emitted
-        if input_error is not None:
-            status = "failed"
-            error = _notebook_error("unsupported", input_error)
-        elif reply is None:
+        if reply is None:
             if self.kernel_exited or not await self.kernel_alive():
                 self.kernel_exited = True
                 error = _notebook_error(
@@ -1587,11 +2008,25 @@ class KernelRunner:
                 if not state.error_emitted:
                     state.error(reply.get("ename"), reply.get("evalue"), reply.get("traceback"))
                     cell_record["errorEmitted"] = True
+                if error is None:
+                    ename_text = reply.get("ename")
+                    evalue_text = reply.get("evalue")
+                    parts = [
+                        part
+                        for part in (ename_text, evalue_text)
+                        if isinstance(part, str) and part.strip()
+                    ]
+                    error = _notebook_error(
+                        "unsupported",
+                        ": ".join(parts) if parts else "Cell execution failed.",
+                    )
             else:
                 status = "error"
                 if not state.error_emitted and (reply.get("ename") or reply.get("evalue")):
                     state.error(reply.get("ename"), reply.get("evalue"), reply.get("traceback"))
                     cell_record["errorEmitted"] = True
+            if input_cancelled and status == "ok":
+                status = "interrupted"
 
         if not state.execution_input_emitted and execution_count is not None:
             state.execution_input_emitted = True
@@ -1608,12 +2043,97 @@ class KernelRunner:
         self._emit_cell_finished(run_id, generation, handle, status, execution_count, error)
         return status, error, execution_count
 
-    async def inspect_variables(self) -> tuple[list[dict[str, str]], int, bool]:
-        """Request a bounded namespace summary through one empty silent execute.
+    def _resolve_pending_input(self, value: str | None) -> None:
+        pending = self.pending_input
+        self.pending_input = None
+        if pending is not None:
+            input_id, future = pending
+            if not future.done():
+                future.set_result(value)
+            del input_id
 
-        The request adds no notebook history or notebook events, but registered
-        kernel execute hooks such as IPython post_execute may run.
-        """
+    def deliver_input(
+        self,
+        input_id: Any,
+        value: Any,
+        cancelled: Any,
+        generation: Any,
+    ) -> bool:
+        if (
+            not isinstance(generation, int)
+            or isinstance(generation, bool)
+            or generation != self.current_generation
+        ):
+            return False
+        if not isinstance(input_id, str) or not input_id or len(input_id) > 200:
+            return False
+        pending = self.pending_input
+        if pending is None or pending[0] != input_id:
+            return False
+        if cancelled is True:
+            self._resolve_pending_input(None)
+            return True
+        if not isinstance(value, str):
+            return False
+        if len(value.encode("utf-8")) > MAX_INPUT_BYTES:
+            return False
+        self._resolve_pending_input(value)
+        return True
+
+    async def _complete_input_request(
+        self,
+        run_id: str,
+        generation: int,
+        handle: int,
+        content: dict[str, Any],
+        emit: Callable[[dict[str, Any]], None],
+    ) -> bool:
+        prompt = content.get("prompt")
+        if not isinstance(prompt, str):
+            prompt = ""
+        prompt = re.sub(r"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+", " ", prompt)
+        if len(prompt) > MAX_INPUT_PROMPT_CHARS:
+            prompt = prompt[: MAX_INPUT_PROMPT_CHARS - 1] + "…"
+        password = bool(content.get("password", False))
+        input_id = uuid.uuid4().hex
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[str | None] = loop.create_future()
+        self.pending_input = (input_id, future)
+        emit(
+            {
+                "type": "inputRequest",
+                "runId": run_id,
+                "cellHandle": handle,
+                "inputId": input_id,
+                "prompt": prompt,
+                "password": password,
+            }
+        )
+        value: str | None
+        try:
+            value = await future
+        finally:
+            pending = self.pending_input
+            if pending is not None and pending[0] == input_id:
+                self.pending_input = None
+        if value is None:
+            # Never release input() with an empty reply before interrupting:
+            # the cell could execute the next statement in that race window.
+            # Interrupt the blocked kernel read directly (ipykernel catches
+            # KeyboardInterrupt around the stdin poll).
+            if not self.interrupt_requested:
+                try:
+                    await self.km.interrupt_kernel()
+                except Exception:
+                    pass
+            return True
+        try:
+            self.kc.input(value)
+        except Exception:
+            pass
+        return False
+
+    async def _evaluate_user_expression(self, expression: str) -> str:
         if self.run_task is not None and not self.run_task.done():
             raise InspectVariablesError(
                 "busy", "Notebook kernel is busy.", retryable=True, terminal=False
@@ -1629,7 +2149,7 @@ class KernelRunner:
                 store_history=False,
                 allow_stdin=False,
                 stop_on_error=False,
-                user_expressions={"summary": VARIABLE_INSPECTION_EXPRESSION},
+                user_expressions={"summary": expression},
             )
         except Exception:
             raise InspectVariablesError(
@@ -1691,10 +2211,32 @@ class KernelRunner:
             raise InspectVariablesError(
                 "unsupported", "Variable inspection is not supported by this kernel."
             )
+        return text
+
+    async def inspect_variables(self) -> tuple[list[dict[str, str]], int, bool]:
+        """Request a bounded namespace summary through one empty silent execute.
+
+        The request adds no notebook history or notebook events, but registered
+        kernel execute hooks such as IPython post_execute may run.
+        """
+        text = await self._evaluate_user_expression(VARIABLE_INSPECTION_EXPRESSION)
         return parse_variable_summary_literal(text)
+
+    async def inspect_variable_detail(self, name: str) -> dict[str, Any]:
+        """Request one bounded on-demand variable detail preview."""
+        if (
+            not isinstance(name, str)
+            or not name
+            or len(name) > VARIABLE_INSPECT_MAX_NAME_LENGTH
+            or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        ):
+            raise InspectVariablesError("unsupported", "Variable detail request is invalid.")
+        text = await self._evaluate_user_expression(build_variable_detail_expression(name))
+        return parse_variable_detail_literal(text)
 
     async def interrupt(self) -> None:
         self.interrupt_requested = True
+        self._resolve_pending_input(None)
         if self.km is not None and self.km.has_kernel:
             await self.km.interrupt_kernel()
 
@@ -1827,6 +2369,16 @@ class HelperServer:
             return
         self.runner.start_batch(frame)
 
+    def input_reply(self, frame: dict[str, Any]) -> None:
+        if self.runner is None:
+            return
+        self.runner.deliver_input(
+            frame.get("inputId"),
+            frame.get("value"),
+            frame.get("cancelled"),
+            frame.get("generation"),
+        )
+
     async def inspect_variables(self, frame: dict[str, Any]) -> None:
         request_id = frame.get("requestId")
         schema_version = frame.get("schemaVersion")
@@ -1851,20 +2403,42 @@ class HelperServer:
                 raise InspectVariablesError(
                     "kernelExited", "Notebook kernel is not running.", terminal=True
                 )
-            variables, total, truncated = await self.runner.inspect_variables()
-            self.inspect_sequence += 1
-            payload: dict[str, Any] = {
-                "type": "result",
-                "command": "inspectVariables",
-                "requestId": request_id,
-                "schemaVersion": 1,
-                "generation": self.current_generation,
-                "ok": True,
-                "variables": variables,
-                "totalCount": total,
-                "truncated": truncated,
-                "snapshotSequence": self.inspect_sequence,
-            }
+            variable_name = frame.get("variableName")
+            if variable_name is not None:
+                if (
+                    not isinstance(variable_name, str)
+                    or not variable_name
+                    or len(variable_name) > VARIABLE_INSPECT_MAX_NAME_LENGTH
+                ):
+                    raise InspectVariablesError(
+                        "unsupported", "Notebook variable detail request is invalid."
+                    )
+                detail = await self.runner.inspect_variable_detail(variable_name)
+                payload: dict[str, Any] = {
+                    "type": "result",
+                    "command": "inspectVariables",
+                    "requestId": request_id,
+                    "schemaVersion": 1,
+                    "generation": self.current_generation,
+                    "ok": True,
+                    "detail": detail,
+                    "snapshotSequence": max(1, self.inspect_sequence),
+                }
+            else:
+                variables, total, truncated = await self.runner.inspect_variables()
+                self.inspect_sequence += 1
+                payload = {
+                    "type": "result",
+                    "command": "inspectVariables",
+                    "requestId": request_id,
+                    "schemaVersion": 1,
+                    "generation": self.current_generation,
+                    "ok": True,
+                    "variables": variables,
+                    "totalCount": total,
+                    "truncated": truncated,
+                    "snapshotSequence": self.inspect_sequence,
+                }
             encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
             if len(encoded.encode("utf-8")) > VARIABLE_INSPECT_MAX_RESPONSE_BYTES:
                 raise InspectVariablesError(
@@ -2124,6 +2698,8 @@ async def amain(cwd: str, runtime_root: str) -> int:
                 return 1
             if frame_type == "executeBatch":
                 server.execute_batch(frame)
+            elif frame_type == "inputReply":
+                server.input_reply(frame)
             elif frame_type == "inspectVariables":
                 await server.inspect_variables(frame)
             elif frame_type == "interrupt":

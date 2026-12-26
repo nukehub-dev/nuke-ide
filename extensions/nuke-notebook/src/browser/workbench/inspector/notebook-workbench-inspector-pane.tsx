@@ -48,11 +48,16 @@ import type { NavigationCellLike } from '../../ux/notebook-outline-navigation';
 import { NotebookWorkbenchParameterControls } from './notebook-workbench-parameter-controls';
 import {
     VARIABLE_INSPECTION_NOTE,
+    filterVariableRows,
+    formatVariablePreview,
     formatVariableSnapshotAnnouncement,
     formatVariableSnapshotMeta,
+    formatVariableType,
     resolveVariableInspectionAvailability,
     variableCountLabel
 } from './notebook-workbench-variables-model';
+import { WorkbenchVariableDetail } from './notebook-workbench-variable-detail';
+import type { InspectedVariableDetail } from '../../../common/nuke-notebook-protocol';
 import type { PinResult } from '../../results/notebook-results-pins';
 import type { PinnedResult } from '../../results/notebook-results-pins';
 import { describeOutputForNotice } from '../../results/notebook-results-widget-model';
@@ -166,6 +171,11 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
     const [feedback, setFeedback] = React.useState<string | undefined>(undefined);
     const [variableFeedback, setVariableFeedback] = React.useState<string | undefined>(undefined);
     const [variableRequestPending, setVariableRequestPending] = React.useState(false);
+    const [variableQuery, setVariableQuery] = React.useState('');
+    const [variableDetail, setVariableDetail] = React.useState<InspectedVariableDetail | undefined>(undefined);
+    const [variableDetailName, setVariableDetailName] = React.useState<string | undefined>(undefined);
+    const [variableDetailPending, setVariableDetailPending] = React.useState(false);
+    const [variableDetailFeedback, setVariableDetailFeedback] = React.useState<string | undefined>(undefined);
     const [now, setNow] = React.useState(() => Date.now());
 
     const tabListRef = React.useRef<HTMLDivElement>(null);
@@ -374,6 +384,11 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
             setFeedback(undefined);
             setVariableFeedback(undefined);
             setVariableRequestPending(false);
+            setVariableQuery('');
+            setVariableDetail(undefined);
+            setVariableDetailName(undefined);
+            setVariableDetailPending(false);
+            setVariableDetailFeedback(undefined);
             setMenuOpen(false);
         }
     }, [context, model]);
@@ -1162,6 +1177,10 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
                 }
                 if (!result.ok) {
                     setVariableFeedback(result.error?.message ?? 'Variable inspection failed.');
+                } else {
+                    setVariableDetail(undefined);
+                    setVariableDetailName(undefined);
+                    setVariableDetailFeedback(undefined);
                 }
             } catch {
                 if (mountedRef.current) {
@@ -1173,6 +1192,38 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
                 }
             }
         };
+        const handleInspectVariableDetail = async (name: string): Promise<void> => {
+            const liveModel = context.model;
+            const service = context.sessionService;
+            if (!availability.enabled || !liveModel || !service) {
+                return;
+            }
+            setVariableDetailPending(true);
+            setVariableDetailName(name);
+            setVariableDetailFeedback(undefined);
+            try {
+                const result = await service.inspectVariableDetail(liveModel.uri, name);
+                if (!mountedRef.current) {
+                    return;
+                }
+                if (result.ok && result.detail) {
+                    setVariableDetail(result.detail);
+                } else {
+                    setVariableDetail(undefined);
+                    setVariableDetailFeedback(result.error?.message ?? `Could not inspect ${name}. Refresh the snapshot.`);
+                }
+            } catch {
+                if (mountedRef.current) {
+                    setVariableDetail(undefined);
+                    setVariableDetailFeedback(`Could not inspect ${name}. The notebook was not modified.`);
+                }
+            } finally {
+                if (mountedRef.current) {
+                    setVariableDetailPending(false);
+                }
+            }
+        };
+        const visibleVariables = snapshot ? filterVariableRows(snapshot.variables, variableQuery) : [];
         return (
             <div
                 className="nuke-notebook-workbench-inspector-tab-panel"
@@ -1242,32 +1293,87 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
                             {snapshot.variables.length === 0 ? (
                                 <p className="nuke-notebook-workbench-inspector-empty">No user variables are defined in this snapshot.</p>
                             ) : (
-                                <div className="nuke-notebook-workbench-inspector-variable-table-wrap">
-                                    <table
-                                        className="nuke-notebook-workbench-inspector-variable-table"
-                                        aria-label="Kernel variable snapshot"
-                                    >
-                                        <thead>
-                                            <tr>
-                                                <th scope="col">Name</th>
-                                                <th scope="col">Type</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {snapshot.variables.map((variable) => (
-                                                <tr key={variable.name}>
-                                                    <td>
-                                                        <code>{variable.name}</code>
-                                                    </td>
-                                                    <td>{variable.type}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
+                                <>
+                                    <div className="nuke-notebook-workbench-inspector-variable-search-row">
+                                        <input
+                                            type="search"
+                                            className="nuke-notebook-workbench-inspector-variable-search"
+                                            aria-label="Search variables"
+                                            placeholder="Search variables…"
+                                            value={variableQuery}
+                                            onChange={(event) => setVariableQuery(event.target.value)}
+                                        />
+                                    </div>
+                                    {visibleVariables.length === 0 ? (
+                                        <p className="nuke-notebook-workbench-inspector-empty">
+                                            No variables match “{variableQuery.trim()}”.
+                                        </p>
+                                    ) : (
+                                        <div className="nuke-notebook-workbench-inspector-variable-table-wrap">
+                                            <table
+                                                className="nuke-notebook-workbench-inspector-variable-table"
+                                                aria-label="Kernel variable snapshot"
+                                            >
+                                                <thead>
+                                                    <tr>
+                                                        <th scope="col">Variable</th>
+                                                        <th scope="col">Type</th>
+                                                        <th scope="col">Preview</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {visibleVariables.map((variable) => (
+                                                        <tr key={variable.name}>
+                                                            <td>
+                                                                <button
+                                                                    type="button"
+                                                                    className="nuke-notebook-workbench-inspector-variable-name"
+                                                                    aria-label={`Inspect variable ${variable.name}`}
+                                                                    aria-pressed={variableDetailName === variable.name && !!variableDetail}
+                                                                    onClick={() => {
+                                                                        void handleInspectVariableDetail(variable.name);
+                                                                    }}
+                                                                >
+                                                                    <code>{variable.name}</code>
+                                                                </button>
+                                                            </td>
+                                                            <td>{formatVariableType(variable)}</td>
+                                                            <td>{formatVariablePreview(variable)}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                            {(variableDetailPending || variableDetailFeedback || variableDetail) && (
+                                <div
+                                    className="nuke-notebook-workbench-inspector-variable-detail-wrap"
+                                    aria-live="polite"
+                                    aria-busy={variableDetailPending ? 'true' : undefined}
+                                >
+                                    {variableDetailPending && (
+                                        <p className="nuke-notebook-workbench-inspector-note">
+                                            Inspecting {variableDetailName ?? 'variable'}…
+                                        </p>
+                                    )}
+                                    {variableDetailFeedback && (
+                                        <p className="nuke-notebook-workbench-inspector-stale" role="alert">
+                                            {variableDetailFeedback}
+                                        </p>
+                                    )}
+                                    {variableDetail && !variableDetailPending && (
+                                        <WorkbenchVariableDetail
+                                            key={`${variableDetail.name}:${snapshot.snapshotSequence}`}
+                                            detail={variableDetail}
+                                        />
+                                    )}
                                 </div>
                             )}
                             <p className="nuke-notebook-workbench-inspector-note">
-                                Snapshot only. Refresh explicitly after code runs; stale snapshots are never reused automatically.
+                                Snapshot only. Select a variable for its explicit bounded detail preview. Refresh explicitly after code
+                                runs; stale snapshots are never reused automatically.
                             </p>
                         </>
                     ) : (

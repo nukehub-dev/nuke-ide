@@ -122,6 +122,26 @@ describe('PythonIntelligenceService', () => {
         });
         expect(tooLarge.ok).toBe(false);
         expect(tooLarge.contents).toEqual([]);
+        const signature = await service.signature({
+            targetId: TARGET.id,
+            targetRevision: TARGET.revision,
+            source: 'print(',
+            line: 1,
+            column: 7,
+            cwd: dir
+        });
+        expect(signature.ok).toBe(true);
+        expect(Array.isArray(signature.signatures)).toBe(true);
+        const invalidSignature = await service.signature({
+            targetId: TARGET.id,
+            targetRevision: TARGET.revision,
+            source: 'x',
+            line: 0,
+            column: 1,
+            cwd: dir
+        });
+        expect(invalidSignature.ok).toBe(false);
+        expect(invalidSignature.signatures).toEqual([]);
     });
 
     const jediIt = PYTHON_WITH_JEDI ? it : it.skip;
@@ -176,6 +196,23 @@ describe('PythonIntelligenceService', () => {
                 line: 1
             });
             expect(definition.locations[0].column).toBeGreaterThan(0);
+
+            const signature = await service.signature({
+                targetId: TARGET.id,
+                targetRevision: TARGET.revision,
+                source: 'import alpha_mod\nalpha_mod.greet_alpha(',
+                line: 2,
+                column: 23,
+                filePath,
+                cwd: dir
+            });
+            expect(signature.ok).toBe(true);
+            expect(signature.signatures.length).toBeGreaterThan(0);
+            expect(
+                signature.signatures.some(
+                    (entry) => entry.label.includes('greet_alpha') || entry.parameters.some((parameter) => parameter.label.includes('who'))
+                )
+            ).toBe(true);
         },
         30_000
     );

@@ -54,6 +54,8 @@ MAX_COMPLETIONS = 200
 MAX_HOVER_ENTRIES = 8
 MAX_HOVER_CHARS = 8192
 MAX_DEFINITIONS = 20
+MAX_SIGNATURES = 10
+MAX_SIGNATURE_PARAMETERS = 20
 MAX_DOC_CHARS = 2048
 
 
@@ -257,6 +259,73 @@ def definition(request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "locations": locations, "engine": "jedi"}
 
 
+def signature(request: dict[str, Any]) -> dict[str, Any]:
+    source = request.get("source")
+    if not isinstance(source, str) or len(source.encode("utf-8")) > MAX_SOURCE_BYTES:
+        return {"ok": False, "error": "Python source is invalid or too large.", "signatures": []}
+    position = _valid_position(request.get("line"), request.get("column"))
+    if position is None:
+        return {"ok": False, "error": "Signature position is invalid.", "signatures": []}
+    line, column = position
+    try:
+        script = _prepare_script(source, request.get("filePath"), request.get("cwd"))
+        raw_signatures = script.get_signatures(line, column - 1)
+    except ImportError:
+        return {"ok": True, "signatures": [], "engine": "keywords"}
+    except Exception:
+        return {"ok": True, "signatures": [], "engine": "jedi"}
+    signatures: list[dict[str, Any]] = []
+    active_signature: int | None = None
+    active_parameter: int | None = None
+    for sig in raw_signatures[:MAX_SIGNATURES]:
+        try:
+            name = bounded_text(getattr(sig, "name", ""), 256)
+            parameters: list[dict[str, Any]] = []
+            for param in list(getattr(sig, "params", []) or [])[:MAX_SIGNATURE_PARAMETERS]:
+                label = bounded_text(
+                    getattr(param, "description", "") or getattr(param, "name", ""),
+                    256,
+                )
+                if not label:
+                    continue
+                parameters.append({"label": label})
+            if not name and not parameters:
+                continue
+            display = bounded_text(getattr(sig, "description", ""), 512)
+            label = display or f"{name}({', '.join(param['label'] for param in parameters)})"
+            doc = ""
+            try:
+                doc = bounded_text(sig.docstring(), MAX_DOC_CHARS)
+            except Exception:
+                doc = ""
+            entry: dict[str, Any] = {"label": label, "parameters": parameters}
+            if doc:
+                entry["documentation"] = doc
+            param_index = getattr(sig, "index", None)
+            if (
+                isinstance(param_index, int)
+                and not isinstance(param_index, bool)
+                and 0 <= param_index < len(parameters)
+            ):
+                entry["activeParameter"] = param_index
+                if active_signature is None:
+                    active_signature = len(signatures)
+                    active_parameter = param_index
+            signatures.append(entry)
+        except Exception:
+            continue
+    result: dict[str, Any] = {
+        "ok": True,
+        "signatures": signatures,
+        "engine": "jedi",
+    }
+    if active_signature is not None:
+        result["activeSignature"] = active_signature
+    if active_parameter is not None:
+        result["activeParameter"] = active_parameter
+    return result
+
+
 def main() -> int:
     try:
         raw = sys.stdin.read(MAX_SOURCE_BYTES + 4096)
@@ -277,6 +346,8 @@ def main() -> int:
         response = hover(request)
     elif kind == "definition":
         response = definition(request)
+    elif kind == "signature":
+        response = signature(request)
     else:
         response = {"ok": False, "error": "Unknown request kind."}
     response["version"] = PROTOCOL_VERSION

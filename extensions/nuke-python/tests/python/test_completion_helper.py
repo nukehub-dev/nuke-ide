@@ -77,6 +77,35 @@ def test_complete_fallback_returns_matching_keywords_and_builtins():
         assert result["engine"] == "keywords"
 
 
+def test_signature_is_bounded_and_validates_requests():
+    empty = invoke(
+        {
+            "version": 1,
+            "kind": "signature",
+            "source": "print(",
+            "line": 1,
+            "column": 7,
+        }
+    )
+    assert empty["ok"] is True
+    assert isinstance(empty["signatures"], list)
+    if not HAS_JEDI:
+        assert empty["engine"] == "keywords"
+        assert empty["signatures"] == []
+
+    invalid = invoke(
+        {
+            "version": 1,
+            "kind": "signature",
+            "source": "x",
+            "line": 0,
+            "column": 1,
+        }
+    )
+    assert invalid["ok"] is False
+    assert invalid["signatures"] == []
+
+
 def test_rejects_invalid_protocol_source_and_positions():
     assert invoke("{not-json")["ok"] is False
     assert invoke({"version": 99, "kind": "complete"})["ok"] is False
@@ -161,3 +190,24 @@ def test_target_import_completion_hover_and_definition(tmp_path: Path):
     assert defined["ok"] is True
     assert defined["locations"][0]["filePath"] == str(module.resolve())
     assert defined["locations"][0]["line"] == 1
+
+    signatures = invoke(
+        {
+            "version": 1,
+            "kind": "signature",
+            "source": "import alpha_mod\nalpha_mod.greet_alpha(",
+            "line": 2,
+            "column": 23,
+            "filePath": str(tmp_path / "main.py"),
+            "cwd": str(tmp_path),
+        },
+        cwd=tmp_path,
+    )
+    assert signatures["ok"] is True
+    assert signatures["engine"] == "jedi"
+    assert signatures["signatures"]
+    assert any(
+        "greet_alpha" in signature["label"]
+        or any("who" in parameter["label"] for parameter in signature["parameters"])
+        for signature in signatures["signatures"]
+    )

@@ -38,7 +38,8 @@ import type {
     PythonCompletionResult,
     PythonDefinitionResult,
     PythonHoverResult,
-    PythonIntelligenceRequest
+    PythonIntelligenceRequest,
+    PythonSignatureHelpResult
 } from './nuke-python-intelligence';
 import type {
     PythonLanguageServerCloseDocumentRequest,
@@ -67,7 +68,10 @@ export type {
     PythonCompletionResult,
     PythonDefinitionResult,
     PythonHoverResult,
-    PythonIntelligenceRequest
+    PythonIntelligenceRequest,
+    PythonSignature,
+    PythonSignatureHelpResult,
+    PythonSignatureParameter
 } from './nuke-python-intelligence';
 export type {
     PythonLanguageServerCloseDocumentRequest,
@@ -292,6 +296,7 @@ export interface NukePythonBackendServiceInterface {
     complete(request: PythonIntelligenceRequest): Promise<PythonCompletionResult>;
     hover(request: PythonIntelligenceRequest): Promise<PythonHoverResult>;
     definition(request: PythonIntelligenceRequest): Promise<PythonDefinitionResult>;
+    signature(request: PythonIntelligenceRequest): Promise<PythonSignatureHelpResult>;
     startLanguageServer(request: PythonLanguageServerStartRequest): Promise<PythonLanguageServerStartResult>;
     stopLanguageServer(request: PythonLanguageServerStopRequest): Promise<PythonLanguageServerStopResult>;
     getLanguageServerStatus(request?: PythonLanguageServerStatusRequest): Promise<PythonLanguageServerStatusResult>;

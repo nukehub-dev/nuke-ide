@@ -32,6 +32,7 @@
     "@theia/filesystem": "1.78.0",
     "@theia/markers": "1.78.0",
     "@theia/monaco": "1.78.0",
+    "@theia/notebook": "1.78.0",
     "@theia/output": "1.78.0",
     "@theia/preferences": "1.78.0",
     "@theia/terminal": "1.78.0",

@@ -1142,7 +1142,7 @@ const NotebookWorkbenchOutlinePaneView: React.FC<NotebookWorkbenchOutlinePanePro
                         type="search"
                         className="nuke-notebook-workbench-outline-filter"
                         aria-label="Filter notebook outline"
-                        placeholder="Filter headings or code…"
+                        placeholder="Filter headings, code, or tags…"
                         value={filter}
                         onChange={(event) => setFilter(event.target.value)}
                         onKeyDown={(event) => {

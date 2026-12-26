@@ -74,6 +74,7 @@ import {
     PythonReplStartResult,
     PythonRunRequest,
     PythonRunStart,
+    PythonSignatureHelpResult,
     PythonStopRequest,
     PythonStopResult,
     PytestDiscoveryResult,
@@ -162,6 +163,10 @@ export class NukePythonFrontendService {
 
     async definition(request: PythonIntelligenceRequest): Promise<PythonDefinitionResult> {
         return this.requireBackend().definition(request);
+    }
+
+    async signature(request: PythonIntelligenceRequest): Promise<PythonSignatureHelpResult> {
+        return this.requireBackend().signature(request);
     }
 
     async startLanguageServer(request: PythonLanguageServerStartRequest): Promise<PythonLanguageServerStartResult> {

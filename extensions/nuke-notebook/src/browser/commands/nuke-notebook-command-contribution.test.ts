@@ -276,6 +276,7 @@ describe('NukeNotebookCommandContribution', () => {
         const expectedLabels: Record<string, string> = {
             [NOTEBOOK_COMMANDS.NEW_JUPYTER_NOTEBOOK]: 'New Jupyter Notebook',
             [NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT]: 'Choose Notebook Environment',
+            [NOTEBOOK_COMMANDS.OPEN_IN_JUPYTERLAB]: 'Open in JupyterLab',
             [NOTEBOOK_COMMANDS.USE_WORKSPACE_ENVIRONMENT]: 'Use Workspace Environment',
             [NOTEBOOK_COMMANDS.INSTALL_SUPPORT]: 'Install Notebook Support',
             [NOTEBOOK_COMMANDS.RESTART]: 'Restart Notebook Kernel',
@@ -344,6 +345,7 @@ describe('NukeNotebookCommandContribution', () => {
     it('shows bounded info messages and performs no session side effects without an active notebook', async () => {
         const harness = createHarness();
         await harness.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        await harness.run(NOTEBOOK_COMMANDS.OPEN_IN_JUPYTERLAB);
         await harness.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
         await harness.run(NOTEBOOK_COMMANDS.RESTART);
         await harness.run(NOTEBOOK_COMMANDS.INTERRUPT);
@@ -351,13 +353,30 @@ describe('NukeNotebookCommandContribution', () => {
         await harness.run(NOTEBOOK_COMMANDS.TOGGLE_OUTLINE);
         await harness.run(NOTEBOOK_COMMANDS.JUMP_TO_FAILURE);
         await harness.run(NOTEBOOK_COMMANDS.RUN_SECTION);
-        expect(harness.messageService.info).toHaveBeenCalledTimes(8);
+        expect(harness.messageService.info).toHaveBeenCalledTimes(9);
         expect(harness.session.listTargetsWithReadiness).not.toHaveBeenCalled();
         expect(harness.session.selectTargetForNotebook).not.toHaveBeenCalled();
         expect(harness.session.interruptNotebook).not.toHaveBeenCalled();
         expect(harness.session.restartNotebook).not.toHaveBeenCalled();
         expect(harness.session.shutdownNotebook).not.toHaveBeenCalled();
         expect(harness.session.executeCellsFromKernel).not.toHaveBeenCalled();
+    });
+
+    it('opens a saved notebook in JupyterLab through a terminal command and guides on unsaved notebooks', async () => {
+        const notebook = createNotebook();
+        const harness = createHarness(notebook);
+        await harness.run(NOTEBOOK_COMMANDS.OPEN_IN_JUPYTERLAB);
+        expect(harness.envActions.runCommandInTerminal).toHaveBeenCalledWith({
+            title: 'JupyterLab — demo.ipynb',
+            cwd: '/workspace',
+            args: ['jupyter', 'lab', '/workspace/demo.ipynb']
+        });
+
+        const untitled = createNotebook({ uri: 'untitled:/Untitled-notebook-1.ipynb' });
+        const untitledHarness = createHarness(untitled);
+        await untitledHarness.run(NOTEBOOK_COMMANDS.OPEN_IN_JUPYTERLAB);
+        expect(untitledHarness.envActions.runCommandInTerminal).not.toHaveBeenCalled();
+        expect(untitledHarness.messageService.warn).toHaveBeenCalledWith('Save this notebook to a file before opening it in JupyterLab.');
     });
 
     describe('environment picker', () => {

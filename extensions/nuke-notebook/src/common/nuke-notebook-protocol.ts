@@ -68,7 +68,9 @@ export const NOTEBOOK_LIMITS = {
     maxSessionsTotal: 32,
     startupTimeoutMs: 30_000,
     interruptAckMs: 5_000,
-    shutdownGraceMs: 5_000
+    shutdownGraceMs: 5_000,
+    maxInputBytes: 64 * 1024,
+    maxInputPromptChars: 512
 } as const;
 
 /** Bounded contract for explicit fixed-request kernel variable summaries; no notebook history, though kernel execute hooks may run. */
@@ -76,7 +78,14 @@ export const NOTEBOOK_VARIABLE_LIMITS = {
     maxRows: 100,
     maxNameLength: 80,
     maxTypeLength: 24,
+    maxTypeNameLength: 64,
+    maxPreviewLength: 160,
     maxResponseBytes: 64 * 1024,
+    maxDetailTextLength: 4_000,
+    maxArrayValues: 256,
+    maxArraySide: 32,
+    maxTableRows: 12,
+    maxTableColumns: 8,
     inspectTimeoutMs: 2_000
 } as const;
 
@@ -201,6 +210,14 @@ export interface RestartSessionResult extends SessionActionResult {
     generation?: number;
 }
 
+export interface NotebookInputReplyRequest {
+    session: SessionRef;
+    document: DocumentRef;
+    inputId: string;
+    value?: string;
+    cancelled?: boolean;
+}
+
 export interface NotebookOutputItem {
     mime: string;
     /** UTF-8 text for text MIME types, base64 for binary image MIME types. */
@@ -239,6 +256,14 @@ export type NotebookEventPayload =
           runId: string;
           cellHandle: number;
           executionCount?: number;
+      }
+    | {
+          kind: 'inputRequest';
+          runId: string;
+          cellHandle: number;
+          inputId: string;
+          prompt: string;
+          password: boolean;
       }
     | {
           kind: 'output';
@@ -340,17 +365,39 @@ export interface NotebookFileOverwriteResult {
     recoveryPath?: string;
 }
 
-/** One name and coarse built-in type from a bounded kernel variable snapshot. */
+/** One name, coarse type and bounded safe preview from a kernel variable snapshot. */
 export interface InspectedVariable {
     name: string;
     type: NotebookVariableType;
+    typeName?: string;
+    preview?: string;
 }
 
-/** Explicit, fixed-purpose request to summarize an idle native kernel namespace. */
+export type InspectedVariableDetailKind = 'value' | 'array' | 'table' | 'summary' | 'missing';
+
+/** On-demand, bounded detail preview for one explicitly inspected variable. */
+export interface InspectedVariableDetail {
+    name: string;
+    typeName?: string;
+    kind: InspectedVariableDetailKind;
+    text?: string;
+    shape?: number[];
+    dtype?: string;
+    values?: Array<number | null>;
+    grid?: Array<Array<number | null>>;
+    columns?: string[];
+    rows?: Array<Array<string | number | boolean | null>>;
+    totalRows?: number;
+    totalColumns?: number;
+    truncated?: boolean;
+}
+
+/** Explicit, fixed-purpose request to summarize or inspect one idle native kernel variable. */
 export interface InspectVariablesRequest {
     schemaVersion: number;
     session: SessionRef;
     document: DocumentRef;
+    variableName?: string;
 }
 
 export interface InspectVariablesResult {
@@ -360,6 +407,7 @@ export interface InspectVariablesResult {
     totalCount?: number;
     truncated?: boolean;
     snapshotSequence?: number;
+    detail?: InspectedVariableDetail;
     generation?: number;
     error?: NotebookError;
 }
@@ -369,6 +417,7 @@ export interface NukeNotebookBackendServiceInterface {
     getReadiness(): Promise<NotebookRuntimeInfo>;
     startSession(request: StartSessionRequest): Promise<StartSessionResult>;
     executeBatch(request: ExecuteBatchRequest): Promise<ExecuteBatchResult>;
+    inputReply(request: NotebookInputReplyRequest): Promise<SessionActionResult>;
     inspectVariables(request: InspectVariablesRequest): Promise<InspectVariablesResult>;
     interrupt(request: SessionActionRequest): Promise<SessionActionResult>;
     restart(request: SessionActionRequest): Promise<RestartSessionResult>;

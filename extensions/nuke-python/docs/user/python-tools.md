@@ -34,10 +34,10 @@ There is currently no interactive REPL input command/editor in the command palet
 
 ## Python editor intelligence
 
-Completion, hover and **Go to Definition** for standalone Python files follow the selected Core target. Requests send the unsaved editor buffer and cursor position to a helper launched with the exact target interpreter in isolated mode (`-I`); no user code is executed for these requests.
+Completion, hover, signature help and **Go to Definition** for standalone Python files follow the selected Core target. For notebook Python cells, the same intelligence uses the notebook's selected or suggested native kernel target and combines the current cell with preceding Python cells as context. Requests send only source text and cursor position to a helper launched with the exact target interpreter in isolated mode (`-I`); no user code is executed for these requests and notebook cells never fall back to the Core workspace file target.
 
-- When `jedi` is installed in the selected environment (normally present with IPython/ipykernel), completions resolve imports and symbols from that environment, including modules in the workspace. Hover shows inferred signatures/docstrings and Go to Definition opens the resolved file/line.
-- When `jedi` is absent, completion falls back to matching Python keywords and built-ins; hover/definition return nothing. NukeIDE does not silently install `jedi` into a scientific environment.
+- When `jedi` is installed in the selected environment (normally present with IPython/ipykernel), completions resolve imports and symbols from that environment, including modules in the workspace. Hover shows inferred signatures/docstrings, signature help tracks call arguments and Go to Definition opens the resolved file/line.
+- When `jedi` is absent, completion falls back to matching Python keywords and built-ins; hover/definition/signature help return nothing. NukeIDE does not silently install `jedi` into a scientific environment.
 - Providers register for Python editors at startup and perform no work until requested. Requests are bounded (1 MiB source, 5 s timeout, output caps) and ignored when the editor position is cancelled.
 
 ## Experimental Python language server
@@ -103,4 +103,4 @@ Supported fields are `program` (required after `${file}` substitution), `args` (
 - **Python language server unavailable**: install `basedpyright` in the selected environment so `basedpyright-langserver` sits beside the target interpreter, or set the user-scope `nuke.python.basedPyright.serverPath`. The command fails with a clear message and the notebook/editor stays on the existing Jedi path; workspace-level server paths are ignored.
 - **Debug session fails immediately**: check that `debugpy` is installed in the selected Core environment and that the target still exists/current revision; rebuilds/deletions make the target stale. Choose the environment again and retry.
 - **Stale environment**: rebuilding or deleting the selected environment changes its revision; reselect the environment (the error points to **Nuke: Switch Environment**) before running.
-- **Not supported**: notebook cell debugging and notebook-cell intelligence are handled separately by Nuke Notebook and are intentionally not intercepted by Nuke Python; file intelligence providers ignore notebook-cell and other non-`file:` models.
+- **Not supported**: notebook-cell debugging and BasedPyright notebook-cell mapping remain external/compatibility workflows; Nuke Python's file commands ignore notebook cells and non-`file:` models, while the shared Jedi helper powers notebook-cell completion/hover/signature help against the notebook kernel target.

@@ -52,7 +52,11 @@ the only runtime route: there are no plugin profiles and no compatibility fallba
 - `src/browser/kernel/kernel-controller.ts` — `NotebookKernelController` registers one kernel per live
   target revision, refreshes on Core `onEnvironmentChanged`, removes stale kernels and exposes
   `selectKernelForNotebook(kernel, model)` for explicit custom selection plus
-  `resolveKernelForExecution(model)`. The stock kernel picker lists the registered kernels directly.
+  `resolveKernelForExecution(model)`. Stock `notebook.selectKernel` is owned by
+  `NotebookKernelCommandOwner` and routed to the unified native environment picker
+  (`nuke.notebook.chooseEnvironment`), which shows Workspace/Other sections, location, Python version,
+  provider, readiness and missing notebook packages without duplicating targets or starting kernels
+  on open.
   For a sole auto-suggested target, the session service prompts with `QuickPickService` before the first
   spawn unless the target/kernel was explicitly confirmed. Explicit picker selections are observed via
   `onDidChangeSelectedKernel`; auto-selection during stock execution is ignored via a microtask guard.
@@ -110,8 +114,19 @@ The backend must expose `JsonRpcConnectionHandler<NukeNotebookClient>(NUKE_NOTEB
 so the backend service can deliver events through `client.onEvent(event)`. The frontend proxy is bound to
 `NukeNotebookBackendService`; `NotebookSessionService` injects it alongside `NotebookRpcClient`, plus
 Theia's `NotebookService`, `NotebookKernelService`, `NotebookExecutionStateService`,
-`NukeCoreService`, `WorkspaceService`, `WorkspaceTrustService`, `MessageService` and `QuickPickService`.
+`NukeCoreService`, `WorkspaceService`, `WorkspaceTrustService`, `MessageService` and `QuickPickService`
+(also used for interactive `input()` prompts and cell-tag editing).
 All of those are existing DI symbols; no additional bindings are needed for them.
+
+## Interactive input
+
+`python/notebook_helper.py` sends Jupyter `execute` requests with `allow_stdin=True` and forwards kernel
+`input_request` messages as bounded, sanitized `inputRequest` events (run/cell identity, input id,
+prompt, password flag). The supervisor tracks one pending input per session, validates replies
+(owner/document/session generation, pending input id, ≤64 KiB text or cancel) and forwards fixed
+`inputReply` frames; frontend `NotebookSessionService` prompts through QuickInput and drops stale
+prompts/replies after run end, restart, shutdown or transport loss. Cancel interrupts the kernel, so
+the active cell ends interrupted and pending work follows normal stop-on-error semantics.
 
 ## Session And Target Rules
 

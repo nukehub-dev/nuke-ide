@@ -138,7 +138,7 @@ describe('notebook-environment-picker-model', () => {
         expect(ENVIRONMENT_PICKER_PLACEHOLDER).toBe('Select Python environment for this notebook');
     });
 
-    it('shows display name, version, provider, distinguishing path only on ambiguity and readiness text', () => {
+    it('shows display name, version, provider, location, readiness text and missing packages', () => {
         const model = buildEnvironmentPickerModel({
             rows: rows(),
             workspaceTargetId: TARGET_WORKSPACE.id,
@@ -148,24 +148,30 @@ describe('notebook-environment-picker-model', () => {
         expect(workspace.label).toBe('workspace');
         expect(workspace.pythonVersion).toBe('Python 3.13.1');
         expect(workspace.provider).toBe('Conda');
-        expect(workspace.path).toBeUndefined();
+        expect(workspace.path).toBe('/opt/conda/envs/workspace/bin/python');
         expect(workspace.description).toContain('Python 3.13.1');
         expect(workspace.description).toContain('Conda');
         expect(workspace.description).toContain('Notebook ready');
         expect(workspace.description).not.toContain('/opt/conda/envs/workspace');
+        expect(workspace.detail).toContain('/opt/conda/envs/workspace/bin/python');
+        expect(workspace.detail).toContain('Workspace environment');
+        expect(workspace.section).toBe('workspace');
 
         const duplicateA = model.rows.find((row) => row.id === TARGET_DUP_A.id)!;
         const duplicateB = model.rows.find((row) => row.id === TARGET_DUP_B.id)!;
         expect(duplicateA.path).toBe('/opt/envs/a/bin/python');
         expect(duplicateB.path).toBe('/workspace/.venv/b/bin/python');
-        expect(duplicateA.description).toContain('/opt/envs/a/bin/python');
-        expect(duplicateB.description).toContain('/workspace/.venv/b/bin/python');
+        expect(duplicateA.detail).toContain('/opt/envs/a/bin/python');
+        expect(duplicateB.detail).toContain('/workspace/.venv/b/bin/python');
+        expect(duplicateA.section).toBe('other');
 
-        expect(model.rows.find((row) => row.id === TARGET_PREVIOUS.id)?.readinessText).toBe('Install notebook support');
+        const previous = model.rows.find((row) => row.id === TARGET_PREVIOUS.id)!;
+        expect(previous.readinessText).toBe('Install notebook support');
+        expect(previous.detail).toContain('Missing packages: ipykernel');
         expect(model.rows.find((row) => row.id === TARGET_SYSTEM.id)?.readinessText).toBe('Unsupported version (<3.9)');
         expect(duplicateA.readinessText).toBe('Unavailable — Python target is unavailable.');
         expect(duplicateA.readinessDetail).toBe('Python target is unavailable.');
-        expect(model.rows.find((row) => row.id === TARGET_PREVIOUS.id)?.needsInstall).toBe(true);
+        expect(previous.needsInstall).toBe(true);
     });
 
     it('treats missing or stale-revision readiness as Checking and explains unavailable without a reason', () => {
@@ -274,13 +280,18 @@ describe('notebook-environment-picker-model', () => {
         ).toBe(false);
     });
 
-    it('flattens targets then Refresh and Create Environment actions', () => {
+    it('groups workspace and other environments then Refresh and Create Environment actions', () => {
         const model = buildEnvironmentPickerModel({
             rows: rows(),
             workspaceTargetId: TARGET_WORKSPACE.id
         });
         const items = buildEnvironmentPickerItems(model);
         expect(items.filter((item) => item.kind === 'target')).toHaveLength(model.rows.length);
+        expect(items.filter((item) => item.kind === 'separator').map((item) => item.label)).toEqual([
+            'Workspace',
+            'Other environments',
+            ''
+        ]);
         expect(items.slice(-2).map((item) => [item.kind, item.label])).toEqual([
             ['refresh', 'Refresh'],
             ['create', 'Create Environment']

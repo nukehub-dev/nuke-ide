@@ -38,7 +38,8 @@
 
 /* The shell header wraps toolbar + runtime banner; let the banner own the
  * single bottom rule when it is visible instead of drawing two borders. */
-.nuke-notebook-workbench.nuke-notebook-workbench-toolbar:has(~ .nuke-notebook-workbench-runtime) {
+.nuke-notebook-workbench.nuke-notebook-workbench-toolbar:has(~ .nuke-notebook-workbench-runtime),
+.nuke-notebook-workbench.nuke-notebook-workbench-toolbar:has(~ .nuke-notebook-workbench-compatibility) {
     border-bottom-color: transparent;
 }
 
@@ -658,6 +659,73 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.nuke-notebook-workbench.nuke-notebook-workbench-compatibility {
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 12px;
+    background: color-mix(in srgb, var(--theia-infoForeground, #3794ff) 8%, var(--theia-editor-background));
+    color: var(--theia-foreground);
+    border-bottom: 1px solid var(--theia-infoForeground, var(--theia-focusBorder));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: var(--theia-ui-font-size1, 12px);
+    line-height: 1.4;
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-icon {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: var(--theia-infoForeground, var(--theia-focusBorder));
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-message {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-title {
+    font-weight: 600;
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-detail {
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-action {
+    padding: 4px 10px;
+    border: 1px solid var(--theia-button-border, var(--theia-focusBorder));
+    border-radius: 2px;
+    background: var(--theia-button-background, var(--theia-focusBorder));
+    color: var(--theia-button-foreground, #ffffff);
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-action:hover {
+    background: var(--theia-button-hoverBackground, var(--theia-focusBorder));
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-action:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.nuke-notebook-workbench .nuke-notebook-workbench-compatibility-hint {
+    color: var(--theia-descriptionForeground);
 }
 
 .nuke-notebook-workbench .nuke-notebook-workbench-runtime-traceback {

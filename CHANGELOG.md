@@ -48,10 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   title and series legend.
 - nuke-notebook: Verified Notebook inputs open in Nuke Visualizer only from the workspace root containing the open
   notebook through single-use fingerprint authorization, so another root's identically named file is never substituted.
-- nuke-notebook: Workbench inspector adds validated declared numeric parameter controls that preview and apply
-  literal-only undoable source edits from optional removable metadata while preserving precision, integer targets, step alignment and Python types.
-- nuke-notebook: Workbench inspector adds an explicit in-memory Variables snapshot tab for a trusted idle native kernel,
-  bounded to names and coarse types with disclosed silent-request hook semantics, timeout and stale-context invalidation.
+- nuke-notebook: Workbench inspector adds grouped schema 2 declared parameter controls (numeric/log sliders, dropdown choices, checkboxes, units) with exact literal previews, undoable literal-only edits, explicit scoped Run Section and bounded pinning sweeps; schema 1 numeric metadata remains compatible.
+- nuke-notebook: Workbench inspector adds a searchable in-memory Variables snapshot tab for a trusted idle native kernel with bounded previews and explicit on-demand scalar/array heatmap/line/DataFrame table-plot detail previews, disclosed silent-request hook semantics, timeout and stale-context invalidation.
+- nuke-notebook: The stock Select Kernel command opens the unified native environment picker with Workspace/Other sections, target location, readiness and missing-package hints without duplicating rows or starting kernels on open.
+- nuke-notebook: Notebook code cells get target-aware completion, hover and signature help over prior Python cells and the selected/suggested notebook kernel target, with keyword/built-in fallback when Jedi is absent.
+- nuke-notebook: Interactive `input()` and `getpass()` prompts respond in the same kernel through bounded input frames with masked passwords, cancel-to-interrupt and stale prompt/reply dropping.
+- nuke-notebook: Standard cell tags are editable from the Workbench Cell menu, shown on code cards and searchable/filterable in the Outline while preserving unknown metadata.
+- nuke-notebook: Passive compatibility guidance detects non-Python kernels/cell languages and saved widget outputs, preserves saved content and offers Open in JupyterLab for saved notebooks.
 - nuke-notebook: Standard `.ipynb` files run in explicit local Python environments through a native kernel controller with
   interrupt, restart, shutdown, safe saves, passive output policy, outline navigation, frozen pins and explicit comparisons.
 - nuke-notebook: Analyze in Notebook recipes preview and insert editable Markdown and Python cells for OpenMC statepoints,
@@ -101,9 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Users who need the removed Microsoft compatibility providers should keep or use the previous released
   NukeIDE artifact for rollback; personally installed Python/Jupyter extensions are preserved and never removed
   automatically.
-- nuke-notebook: Unsupported Jupyter workflows (remote servers, interactive widgets, non-Python kernels, notebook-cell
-  debugging, cell tags/slideshow and interactive windows) are not provided in-IDE; open the same standard `.ipynb` files
-  in external JupyterLab instead.
+- nuke-notebook: Unsupported Jupyter workflows (remote servers, interactive widgets, non-Python kernels, notebook-cell debugging/language-server mapping, slide-show presentation commands and interactive Python windows) are not provided in-IDE; open the same standard `.ipynb` files in external JupyterLab instead, with passive guidance preserving saved non-Python/widget content.
 
 ### Fixed
 
@@ -139,6 +140,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Packaged Electron apps unpack every extension Python backend so notebook, CAD, FESTIM, OpenFOAM and Python helper tools launch from installed builds.
 - nuke-core: Electron shared development launches verify actual plugin identities against the built-in inventory and reject empty, partial or unverified shared plugin directories instead of defaulting them.
 - nuke-essentials: The status bar compacts spacing and truncates long labels at narrow and 200%-zoomed widths so shell chrome no longer widens the document or clips rightmost controls.
+- nuke-notebook: Parameter sweeps require the parameter assignment to lead its section, re-resolve edited cell handles and live section cells after each literal edit, stop without collecting or pinning when section cells change during a run or on failed/skipped/cancelled runs, exclude stale-output notices, and preserve progress, results and Stop across inspector tab switches.
+- nuke-notebook: Interactive input enforces the 64 KiB UTF-8 limit before submission with a retained correction prompt, and cancelling input interrupts the blocked kernel read without sending an empty reply that could execute the next statement.
+- nuke-notebook: Variable previews preserve DataFrame numeric precision and integer column labels, use identity-based type checks with passive unsupported-object fallbacks (no metaclass name/attribute hooks or DataFrame attrs copies), decline numeric previews for arrays/Series with integers outside JavaScript's safe range, propagate and display scalar/table-text truncation, and handle supplementary-Unicode variable names with nonterminal missing detail responses.
+- nuke-notebook: Cell-tag editing keeps display bounds separate from stored metadata, preserves existing tags beyond those bounds, and rejects unsupported edits explicitly instead of truncating.
 - nuke-notebook: New Jupyter Notebook opens an untitled notebook without overwriting existing files, exposes one creation action and normalizes `.ipynb` suffixes on Save As.
 - nuke-notebook: Save As keeps newer edits/outputs and open sources, binds overwrite consent to the observed file version, and preserves competing or concurrently replaced files.
 - nuke-notebook: Save As detects equal-size/timestamp replacements, requires Electron overwrite confirmation for occupied names, preserves open-handle and symlink conflicts as visible recovery copies, and keeps folder replacements in place.

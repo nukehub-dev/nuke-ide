@@ -35,14 +35,86 @@
  */
 
 import { formatPinTimestamp } from './notebook-workbench-inspector-model';
+import type { InspectedVariableDetail } from '../../../common/nuke-notebook-protocol';
 import type { VariableSnapshotView } from '../../notebook-session-service';
+import type { InspectedVariable } from '../../../common/nuke-notebook-protocol';
 
 export type VariableInspectionLabel = 'Inspect variables' | 'Refresh' | 'Inspecting…';
 
 export const VARIABLE_INSPECTION_DISCLOSURE =
     'Inspection sends one fixed silent kernel request that does not run notebook cells, add history or emit notebook outputs, but registered kernel execute hooks such as post_execute may run.';
 
-export const VARIABLE_INSPECTION_NOTE = `Variable summaries are requested explicitly from this notebook's live idle kernel. ${VARIABLE_INSPECTION_DISCLOSURE} Only names and coarse types are read; values are never inspected. Names may be sensitive and stay in memory only — never in the notebook, logs, AI prompts or exports.`;
+export const VARIABLE_INSPECTION_NOTE = `Variable summaries are requested explicitly from this notebook's live idle kernel. ${VARIABLE_INSPECTION_DISCLOSURE} Snapshots read names, types and safe bounded previews (scalar values, shapes and item counts); selecting a variable requests an on-demand array or DataFrame detail preview. Names and previews may be sensitive and stay in memory only — never in the notebook, logs, AI prompts or exports.`;
+
+/** Filter variable rows by name, type label or preview without changing snapshot state. */
+export function filterVariableRows(variables: readonly InspectedVariable[], query: string): InspectedVariable[] {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) {
+        return [...variables];
+    }
+    return variables.filter((variable) =>
+        [variable.name, formatVariableType(variable), variable.preview ?? ''].some((text) => text.toLowerCase().includes(normalized))
+    );
+}
+
+export function formatVariableType(variable: Pick<InspectedVariable, 'type' | 'typeName'>): string {
+    return variable.typeName && variable.typeName !== variable.type
+        ? `${variable.typeName} (${variable.type})`
+        : (variable.typeName ?? variable.type);
+}
+
+export function formatVariablePreview(variable: Pick<InspectedVariable, 'preview'>): string {
+    return variable.preview && variable.preview.length > 0 ? variable.preview : '—';
+}
+
+export function numericValuesFromArray(detail: InspectedVariableDetail): Array<number | null> {
+    if (detail.values) {
+        return detail.values;
+    }
+    if (detail.grid) {
+        return detail.grid.flat();
+    }
+    return [];
+}
+
+export function arrayValueRange(values: readonly (number | null)[]): { readonly min: number; readonly max: number } | undefined {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const value of values) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+            continue;
+        }
+        if (value < min) {
+            min = value;
+        }
+        if (value > max) {
+            max = value;
+        }
+    }
+    return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : undefined;
+}
+
+export interface NumericTableSeries {
+    readonly label: string;
+    readonly values: Array<number | null>;
+}
+
+/** Pick the first numeric DataFrame preview column for an explicit Plot action. */
+export function numericSeriesFromTable(detail: InspectedVariableDetail): NumericTableSeries | undefined {
+    if (detail.kind !== 'table' || !detail.columns || !detail.rows || detail.columns.length === 0) {
+        return undefined;
+    }
+    for (let columnIndex = 0; columnIndex < detail.columns.length; columnIndex++) {
+        const values = detail.rows.map((row) => {
+            const cell = row[columnIndex];
+            return typeof cell === 'number' && Number.isFinite(cell) ? cell : null;
+        });
+        if (values.filter((value) => value !== null).length >= 2) {
+            return { label: detail.columns[columnIndex], values };
+        }
+    }
+    return undefined;
+}
 
 export interface VariableInspectionAvailability {
     readonly enabled: boolean;

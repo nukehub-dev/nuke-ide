@@ -66,16 +66,40 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   hides/refuses Run Section when native execution is unavailable (Classic outline too), shows only reviewed
   provenance-declared inputs, and the inspector shows genuine session/result facts and shares the in-memory pin
   store/comparison with Results. Show Output in Results and comparison routes revalidate current output identity before focusing.
-- Declared numeric parameters live in `common/notebook-parameters.ts` as optional versioned metadata; validate exact schema,
-  unique non-keyword Python name/stable cell id, one simple finite numeric literal (reject reserved names and unsafe integer
-  precision), source digest, safe min<max/step>0/current range, integer-target bounds/step/drafts, step-grid alignment,
-  reachable keyboard/End bounds and preserve float literal type on edits. Draft controls initialize/reset from and preview
-  the exact source literal, and apply one undoable source edit without executing; never scan plain notebooks or store
-  mutable values. See `docs/dev/notebook-ux.md`.
+- Declared parameters live in `common/notebook-parameters.ts` as optional schema 1/2 metadata; validate exact schemas,
+  unique non-keyword names/stable cell ids, source digests and one simple literal assignment (number, quoted choice or
+  True/False), preserving integer/float types, step grids, values and options. Controls group by optional label, render
+  numeric/log sliders, dropdowns and checkboxes, preview literal-only undoable edits without running, and make Run Section
+  and bounded sweeps explicit actions. Sweep ownership is persistent per-editor context state: require the parameter
+  assignment to be the first executable cell in its section, re-resolve live parameter and section handles after every edit,
+  snapshot ordered section cell identities/sources and stop with no pins on mid-run edits/moves/insertions/removals, exclude
+  stale notices, require structured all-ok outcomes, and stop/pin nothing on failed/skipped/cancelled runs or model changes
+  while preserving progress/cancellation across tab switches. Never scan plain notebooks or store mutable values.
+  See `docs/dev/notebook-ux.md`.
+- The stock notebook Select Kernel command is owned by `NotebookKernelCommandOwner` and routed to the unified native
+  environment picker; keep readiness, missing packages, location and Workspace/Other sections honest without starting kernels
+  on picker open. Lists update from live environment/session/readiness events without duplicate rows. See `docs/dev/notebook-ux.md`.
+- Notebook cells use Nuke Python's editor intelligence provider for completion, hover and signature help over a synthetic
+  source of prior Python cells plus the notebook's selected/suggested native kernel target; never send notebook cells to
+  Core's file target or a notebook-incapable language server. See `extensions/nuke-python/AGENTS.md`.
+- Interactive `input()` uses `allow_stdin=True` with validated `inputRequest`/`inputReply` frames and a QuickInput prompt;
+  validate UTF-8 ≤64 KiB before submission and retain/reopen the prompt for correction or cancellation. Cancel interrupts
+  the blocked kernel read directly without sending an empty reply; stale prompts/replies are dropped and helper protocol
+  stdin stays separate from kernel stdio. See `docs/dev/runtime.md`.
+- Cell tags live only in standard `metadata.tags`; Workbench edits them through the Cell menu, displays bounded tags on code
+  cards and filters the outline. Display caps stay separate from stored metadata: preserve existing tags (including beyond
+  caps), reject unsupported edits explicitly and never rewrite unknown tags or proprietary metadata. See `docs/dev/notebook-ux.md`.
+- Unsupported non-Python language and saved widget guidance is passive detection only: preserve saved outputs/metadata and
+  offer **Open in JupyterLab** for saved `file:` notebooks through the explicit external terminal command. Never execute
+  non-Python cells or rewrite output MIME bundles. See `docs/dev/notebook-ux.md`.
 - Kernel variables are an explicit fixed request only on trusted live idle sessions (never on tab open). Disclose the empty
-  silent non-history execute request and possible kernel execute hooks; read only bounded names/coarse types without
-  repr/attributes, skip unsupported names with truncation, enforce 64 KiB before parsing, and invalidate in-memory snapshots
-  on any run/edit/session/target/trust/transport change. See `docs/dev/runtime.md`, `docs/dev/notebook-ux.md`.
+  silent non-history execute request and possible kernel execute hooks; use identity-based type checks, return bounded
+  names/coarse types/safe previews, and bound explicit scalar/array/primitive-only table previews preserving float precision,
+  integer column labels and supplementary-Unicode names without arbitrary object evaluation/user hooks/methods. Unsupported
+  and custom types use passive `object` labels (never metaclass name/attribute hooks or DataFrame attrs copies); unsafe
+  integer arrays/Series decline numeric preview; scalar/table-text truncation flags propagate and display clearly. Skip
+  unsupported names with truncation, enforce byte limits before parsing and invalidate in-memory snapshots on any
+  run/edit/session/target/trust/transport change. See `docs/dev/runtime.md`, `docs/dev/notebook-ux.md`.
 - Workbench runtime status derives only established state (suggested kernel never connected), sanitizes saved error
   summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, hides healthy
   startup/idle strips already represented in the selector, and ignores delayed events after model/session/target

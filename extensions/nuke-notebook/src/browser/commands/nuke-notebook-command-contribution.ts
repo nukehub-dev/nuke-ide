@@ -98,6 +98,7 @@ import type { NavigationCellLike, NavigationSessionStateLike } from '../ux/noteb
 import { NOTEBOOK_COMMAND_LABELS, NOTEBOOK_UX_COMMAND_KEYS } from '../ux/notebook-command-labels';
 import { readNotebookInterfaceMode } from '../editor/notebook-interface-mode';
 import { NotebookWorkbenchRegistry } from '../workbench/notebook-workbench-registry';
+import { canOpenNotebookInJupyterLab } from '../workbench/notebook-compatibility-guidance';
 
 /** Commands registered by this contribution, with their user-visible labels. */
 export const NOTEBOOK_UX_COMMANDS: readonly Command[] = NOTEBOOK_UX_COMMAND_KEYS.map((key) => ({
@@ -256,7 +257,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     registerCommands(commands: CommandRegistry): void {
         for (const command of NOTEBOOK_UX_COMMANDS) {
             commands.registerCommand(command, {
-                execute: () => this.executeNotebookCommand(command.id)
+                execute: (...args: unknown[]) => this.executeNotebookCommand(command.id, args[0])
             });
         }
     }
@@ -269,12 +270,14 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         });
     }
 
-    protected executeNotebookCommand(id: string): Promise<void> {
+    protected executeNotebookCommand(id: string, argument?: unknown): Promise<void> {
         switch (id) {
             case NOTEBOOK_COMMANDS.NEW_JUPYTER_NOTEBOOK:
                 return this.newJupyterNotebook();
             case NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT:
-                return this.chooseEnvironment();
+                return this.chooseEnvironment(argument);
+            case NOTEBOOK_COMMANDS.OPEN_IN_JUPYTERLAB:
+                return this.openInJupyterLab(argument);
             case NOTEBOOK_COMMANDS.USE_WORKSPACE_ENVIRONMENT:
                 return this.useWorkspaceEnvironment();
             case NOTEBOOK_COMMANDS.INSTALL_SUPPORT:
@@ -308,7 +311,11 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     // Active notebook and workspace helpers
     // -------------------------------------------------------------------------
 
-    protected async resolveActiveNotebook(): Promise<ActiveNotebookContext | undefined> {
+    protected async resolveActiveNotebook(argument?: unknown): Promise<ActiveNotebookContext | undefined> {
+        const direct = this.resolveNotebookArgument(argument);
+        if (direct) {
+            return direct;
+        }
         const shellWidget = this.shell?.currentWidget;
         const fromShell = await resolveNotebookContextFromWidget(shellWidget, this.notebookService);
         if (fromShell) {
@@ -317,6 +324,41 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         const fallback = this.notebookEditorWidgetService?.focusedEditor ?? this.notebookEditorWidgetService?.currentEditor;
         if (fallback && fallback !== shellWidget) {
             return resolveNotebookContextFromWidget(fallback, this.notebookService);
+        }
+        return undefined;
+    }
+
+    protected resolveNotebookArgument(argument: unknown): ActiveNotebookContext | undefined {
+        if (!argument || typeof argument !== 'object') {
+            return undefined;
+        }
+        const candidate = argument as {
+            uri?: unknown;
+            cells?: unknown;
+            model?: unknown;
+        };
+        if (Array.isArray(candidate.cells) && candidate.uri && typeof (candidate.uri as { toString?: unknown }).toString === 'function') {
+            const uri = candidate.uri as URI;
+            return { model: candidate as unknown as ActiveNotebookContext['model'], uri };
+        }
+        if (
+            candidate.model &&
+            candidate.model !== argument &&
+            Array.isArray((candidate.model as { cells?: unknown }).cells) &&
+            (candidate.model as { uri?: unknown }).uri
+        ) {
+            const model = candidate.model as ActiveNotebookContext['model'];
+            return { model, uri: model.uri };
+        }
+        if (candidate.uri && typeof (candidate.uri as { toString?: unknown }).toString === 'function' && !Array.isArray(candidate.cells)) {
+            try {
+                const model = this.notebookService.getNotebookEditorModel(candidate.uri as URI);
+                if (model) {
+                    return { model, uri: model.uri };
+                }
+            } catch {
+                return undefined;
+            }
         }
         return undefined;
     }
@@ -333,8 +375,8 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         return true;
     }
 
-    protected async requireActiveNotebook(message: string): Promise<ActiveNotebookContext | undefined> {
-        const context = await this.resolveActiveNotebook();
+    protected async requireActiveNotebook(message: string, argument?: unknown): Promise<ActiveNotebookContext | undefined> {
+        const context = await this.resolveActiveNotebook(argument);
         if (!context) {
             await this.messageService.info(message);
             return undefined;
@@ -407,11 +449,11 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     // Environment picker
     // -------------------------------------------------------------------------
 
-    protected async chooseEnvironment(): Promise<void> {
+    protected async chooseEnvironment(argument?: unknown): Promise<void> {
         if (await this.blockIfNativeDisabled()) {
             return;
         }
-        const context = await this.requireActiveNotebook('Open a notebook to choose its Python environment.');
+        const context = await this.requireActiveNotebook('Open a notebook to choose its Python environment.', argument);
         if (!context) {
             return;
         }
@@ -501,7 +543,9 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         const displayItems = buildEnvironmentPickerItems(model);
         const items: Array<EnvironmentQuickPickItem | QuickPickSeparator> = [];
         for (const item of displayItems) {
-            if (item.kind === 'target' && item.row) {
+            if (item.kind === 'separator') {
+                items.push({ type: 'separator', ...(item.label ? { label: item.label } : {}) });
+            } else if (item.kind === 'target' && item.row) {
                 items.push({
                     label: item.label,
                     description: item.description,
@@ -651,6 +695,55 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
             }
         } catch (error) {
             await this.messageService.warn(boundedFailureMessage('The notebook kernel selection could not be synchronized.', error));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // External JupyterLab fallback
+    // -------------------------------------------------------------------------
+
+    protected async openInJupyterLab(argument?: unknown): Promise<void> {
+        const context = await this.requireActiveNotebook('Open a notebook to open it in JupyterLab.', argument);
+        if (!context) {
+            return;
+        }
+        if (!canOpenNotebookInJupyterLab(context.model)) {
+            await this.messageService.warn('Save this notebook to a file before opening it in JupyterLab.');
+            return;
+        }
+        let filePath = '';
+        try {
+            filePath = context.uri.path.fsPath();
+        } catch {
+            filePath = '';
+        }
+        if (!filePath) {
+            await this.messageService.warn('The notebook path is unavailable for JupyterLab.');
+            return;
+        }
+        const normalized = filePath.replace(/\\/g, '/');
+        const lastSlash = normalized.lastIndexOf('/');
+        const directory = lastSlash > 0 ? filePath.slice(0, lastSlash) : this.defaultWorkingDirectory();
+        const name = this.notebookName(context.uri) ?? 'Notebook';
+        try {
+            const launched = this.envActions.runCommandInTerminal({
+                title: `JupyterLab — ${name}`,
+                cwd: directory || this.defaultWorkingDirectory(),
+                args: ['jupyter', 'lab', filePath]
+            });
+            void launched
+                .then((ok) => {
+                    if (!ok) {
+                        void this.messageService.warn(
+                            'JupyterLab exited before starting. Install JupyterLab in an available environment and run "jupyter lab".'
+                        );
+                    }
+                })
+                .catch((error) => {
+                    void this.reportFailure('Could not start JupyterLab.', error);
+                });
+        } catch (error) {
+            await this.reportFailure('Could not start JupyterLab.', error);
         }
     }
 

@@ -154,6 +154,7 @@ describe('compact cell action menu model', () => {
             WORKBENCH_CELL_OPERATION_IDS.duplicate,
             WORKBENCH_CELL_OPERATION_IDS.convertToCode,
             WORKBENCH_CELL_OPERATION_IDS.convertToMarkdown,
+            WORKBENCH_CELL_OPERATION_IDS.editTags,
             WORKBENCH_CELL_OPERATION_IDS.changeLanguage,
             'edit',
             'delete'

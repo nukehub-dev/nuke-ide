@@ -104,6 +104,7 @@ export interface EnvironmentPickerRow {
     readonly isWorkspace: boolean;
     readonly isPrevious: boolean;
     readonly isCurrent: boolean;
+    readonly section: 'workspace' | 'other';
     readonly needsInstall: boolean;
 }
 
@@ -144,7 +145,7 @@ export interface EnvironmentPickerProbeUpdate {
 }
 
 export interface EnvironmentPickerDisplayItem {
-    readonly kind: 'target' | 'refresh' | 'create';
+    readonly kind: 'target' | 'refresh' | 'create' | 'separator';
     readonly id: string;
     readonly label: string;
     readonly description?: string;
@@ -304,21 +305,38 @@ function readinessMatchesRow(row: PickerReadinessRow): row is PickerReadinessRow
     return !!readiness && readiness.targetId === row.target.id && readiness.revision === row.target.revision;
 }
 
+function boundedList(values: readonly unknown[], maxItems = 6): string {
+    const names: string[] = [];
+    for (const value of values) {
+        const name = typeof value === 'string' ? value.trim() : '';
+        if (name && !names.includes(name)) {
+            names.push(name);
+        }
+        if (names.length >= maxItems) {
+            break;
+        }
+    }
+    return names.join(', ');
+}
+
 function createRow(
     row: PickerReadinessRow,
-    flags: { isWorkspace: boolean; isPrevious: boolean; isCurrent: boolean },
-    showPath: boolean
+    flags: { isWorkspace: boolean; isPrevious: boolean; isCurrent: boolean }
 ): EnvironmentPickerRow {
     const target = row.target;
     const label = displayNameFor(target);
     const pythonVersion = formatTargetPythonVersion(target.pythonVersion);
     const provider = formatTargetProvider(target.kind);
-    const path = showPath && target.displayPath ? target.displayPath : undefined;
+    const path = typeof target.displayPath === 'string' && target.displayPath.trim() ? target.displayPath.trim() : undefined;
     const readinessState = resolvePickerReadinessState(target, row.readiness);
     const readinessText = formatPickerReadinessText(readinessState, row.readiness);
     const readinessDetail = readinessDetailText(readinessState, row.readiness);
-    const description = [pythonVersion, provider, path, readinessText].filter((part): part is string => !!part).join(' · ');
+    const description = [pythonVersion, provider, readinessText].filter((part): part is string => !!part).join(' · ');
+    const missingPackages = readinessMatchesRow(row) ? boundedList(row.readiness.missingPackages ?? []) : '';
     const detailParts: string[] = [];
+    if (path) {
+        detailParts.push(path);
+    }
     if (flags.isWorkspace) {
         detailParts.push('Workspace environment');
     }
@@ -330,6 +348,9 @@ function createRow(
     }
     if (readinessDetail) {
         detailParts.push(readinessDetail);
+    }
+    if (missingPackages) {
+        detailParts.push(`Missing packages: ${missingPackages}`);
     }
     return {
         kind: 'target',
@@ -348,6 +369,7 @@ function createRow(
         isWorkspace: flags.isWorkspace,
         isPrevious: flags.isPrevious,
         isCurrent: flags.isCurrent,
+        section: flags.isWorkspace ? 'workspace' : 'other',
         needsInstall: readinessState === 'needsInstall'
     };
 }
@@ -383,24 +405,13 @@ export function buildEnvironmentPickerModel(input: EnvironmentPickerInput): Envi
         orderedIds.add(row.target.id);
     }
 
-    const nameCounts = new Map<string, number>();
-    for (const row of ordered) {
-        const key = displayNameFor(row.target).toLowerCase();
-        nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
-    }
-    const pickerRows = ordered.map((row) => {
-        const name = displayNameFor(row.target).toLowerCase();
-        const ambiguous = (nameCounts.get(name) ?? 0) > 1;
-        return createRow(
-            row,
-            {
-                isWorkspace: row.target.id === workspaceTargetId,
-                isPrevious: row.target.id === previousTargetId,
-                isCurrent: row.target.id === currentTargetId
-            },
-            ambiguous
-        );
-    });
+    const pickerRows = ordered.map((row) =>
+        createRow(row, {
+            isWorkspace: row.target.id === workspaceTargetId,
+            isPrevious: row.target.id === previousTargetId,
+            isCurrent: row.target.id === currentTargetId
+        })
+    );
     const activeTargetId =
         input.activeTargetId && orderedIds.has(input.activeTargetId)
             ? input.activeTargetId
@@ -487,11 +498,11 @@ export function applyPickerProbeUpdate(
             selected: row.isWorkspace,
             readiness: update.readiness
         };
-        return createRow(
-            updated,
-            { isWorkspace: row.isWorkspace, isPrevious: row.isPrevious, isCurrent: row.isCurrent },
-            row.path !== undefined
-        );
+        return createRow(updated, {
+            isWorkspace: row.isWorkspace,
+            isPrevious: row.isPrevious,
+            isCurrent: row.isCurrent
+        });
     });
     const activeTargetId = resolvePickerActiveTargetId(rows, model.activeTargetId);
     return {
@@ -511,14 +522,29 @@ export function resolvePickerActiveTargetId(rows: readonly EnvironmentPickerRow[
 
 /** Flatten the picker model into ordered display items (targets then actions). */
 export function buildEnvironmentPickerItems(model: EnvironmentPickerModel): EnvironmentPickerDisplayItem[] {
-    const items: EnvironmentPickerDisplayItem[] = model.rows.map((row) => ({
-        kind: 'target',
-        id: row.id,
-        label: row.label,
-        description: row.description,
-        ...(row.detail ? { detail: row.detail } : {}),
-        row
-    }));
+    const items: EnvironmentPickerDisplayItem[] = [];
+    let currentSection: EnvironmentPickerRow['section'] | undefined;
+    for (const row of model.rows) {
+        if (row.section !== currentSection) {
+            currentSection = row.section;
+            items.push({
+                kind: 'separator',
+                id: `separator:${row.section}`,
+                label: row.section === 'workspace' ? 'Workspace' : 'Other environments'
+            });
+        }
+        items.push({
+            kind: 'target',
+            id: row.id,
+            label: row.label,
+            description: row.description,
+            ...(row.detail ? { detail: row.detail } : {}),
+            row
+        });
+    }
+    if (model.actions.length > 0) {
+        items.push({ kind: 'separator', id: 'separator:actions', label: '' });
+    }
     for (const action of model.actions) {
         items.push({
             kind: action.kind,

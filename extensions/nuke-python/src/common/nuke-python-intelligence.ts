@@ -42,6 +42,8 @@ export const PYTHON_INTELLIGENCE_LIMITS = {
     maxCompletions: 200,
     maxHoverChars: 8192,
     maxDefinitions: 20,
+    maxSignatures: 10,
+    maxSignatureParameters: 20,
     timeoutMs: 5_000
 } as const;
 
@@ -89,6 +91,27 @@ export interface PythonDefinitionLocation {
 export interface PythonDefinitionResult {
     ok: boolean;
     locations: PythonDefinitionLocation[];
+    engine?: string;
+    error?: string;
+}
+
+export interface PythonSignatureParameter {
+    label: string;
+    documentation?: string;
+}
+
+export interface PythonSignature {
+    label: string;
+    documentation?: string;
+    parameters: PythonSignatureParameter[];
+    activeParameter?: number;
+}
+
+export interface PythonSignatureHelpResult {
+    ok: boolean;
+    signatures: PythonSignature[];
+    activeSignature?: number;
+    activeParameter?: number;
     engine?: string;
     error?: string;
 }

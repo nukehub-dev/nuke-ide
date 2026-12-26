@@ -60,6 +60,7 @@ import type { NotebookWorkbenchContext } from '../notebook-workbench-context';
 import { WORKBENCH_CELL_COMMANDS, resolveWorkbenchCellRunStatus } from '../notebook-workbench-cell-model';
 import type { WorkbenchCellRunStatus } from '../notebook-workbench-cell-model';
 import { WorkbenchCellOutputs } from '../outputs/notebook-workbench-output-view';
+import { readCellTagsFromMetadata } from '../../../common/notebook-cell-tags';
 import '../notebook-workbench-cells.css';
 
 export interface WorkbenchCodeCellProps {
@@ -738,6 +739,14 @@ function WorkbenchCodeCellView(props: WorkbenchCodeCellProps): React.JSX.Element
         );
         keep(typeof cell.onDidChangeInternalMetadata === 'function' ? cell.onDidChangeInternalMetadata(() => forceUpdate()) : undefined);
         keep(typeof cell.onDidChangeOutputVisibility === 'function' ? cell.onDidChangeOutputVisibility(() => forceUpdate()) : undefined);
+        keep(
+            typeof (cell as unknown as { onDidChangeMetadata?: (listener: () => void) => { dispose(): void } }).onDidChangeMetadata ===
+                'function'
+                ? (cell as unknown as { onDidChangeMetadata: (listener: () => void) => { dispose(): void } }).onDidChangeMetadata(() =>
+                      forceUpdate()
+                  )
+                : undefined
+        );
         return () => {
             for (const disposable of disposables) {
                 disposable.dispose?.();
@@ -745,6 +754,7 @@ function WorkbenchCodeCellView(props: WorkbenchCodeCellProps): React.JSX.Element
         };
     }, [context, cell]);
 
+    const cellTags = readCellTagsFromMetadata(cell.metadata);
     const executionOrder = internal.executionOrder;
     const status: WorkbenchCellRunStatus = resolveWorkbenchCellRunStatus({
         executionState,
@@ -863,6 +873,15 @@ function WorkbenchCodeCellView(props: WorkbenchCodeCellProps): React.JSX.Element
                     {props.persistentActions && <div className="nuke-notebook-workbench-code-actions-slot">{props.persistentActions}</div>}
                 </div>
             </div>
+            {cellTags.length > 0 && (
+                <div className="nuke-notebook-workbench-code-tags" aria-label="Cell tags">
+                    {cellTags.map((tag) => (
+                        <span key={tag} className="nuke-notebook-workbench-code-tag">
+                            {tag}
+                        </span>
+                    ))}
+                </div>
+            )}
             {statusBarItems.length > 0 && (
                 <WorkbenchCellStatusBarItems
                     items={statusBarItems}

@@ -56,6 +56,7 @@ import {
     ExecuteBatchResult,
     ExecuteCellRequest,
     InspectVariablesRequest,
+    NotebookInputReplyRequest,
     InspectVariablesResult,
     InspectedVariable,
     NOTEBOOK_LIMITS,
@@ -68,6 +69,7 @@ import {
     NotebookEventPayload,
     NotebookOutputItem,
     NotebookServerEvent,
+    InspectedVariableDetail,
     NotebookVariableType,
     PythonTargetRef,
     RestartSessionResult,
@@ -269,7 +271,29 @@ function parseInspectVariablesHelperResult(
         ) {
             return invalid();
         }
-        variables.push({ name, type: type as NotebookVariableType });
+        const variable: InspectedVariable = { name, type: type as NotebookVariableType };
+        if (entry.typeName !== undefined) {
+            if (
+                typeof entry.typeName !== 'string' ||
+                entry.typeName.length === 0 ||
+                entry.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+                VARIABLE_NAME_CONTROL_PATTERN.test(entry.typeName)
+            ) {
+                return invalid();
+            }
+            variable.typeName = entry.typeName;
+        }
+        if (entry.preview !== undefined) {
+            if (
+                typeof entry.preview !== 'string' ||
+                entry.preview.length > NOTEBOOK_VARIABLE_LIMITS.maxPreviewLength ||
+                VARIABLE_NAME_CONTROL_PATTERN.test(entry.preview)
+            ) {
+                return invalid();
+            }
+            variable.preview = entry.preview;
+        }
+        variables.push(variable);
     }
     if (
         typeof raw.totalCount !== 'number' ||
@@ -299,6 +323,144 @@ function parseInspectVariablesHelperResult(
     };
 }
 
+function finiteNumberOrNull(value: unknown): value is number | null {
+    return value === null || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function parseInspectVariableDetail(raw: unknown): InspectedVariableDetail | undefined {
+    if (!isRecord(raw)) {
+        return undefined;
+    }
+    const name = raw.name;
+    const kind = raw.kind;
+    if (
+        typeof name !== 'string' ||
+        name.length === 0 ||
+        unicodeCodePointLength(name) > NOTEBOOK_VARIABLE_LIMITS.maxNameLength ||
+        VARIABLE_NAME_CONTROL_PATTERN.test(name) ||
+        (kind !== 'value' && kind !== 'array' && kind !== 'table' && kind !== 'summary' && kind !== 'missing')
+    ) {
+        return undefined;
+    }
+    if (kind === 'missing') {
+        return { name, kind };
+    }
+    const detail: InspectedVariableDetail = { name, kind };
+    if (raw.typeName !== undefined) {
+        if (
+            typeof raw.typeName !== 'string' ||
+            raw.typeName.length === 0 ||
+            raw.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+            VARIABLE_NAME_CONTROL_PATTERN.test(raw.typeName)
+        ) {
+            return undefined;
+        }
+        detail.typeName = raw.typeName;
+    }
+    if (kind === 'value' || kind === 'summary') {
+        if (typeof raw.text !== 'string' || raw.text.length > NOTEBOOK_VARIABLE_LIMITS.maxDetailTextLength) {
+            return undefined;
+        }
+        detail.text = raw.text;
+        detail.truncated = raw.truncated === true;
+        return detail;
+    }
+    if (kind === 'array') {
+        if (
+            !Array.isArray(raw.shape) ||
+            raw.shape.length === 0 ||
+            raw.shape.length > 8 ||
+            raw.shape.some((dim) => !asInteger(dim) && dim !== 0) ||
+            raw.shape.some((dim) => typeof dim !== 'number' || !Number.isInteger(dim) || dim < 0 || dim > 1_000_000_000)
+        ) {
+            return undefined;
+        }
+        detail.shape = raw.shape as number[];
+        if (raw.dtype !== undefined) {
+            if (typeof raw.dtype !== 'string' || raw.dtype.length === 0 || raw.dtype.length > 64) {
+                return undefined;
+            }
+            detail.dtype = raw.dtype;
+        }
+        if (raw.values !== undefined) {
+            if (
+                !Array.isArray(raw.values) ||
+                raw.values.length > NOTEBOOK_VARIABLE_LIMITS.maxArrayValues ||
+                !raw.values.every(finiteNumberOrNull)
+            ) {
+                return undefined;
+            }
+            detail.values = raw.values as Array<number | null>;
+        }
+        if (raw.grid !== undefined) {
+            if (
+                !Array.isArray(raw.grid) ||
+                raw.grid.length > NOTEBOOK_VARIABLE_LIMITS.maxArraySide ||
+                !raw.grid.every(
+                    (row) => Array.isArray(row) && row.length <= NOTEBOOK_VARIABLE_LIMITS.maxArraySide && row.every(finiteNumberOrNull)
+                )
+            ) {
+                return undefined;
+            }
+            detail.grid = raw.grid as Array<Array<number | null>>;
+        }
+        detail.truncated = raw.truncated === true;
+        return detail;
+    }
+    if (kind === 'table') {
+        if (
+            !Array.isArray(raw.columns) ||
+            raw.columns.length > NOTEBOOK_VARIABLE_LIMITS.maxTableColumns * 2 ||
+            !Array.isArray(raw.rows) ||
+            raw.rows.length > NOTEBOOK_VARIABLE_LIMITS.maxTableRows * 2 ||
+            raw.rows.some(
+                (row) =>
+                    !Array.isArray(row) ||
+                    row.length > NOTEBOOK_VARIABLE_LIMITS.maxTableColumns * 2 ||
+                    row.some(
+                        (cell) =>
+                            cell !== null &&
+                            (typeof cell === 'string'
+                                ? cell.length > 200
+                                : typeof cell === 'number'
+                                  ? !Number.isFinite(cell)
+                                  : typeof cell !== 'boolean')
+                    )
+            ) ||
+            !asInteger(raw.totalRows) ||
+            !asInteger(raw.totalColumns) ||
+            (raw.totalRows as number) > 1_000_000_000 ||
+            (raw.totalColumns as number) > 1_000_000
+        ) {
+            return undefined;
+        }
+        const columns: string[] = [];
+        for (const column of raw.columns) {
+            if (typeof column === 'string') {
+                if (column.length > 120 || VARIABLE_NAME_CONTROL_PATTERN.test(column)) {
+                    return undefined;
+                }
+                columns.push(column);
+            } else if (typeof column === 'number' && Number.isInteger(column)) {
+                const converted = String(column);
+                if (converted.length > 120) {
+                    return undefined;
+                }
+                columns.push(converted);
+            } else {
+                return undefined;
+            }
+        }
+        detail.columns = columns;
+        detail.rows = raw.rows as Array<Array<string | number | boolean | null>>;
+        detail.totalRows = raw.totalRows as number;
+        detail.totalColumns = raw.totalColumns as number;
+        detail.truncated = raw.truncated === true;
+        return detail;
+    }
+    return undefined;
+}
+
 interface PendingStart {
     resolve: (outcome: { ok: true } | { ok: false; error: NotebookError }) => void;
     timer: NodeJS.Timeout;
@@ -311,6 +473,7 @@ interface PendingCommandResult {
     totalCount?: number;
     truncated?: boolean;
     snapshotSequence?: number;
+    detail?: InspectedVariableDetail;
 }
 
 interface PendingCommand {
@@ -365,6 +528,7 @@ interface SessionRecord {
     restarting?: RestartState;
     pendingStart?: PendingStart;
     pendingCommands: Map<string, PendingCommand>;
+    pendingInputs: Map<string, { runId: string; cellHandle: number }>;
     activeBatch?: ActiveBatch;
     batchChain: Promise<void>;
     queuedBatches: number;
@@ -580,6 +744,7 @@ export class NotebookSessionSupervisor {
             finalizing: false,
             shuttingDown: false,
             pendingCommands: new Map(),
+            pendingInputs: new Map(),
             batchChain: Promise.resolve(),
             queuedBatches: 0,
             stderrTail: ''
@@ -705,6 +870,49 @@ export class NotebookSessionSupervisor {
         return task;
     }
 
+    async inputReply(ownerId: string, request: NotebookInputReplyRequest): Promise<SessionActionResult> {
+        const resolved = this.resolveActionSession(ownerId, request);
+        if (resolved.error) {
+            return { ok: false, error: resolved.error };
+        }
+        const record = resolved.record;
+        if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
+            return { ok: false, error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        const inputId = typeof request?.inputId === 'string' ? request.inputId : '';
+        if (!isString(inputId, 200)) {
+            return { ok: false, error: createNotebookError('unsupported', 'Notebook input reply is missing a valid request id.') };
+        }
+        if (!record.pendingInputs.has(inputId)) {
+            return { ok: false, error: createNotebookError('staleDocument', 'Interactive input request is no longer active.') };
+        }
+        const cancelled = request.cancelled === true;
+        const value = request.value;
+        if (!cancelled) {
+            if (typeof value !== 'string') {
+                return { ok: false, error: createNotebookError('unsupported', 'Notebook input reply requires a text value.') };
+            }
+            if (Buffer.byteLength(value, 'utf8') > NOTEBOOK_LIMITS.maxInputBytes) {
+                return { ok: false, error: createNotebookError('unsupported', 'Notebook input exceeds the 64 KiB limit.') };
+            }
+        }
+        const sent = this.sendFrame(record, {
+            type: 'inputReply',
+            inputId,
+            value: cancelled ? '' : value,
+            cancelled,
+            generation: record.generation
+        });
+        if (!sent) {
+            return {
+                ok: false,
+                error: record.terminalError ?? createNotebookError('transportLost', 'Notebook helper connection is lost.')
+            };
+        }
+        record.pendingInputs.delete(inputId);
+        return { ok: true };
+    }
+
     async inspectVariables(ownerId: string, request: InspectVariablesRequest): Promise<InspectVariablesResult> {
         const schemaVersion = request && typeof request.schemaVersion === 'number' ? request.schemaVersion : NUKE_NOTEBOOK_SCHEMA_VERSION;
         const failure = (error: NotebookError, generation?: number): InspectVariablesResult => ({
@@ -749,10 +957,54 @@ export class NotebookSessionSupervisor {
                 record.generation
             );
         }
+        const variableName = request.variableName;
+        if (
+            variableName !== undefined &&
+            (typeof variableName !== 'string' ||
+                variableName.length === 0 ||
+                unicodeCodePointLength(variableName) > NOTEBOOK_VARIABLE_LIMITS.maxNameLength ||
+                VARIABLE_NAME_CONTROL_PATTERN.test(variableName))
+        ) {
+            return failure(createNotebookError('unsupported', 'Notebook variable detail request is invalid.'), record.generation);
+        }
         const expectedGeneration = record.generation;
-        const outcome = await this.awaitCommand(record, 'inspectVariables', expectedGeneration, this.options.variableInspectTimeoutMs);
+        const outcome = await this.awaitCommand(
+            record,
+            'inspectVariables',
+            expectedGeneration,
+            this.options.variableInspectTimeoutMs,
+            randomUUID(),
+            variableName !== undefined ? { variableName } : undefined
+        );
         if (!outcome.ok) {
             return failure(outcome.error ?? createNotebookError('timeout', 'Variable inspection failed.'), expectedGeneration);
+        }
+        if (variableName !== undefined) {
+            if (outcome.detail === undefined || outcome.snapshotSequence === undefined) {
+                return failure(
+                    createNotebookError('unsupported', 'Notebook kernel returned an invalid variable detail.'),
+                    expectedGeneration
+                );
+            }
+            if (outcome.detail.kind === 'missing') {
+                return failure(
+                    createNotebookError('staleDocument', 'The selected variable is no longer available. Refresh the snapshot.'),
+                    expectedGeneration
+                );
+            }
+            if (outcome.detail.name !== variableName) {
+                return failure(
+                    createNotebookError('staleDocument', 'Variable detail did not match the selected variable.'),
+                    expectedGeneration
+                );
+            }
+            return {
+                schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION,
+                ok: true,
+                detail: outcome.detail,
+                snapshotSequence: outcome.snapshotSequence,
+                generation: expectedGeneration
+            };
         }
         if (
             outcome.variables === undefined ||
@@ -1428,6 +1680,7 @@ export class NotebookSessionSupervisor {
         }
         active.settled = true;
         record.activeBatch = undefined;
+        record.pendingInputs.clear();
         if (active.currentCellHandle !== undefined && !active.finishedCells.has(active.currentCellHandle)) {
             const cellPayload: NotebookEventPayload = {
                 kind: 'cellFinished',
@@ -1499,7 +1752,8 @@ export class NotebookSessionSupervisor {
         command: PendingCommand['command'],
         expectedGeneration: number,
         timeoutMs: number,
-        requestId: string = randomUUID()
+        requestId: string = randomUUID(),
+        extra?: Record<string, unknown>
     ): Promise<PendingCommandResult> {
         return new Promise((resolve) => {
             const timer = setTimeout(
@@ -1531,7 +1785,8 @@ export class NotebookSessionSupervisor {
                 type: command,
                 requestId,
                 generation: expectedGeneration,
-                ...(command === 'inspectVariables' ? { schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION } : {})
+                ...(command === 'inspectVariables' ? { schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION } : {}),
+                ...(extra ?? {})
             });
             if (!sent) {
                 const pending = record.pendingCommands.get(requestId);
@@ -1597,6 +1852,19 @@ export class NotebookSessionSupervisor {
             }
             const pending = record.pendingCommands.get(requestId);
             const ok = raw.ok === true;
+            if (ok && pending?.command === 'inspectVariables' && raw.detail !== undefined) {
+                const detail = parseInspectVariableDetail(raw.detail);
+                const snapshotSequence = asInteger(raw.snapshotSequence);
+                this.resolvePendingCommand(
+                    record,
+                    requestId,
+                    detail && snapshotSequence !== undefined && snapshotSequence >= 1
+                        ? { ok: true, detail, snapshotSequence }
+                        : { ok: false, error: createNotebookError('unsupported', 'Notebook kernel returned an invalid variable detail.') },
+                    generation
+                );
+                return;
+            }
             if (ok && pending?.command === 'inspectVariables') {
                 const parsed = parseInspectVariablesHelperResult(raw);
                 this.resolvePendingCommand(
@@ -1631,6 +1899,9 @@ export class NotebookSessionSupervisor {
         switch (type) {
             case 'executionInput':
                 this.handleExecutionInput(record, raw);
+                break;
+            case 'inputRequest':
+                this.handleInputRequest(record, raw);
                 break;
             case 'output':
                 this.handleOutput(record, raw);
@@ -1868,6 +2139,35 @@ export class NotebookSessionSupervisor {
         });
     }
 
+    private handleInputRequest(record: SessionRecord, raw: Record<string, unknown>): void {
+        const context = this.activeForEvent(record, raw);
+        if (!context) {
+            return;
+        }
+        const { active, runId, cellHandle } = context;
+        if (!active.cells.some((cell) => cell.cell.handle === cellHandle)) {
+            return;
+        }
+        const inputId = asString(raw.inputId, 200);
+        if (!inputId || record.pendingInputs.has(inputId)) {
+            return;
+        }
+        const rawPrompt = typeof raw.prompt === 'string' ? raw.prompt : '';
+        const prompt = rawPrompt
+            .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, ' ')
+            .slice(0, NOTEBOOK_LIMITS.maxInputPromptChars);
+        const password = raw.password === true;
+        record.pendingInputs.set(inputId, { runId, cellHandle });
+        this.emitPayload(record, {
+            kind: 'inputRequest',
+            runId,
+            cellHandle,
+            inputId,
+            prompt,
+            password
+        });
+    }
+
     private handleOutput(record: SessionRecord, raw: Record<string, unknown>): void {
         const context = this.activeForEvent(record, raw);
         if (!context) {
@@ -1990,6 +2290,11 @@ export class NotebookSessionSupervisor {
         if (active.currentCellHandle === cellHandle) {
             active.currentCellHandle = undefined;
         }
+        for (const [inputId, pending] of record.pendingInputs) {
+            if (pending.runId === runId && pending.cellHandle === cellHandle) {
+                record.pendingInputs.delete(inputId);
+            }
+        }
         this.emitPayload(record, payload);
     }
 
@@ -2016,9 +2321,16 @@ export class NotebookSessionSupervisor {
         this.emitPayload(record, payload);
         active.settled = true;
         record.activeBatch = undefined;
+        record.pendingInputs.clear();
         let result: ExecuteBatchResult;
-        if (status === 'ok' || status === 'error') {
-            result = error ? { ok: false, runId, error } : { ok: true, runId };
+        if (status === 'ok') {
+            result = { ok: true, runId };
+        } else if (status === 'error') {
+            result = {
+                ok: false,
+                runId,
+                error: error ?? createNotebookError('unsupported', 'Notebook execution failed.')
+            };
         } else if (status === 'interrupted') {
             result = {
                 ok: false,

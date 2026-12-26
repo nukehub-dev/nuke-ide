@@ -72,6 +72,7 @@ import { SafeNotebookModel } from './editor/safe-notebook-model';
 import { NotebookSaveableService } from './editor/notebook-saveable-service';
 import { NukeNotebookCommandContribution } from './commands/nuke-notebook-command-contribution';
 import { NotebookCreationCommandOwner } from './commands/notebook-creation-command-owner';
+import { NotebookKernelCommandOwner } from './commands/notebook-kernel-command-owner';
 import { NotebookCreationService } from './ux/notebook-creation-service';
 import { NukeNotebookToolsContribution } from './ux/nuke-notebook-tools-contribution';
 import { NotebookResultsService } from './results/notebook-results-service';
@@ -145,6 +146,8 @@ export default new ContainerModule(
         bind(MenuContribution).toService(NukeNotebookCommandContribution);
         bind(NotebookCreationCommandOwner).toSelf().inSingletonScope();
         bind(FrontendApplicationContribution).toService(NotebookCreationCommandOwner);
+        bind(NotebookKernelCommandOwner).toSelf().inSingletonScope();
+        bind(FrontendApplicationContribution).toService(NotebookKernelCommandOwner);
         bind(NukeNotebookToolsContribution).toSelf().inSingletonScope();
         bind(NukeToolsContribution).toService(NukeNotebookToolsContribution);
 

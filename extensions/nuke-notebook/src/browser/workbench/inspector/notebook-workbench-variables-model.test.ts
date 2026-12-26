@@ -28,8 +28,13 @@ import { describe, expect, it } from 'vitest';
 import {
     VARIABLE_INSPECTION_DISCLOSURE,
     VARIABLE_INSPECTION_NOTE,
+    arrayValueRange,
+    filterVariableRows,
+    formatVariablePreview,
     formatVariableSnapshotAnnouncement,
     formatVariableSnapshotMeta,
+    formatVariableType,
+    numericSeriesFromTable,
     resolveVariableInspectionAvailability,
     variableCountLabel
 } from './notebook-workbench-variables-model';
@@ -112,12 +117,43 @@ describe('variable inspection availability and presentation', () => {
         );
     });
 
+    it('searches variable rows, formats previews and derives bounded plot ranges', () => {
+        const variables = [
+            { name: 'thickness', type: 'float' as const, typeName: 'float', preview: '20.0' },
+            { name: 'flux', type: 'object' as const, typeName: 'ndarray', preview: '(100, 3) float64' },
+            { name: 'results', type: 'object' as const, typeName: 'DataFrame', preview: '250 × 12' }
+        ];
+        expect(filterVariableRows(variables, 'FLUX').map((entry) => entry.name)).toEqual(['flux']);
+        expect(filterVariableRows(variables, 'dataframe').map((entry) => entry.name)).toEqual(['results']);
+        expect(filterVariableRows(variables, '20.0').map((entry) => entry.name)).toEqual(['thickness']);
+        expect(filterVariableRows(variables, '  ')).toHaveLength(3);
+        expect(formatVariableType(variables[1])).toBe('ndarray (object)');
+        expect(formatVariableType({ type: 'int' })).toBe('int');
+        expect(formatVariablePreview({ preview: undefined })).toBe('—');
+        expect(arrayValueRange([null, 1, 5, Number.NaN, -2])).toEqual({ min: -2, max: 5 });
+        expect(arrayValueRange([null])).toBeUndefined();
+        expect(
+            numericSeriesFromTable({
+                name: 'results',
+                kind: 'table',
+                columns: ['label', 'value'],
+                rows: [
+                    ['a', 1],
+                    ['b', 3]
+                ],
+                totalRows: 2,
+                totalColumns: 2
+            })
+        ).toEqual({ label: 'value', values: [1, 3] });
+    });
+
     it('discloses the fixed silent kernel request and possible execute hooks without claiming read-only behavior', () => {
         expect(VARIABLE_INSPECTION_DISCLOSURE).toContain('one fixed silent kernel request');
         expect(VARIABLE_INSPECTION_DISCLOSURE).toContain('does not run notebook cells, add history or emit notebook outputs');
         expect(VARIABLE_INSPECTION_DISCLOSURE).toContain('post_execute may run');
         expect(VARIABLE_INSPECTION_NOTE).toContain(VARIABLE_INSPECTION_DISCLOSURE);
-        expect(VARIABLE_INSPECTION_NOTE).toContain('values are never inspected');
+        expect(VARIABLE_INSPECTION_NOTE).toContain('safe bounded previews');
+        expect(VARIABLE_INSPECTION_NOTE).toContain('on-demand array or DataFrame detail preview');
         expect(VARIABLE_INSPECTION_NOTE).not.toMatch(/read-only|read only/i);
         expect(VARIABLE_INSPECTION_NOTE).not.toMatch(/side-effect[- ]free|unmodified/i);
     });

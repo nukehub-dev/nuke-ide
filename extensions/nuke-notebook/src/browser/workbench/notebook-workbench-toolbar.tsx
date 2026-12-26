@@ -90,6 +90,7 @@ import type {
     WorkbenchToolbarViewModel
 } from './notebook-workbench-toolbar-model';
 import { WorkbenchNotebookRuntimeStatus } from './notebook-workbench-runtime-status';
+import { WorkbenchNotebookCompatibilityBanner } from './notebook-workbench-compatibility-banner';
 import { NotebookWorkbenchContext } from './notebook-workbench-context';
 import { WorkbenchNotebookShell } from './notebook-workbench-shell';
 import type { DerivedWorkbenchLayout } from './layout/notebook-workbench-layout-model';
@@ -1357,17 +1358,24 @@ export class WorkbenchNotebookMainToolbarRenderer extends NotebookMainToolbarRen
             messageService: this.messageService
         };
         const runtimeStatus = (
-            <WorkbenchNotebookRuntimeStatus
-                notebookModel={notebookModel}
-                commandRegistry={this.commandRegistry}
-                notebookKernelService={this.notebookKernelService}
-                contextKeyService={this.contextKeyService}
-                sessionService={this.notebookSessionService}
-                kernelController={this.notebookKernelController}
-                executionStateService={this.executionStateService}
-                notebookService={this.notebookService}
-                messageService={this.messageService}
-            />
+            <>
+                <WorkbenchNotebookCompatibilityBanner
+                    notebookModel={notebookModel}
+                    commandRegistry={this.commandRegistry}
+                    messageService={this.messageService}
+                />
+                <WorkbenchNotebookRuntimeStatus
+                    notebookModel={notebookModel}
+                    commandRegistry={this.commandRegistry}
+                    notebookKernelService={this.notebookKernelService}
+                    contextKeyService={this.contextKeyService}
+                    sessionService={this.notebookSessionService}
+                    kernelController={this.notebookKernelController}
+                    executionStateService={this.executionStateService}
+                    notebookService={this.notebookService}
+                    messageService={this.messageService}
+                />
+            </>
         );
         const context = this.workbenchContext;
         if (context) {

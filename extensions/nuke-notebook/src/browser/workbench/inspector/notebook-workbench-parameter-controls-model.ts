@@ -32,9 +32,16 @@
  * @module nuke-notebook/browser/workbench/inspector
  */
 
-import { formatParameterLiteral, highestReachableParameterValue, isParameterValueOnStep } from '../../../common/notebook-parameters';
+import {
+    formatParameterLiteral,
+    highestReachableParameterValue,
+    isParameterValueOnStep,
+    type ParameterScalar
+} from '../../../common/notebook-parameters';
 
 export type ParameterDraftValidation = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly reason: string };
+
+export const MAX_PARAMETER_SWEEP_VALUES = 8;
 
 const DRAFT_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const EXACT_INTEGER_REASON = 'Enter an exact integer between -9007199254740991 and 9007199254740991.';
@@ -96,6 +103,136 @@ export function formatParameterChangePreview(
     unit: string
 ): string {
     return `${name} = ${sourceLiteral} → ${name} = ${formatParameterDraft(value, floatLiteral)} ${unit}`;
+}
+
+export function formatParameterLiteralChangePreview(name: string, sourceLiteral: string, nextLiteral: string, unit?: string): string {
+    const suffix = unit && unit.length > 0 ? ` ${unit}` : '';
+    return `${name} = ${sourceLiteral} → ${name} = ${nextLiteral}${suffix}`;
+}
+
+export interface DeclaredParameterGroup<T> {
+    readonly label?: string;
+    readonly parameters: readonly T[];
+}
+
+/** Group resolved controls by optional metadata group label, preserving declaration order. */
+export function groupDeclaredParameters<T extends { readonly group?: string }>(parameters: readonly T[]): DeclaredParameterGroup<T>[] {
+    const groups: Array<{ label?: string; parameters: T[] }> = [];
+    const byLabel = new Map<string, { label?: string; parameters: T[] }>();
+    for (const parameter of parameters) {
+        const label = parameter.group;
+        const key = label ?? '';
+        let group = byLabel.get(key);
+        if (!group) {
+            group = { ...(label ? { label } : {}), parameters: [] };
+            byLabel.set(key, group);
+            groups.push(group);
+        }
+        group.parameters.push(parameter);
+    }
+    return groups;
+}
+
+export function parameterSliderBounds(
+    min: number,
+    max: number,
+    logScale: boolean,
+    step: number,
+    integerTarget: boolean,
+    enforceStep: boolean
+): { readonly min: number; readonly max: number; readonly step: string | number } {
+    if (logScale && min > 0 && max > 0) {
+        const minLog = Math.log10(min);
+        const maxLog = Math.log10(max);
+        return { min: minLog, max: maxLog, step: (maxLog - minLog) / 200 };
+    }
+    return { min, max, step: enforceStep ? step : integerTarget ? 1 : 'any' };
+}
+
+export function parameterSliderPosition(value: number, min: number, max: number, logScale: boolean): number {
+    if (logScale && min > 0 && max > 0 && value > 0) {
+        return Math.log10(value);
+    }
+    return value;
+}
+
+/** Map a logarithmic range position back to a grid-aligned draft literal. */
+export function parameterDraftFromLogSlider(position: number, min: number, max: number, step: number, floatLiteral = false): string {
+    if (!(min > 0) || !(max > min) || !Number.isFinite(position)) {
+        return formatParameterDraft(min, floatLiteral);
+    }
+    const raw = Math.min(max, Math.max(min, 10 ** position));
+    let snapped = raw;
+    if (Number.isFinite(step) && step > 0) {
+        const steps = Math.round((raw - min) / step);
+        snapped = Math.min(max, Math.max(min, min + steps * step));
+        if (isParameterValueOnStep(max, min, step)) {
+            snapped = Math.min(snapped, max);
+        } else {
+            snapped = Math.min(snapped, highestReachableParameterValue(min, max, step));
+        }
+        snapped = roundToDecimalPlaces(snapped, Math.max(decimalPlaces(min), decimalPlaces(step)));
+    }
+    return formatParameterDraft(snapped, floatLiteral);
+}
+
+export interface SweepValueValidationOptions {
+    readonly min: number;
+    readonly max: number;
+    readonly step: number;
+    readonly unit: string;
+    readonly integerTarget: boolean;
+    readonly enforceStep: boolean;
+}
+
+export type SweepValuesValidation =
+    { readonly ok: true; readonly values: readonly number[] } | { readonly ok: false; readonly reason: string };
+
+/** Validate comma-separated numeric sweep values against the declared range and step grid. */
+export function parseSweepValues(text: string, options: SweepValueValidationOptions): SweepValuesValidation {
+    const tokens = text
+        .split(/[,\n]+/)
+        .map((token) => token.trim())
+        .filter((token) => token.length > 0);
+    if (tokens.length === 0) {
+        return { ok: false, reason: 'Enter at least one value.' };
+    }
+    if (tokens.length > MAX_PARAMETER_SWEEP_VALUES) {
+        return { ok: false, reason: `Enter at most ${MAX_PARAMETER_SWEEP_VALUES} sweep values.` };
+    }
+    const values: number[] = [];
+    const seen = new Set<number>();
+    for (let index = 0; index < tokens.length; index++) {
+        const validation = validateParameterDraft(
+            tokens[index],
+            options.min,
+            options.max,
+            options.unit,
+            options.integerTarget,
+            options.enforceStep ? options.step : undefined
+        );
+        if (!validation.ok) {
+            return { ok: false, reason: `Value ${index + 1}: ${validation.reason}` };
+        }
+        if (seen.has(validation.value)) {
+            return { ok: false, reason: `Value ${validation.value} is listed more than once.` };
+        }
+        seen.add(validation.value);
+        values.push(validation.value);
+    }
+    return { ok: true, values };
+}
+
+export function formatSweepPlanPreview(name: string, values: readonly number[], unit?: string): string {
+    const suffix = unit && unit.length > 0 ? ` ${unit}` : '';
+    return `${name} = ${values.map((value) => formatParameterDraft(value)).join(', ')}${suffix}`;
+}
+
+export function formatParameterScalar(value: ParameterScalar): string {
+    if (typeof value === 'boolean') {
+        return value ? 'True' : 'False';
+    }
+    return String(value);
 }
 
 /** Validate a user's draft string while preserving intermediate typing states. */

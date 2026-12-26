@@ -43,6 +43,7 @@ describe('NukeNotebookToolsContribution', () => {
         expect(commandIds).toContain(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
         expect(commandIds).toContain(NOTEBOOK_COMMANDS.SHOW_SESSIONS);
         expect(commandIds).toContain(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
+        expect(commandIds).toContain(NOTEBOOK_COMMANDS.OPEN_IN_JUPYTERLAB);
         for (const item of items) {
             expect(item.label).toBe(NOTEBOOK_COMMAND_LABELS[keyForCommandId(item.commandId)!]);
         }

@@ -60,6 +60,7 @@ import { NOTEBOOK_COMMANDS } from '../../common/notebook-commands';
 import { WorkbenchLayoutController } from './layout/notebook-workbench-layout-controller';
 import type { WorkbenchInspectorTab, WorkbenchPaneId } from './layout/notebook-workbench-layout-model';
 import { NotebookWorkbenchRegistry } from './notebook-workbench-registry';
+import { NotebookParameterSweepController } from './inspector/notebook-workbench-parameter-sweep';
 import {
     canOpenNotebookArtifactInVisualizer,
     openNotebookArtifactInVisualizer,
@@ -192,6 +193,16 @@ export class NotebookWorkbenchContext {
     readonly onDidChangeSelection: Event<void> = this.selectionChangedEmitter.event;
     readonly onDidChangeViewState: Event<void> = this.viewStateChangedEmitter.event;
 
+    /** Persistent per-editor sweep owner; survives inspector tab switches. */
+    readonly parameterSweep = new NotebookParameterSweepController({
+        getModel: () => this.modelRef,
+        getSessionService: () => this.sessionService,
+        isWorkspaceTrusted: () => this.isWorkspaceTrusted(),
+        getDocumentKey: () => this.getDocumentKey(),
+        listOutputs: (model, options) => this.resultsService.listOutputs(model as never, options),
+        pinOutput: (record, overrides) => this.pinOutput(record, overrides)
+    });
+
     /** Subscribe to output changes for one cell only; streaming a cell notifies only its handle. */
     onDidChangeOutputsForCell(cellHandle: number, listener: () => void): Disposable {
         return this.getCellEmitter(this.cellOutputsChangedEmitters, cellHandle).event(listener);
@@ -310,6 +321,7 @@ export class NotebookWorkbenchContext {
         this.detachModel();
         this.modelRef = model;
         this.editorNodeRef = editorNode;
+        this.parameterSweep.resetForModelChange();
         this.selected = undefined;
         this.outputsCache = undefined;
         this.outputsByCellCache = undefined;
@@ -372,6 +384,9 @@ export class NotebookWorkbenchContext {
         this.dirtyOutputHandles.clear();
         this.selected = undefined;
         this.selectedCellHandle = undefined;
+        if (!this.disposed) {
+            this.parameterSweep.resetForModelChange();
+        }
     }
 
     private handleModelDisposed(model: NotebookModel): void {
@@ -821,6 +836,7 @@ export class NotebookWorkbenchContext {
         }
         this.disposed = true;
         this.detachModel();
+        this.parameterSweep.dispose();
         this.layout.dispose();
         this.outputsChangedEmitter.dispose();
         this.selectionChangedEmitter.dispose();

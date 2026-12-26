@@ -36,6 +36,7 @@
  * @module nuke-notebook/browser/ux
  */
 
+import { readCellTagsFromMetadata } from '../../common/notebook-cell-tags';
 import { buildNotebookOutline, resolveOutlineSection, snapshotSectionHandles } from '../results/notebook-outline-model';
 import type {
     CellExecutionVisualState,
@@ -66,6 +67,7 @@ export interface NavigationCellLike {
     readonly language?: string;
     readonly source?: string;
     readonly text?: string;
+    readonly metadata?: unknown;
     readonly outputs?: readonly NavigationCellOutputLike[];
     readonly internalMetadata?: NavigationCellInternalMetadataLike;
 }
@@ -108,11 +110,13 @@ export function describeCellOutputNames(cell: NavigationCellLike): string[] {
 export function toOutlineCells(cells: readonly NavigationCellLike[]): OutlineCellLike[] {
     return cells.map((cell) => {
         const outputNames = describeCellOutputNames(cell);
+        const tags = readCellTagsFromMetadata(cell.metadata);
         return {
             handle: cell.handle,
             cellKind: cell.cellKind,
             ...(cell.language ? { language: cell.language } : {}),
             source: readNavigationCellSource(cell),
+            ...(tags.length > 0 ? { tags } : {}),
             ...(outputNames.length > 0 ? { outputNames } : {})
         };
     });

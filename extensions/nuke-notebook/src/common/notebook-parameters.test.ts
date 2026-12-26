@@ -27,6 +27,7 @@
 import { describe, expect, it } from 'vitest';
 import { NUKE_NOTEBOOK_METADATA_NAMESPACE, stripOptionalNukeMetadata, type NotebookDocument } from './notebook-file-contract';
 import {
+    NUKE_NOTEBOOK_PARAMETERS_SCHEMA_VERSION,
     NUKE_NOTEBOOK_PARAMETERS_VERSION,
     computeParameterSourceVersion,
     createDeclaredParameterSet,
@@ -37,8 +38,10 @@ import {
     isParameterValueOnStep,
     parseDeclaredParameterMetadata,
     parseParameterAssignment,
+    parseParameterValueAssignment,
     prepareParameterEdit,
-    resolveDeclaredParameters
+    resolveDeclaredParameters,
+    type ParameterCellLike
 } from './notebook-parameters';
 
 const PARAMETER_SOURCE = '# Maximum shield thickness\nmax_thickness = 20  # cm\n';
@@ -324,7 +327,7 @@ describe('declared parameter metadata resolution', () => {
             declarations: [baseDeclaration]
         };
         expect(parseDeclaredParameterMetadata(withParameters(valid)).set).toBeDefined();
-        expect(parseDeclaredParameterMetadata(withParameters({ ...valid, schemaVersion: 2 })).issues[0].code).toBe('unsupported-schema');
+        expect(parseDeclaredParameterMetadata(withParameters({ ...valid, schemaVersion: 3 })).issues[0].code).toBe('unsupported-schema');
         expect(parseDeclaredParameterMetadata(withParameters({ ...valid, extra: true })).issues[0].code).toBe('unsupported-schema');
         expect(
             parseDeclaredParameterMetadata(withParameters({ ...valid, declarations: [{ ...baseDeclaration, extra: true }] })).issues[0].code
@@ -783,5 +786,422 @@ describe('declared parameter edits and metadata injection', () => {
         expect(stripped.metadata[NUKE_NOTEBOOK_METADATA_NAMESPACE]).toBeUndefined();
         // Removing metadata leaves ordinary runnable Python source.
         expect(resolveDeclaredParameters(stripped.metadata, liveCells(stripped)).parameters).toEqual([]);
+    });
+});
+
+describe('declared choice, boolean and logarithmic parameters (schema 2)', () => {
+    function mixedDocument(): NotebookDocument {
+        return {
+            cells: [
+                {
+                    cell_type: 'code',
+                    id: 'thickness-cell',
+                    source: ['# log scale thickness\nthickness = 10  # cm\n'],
+                    metadata: {},
+                    outputs: [],
+                    execution_count: null
+                },
+                {
+                    cell_type: 'code',
+                    id: 'material-cell',
+                    source: ['material = "concrete"  # choose material\n'],
+                    metadata: {},
+                    outputs: [],
+                    execution_count: null
+                },
+                {
+                    cell_type: 'code',
+                    id: 'reflect-cell',
+                    source: ['reflect = False\n'],
+                    metadata: {},
+                    outputs: [],
+                    execution_count: null
+                }
+            ],
+            metadata: { kernelspec: { name: 'python3', language: 'python', display_name: 'Python 3' } },
+            nbformat: 4,
+            nbformat_minor: 5
+        };
+    }
+
+    function mixedSet() {
+        const base = mixedDocument();
+        const created = createDeclaredParameterSet(base, 'scientific-controls', '1', [
+            {
+                cellId: 'thickness-cell',
+                name: 'thickness',
+                label: 'Thickness',
+                unit: 'cm',
+                min: 1,
+                max: 100,
+                step: 1,
+                scale: 'log',
+                group: 'Shield'
+            },
+            {
+                type: 'choice',
+                cellId: 'material-cell',
+                name: 'material',
+                label: 'Material',
+                unit: 'material',
+                group: 'Shield',
+                options: [
+                    { value: 'concrete', label: 'Concrete' },
+                    { value: 'steel', label: 'Steel' }
+                ]
+            },
+            {
+                type: 'boolean',
+                cellId: 'reflect-cell',
+                name: 'reflect',
+                label: 'Reflective boundary',
+                group: 'Boundary',
+                trueLabel: 'On',
+                falseLabel: 'Off'
+            }
+        ]);
+        if (!created.ok) {
+            throw new Error(created.issue.message);
+        }
+        return { base, created };
+    }
+
+    it('parses boolean and quoted-string literals without executing source and keeps numeric parsing strict', () => {
+        expect(parseParameterAssignment('material = "steel"').ok).toBe(false);
+        const doubleQuoted = parseParameterValueAssignment('material = "steel"  # comment\n');
+        expect(doubleQuoted.ok).toBe(true);
+        if (doubleQuoted.ok) {
+            expect(doubleQuoted.assignment).toMatchObject({
+                kind: 'string',
+                name: 'material',
+                value: 'steel',
+                quote: '"',
+                literal: '"steel"'
+            });
+            expect('material = "steel"  # comment\n'.slice(doubleQuoted.assignment.literalStart, doubleQuoted.assignment.literalEnd)).toBe(
+                '"steel"'
+            );
+        }
+        const singleQuoted = parseParameterValueAssignment("material = 'steel'  # comment\n");
+        expect(singleQuoted.ok && singleQuoted.assignment.kind === 'string' && singleQuoted.assignment.quote).toBe("'");
+        expect(doubleQuoted.ok && singleQuoted.ok && doubleQuoted.assignment.sourceVersion === singleQuoted.assignment.sourceVersion).toBe(
+            true
+        );
+        const trueAssignment = parseParameterValueAssignment('reflect = True\n');
+        const falseAssignment = parseParameterValueAssignment('reflect = False\n');
+        expect(trueAssignment.ok && trueAssignment.assignment).toMatchObject({ kind: 'boolean', value: true, literal: 'True' });
+        expect(falseAssignment.ok && falseAssignment.assignment).toMatchObject({ kind: 'boolean', value: false, literal: 'False' });
+        expect(
+            trueAssignment.ok && falseAssignment.ok && trueAssignment.assignment.sourceVersion === falseAssignment.assignment.sourceVersion
+        ).toBe(true);
+        expect(computeParameterSourceVersion('material = "steel"')).toBeDefined();
+        for (const rejected of [
+            'x = b"steel"',
+            'x = "escaped\\n"',
+            "x = '''multi'''",
+            'x = 1 + 2',
+            'x = True\ny = False',
+            'x = true',
+            'x = "unterminated'
+        ]) {
+            expect(parseParameterValueAssignment(rejected).ok, rejected).toBe(false);
+        }
+    });
+
+    it('creates, injects and resolves schema 2 controls while pure numeric recipes remain schema 1', () => {
+        const { base, created } = mixedSet();
+        expect(created.set.schemaVersion).toBe(NUKE_NOTEBOOK_PARAMETERS_SCHEMA_VERSION);
+        expect(created.set.declarations).toHaveLength(3);
+        const injected = injectOptionalParameters(base, created.set);
+        const resolved = resolveDeclaredParameters(injected.metadata, liveCells(injected));
+        expect(resolved.issues).toEqual([]);
+        expect(resolved.parameters).toHaveLength(3);
+        const [thickness, material, reflect] = resolved.parameters;
+        expect(thickness).toMatchObject({
+            type: 'number',
+            name: 'thickness',
+            value: 10,
+            unit: 'cm',
+            scale: 'log',
+            group: 'Shield',
+            min: 1,
+            max: 100,
+            step: 1
+        });
+        expect(material).toMatchObject({
+            type: 'choice',
+            name: 'material',
+            value: 'concrete',
+            unit: 'material',
+            group: 'Shield',
+            options: [
+                { value: 'concrete', label: 'Concrete' },
+                { value: 'steel', label: 'Steel' }
+            ]
+        });
+        expect(reflect).toMatchObject({
+            type: 'boolean',
+            name: 'reflect',
+            value: false,
+            group: 'Boundary',
+            trueLabel: 'On',
+            falseLabel: 'Off'
+        });
+        expect(material.unit).toBe('material');
+        expect('min' in material).toBe(false);
+
+        const numericOnly = createDeclaredParameterSet(base, 'numeric-only', '1', [
+            { cellId: 'thickness-cell', name: 'thickness', label: 'Thickness', unit: 'cm', min: 1, max: 100, step: 1 }
+        ]);
+        expect(numericOnly.ok && numericOnly.set.schemaVersion).toBe(1);
+
+        const wrapped = { nbformat: 4, metadata: injected.metadata };
+        expect(resolveDeclaredParameters(wrapped, liveCells(injected)).parameters).toHaveLength(3);
+    });
+
+    it('edits choice, boolean and log-number literals in place and rejects invalid values', () => {
+        const { base, created } = mixedSet();
+        const injected = injectOptionalParameters(base, created.set);
+        const cells = liveCells(injected);
+        const resolved = resolveDeclaredParameters(injected.metadata, cells);
+        const material = resolved.parameters.find((entry) => entry.name === 'material');
+        const reflect = resolved.parameters.find((entry) => entry.name === 'reflect');
+        const thickness = resolved.parameters.find((entry) => entry.name === 'thickness');
+        expect(material?.type).toBe('choice');
+        expect(reflect?.type).toBe('boolean');
+        expect(thickness?.type).toBe('number');
+        if (!material || !reflect || !thickness) {
+            return;
+        }
+        const editChoice = prepareParameterEdit(
+            injected.metadata,
+            cells,
+            {
+                cellId: material.cellId,
+                name: material.name,
+                sourceVersion: material.sourceVersion,
+                cellHandle: material.cellHandle,
+                expectedValue: material.value
+            },
+            'steel'
+        );
+        expect(editChoice.ok).toBe(true);
+        if (editChoice.ok) {
+            expect(editChoice.edit.literal).toBe('"steel"');
+            expect(editChoice.edit.newSource).toBe('material = "steel"  # choose material\n');
+        }
+        expect(
+            prepareParameterEdit(
+                injected.metadata,
+                cells,
+                {
+                    cellId: material.cellId,
+                    name: material.name,
+                    sourceVersion: material.sourceVersion,
+                    expectedValue: material.value
+                },
+                'plastic'
+            )
+        ).toMatchObject({ ok: false, issue: { code: 'value-not-allowed' } });
+
+        const editBoolean = prepareParameterEdit(
+            injected.metadata,
+            cells,
+            {
+                cellId: reflect.cellId,
+                name: reflect.name,
+                sourceVersion: reflect.sourceVersion,
+                cellHandle: reflect.cellHandle,
+                expectedValue: reflect.value
+            },
+            true
+        );
+        expect(editBoolean.ok).toBe(true);
+        if (editBoolean.ok) {
+            expect(editBoolean.edit.literal).toBe('True');
+            expect(editBoolean.edit.newSource).toBe('reflect = True\n');
+        }
+        expect(
+            prepareParameterEdit(
+                injected.metadata,
+                cells,
+                {
+                    cellId: reflect.cellId,
+                    name: reflect.name,
+                    sourceVersion: reflect.sourceVersion,
+                    expectedValue: reflect.value
+                },
+                'True'
+            )
+        ).toMatchObject({ ok: false, issue: { code: 'invalid-value' } });
+
+        const editNumber = prepareParameterEdit(
+            injected.metadata,
+            cells,
+            {
+                cellId: thickness.cellId,
+                name: thickness.name,
+                sourceVersion: thickness.sourceVersion,
+                cellHandle: thickness.cellHandle,
+                expectedValue: thickness.value
+            },
+            25
+        );
+        expect(editNumber.ok).toBe(true);
+        if (editNumber.ok) {
+            expect(editNumber.edit.newSource).toBe('# log scale thickness\nthickness = 25  # cm\n');
+        }
+
+        const staleCells = cells.map((cell) => (cell.id === 'material-cell' ? { ...cell, source: 'material = "steel"\n' } : cell));
+        expect(
+            prepareParameterEdit(
+                injected.metadata,
+                staleCells,
+                {
+                    cellId: material.cellId,
+                    name: material.name,
+                    sourceVersion: material.sourceVersion,
+                    expectedValue: material.value
+                },
+                'steel'
+            )
+        ).toMatchObject({ ok: false, issue: { code: 'source-version-mismatch' } });
+    });
+
+    it('rejects invalid schema 2 declarations, source type mismatches, missing options and bad log bounds', () => {
+        const validSource = 'material = "concrete"\n';
+        const withV2 = (declarations: unknown[]) => ({
+            [NUKE_NOTEBOOK_METADATA_NAMESPACE]: {
+                version: NUKE_NOTEBOOK_PARAMETERS_VERSION,
+                parameters: {
+                    schemaVersion: 2,
+                    recipeId: 'recipe',
+                    recipeVersion: '1',
+                    declarations
+                }
+            }
+        });
+        const numberDeclaration = {
+            cellId: 'material-cell',
+            name: 'material',
+            label: 'Material',
+            unit: 'cm',
+            type: 'number',
+            sourceVersion: computeParameterSourceVersion('material = 1\n'),
+            min: 0,
+            max: 10,
+            step: 1
+        };
+        const choiceDeclaration = {
+            cellId: 'material-cell',
+            name: 'material',
+            label: 'Material',
+            type: 'choice',
+            sourceVersion: computeParameterSourceVersion(validSource),
+            options: [
+                { value: 'concrete', label: 'Concrete' },
+                { value: 'steel', label: 'Steel' }
+            ]
+        };
+        const booleanDeclaration = {
+            cellId: 'reflect-cell',
+            name: 'reflect',
+            label: 'Reflect',
+            type: 'boolean',
+            sourceVersion: computeParameterSourceVersion('reflect = False\n')
+        };
+        expect(parseDeclaredParameterMetadata(withV2([choiceDeclaration])).set?.declarations[0]).toMatchObject({
+            type: 'choice'
+        });
+        expect(parseDeclaredParameterMetadata(withV2([{ ...booleanDeclaration }])).set?.declarations[0]).toMatchObject({
+            type: 'boolean'
+        });
+        expect(parseDeclaredParameterMetadata(withV2([numberDeclaration])).set?.declarations[0]).toMatchObject({
+            type: 'number',
+            min: 0,
+            max: 10
+        });
+        expect(parseDeclaredParameterMetadata(withV2([{ ...numberDeclaration, min: 0, scale: 'log' }])).issues[0].code).toBe(
+            'invalid-declaration'
+        );
+        expect(parseDeclaredParameterMetadata(withV2([{ ...numberDeclaration, scale: 'sqrt' }])).issues[0].code).toBe(
+            'invalid-declaration'
+        );
+        expect(parseDeclaredParameterMetadata(withV2([{ ...numberDeclaration, unit: undefined }])).issues[0].code).toBe(
+            'invalid-declaration'
+        );
+        expect(parseDeclaredParameterMetadata(withV2([{ ...choiceDeclaration, options: [{ value: 'concrete' }] }])).issues[0].code).toBe(
+            'invalid-declaration'
+        );
+        expect(
+            parseDeclaredParameterMetadata(
+                withV2([
+                    {
+                        ...choiceDeclaration,
+                        options: [{ value: 'concrete' }, { value: 'concrete' }]
+                    }
+                ])
+            ).issues[0].code
+        ).toBe('invalid-declaration');
+        expect(
+            parseDeclaredParameterMetadata(
+                withV2([
+                    {
+                        ...choiceDeclaration,
+                        options: [{ value: 'concrete' }, { value: 'bad"quote' }]
+                    }
+                ])
+            ).issues[0].code
+        ).toBe('invalid-declaration');
+        expect(parseDeclaredParameterMetadata(withV2([{ ...booleanDeclaration, extra: true }])).issues[0].code).toBe('unsupported-schema');
+        expect(parseDeclaredParameterMetadata(withV2([{ ...booleanDeclaration, trueLabel: '' }])).issues[0].code).toBe(
+            'invalid-declaration'
+        );
+        expect(
+            parseDeclaredParameterMetadata({
+                [NUKE_NOTEBOOK_METADATA_NAMESPACE]: {
+                    version: NUKE_NOTEBOOK_PARAMETERS_VERSION,
+                    parameters: {
+                        schemaVersion: 1,
+                        recipeId: 'recipe',
+                        recipeVersion: '1',
+                        declarations: [
+                            {
+                                ...numberDeclaration,
+                                type: 'choice',
+                                min: undefined,
+                                max: undefined,
+                                step: undefined,
+                                options: choiceDeclaration.options
+                            }
+                        ]
+                    }
+                }
+            }).issues[0].code
+        ).toBe('unsupported-schema');
+
+        const cells: ParameterCellLike[] = [
+            {
+                handle: 1,
+                id: 'material-cell',
+                source: 'material = 1\n',
+                cellKind: 2,
+                language: 'python',
+                cellType: 'code'
+            }
+        ];
+        const typeMismatch = resolveDeclaredParameters(
+            withV2([{ ...choiceDeclaration, sourceVersion: computeParameterSourceVersion('material = 1\n') }]),
+            cells
+        );
+        expect(typeMismatch.parameters).toEqual([]);
+        expect(typeMismatch.issues[0].code).toBe('type-mismatch');
+
+        const notAllowedSource = 'material = "plastic"\n';
+        const notAllowed = resolveDeclaredParameters(
+            withV2([{ ...choiceDeclaration, sourceVersion: computeParameterSourceVersion(notAllowedSource) }]),
+            [{ ...cells[0], source: notAllowedSource }]
+        );
+        expect(notAllowed.issues[0].code).toBe('value-not-allowed');
     });
 });

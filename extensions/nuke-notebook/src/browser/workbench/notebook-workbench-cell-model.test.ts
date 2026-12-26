@@ -64,7 +64,8 @@ import {
     moveCell,
     moveCellToolbarFocus,
     openCellMenu,
-    resolveCellToolbarActiveKey
+    resolveCellToolbarActiveKey,
+    setCellTags
 } from './notebook-workbench-cell-model';
 
 class FakeCell {
@@ -823,6 +824,31 @@ describe('workbench cell operations', () => {
         const copy = firstEdit(model).cells[0] as CellData;
         expect(copy.metadata?.id).toBe('cell-copy');
         expect(copy.metadata?.metadata).toEqual({ tags: [] });
+    });
+
+    it('applies cell tags as one undoable metadata edit and refuses read-only models', () => {
+        const cell = new FakeCell(0, {
+            source: 'x = 1',
+            metadata: { id: 'tagged', metadata: { tags: ['old'], custom: { keep: true } }, attachments: { 'a.txt': {} } }
+        });
+        const model = new FakeNotebookModel([cell]);
+        expect(setCellTags(asModel(model), asCell(cell), ['parameters', 'tutorial'])).toEqual({ applied: true });
+        const edit = firstEdit(model);
+        expect(edit).toMatchObject({
+            editType: CellEditType.Metadata,
+            index: 0,
+            metadata: {
+                id: 'tagged',
+                metadata: { tags: ['parameters', 'tutorial'], custom: { keep: true } },
+                attachments: { 'a.txt': {} }
+            }
+        });
+        const readOnly = new FakeNotebookModel([new FakeCell(1, { source: 'y = 2' })], { readOnly: true });
+        expect(setCellTags(asModel(readOnly), asCell(readOnly.cells[0]), ['x'])).toEqual({
+            applied: false,
+            reason: WORKBENCH_CELL_READ_ONLY_REASON
+        });
+        expect(readOnly.recordedEdits).toHaveLength(0);
     });
 
     it('does not mutate read-only models or resolve missing cells for duplicate', () => {

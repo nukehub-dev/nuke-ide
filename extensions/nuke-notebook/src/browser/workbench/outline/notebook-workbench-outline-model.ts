@@ -234,6 +234,9 @@ function nodeMatchesFilter(node: OutlineNode, normalizedFilter: string): boolean
     if (title.includes(normalizedFilter)) {
         return true;
     }
+    if (node.tags?.some((tag) => tag.toLowerCase().includes(normalizedFilter))) {
+        return true;
+    }
     return node.kind === 'cell' && `#${node.cellHandle}`.includes(normalizedFilter);
 }
 

@@ -43,6 +43,7 @@ function createBackend(overrides: Partial<NukePythonBackendServiceInterface> = {
         complete: vi.fn(async () => ({ ok: true, items: [] })),
         hover: vi.fn(async () => ({ ok: true, contents: [] })),
         definition: vi.fn(async () => ({ ok: true, locations: [] })),
+        signature: vi.fn(async () => ({ ok: true, signatures: [] })),
         startLanguageServer: vi.fn(async () => ({ ok: true })),
         stopLanguageServer: vi.fn(async () => ({ ok: true, stopped: false })),
         getLanguageServerStatus: vi.fn(async () => ({ ok: true, status: { state: 'stopped' as const } })),
@@ -115,6 +116,8 @@ describe('NukePythonFrontendService', () => {
         expect(backend.hover).toHaveBeenCalledWith(intelligenceRequest);
         expect(await service.definition(intelligenceRequest)).toEqual({ ok: true, locations: [] });
         expect(backend.definition).toHaveBeenCalledWith(intelligenceRequest);
+        expect(await service.signature(intelligenceRequest)).toEqual({ ok: true, signatures: [] });
+        expect(backend.signature).toHaveBeenCalledWith(intelligenceRequest);
 
         outputDisposable.dispose();
         exitDisposable.dispose();

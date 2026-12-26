@@ -13,7 +13,10 @@ vi.mock('@theia/notebook/lib/browser/service/notebook-execution-state-service', 
 vi.mock('@theia/workspace/lib/browser', () => ({ WorkspaceService: class WorkspaceService {} }));
 vi.mock('@theia/workspace/lib/browser/workspace-trust-service', () => ({ WorkspaceTrustService: class WorkspaceTrustService {} }));
 vi.mock('@theia/core/lib/common/message-service', () => ({ MessageService: class MessageService {} }));
-vi.mock('@theia/core/lib/common/quick-pick-service', () => ({ QuickPickService: Symbol('QuickPickService') }));
+vi.mock('@theia/core/lib/common/quick-pick-service', () => ({
+    QuickPickService: Symbol('QuickPickService'),
+    QuickInputService: Symbol('QuickInputService')
+}));
 vi.mock('nuke-core/lib/browser/services', () => ({ NukeCoreService: class NukeCoreService {} }));
 
 import { CellExecutionUpdateType, CellKind, CellUri, NotebookCellExecutionState } from '@theia/notebook/lib/common';
@@ -21,7 +24,7 @@ import type { CellExecuteUpdate, CellExecutionComplete } from '@theia/notebook/l
 import { Disposable, Emitter, URI } from '@theia/core/lib/common';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import type { NotebookReadiness, NotebookReadinessRequest, PythonTargetRef } from 'nuke-core/lib/common/python-target-protocol';
-import { NUKE_NOTEBOOK_SCHEMA_VERSION } from '../common/nuke-notebook-protocol';
+import { NOTEBOOK_LIMITS, NUKE_NOTEBOOK_SCHEMA_VERSION } from '../common/nuke-notebook-protocol';
 import type {
     ExecuteBatchRequest,
     ExecuteBatchResult,
@@ -30,6 +33,7 @@ import type {
     NukeNotebookBackendServiceInterface,
     NotebookError,
     NotebookEventPayload,
+    NotebookInputReplyRequest,
     NotebookServerEvent,
     SessionActionRequest,
     StartSessionRequest,
@@ -272,6 +276,7 @@ class FakeBackend implements NukeNotebookBackendServiceInterface, BackendEvents 
         ok: true,
         runId: request.runId
     }));
+    readonly inputReply = vi.fn(async (_request: NotebookInputReplyRequest) => ({ ok: true }));
     readonly inspectVariables = vi.fn(async (_request: InspectVariablesRequest): Promise<InspectVariablesResult> => ({
         schemaVersion: 1,
         ok: true,
@@ -343,6 +348,7 @@ interface Harness {
     nukeCore: FakeNukeCore;
     messageService: { warn: ReturnType<typeof vi.fn>; info: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
     quickPick: { show: ReturnType<typeof vi.fn> };
+    quickInput: { input: ReturnType<typeof vi.fn>; hide: ReturnType<typeof vi.fn> };
     trustService: { getWorkspaceTrust: ReturnType<typeof vi.fn> };
     workspaceService: { tryGetRoots: () => unknown[]; workspace: undefined };
     uri: URI;
@@ -369,6 +375,7 @@ function createHarness(cells: FakeCell[] = [new FakeCell(1, 'x = 1'), new FakeCe
         error: vi.fn(async () => undefined)
     };
     const quickPick = { show: vi.fn(async () => ({ label: 'Run', id: 'run' })) };
+    const quickInput = { input: vi.fn(async () => 'blue'), hide: vi.fn() };
     const trustService = { getWorkspaceTrust: vi.fn(async () => true) };
     const workspaceService = {
         tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
@@ -386,6 +393,7 @@ function createHarness(cells: FakeCell[] = [new FakeCell(1, 'x = 1'), new FakeCe
     internals.workspaceTrustService = trustService;
     internals.messageService = messageService;
     internals.quickPickService = quickPick;
+    internals.quickInputService = quickInput;
     (service as unknown as { init(): void }).init();
 
     const sessionSequences = new Map<string, number>();
@@ -419,6 +427,7 @@ function createHarness(cells: FakeCell[] = [new FakeCell(1, 'x = 1'), new FakeCe
         nukeCore,
         messageService,
         quickPick,
+        quickInput,
         trustService,
         workspaceService,
         uri,
@@ -1158,8 +1167,8 @@ describe('NotebookSessionService', () => {
             schemaVersion: 1,
             ok: true,
             variables: [
-                { name: 'alpha', type: 'int' },
-                { name: 'items', type: 'list' }
+                { name: 'alpha', type: 'int', typeName: 'int', preview: '7' },
+                { name: 'items', type: 'list', typeName: 'list', preview: '3 items' }
             ],
             totalCount: 2,
             truncated: false,
@@ -1182,8 +1191,8 @@ describe('NotebookSessionService', () => {
         const snapshot = service.getVariableSnapshot(uri);
         expect(snapshot).toMatchObject({
             variables: [
-                { name: 'alpha', type: 'int' },
-                { name: 'items', type: 'list' }
+                { name: 'alpha', type: 'int', typeName: 'int', preview: '7' },
+                { name: 'items', type: 'list', typeName: 'list', preview: '3 items' }
             ],
             totalCount: 2,
             truncated: false,
@@ -1198,6 +1207,61 @@ describe('NotebookSessionService', () => {
         // Views are isolated copies.
         (snapshot!.variables[0] as { name: string }).name = 'mutated';
         expect(service.getVariableSnapshot(uri)?.variables[0].name).toBe('alpha');
+    });
+
+    it('propagates truncated value and summary variable details and treats malformed truncation flags as false', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri } = harness;
+        await service.startSessionForNotebook(uri, TARGET_A);
+
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            detail: { name: 'label', typeName: 'str', kind: 'value', text: 'abcd…', truncated: true },
+            snapshotSequence: 2,
+            generation: 1
+        });
+        await expect(service.inspectVariableDetail(uri, 'label')).resolves.toEqual({
+            ok: true,
+            detail: { name: 'label', typeName: 'str', kind: 'value', text: 'abcd…', truncated: true }
+        });
+        expect(backend.inspectVariables.mock.calls[0][0]).toMatchObject({ variableName: 'label' });
+
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            detail: {
+                name: 'huge',
+                typeName: 'int',
+                kind: 'summary',
+                text: 'Numeric preview disabled for this array; showing shape and dtype only.',
+                truncated: true
+            },
+            snapshotSequence: 2,
+            generation: 1
+        });
+        await expect(service.inspectVariableDetail(uri, 'huge')).resolves.toMatchObject({
+            ok: true,
+            detail: {
+                name: 'huge',
+                typeName: 'int',
+                kind: 'summary',
+                text: 'Numeric preview disabled for this array; showing shape and dtype only.',
+                truncated: true
+            }
+        });
+
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            detail: { name: 'malformed', kind: 'value', text: 'x', truncated: 'yes' },
+            snapshotSequence: 2,
+            generation: 1
+        } as unknown as InspectVariablesResult);
+        await expect(service.inspectVariableDetail(uri, 'malformed')).resolves.toMatchObject({
+            ok: true,
+            detail: { name: 'malformed', kind: 'value', text: 'x', truncated: false }
+        });
     });
 
     it('marks snapshots stale after runs, edits, restarts and trust changes and rejects busy or malformed inspection', async () => {
@@ -1395,6 +1459,178 @@ describe('NotebookSessionService', () => {
         await expect(service.inspectVariables(uri)).resolves.toMatchObject({
             ok: false,
             error: { code: 'unsupported' }
+        });
+    });
+
+    it('prompts for interactive input during execution and replies with the entered value', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri, emit, quickInput } = harness;
+        backend.executeBatch.mockImplementation(async (request) => {
+            const session = request.session;
+            const handle = request.cells[0].cell.handle;
+            emit({ kind: 'executionInput', runId: request.runId, cellHandle: handle, executionCount: 1 }, session);
+            emit(
+                {
+                    kind: 'inputRequest',
+                    runId: request.runId,
+                    cellHandle: handle,
+                    inputId: 'input-1',
+                    prompt: 'Name?',
+                    password: false
+                },
+                session
+            );
+            await vi.waitFor(() => expect(backend.inputReply).toHaveBeenCalled());
+            emit({ kind: 'cellFinished', runId: request.runId, cellHandle: handle, status: 'ok', executionCount: 1 }, session);
+            return { ok: true, runId: request.runId };
+        });
+
+        const execution = harness.executionState.execution(uri, 1);
+        await service.executeCellsFromKernel(uri, [1], { id: 'kernel-a', target: TARGET_A });
+        expect(quickInput.input).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: 'Notebook input',
+                prompt: 'Name?',
+                placeHolder: 'Enter value',
+                password: false
+            })
+        );
+        const call = backend.inputReply.mock.calls[0][0];
+        expect(call).toMatchObject({ inputId: 'input-1', value: 'blue' });
+        expect(call.document.uri).toBe(uri.toString());
+        expect(execution.completeCount).toBe(1);
+    });
+
+    it('cancels an open interactive input prompt when the cell is interrupted', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri, emit, quickInput } = harness;
+        let releaseInput: ((value: string | undefined) => void) | undefined;
+        quickInput.input.mockImplementationOnce(
+            () =>
+                new Promise<string | undefined>((resolve) => {
+                    releaseInput = resolve;
+                })
+        );
+        backend.executeBatch.mockImplementation(async (request) => {
+            const session = request.session;
+            const handle = request.cells[0].cell.handle;
+            emit(
+                {
+                    kind: 'inputRequest',
+                    runId: request.runId,
+                    cellHandle: handle,
+                    inputId: 'input-2',
+                    prompt: 'Secret?',
+                    password: true
+                },
+                session
+            );
+            await vi.waitFor(() => expect(quickInput.input).toHaveBeenCalled());
+            await service.interruptNotebook(uri);
+            releaseInput?.(undefined);
+            emit({ kind: 'cellFinished', runId: request.runId, cellHandle: handle, status: 'interrupted' }, session);
+            return { ok: false, runId: request.runId };
+        });
+
+        await service.executeCellsFromKernel(uri, [1], { id: 'kernel-a', target: TARGET_A });
+        expect(backend.inputReply).not.toHaveBeenCalled();
+        expect(quickInput.hide).toHaveBeenCalled();
+    });
+
+    it('retains an oversized interactive input prompt for correction instead of leaving the kernel waiting', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri, emit, quickInput } = harness;
+        const oversized = 'x'.repeat(NOTEBOOK_LIMITS.maxInputBytes + 1);
+        quickInput.input.mockResolvedValueOnce(oversized).mockResolvedValueOnce('corrected');
+        backend.executeBatch.mockImplementation(async (request) => {
+            const session = request.session;
+            const handle = request.cells[0].cell.handle;
+            emit({ kind: 'executionInput', runId: request.runId, cellHandle: handle, executionCount: 1 }, session);
+            emit(
+                {
+                    kind: 'inputRequest',
+                    runId: request.runId,
+                    cellHandle: handle,
+                    inputId: 'input-big',
+                    prompt: 'Secret?',
+                    password: true
+                },
+                session
+            );
+            await vi.waitFor(() => expect(backend.inputReply).toHaveBeenCalled());
+            emit({ kind: 'cellFinished', runId: request.runId, cellHandle: handle, status: 'ok', executionCount: 1 }, session);
+            return { ok: true, runId: request.runId };
+        });
+
+        await service.executeCellsFromKernel(uri, [1], { id: 'kernel-a', target: TARGET_A });
+        expect(quickInput.input).toHaveBeenCalledTimes(2);
+        const firstOptions = quickInput.input.mock.calls[0][0] as {
+            validateInput: (input: string) => Promise<string | undefined>;
+        };
+        await expect(firstOptions.validateInput(oversized)).resolves.toContain('64 KiB');
+        await expect(firstOptions.validateInput('corrected')).resolves.toBeUndefined();
+        const secondOptions = quickInput.input.mock.calls[1][0] as { prompt: string; value?: string; password: boolean };
+        expect(secondOptions.prompt).toContain('64 KiB');
+        expect(secondOptions.value).toBe(oversized);
+        expect(secondOptions.password).toBe(true);
+        expect(backend.inputReply).toHaveBeenCalledTimes(1);
+        expect(backend.inputReply.mock.calls[0][0]).toMatchObject({ inputId: 'input-big', value: 'corrected' });
+        expect(harness.messageService.warn).not.toHaveBeenCalled();
+    });
+
+    it('reports structured success, failure, skipped and cancelled execution outcomes', async () => {
+        const harness = makeHarness([new FakeCell(1, 'ok'), new FakeCell(2, 'boom'), new FakeCell(3, 'after')]);
+        const { backend, service, uri, emit } = harness;
+        backend.executeBatch.mockImplementationOnce(async (request) => {
+            const handle = request.cells[0].cell.handle;
+            emit({ kind: 'cellFinished', runId: request.runId, cellHandle: handle, status: 'ok', executionCount: 1 }, request.session);
+            return { ok: true, runId: request.runId };
+        });
+        await expect(service.executeCellsWithOutcome(uri, [1], { id: 'kernel-a', target: TARGET_A })).resolves.toEqual({
+            ok: true,
+            status: 'ok',
+            items: [{ handle: 1, status: 'ok' }]
+        });
+
+        backend.executeBatch.mockImplementationOnce(async (request) => {
+            const handle = request.cells[0].cell.handle;
+            emit(
+                {
+                    kind: 'cellFinished',
+                    runId: request.runId,
+                    cellHandle: handle,
+                    status: 'error',
+                    error: { code: 'unsupported', message: 'ValueError: bad row', retryable: false, terminal: false }
+                },
+                request.session
+            );
+            return { ok: true, runId: request.runId };
+        });
+        const failed = await service.executeCellsWithOutcome(uri, [2, 3], { id: 'kernel-a', target: TARGET_A });
+        expect(failed.ok).toBe(false);
+        expect(failed.status).toBe('failed');
+        expect(failed.items).toHaveLength(2);
+        expect(failed.items[0]).toMatchObject({ handle: 2, status: 'failed', error: { message: 'ValueError: bad row' } });
+        expect(failed.items[1]).toMatchObject({ handle: 3, status: 'skipped' });
+        expect(backend.executeBatch).toHaveBeenCalledTimes(2);
+
+        const cancelledHarness = makeHarness([new FakeCell(1, 'ok')]);
+        cancelledHarness.quickPick.show.mockResolvedValueOnce(undefined);
+        await expect(
+            cancelledHarness.service.executeCellsWithOutcome(cancelledHarness.uri, [1], { id: 'kernel-a', target: TARGET_A })
+        ).resolves.toEqual({
+            ok: false,
+            status: 'cancelled',
+            items: [{ handle: 1, status: 'cancelled' }]
+        });
+
+        const skippedHarness = makeHarness([new FakeCell(1, 'plain', 'plaintext')]);
+        await expect(
+            skippedHarness.service.executeCellsWithOutcome(skippedHarness.uri, [1], { id: 'kernel-a', target: TARGET_A })
+        ).resolves.toEqual({
+            ok: false,
+            status: 'skipped',
+            items: [{ handle: 1, status: 'skipped' }]
         });
     });
 

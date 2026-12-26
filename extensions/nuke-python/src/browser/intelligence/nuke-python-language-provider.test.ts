@@ -38,7 +38,8 @@ const mocks = vi.hoisted(() => {
         providers,
         registerCompletionItemProvider: register('completion'),
         registerHoverProvider: register('hover'),
-        registerDefinitionProvider: register('definition')
+        registerDefinitionProvider: register('definition'),
+        registerSignatureHelpProvider: register('signature')
     };
 });
 
@@ -68,7 +69,8 @@ vi.mock('@theia/monaco-editor-core', () => {
             },
             registerCompletionItemProvider: mocks.registerCompletionItemProvider,
             registerHoverProvider: mocks.registerHoverProvider,
-            registerDefinitionProvider: mocks.registerDefinitionProvider
+            registerDefinitionProvider: mocks.registerDefinitionProvider,
+            registerSignatureHelpProvider: mocks.registerSignatureHelpProvider
         }
     };
 });
@@ -82,6 +84,27 @@ vi.mock('@theia/core/lib/common/uri', () => ({
             return this.value;
         }
     }
+}));
+vi.mock('@theia/notebook/lib/common', () => ({
+    CellKind: { Code: 2, Markup: 1 },
+    CellUri: {
+        parse: (uri: { toString(): string }) => {
+            const value = uri.toString();
+            const match = /#cell-(\d+)$/.exec(value);
+            if (!match) {
+                return undefined;
+            }
+            const notebook = value.replace('vscode-notebook-cell:', 'file:').replace(/#cell-\d+$/, '');
+            return {
+                handle: Number(match[1]),
+                notebook: { toString: () => notebook }
+            };
+        }
+    }
+}));
+vi.mock('@theia/notebook/lib/browser/service/notebook-service', () => ({ NotebookService: class NotebookService {} }));
+vi.mock('@theia/notebook/lib/browser/service/notebook-kernel-service', () => ({
+    NotebookKernelService: class NotebookKernelService {}
 }));
 vi.mock('../nuke-python-frontend-service', () => ({ NukePythonFrontendService: class NukePythonFrontendService {} }));
 vi.mock('nuke-core/lib/browser/services', () => ({ NukeCoreService: class NukeCoreService {} }));
@@ -99,7 +122,20 @@ function createHarness() {
             items: [{ label: 'sum', kind: 'function', detail: 'def sum', documentation: 'Sum values', insertText: 'sum' }]
         })),
         hover: vi.fn(async () => ({ ok: true, contents: ['def sum(...)'] })),
-        definition: vi.fn(async () => ({ ok: true, locations: [{ filePath: '/workspace/mod.py', line: 4, column: 2 }] }))
+        definition: vi.fn(async () => ({ ok: true, locations: [{ filePath: '/workspace/mod.py', line: 4, column: 2 }] })),
+        signature: vi.fn(async () => ({
+            ok: true,
+            signatures: [
+                {
+                    label: 'sum(iterable, start=0)',
+                    documentation: 'Sum values',
+                    parameters: [{ label: 'iterable' }, { label: 'start=0' }],
+                    activeParameter: 1
+                }
+            ],
+            activeSignature: 0,
+            activeParameter: 1
+        }))
     };
     const provider = new NukePythonLanguageProvider();
     Object.assign(provider as unknown as Record<string, unknown>, {
@@ -130,6 +166,7 @@ beforeEach(() => {
     mocks.registerCompletionItemProvider.mockClear();
     mocks.registerHoverProvider.mockClear();
     mocks.registerDefinitionProvider.mockClear();
+    mocks.registerSignatureHelpProvider.mockClear();
 });
 
 describe('NukePythonLanguageProvider', () => {
@@ -139,6 +176,7 @@ describe('NukePythonLanguageProvider', () => {
         expect(mocks.registerCompletionItemProvider).toHaveBeenCalledWith('python', expect.any(Object));
         expect(mocks.registerHoverProvider).toHaveBeenCalledWith('python', expect.any(Object));
         expect(mocks.registerDefinitionProvider).toHaveBeenCalledWith('python', expect.any(Object));
+        expect(mocks.registerSignatureHelpProvider).toHaveBeenCalledWith('python', expect.any(Object));
 
         const completion = mocks.providers.completion as {
             provideCompletionItems: (
@@ -183,15 +221,56 @@ describe('NukePythonLanguageProvider', () => {
         expect(locations?.[0].uri.filePath).toBe('/workspace/mod.py');
         expect(locations?.[0].range.startLineNumber).toBe(4);
         expect(locations?.[0].range.startColumn).toBe(2);
+
+        const signature = mocks.providers.signature as {
+            provideSignatureHelp: (
+                model: unknown,
+                position: unknown,
+                token: unknown
+            ) => Promise<{ value: { signatures: { label: string; parameters: { label: string }[] }[]; activeParameter: number } } | null>;
+        };
+        const signatureHelp = await signature.provideSignatureHelp(model, position, token);
+        expect(frontend.signature).toHaveBeenCalledWith({
+            targetId: TARGET.id,
+            targetRevision: TARGET.revision,
+            source: 'import math\nsum',
+            line: 2,
+            column: 4,
+            filePath: '/workspace/app.py',
+            cwd: '/workspace'
+        });
+        expect(signatureHelp?.value.signatures[0].label).toBe('sum(iterable, start=0)');
+        expect(signatureHelp?.value.activeParameter).toBe(1);
         provider.dispose();
     });
 
-    it('does not answer notebook-cell models with the Core-selected file target', async () => {
+    it('answers notebook cells with the selected notebook target and prior Python cells', async () => {
         const { provider, frontend } = createHarness();
+        const cells = [
+            { handle: 1, cellKind: 2, language: 'python', text: 'thickness = 20.0', source: 'thickness = 20.0' },
+            { handle: 2, cellKind: 1, language: 'markdown', text: '# Notes', source: '# Notes' },
+            { handle: 3, cellKind: 2, language: 'python', text: '', source: '' }
+        ];
+        const notebookKernel = { target: TARGET };
+        Object.assign(provider as unknown as Record<string, unknown>, {
+            notebookService: {
+                getNotebookEditorModel: vi.fn((uri: { toString(): string }) => {
+                    if (uri.toString() !== 'file:///workspace/study.ipynb') {
+                        return undefined;
+                    }
+                    return { cells };
+                })
+            },
+            notebookKernelService: {
+                getSelectedNotebookKernel: vi.fn(() => notebookKernel),
+                getSelectedOrSuggestedKernel: vi.fn(() => notebookKernel)
+            }
+        });
         await provider.initialize();
         const notebookCellModel = {
-            ...model,
-            uri: { toString: () => 'vscode-notebook-cell:/workspace/study.ipynb#cell-1' }
+            uri: { toString: () => 'vscode-notebook-cell:///workspace/study.ipynb#cell-3' },
+            getValue: () => 'thickness',
+            getWordUntilPosition: () => ({ startColumn: 1, endColumn: 10 })
         };
         const completion = mocks.providers.completion as {
             provideCompletionItems: (
@@ -204,17 +283,23 @@ describe('NukePythonLanguageProvider', () => {
         const hover = mocks.providers.hover as {
             provideHover: (model: unknown, position: unknown, token: unknown) => Promise<unknown>;
         };
-        const definition = mocks.providers.definition as {
-            provideDefinition: (model: unknown, position: unknown, token: unknown) => Promise<unknown>;
+        const signature = mocks.providers.signature as {
+            provideSignatureHelp: (model: unknown, position: unknown, token: unknown) => Promise<unknown>;
         };
-        expect(await completion.provideCompletionItems(notebookCellModel, position, {}, token)).toEqual({ suggestions: [] });
-        expect(await hover.provideHover(notebookCellModel, position, token)).toBeNull();
-        expect(await definition.provideDefinition(notebookCellModel, position, token)).toBeNull();
-        expect(await provider.provideJediHover(notebookCellModel as never, position as never, token)).toBeNull();
-        expect(await provider.provideJediDefinition(notebookCellModel as never, position as never, token)).toBeNull();
-        expect(frontend.complete).not.toHaveBeenCalled();
-        expect(frontend.hover).not.toHaveBeenCalled();
-        expect(frontend.definition).not.toHaveBeenCalled();
+        const cellPosition = { lineNumber: 1, column: 10 };
+        await completion.provideCompletionItems(notebookCellModel, cellPosition, {}, token);
+        expect(frontend.complete).toHaveBeenCalledWith({
+            targetId: TARGET.id,
+            targetRevision: TARGET.revision,
+            source: 'thickness = 20.0\nthickness',
+            line: 2,
+            column: 10,
+            cwd: '/workspace'
+        });
+        await hover.provideHover(notebookCellModel, cellPosition, token);
+        expect(frontend.hover).toHaveBeenCalledWith(expect.objectContaining({ line: 2, column: 10 }));
+        await signature.provideSignatureHelp(notebookCellModel, cellPosition, token);
+        expect(frontend.signature).toHaveBeenCalledWith(expect.objectContaining({ line: 2, column: 10 }));
         provider.dispose();
     });
 

@@ -36,10 +36,10 @@
  * @module nuke-notebook/browser
  */
 
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, optional, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, DisposableCollection, Emitter, Event, URI } from '@theia/core/lib/common';
 import { MessageService } from '@theia/core/lib/common/message-service';
-import { QuickPickService } from '@theia/core/lib/common/quick-pick-service';
+import { QuickInputService, QuickPickService } from '@theia/core/lib/common/quick-pick-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { NotebookService } from '@theia/notebook/lib/browser/service/notebook-service';
@@ -74,6 +74,7 @@ import type {
     ExecuteBatchRequest,
     InspectVariablesResult,
     InspectedVariable,
+    InspectedVariableDetail,
     NukeNotebookBackendServiceInterface,
     NotebookError,
     NotebookErrorCode,
@@ -148,6 +149,29 @@ export interface InspectVariablesOutcome {
     readonly ok: boolean;
     readonly dropped?: boolean;
     readonly error?: NotebookError;
+    readonly detail?: InspectedVariableDetail;
+}
+
+export type NotebookExecutionItemStatus = 'ok' | 'failed' | 'skipped' | 'cancelled';
+
+export interface NotebookExecutionItemOutcome {
+    readonly handle: number;
+    readonly status: NotebookExecutionItemStatus;
+    readonly error?: NotebookError;
+}
+
+export interface NotebookExecutionOutcome {
+    readonly ok: boolean;
+    readonly status: NotebookExecutionItemStatus;
+    readonly items: readonly NotebookExecutionItemOutcome[];
+}
+
+interface PendingNotebookInput {
+    readonly inputId: string;
+    readonly runId: string;
+    readonly cellHandle: number;
+    readonly sessionId: string;
+    readonly generation: number;
 }
 
 interface PendingVariableInspection {
@@ -168,6 +192,8 @@ interface BatchItem {
     execution?: CellExecution;
     state: 'queued' | 'dispatching' | 'running' | 'done';
     cancelReason?: string;
+    outcome?: NotebookExecutionItemStatus;
+    outcomeError?: NotebookError;
 }
 
 interface QueuedBatch {
@@ -194,6 +220,8 @@ interface ActiveCell {
     staleNoticeAdded: boolean;
     receivedOutput: boolean;
     lastSuccess: boolean;
+    finalStatus?: CellFinishStatus;
+    finalError?: NotebookError;
     interruptTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -219,6 +247,7 @@ interface NotebookEntry {
     variableContextVersion: number;
     variableSnapshot?: VariableSnapshotView;
     pendingVariableInspection?: PendingVariableInspection;
+    pendingInput?: PendingNotebookInput;
 }
 
 interface EnsureSessionOutcome {
@@ -323,6 +352,10 @@ export class NotebookSessionService implements Disposable {
 
     @inject(QuickPickService)
     protected readonly quickPickService: QuickPickService;
+
+    @inject(QuickInputService)
+    @optional()
+    protected readonly quickInputService?: QuickInputService;
 
     protected readonly identity = new NotebookDocumentIdentityTracker();
     protected readonly entries = new Map<string, NotebookEntry>();
@@ -976,6 +1009,7 @@ export class NotebookSessionService implements Disposable {
             'Kernel execution was interrupted; refresh to inspect current variables.',
             'Kernel execution was interrupted while inspecting variables.'
         );
+        this.clearPendingInput(entry);
         let document: DocumentRef;
         const live = this.buildDocumentRef(entry);
         if (live) {
@@ -1189,7 +1223,7 @@ export class NotebookSessionService implements Disposable {
      * fixed silent kernel execute request may still run registered kernel
      * execute hooks such as post_execute.
      */
-    async inspectVariables(uri: URI): Promise<InspectVariablesOutcome> {
+    async inspectVariables(uri: URI, options?: { readonly variableName?: string }): Promise<InspectVariablesOutcome> {
         const model = this.getModel(uri);
         if (!model) {
             return { ok: false, error: createNotebookError('staleDocument', 'The notebook is no longer open.') };
@@ -1258,7 +1292,8 @@ export class NotebookSessionService implements Disposable {
             const result = await this.backend.inspectVariables({
                 schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION,
                 session,
-                document
+                document,
+                ...(options?.variableName !== undefined ? { variableName: options.variableName } : {})
             });
             const currentTrust = await this.isWorkspaceTrusted();
             const stillCurrent =
@@ -1310,6 +1345,18 @@ export class NotebookSessionService implements Disposable {
                     error: createNotebookError('staleDocument', 'Variable inspection reply was for a stale kernel generation.')
                 };
             }
+            if (options?.variableName !== undefined) {
+                const detail = validateVariableDetailResult(result.detail, options.variableName);
+                if (!detail) {
+                    this.emitVariablesChanged();
+                    return {
+                        ok: false,
+                        error: createNotebookError('unsupported', 'Notebook kernel returned an invalid variable detail.')
+                    };
+                }
+                this.emitVariablesChanged();
+                return { ok: true, detail };
+            }
             const validated = validateVariableInspectResult(result);
             if (!validated) {
                 this.emitVariablesChanged();
@@ -1340,6 +1387,11 @@ export class NotebookSessionService implements Disposable {
         }
     }
 
+    /** Explicitly inspect one variable from the current idle kernel snapshot. */
+    async inspectVariableDetail(uri: URI, variableName: string): Promise<InspectVariablesOutcome> {
+        return this.inspectVariables(uri, { variableName });
+    }
+
     // -------------------------------------------------------------------------
     // Kernel execution entry points
     // -------------------------------------------------------------------------
@@ -1350,6 +1402,15 @@ export class NotebookSessionService implements Disposable {
      * per-document queue so edits/removals before dispatch can be skipped.
      */
     executeCellsFromKernel(uri: URI, handles: number[], kernel?: NotebookExecutionTarget): Promise<void> {
+        return this.executeCellsWithOutcome(uri, handles, kernel).then(() => undefined);
+    }
+
+    /**
+     * Execute requested handles and return structured per-cell outcomes.
+     * Callers that need to distinguish successful, failed, skipped and
+     * cancelled runs (for example parameter sweeps) use this method.
+     */
+    executeCellsWithOutcome(uri: URI, handles: number[], kernel?: NotebookExecutionTarget): Promise<NotebookExecutionOutcome> {
         const key = uri.toString();
         this.pendingExecutionUris.add(key);
         queueMicrotask(() => {
@@ -1358,9 +1419,15 @@ export class NotebookSessionService implements Disposable {
         const model = this.getModel(uri);
         const uniqueHandles = uniqueNumbers(handles);
         if (!model) {
-            return Promise.resolve().then(() =>
-                this.failExecutionRequest(uri, uniqueHandles, createNotebookError('staleDocument', 'The notebook is no longer open.'))
-            );
+            const error = createNotebookError('staleDocument', 'The notebook is no longer open.');
+            return Promise.resolve().then(async () => {
+                await this.failExecutionRequest(uri, uniqueHandles, error);
+                return {
+                    ok: false,
+                    status: 'failed',
+                    items: uniqueHandles.map((handle) => ({ handle, status: 'failed', error }))
+                } satisfies NotebookExecutionOutcome;
+            });
         }
         const entry = this.ensureEntry(uri, model);
         this.invalidateVariableSnapshot(
@@ -1372,7 +1439,7 @@ export class NotebookSessionService implements Disposable {
         this.identity.syncModelSources(identityModel);
         const items: BatchItem[] = uniqueHandles.map((handle) => this.snapshotCell(entry, model, handle));
         if (items.length === 0) {
-            return Promise.resolve();
+            return Promise.resolve({ ok: true, status: 'ok', items: [] });
         }
         const batch: QueuedBatch = {
             id: `batch-${++this.batchCounter}`,
@@ -1395,6 +1462,7 @@ export class NotebookSessionService implements Disposable {
         return run.catch((error) => {
             console.warn('[NukeNotebook] Execution batch failed unexpectedly:', error);
             this.failExecutionRequestSync(entry, batch, toNotebookError(error, 'transportLost'));
+            return this.buildExecutionOutcome(batch);
         });
     }
 
@@ -1447,7 +1515,7 @@ export class NotebookSessionService implements Disposable {
         for (const batch of entry.queuedBatches) {
             for (const item of batch.items) {
                 if (handleSet.has(item.handle) && (item.state === 'queued' || item.state === 'dispatching')) {
-                    this.skipItemSync(entry, item, 'Skipped: execution cancelled.');
+                    this.skipItemSync(entry, item, 'Skipped: execution cancelled.', 'cancelled');
                 }
             }
         }
@@ -1522,7 +1590,7 @@ export class NotebookSessionService implements Disposable {
                 for (const item of batch.items) {
                     if (item.state === 'queued' || item.state === 'dispatching') {
                         if (handles.includes(item.handle)) {
-                            this.skipItemSync(entry, item, `Execution failed: ${notebookError.message}`);
+                            this.skipItemSync(entry, item, `Execution failed: ${notebookError.message}`, 'failed', notebookError);
                         }
                     }
                 }
@@ -1545,7 +1613,7 @@ export class NotebookSessionService implements Disposable {
     protected failExecutionRequestSync(entry: NotebookEntry, batch: QueuedBatch, error: NotebookError): void {
         for (const item of batch.items) {
             if (item.state === 'queued' || item.state === 'dispatching') {
-                this.skipItemSync(entry, item, `Execution failed: ${error.message}`);
+                this.skipItemSync(entry, item, `Execution failed: ${error.message}`, 'failed', error);
             }
         }
         for (const active of Array.from(entry.activeByHandle.values())) {
@@ -1555,7 +1623,7 @@ export class NotebookSessionService implements Disposable {
         }
     }
 
-    protected async runBatch(entry: NotebookEntry, batch: QueuedBatch): Promise<void> {
+    protected async runBatch(entry: NotebookEntry, batch: QueuedBatch): Promise<NotebookExecutionOutcome> {
         let stop = false;
         try {
             for (const item of batch.items) {
@@ -1567,12 +1635,12 @@ export class NotebookSessionService implements Disposable {
                     continue;
                 }
                 if (batch.epoch !== entry.epoch || entry.status === 'shuttingDown') {
-                    this.skipItemSync(entry, item, 'Skipped: session changed.');
+                    this.skipItemSync(entry, item, 'Skipped: session changed.', 'cancelled');
                     stop = true;
                     continue;
                 }
                 const outcome = await this.runBatchItem(entry, batch, item);
-                if (outcome === 'error' || outcome === 'cancelled') {
+                if (outcome === 'failed' || outcome === 'cancelled') {
                     if (batch.stopOnError || outcome === 'cancelled') {
                         stop = true;
                     }
@@ -1583,7 +1651,7 @@ export class NotebookSessionService implements Disposable {
             const notebookError = toNotebookError(error, 'transportLost');
             for (const item of batch.items) {
                 if (item.state === 'queued' || item.state === 'dispatching') {
-                    this.skipItemSync(entry, item, `Execution failed: ${notebookError.message}`);
+                    this.skipItemSync(entry, item, `Execution failed: ${notebookError.message}`, 'failed', notebookError);
                 }
             }
             for (const active of Array.from(entry.activeByHandle.values())) {
@@ -1602,18 +1670,32 @@ export class NotebookSessionService implements Disposable {
                 }
             }
         }
+        return this.buildExecutionOutcome(batch);
     }
 
-    protected async runBatchItem(
-        entry: NotebookEntry,
-        batch: QueuedBatch,
-        item: BatchItem
-    ): Promise<'ok' | 'error' | 'skipped' | 'cancelled'> {
+    protected buildExecutionOutcome(batch: QueuedBatch): NotebookExecutionOutcome {
+        const items: NotebookExecutionItemOutcome[] = batch.items.map((item) => ({
+            handle: item.handle,
+            status: item.outcome ?? 'skipped',
+            ...(item.outcomeError ? { error: item.outcomeError } : {})
+        }));
+        const status: NotebookExecutionItemStatus = items.some((item) => item.status === 'failed')
+            ? 'failed'
+            : items.some((item) => item.status === 'cancelled')
+              ? 'cancelled'
+              : items.some((item) => item.status === 'skipped')
+                ? 'skipped'
+                : 'ok';
+        return { ok: status === 'ok', status, items };
+    }
+
+    protected async runBatchItem(entry: NotebookEntry, batch: QueuedBatch, item: BatchItem): Promise<NotebookExecutionItemStatus> {
         item.state = 'dispatching';
         const model = this.liveModel(entry);
         if (!model) {
-            this.skipItemSync(entry, item, 'Skipped: notebook closed.');
-            return 'error';
+            const error = createNotebookError('staleDocument', 'The notebook is no longer open.');
+            this.skipItemSync(entry, item, 'Skipped: notebook closed.', 'failed', error);
+            return 'failed';
         }
         const identityModel = model as unknown as NotebookModelIdentityLike;
         this.identity.syncModelSources(identityModel);
@@ -1637,26 +1719,27 @@ export class NotebookSessionService implements Disposable {
         }
         const ensured = await this.ensureSessionForExecution(entry, model, batch);
         if ((item.state as string) === 'done') {
-            return 'skipped';
+            return item.outcome ?? 'skipped';
         }
         if (batch.epoch !== entry.epoch || entry.status === 'shuttingDown') {
-            this.skipItemSync(entry, item, 'Skipped: session changed.');
+            this.skipItemSync(entry, item, 'Skipped: session changed.', 'cancelled');
             return 'cancelled';
         }
         if (ensured.cancelled) {
-            this.skipItemSync(entry, item, 'Skipped: execution cancelled.');
+            this.skipItemSync(entry, item, 'Skipped: execution cancelled.', 'cancelled');
             return 'cancelled';
         }
         if (!ensured.session || ensured.error) {
             const error = ensured.error ?? createNotebookError('unavailableTarget');
             this.notifySessionError(entry, error);
-            this.skipItemSync(entry, item, `Execution failed: ${error.message}`);
-            return 'error';
+            this.skipItemSync(entry, item, `Execution failed: ${error.message}`, 'failed', error);
+            return 'failed';
         }
         const execution = item.execution ?? this.lookupExecution(entry.uri, item.handle) ?? this.ensureExecution(entry.uri, item.handle);
         if (!execution) {
-            this.skipItemSync(entry, item, 'Skipped: cell execution is unavailable.');
-            return 'error';
+            const error = createNotebookError('unsupported', 'Cell execution is unavailable.');
+            this.skipItemSync(entry, item, 'Skipped: cell execution is unavailable.', 'failed', error);
+            return 'failed';
         }
         item.execution = execution;
         const currentRef = this.identity.createCellRefForHandle(identityModel, item.handle);
@@ -1666,6 +1749,7 @@ export class NotebookSessionService implements Disposable {
         }
         if (!this.isExecutionLive(entry.uri, item.handle, execution)) {
             item.state = 'done';
+            item.outcome = 'skipped';
             return 'skipped';
         }
         this.confirmExecutionIfNeeded(execution);
@@ -1695,7 +1779,7 @@ export class NotebookSessionService implements Disposable {
         if (!document) {
             this.completeActive(active, 'failed', createNotebookError('staleDocument', 'The notebook document is no longer available.'));
             await active.finished;
-            return 'error';
+            return active.item.outcome ?? 'failed';
         }
         const request: ExecuteBatchRequest = {
             session: cloneSession(ensured.session),
@@ -1723,7 +1807,7 @@ export class NotebookSessionService implements Disposable {
                     this.completeActive(active, 'ok');
                 } else {
                     const error = result?.error ?? createNotebookError('kernelExited', 'Cell execution failed.');
-                    this.completeActive(active, 'failed', error);
+                    this.completeActive(active, error.code === 'interrupted' ? 'interrupted' : 'failed', error);
                 }
             }
         } catch (error) {
@@ -1732,7 +1816,7 @@ export class NotebookSessionService implements Disposable {
             }
         }
         await active.finished;
-        return active.lastSuccess ? 'ok' : 'error';
+        return active.item.outcome ?? 'failed';
     }
 
     protected async ensureSessionForExecution(
@@ -1868,6 +1952,9 @@ export class NotebookSessionService implements Disposable {
             case 'sessionStatus':
                 this.handleSessionStatus(entry, event);
                 break;
+            case 'inputRequest':
+                void this.handleInputRequest(entry, event);
+                break;
             case 'executionInput':
             case 'output':
             case 'outputUpdate':
@@ -1878,6 +1965,155 @@ export class NotebookSessionService implements Disposable {
             case 'batchFinished':
                 this.handleBatchFinished(entry, event);
                 break;
+        }
+    }
+
+    protected clearPendingInput(entry: NotebookEntry, runId?: string, cellHandle?: number): void {
+        const pending = entry.pendingInput;
+        if (!pending) {
+            return;
+        }
+        if (runId !== undefined && pending.runId !== runId) {
+            return;
+        }
+        if (cellHandle !== undefined && pending.cellHandle !== cellHandle) {
+            return;
+        }
+        entry.pendingInput = undefined;
+        try {
+            this.quickInputService?.hide?.();
+        } catch {
+            // Best-effort dismissal of our own quick input.
+        }
+    }
+
+    protected async handleInputRequest(entry: NotebookEntry, event: Extract<NotebookServerEvent, { kind: 'inputRequest' }>): Promise<void> {
+        const active = entry.activeCells.get(`${event.runId}:${event.cellHandle}`);
+        if (!active || active.done || event.generation !== active.session.generation) {
+            return;
+        }
+        if (entry.pendingInput) {
+            return;
+        }
+        const document = this.buildDocumentRef(entry) ?? entry.document;
+        if (!document || !entry.session) {
+            return;
+        }
+        if (entry.session.sessionId !== active.session.sessionId || entry.session.generation !== active.session.generation) {
+            return;
+        }
+        const pending: PendingNotebookInput = {
+            inputId: event.inputId,
+            runId: event.runId,
+            cellHandle: event.cellHandle,
+            sessionId: active.session.sessionId,
+            generation: active.session.generation
+        };
+        entry.pendingInput = pending;
+        const prompt =
+            (typeof event.prompt === 'string'
+                ? event.prompt.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, ' ').trim()
+                : '') || 'Enter a value for input():';
+        const quickInput = this.quickInputService;
+        const maxInputBytes = NOTEBOOK_LIMITS.maxInputBytes;
+        const limitMessage = `Input exceeds the ${Math.floor(maxInputBytes / 1024)} KiB limit. Shorten it or press Escape to cancel.`;
+        const validateInput = async (candidate: string): Promise<string | undefined> =>
+            utf8Length(candidate) > maxInputBytes ? limitMessage : undefined;
+        let validationMessage: string | undefined;
+        let retainedValue: string | undefined;
+        const sendReply = async (
+            cancelled: boolean,
+            replyValue?: string
+        ): Promise<{ readonly retry: boolean; readonly message?: string } | undefined> => {
+            const currentSession = entry.session;
+            if (
+                !currentSession ||
+                currentSession.sessionId !== pending.sessionId ||
+                currentSession.generation !== pending.generation ||
+                !this.backend ||
+                typeof this.backend.inputReply !== 'function'
+            ) {
+                return undefined;
+            }
+            try {
+                const result = await this.backend.inputReply({
+                    session: cloneSession(currentSession),
+                    document,
+                    inputId: pending.inputId,
+                    ...(cancelled ? { cancelled: true } : { value: replyValue ?? '' })
+                });
+                if (!result?.ok && result?.error) {
+                    const resultError = normalizeNotebookError(result.error);
+                    if (resultError.code !== 'staleDocument') {
+                        console.warn('[NukeNotebook] Interactive input reply failed:', resultError.message);
+                        try {
+                            if (entry.pendingInput === pending) {
+                                void this.messageService?.warn(resultError.message);
+                            }
+                        } catch {
+                            // Message service can be unavailable during disposal.
+                        }
+                    }
+                    return {
+                        retry: resultError.code === 'unsupported' && entry.pendingInput === pending,
+                        ...(resultError.message ? { message: resultError.message } : {})
+                    };
+                }
+                return { retry: false };
+            } catch (error) {
+                console.warn('[NukeNotebook] Interactive input reply failed:', errorDetail(error));
+                try {
+                    if (entry.pendingInput === pending) {
+                        void this.messageService?.warn('Interactive input reply failed. The notebook was not modified.');
+                    }
+                } catch {
+                    // Message service can be unavailable during disposal.
+                }
+                return { retry: false };
+            }
+        };
+        try {
+            while (entry.pendingInput === pending) {
+                let value: string | undefined;
+                if (quickInput && typeof quickInput.input === 'function') {
+                    try {
+                        value = await quickInput.input({
+                            title: 'Notebook input',
+                            prompt: validationMessage ? `${prompt} ${validationMessage}` : prompt,
+                            placeHolder: event.password ? 'Enter password' : 'Enter value',
+                            password: event.password === true,
+                            ignoreFocusLost: true,
+                            ...(retainedValue !== undefined ? { value: retainedValue } : {}),
+                            validateInput
+                        });
+                    } catch {
+                        value = undefined;
+                    }
+                }
+                if (entry.pendingInput !== pending) {
+                    return;
+                }
+                if (typeof value !== 'string') {
+                    await sendReply(true);
+                    break;
+                }
+                if (utf8Length(value) > maxInputBytes) {
+                    retainedValue = value;
+                    validationMessage = limitMessage;
+                    continue;
+                }
+                const reply = await sendReply(false, value);
+                if (reply?.retry) {
+                    retainedValue = value;
+                    validationMessage = reply.message ?? limitMessage;
+                    continue;
+                }
+                break;
+            }
+        } finally {
+            if (entry.pendingInput === pending) {
+                entry.pendingInput = undefined;
+            }
         }
     }
 
@@ -1938,11 +2174,13 @@ export class NotebookSessionService implements Disposable {
             console.warn(`[NukeNotebook] Sanitized ${mapped.dropped.length} output item(s) for cell ${event.cellHandle}.`);
         }
         if (mapped.kind === 'cellFinished') {
+            this.clearPendingInput(entry, event.runId, event.cellHandle);
             this.completeActive(active, mapped.status ?? 'failed', mapped.error);
         }
     }
 
     protected handleBatchFinished(entry: NotebookEntry, event: Extract<NotebookServerEvent, { kind: 'batchFinished' }>): void {
+        this.clearPendingInput(entry, event.runId);
         for (const active of Array.from(entry.activeCells.values())) {
             if (active.runId !== event.runId || active.done) {
                 continue;
@@ -1981,6 +2219,10 @@ export class NotebookSessionService implements Disposable {
         }
         const lastSuccess = mapCellFinishedStatus(status);
         active.lastSuccess = lastSuccess;
+        active.finalStatus = status;
+        active.finalError = error;
+        active.item.outcome = status === 'ok' ? 'ok' : status === 'interrupted' ? 'cancelled' : status === 'skipped' ? 'skipped' : 'failed';
+        active.item.outcomeError = status === 'ok' ? undefined : error;
         const notices: { text: string; metadata?: Record<string, unknown> }[] = [];
         const entry = active.entry;
         const model = this.liveModel(entry);
@@ -2046,11 +2288,19 @@ export class NotebookSessionService implements Disposable {
         }
     }
 
-    protected skipItemSync(entry: NotebookEntry, item: BatchItem, notice: string): void {
+    protected skipItemSync(
+        entry: NotebookEntry,
+        item: BatchItem,
+        notice: string,
+        status: NotebookExecutionItemStatus = 'skipped',
+        error?: NotebookError
+    ): void {
         if (item.state === 'done') {
             return;
         }
         item.state = 'done';
+        item.outcome = status;
+        item.outcomeError = error;
         const execution = item.execution ?? this.lookupExecution(entry.uri, item.handle);
         if (execution) {
             item.execution = execution;
@@ -2107,11 +2357,13 @@ export class NotebookSessionService implements Disposable {
 
     protected cancelWorkLocally(entry: NotebookEntry, reason: string, code: NotebookErrorCode): void {
         entry.epoch += 1;
+        this.clearPendingInput(entry);
         const error = createNotebookError(code, reason);
+        const itemStatus: NotebookExecutionItemStatus = code === 'interrupted' ? 'cancelled' : 'failed';
         for (const batch of entry.queuedBatches) {
             for (const item of batch.items) {
                 if (item.state === 'queued' || item.state === 'dispatching') {
-                    this.skipItemSync(entry, item, `Skipped: ${reason}`);
+                    this.skipItemSync(entry, item, `Skipped: ${reason}`, itemStatus, error);
                 }
             }
         }
@@ -2175,6 +2427,7 @@ export class NotebookSessionService implements Disposable {
         entry.document = undefined;
         entry.variableSnapshot = undefined;
         entry.pendingVariableInspection = undefined;
+        entry.pendingInput = undefined;
         entry.queuedBatches.length = 0;
         entry.activeCells.clear();
         entry.activeByHandle.clear();
@@ -2214,6 +2467,7 @@ export class NotebookSessionService implements Disposable {
             entry.document = undefined;
             entry.variableSnapshot = undefined;
             entry.pendingVariableInspection = undefined;
+            entry.pendingInput = undefined;
             entry.queuedBatches.length = 0;
             entry.activeCells.clear();
             entry.activeByHandle.clear();
@@ -2233,6 +2487,137 @@ export class NotebookSessionService implements Disposable {
 
 const VARIABLE_TYPE_SET = new Set<string>(NOTEBOOK_VARIABLE_TYPES);
 const VARIABLE_NAME_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function validateVariableDetailResult(raw: unknown, expectedName: string): InspectedVariableDetail | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return undefined;
+    }
+    const detail = raw as Partial<InspectedVariableDetail>;
+    if (detail.name !== expectedName || !detail.kind || !['value', 'array', 'table', 'summary'].includes(detail.kind)) {
+        return undefined;
+    }
+    if (detail.typeName !== undefined) {
+        if (
+            typeof detail.typeName !== 'string' ||
+            !detail.typeName ||
+            detail.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+            VARIABLE_NAME_CONTROL_PATTERN.test(detail.typeName)
+        ) {
+            return undefined;
+        }
+    }
+    if (detail.kind === 'value' || detail.kind === 'summary') {
+        if (typeof detail.text !== 'string' || detail.text.length > NOTEBOOK_VARIABLE_LIMITS.maxDetailTextLength) {
+            return undefined;
+        }
+        return {
+            name: detail.name,
+            kind: detail.kind,
+            ...(detail.typeName ? { typeName: detail.typeName } : {}),
+            text: detail.text,
+            truncated: detail.truncated === true
+        };
+    }
+    if (detail.kind === 'array') {
+        const shapeValid =
+            Array.isArray(detail.shape) &&
+            detail.shape.length > 0 &&
+            detail.shape.length <= 8 &&
+            detail.shape.every((dim) => typeof dim === 'number' && Number.isInteger(dim) && dim >= 0 && dim <= 1_000_000_000);
+        const valuesValid =
+            detail.values === undefined ||
+            (Array.isArray(detail.values) &&
+                detail.values.length <= NOTEBOOK_VARIABLE_LIMITS.maxArrayValues &&
+                detail.values.every((value) => value === null || (typeof value === 'number' && Number.isFinite(value))));
+        const gridValid =
+            detail.grid === undefined ||
+            (Array.isArray(detail.grid) &&
+                detail.grid.length <= NOTEBOOK_VARIABLE_LIMITS.maxArraySide &&
+                detail.grid.every(
+                    (row) =>
+                        Array.isArray(row) &&
+                        row.length <= NOTEBOOK_VARIABLE_LIMITS.maxArraySide &&
+                        row.every((value) => value === null || (typeof value === 'number' && Number.isFinite(value)))
+                ));
+        if (
+            !shapeValid ||
+            !valuesValid ||
+            !gridValid ||
+            (detail.dtype !== undefined && (typeof detail.dtype !== 'string' || detail.dtype.length > 64))
+        ) {
+            return undefined;
+        }
+        const result: InspectedVariableDetail = {
+            name: detail.name,
+            kind: 'array',
+            ...(detail.typeName ? { typeName: detail.typeName } : {}),
+            shape: detail.shape as number[],
+            ...(detail.dtype ? { dtype: detail.dtype } : {}),
+            ...(detail.values !== undefined ? { values: detail.values } : {}),
+            ...(detail.grid !== undefined ? { grid: detail.grid } : {}),
+            truncated: detail.truncated === true
+        };
+        return result;
+    }
+    if (detail.kind === 'table') {
+        if (
+            !Array.isArray(detail.columns) ||
+            detail.columns.length > NOTEBOOK_VARIABLE_LIMITS.maxTableColumns * 2 ||
+            !Array.isArray(detail.rows) ||
+            detail.rows.length > NOTEBOOK_VARIABLE_LIMITS.maxTableRows * 2 ||
+            detail.rows.some(
+                (row) =>
+                    !Array.isArray(row) ||
+                    row.length > NOTEBOOK_VARIABLE_LIMITS.maxTableColumns * 2 ||
+                    row.some(
+                        (cell) =>
+                            cell !== null &&
+                            (typeof cell === 'string'
+                                ? cell.length > 200
+                                : typeof cell === 'number'
+                                  ? !Number.isFinite(cell)
+                                  : typeof cell !== 'boolean')
+                    )
+            ) ||
+            typeof detail.totalRows !== 'number' ||
+            !Number.isInteger(detail.totalRows) ||
+            detail.totalRows < 0 ||
+            typeof detail.totalColumns !== 'number' ||
+            !Number.isInteger(detail.totalColumns) ||
+            detail.totalColumns < 0
+        ) {
+            return undefined;
+        }
+        const columns: string[] = [];
+        for (const column of detail.columns as unknown[]) {
+            if (typeof column === 'string') {
+                if (column.length > 120 || VARIABLE_NAME_CONTROL_PATTERN.test(column)) {
+                    return undefined;
+                }
+                columns.push(column);
+            } else if (typeof column === 'number' && Number.isInteger(column)) {
+                const converted = String(column);
+                if (converted.length > 120) {
+                    return undefined;
+                }
+                columns.push(converted);
+            } else {
+                return undefined;
+            }
+        }
+        return {
+            name: detail.name,
+            kind: 'table',
+            ...(detail.typeName ? { typeName: detail.typeName } : {}),
+            columns,
+            rows: detail.rows as Array<Array<string | number | boolean | null>>,
+            totalRows: detail.totalRows,
+            totalColumns: detail.totalColumns,
+            truncated: detail.truncated === true
+        };
+    }
+    return undefined;
+}
 
 function validateVariableInspectResult(
     result: InspectVariablesResult
@@ -2266,7 +2651,29 @@ function validateVariableInspectResult(
         ) {
             return undefined;
         }
-        variables.push({ name, type: type as NotebookVariableType });
+        const variable: InspectedVariable = { name, type: type as NotebookVariableType };
+        if (entry.typeName !== undefined) {
+            if (
+                typeof entry.typeName !== 'string' ||
+                entry.typeName.length === 0 ||
+                entry.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+                VARIABLE_NAME_CONTROL_PATTERN.test(entry.typeName)
+            ) {
+                return undefined;
+            }
+            variable.typeName = entry.typeName;
+        }
+        if (entry.preview !== undefined) {
+            if (
+                typeof entry.preview !== 'string' ||
+                entry.preview.length > NOTEBOOK_VARIABLE_LIMITS.maxPreviewLength ||
+                VARIABLE_NAME_CONTROL_PATTERN.test(entry.preview)
+            ) {
+                return undefined;
+            }
+            variable.preview = entry.preview;
+        }
+        variables.push(variable);
     }
     return {
         variables,
@@ -2297,8 +2704,14 @@ function utf8Length(text: string): number {
         } else if (code < 0x800) {
             bytes += 2;
         } else if (code >= 0xd800 && code <= 0xdbff) {
-            bytes += 4;
-            index += 1;
+            const next = index + 1 < text.length ? text.charCodeAt(index + 1) : 0;
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                bytes += 4;
+                index += 1;
+            } else {
+                // Unpaired surrogate encodes as U+FFFD (3 bytes), matching UTF-8 encoders.
+                bytes += 3;
+            }
         } else {
             bytes += 3;
         }

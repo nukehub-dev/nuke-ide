@@ -263,6 +263,13 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   readiness. Unknown visible stock actions are retained under More with separators only between
   non-empty groups. Running state replaces Run All with Interrupt in the primary slot. Missing
   commands are omitted rather than faked, and disabled reasons are preserved.
+- `commands/notebook-kernel-command-owner.ts` registers a `NotebookKernelCommandOwner` for stock
+  `notebook.selectKernel` and redirects it to `nuke.notebook.chooseEnvironment`, so the toolbar/kernel
+  menu selector and any stock command invocation share the unified native environment picker.
+  `ux/notebook-environment-picker-model.ts` builds **Workspace** and **Other** sections with
+  location, Python version, provider, colliding path detail, readiness and missing-package hints;
+  picker rows refresh from live environment/readiness/session events without duplicating targets,
+  temporary rows or starting kernels on open.
 - `notebook-workbench-toolbar.tsx` renders real buttons in a named `role="toolbar"`: Outline, Text,
   Code, primary Run All/Interrupt, Run Section, More on the left, a flexible spacer, then the kernel
   selector and Inspect toggle at the right edge. Outline/Inspect toggle the embedded panes with
@@ -311,6 +318,14 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   the previous options on unmount. Syntax colors come from the NukeIDE theme `tokenColors` (a shared
   light/dark palette in `nuke-essentials/src/theme/browser/themes/token-colors.ts`), while Workbench
   selection wash uses a restrained 8% (light) / 6% (dark) accent tint plus the accent card border.
+- Standard cell tags (`metadata.tags`) are owned by `common/notebook-cell-tags.ts`. Display
+  normalization (20 tags/48 chars) applies only to card pills and outline chips; stored metadata is
+  never truncated. `formatCellTagsForEdit` reads exact stored tags (refusing structurally unsafe
+  comma/control/duplicate cases), `parseCellTagsInput` rejects invalid/duplicate edits explicitly,
+  and `updateCellMetadataTags` stores validated tags exactly (including counts/lengths beyond display
+  limits) via one undoable metadata edit, clearing tags when empty and leaving unrelated metadata
+  untouched. The Cell menu **Edit Tags** QuickInput uses `validateInput` and never rewrites on an
+  invalid edit.
 - `workbench/outputs/` renders inline projection views: genuine chart titles plus Plot/Table/Pin
   controls, bounded local SVG charts (existing chart viewport/sampling/keyboard sample inspection),
   chart-to-table switching through `chartToTable` with honest preview/row counts, host table view,
@@ -344,8 +359,9 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
 
 - `workbench/outline/` implements the embedded Notebook Outline pane: numbered heading sections with
   a leading document H1 treated as document label, nested hierarchy, scroll-spy in-view highlight,
-  on-demand filter with match announcements and Escape-clears-filter-first behavior, running/failed
-  indicators, jump-to-running/failure and Run Section using existing outline/section models. Run
+  on-demand free-text/tag filter (matches headings, code text and standard `metadata.tags` with
+  match announcements and Escape-clears-filter-first behavior), running/failed indicators,
+  jump-to-running/failure and Run Section using existing outline/section models. Run
   Section and its target markers are hidden and refused before dispatch when native execution is
   unavailable; the Classic outline widget applies the same gate and rechecks readiness on dispatch.
   Outline
@@ -377,15 +393,19 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   inspect/unpin, baseline/latest selection and Compare, and opens the larger Results dock on
   comparison. It reports capacity errors without eviction and explains that pins are in-memory.
   Inspector typography uses 12.5–14 px body/title text with clear hierarchy and spacing.
-- Declared numeric parameters are owned by `common/notebook-parameters.ts`: optional
-  `metadata["nuke-notebook"].parameters` schema version 1 carries bounded recipe id/version and up to
-  eight unique declarations `{cellId,name,label,unit,type:'number',sourceVersion,min,max,step}` with
-  exact keys only. `sourceVersion` is a stable digest of the assignment template with only the numeric
-  literal normalized (line endings normalized), not a mutable stored value. Validation resolves exact
-  cell ids, rejects non-code/non-Python/duplicate/missing cells, parses one dedicated simple finite
-  numeric assignment plus comments/blank lines only (no expressions, calls, annotations, semicolons or
-  multiple assignments), rejects hard Python keywords and `__debug__`, checks name/sourceVersion/value
-  range, and treats metadata/wrapper input as untrusted. Integer literals and integer-valued
+- Declared parameters are owned by `common/notebook-parameters.ts`: optional
+  `metadata["nuke-notebook"].parameters` supports schema version 1 (numeric declarations only) and
+  schema version 2 (adds optional `group`, numeric `scale: "log"` with positive minimum, string
+  `type: "choice"` with 2–12 declared option values/labels, and `type: "boolean"` with optional
+  true/false labels/unit). It carries bounded recipe id/version and up to eight unique declarations
+  with exact per-type keys only. Choice values are bounded ASCII-safe tokens; string literals are
+  simple unescaped single/double-quoted strings and boolean literals are exactly `True`/`False`.
+  `sourceVersion` is a stable digest of the assignment template with only the literal normalized
+  (line endings normalized), not a mutable stored value. Validation resolves exact cell ids, rejects
+  non-code/non-Python/duplicate/missing cells, parses one dedicated simple literal assignment plus
+  comments/blank lines only (no expressions, calls, annotations, semicolons or multiple assignments),
+  rejects hard Python keywords and `__debug__`, checks name/sourceVersion/type/value range or choice
+  option, and treats metadata/wrapper input as untrusted. Integer literals and integer-valued
   min/max/step bounds must be JS safe integers so validation never silently rounds large Python ints;
   integer-literal targets additionally require integer min/max/step bounds and whole-number drafts and
   edits, rejected consistently by the field, slider fallback and Apply preparation. Integer-target
@@ -407,34 +427,98 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   model/cell/declaration/sourceVersion/current value/read-only state, replaces only the literal token
   preserving comments/formatting/metadata and numeric type, and uses one undoable
   `applyEdits(..., true)` cell replacement; it never runs code and reports old results may be stale.
+  Schema 2 controls group by optional label, render a `<select>` dropdown or checkbox with exact
+  literal previews (preserving string quote style) and map logarithmic sliders in log10 position back
+  onto the declared linear step grid. Each control offers explicit **Run section** using the parameter
+  cell's heading section (or its own cell when no heading precedes it), naming the section scope and
+  requiring trusted native execution; it runs only on click through `executeCellsFromKernel`.
+  A bounded **Sweep** panel appears for numeric parameters and is owned by the persistent per-editor
+  `NotebookParameterSweepController` on `NotebookWorkbenchContext`, so switching inspector tabs
+  preserves configuration, running progress, results and stop-after-current-run while keeping
+  concurrency protection. A sweep requires the parameter assignment to be the first executable cell in
+  its section (markdown/headings before it are allowed); earlier code cells disable **Run sweep** with
+  an explanation, and the controller refuses defensively before entering running state. Comma/newline-
+  separated values are capped at eight unique grid-aligned entries, applied in order with one undoable
+  literal edit per value, and after every edit the live parameter assignment and section handles are
+  re-resolved because Theia replaces edited cells with new handles. Before execution each iteration
+  captures the post-edit section's ordered cell snapshot (handles, stable cell ids, sources, kinds,
+  languages and the whole section region) and rechecks it before and after running: any source edit,
+  move, insertion or removal during execution stops the sweep, skips outcome handling/output
+  collection/pinning and never reports complete. Execution uses `executeCellsWithOutcome` (structured
+  `ok`/`failed`/`skipped`/`cancelled` per-cell outcomes from one batch) rather than treating promise
+  resolution as success: any non-ok cell, mismatch or model change stops the sweep, reports the
+  failed/skipped/cancelled outcome and collects/pins nothing for that run; synthetic stale-output
+  notices (stale metadata or notice output IDs/text) are also excluded from sweep pins. Successful
+  runs optionally pin fresh outputs with `Sweep name = value` labels for existing Pins/Compare
+  compatibility guards, report per-run output/pin counts and leave the last applied value in the
+  notebook. Apply never starts execution or a sweep.
   Invalid declarations produce a generic note instead of controls; plain notebooks are never scanned;
   optional metadata injection/stripping preserves ordinary Python.
-- Kernel variables use the explicit `InspectVariablesRequest` (`schemaVersion`, session, document)
-  RPC added to `nuke-notebook-protocol.ts`, supervisor and backend service. Frontend
-  `NotebookSessionService.inspectVariables` requires workspace trust and an already-running idle
-  session, is single-flight per notebook and stores an in-memory `VariableSnapshotView` only (never
-  notebook metadata, logs, exports or AI context). Snapshots are marked stale and emitted through
-  `onDidChangeVariables` after runs, edits, interrupts, target/session/restart/shutdown, transport loss
-  or trust changes; in-flight replies are dropped by a context version + session/generation/target/
-  model check. `inspectVariables` sends one fixed `inspectVariables` schema-versioned frame with no
-  caller-supplied code; the supervisor requires owner/document/generation/ready/idle state, rejects
-  concurrent inspection or batch dispatch during inspection, and validates helper responses (100 rows,
-  80-Unicode-code-point names counted like Python `len` on both runtimes, 24-char types, 64 KiB,
-  sequence/generation). `python/notebook_helper.py` evaluates a
-  fixed `user_expressions` expression through an empty silent execute request (`silent=True`,
-  `store_history=False`) while the runner is idle: it reads only the namespace mapping, checks exact
-  built-in types without repr/str/len/attribute/property access on values, excludes private names and
-  IPython internals, and never emits notebook events or changes execution counts/history. This is not a
-  read-only guarantee: because it uses a kernel execute request, registered IPython execute hooks such
-  as `post_execute` may run; the Variables tab copy and user docs disclose this execution semantics.
-  The 64 KiB summary byte limit is enforced before literal parsing, and unsupported names (over 80
-  chars or control characters) are skipped individually with `truncated` reported and `totalCount`
-  retaining all eligible user names rather than failing the whole namespace. Helper and supervisor timeouts are bounded (2 s / 2.5 s), and
-  malformed/unsupported responses fail closed. `notebook-workbench-variables-model.ts` owns
-  availability/status copy and the polite live-region announcement for completed or refreshed
-  snapshots (failures remain alerts); the tab never inspects or starts a kernel on open, shows explicit
-  Inspect/Refresh, busy/trust/no-session reasons, stale explanations, bounded names/types table and
-  Return to Notebook focus.
+- Kernel variables use the explicit `InspectVariablesRequest` (`schemaVersion`, session, document,
+  optional `variableName`) RPC in `nuke-notebook-protocol.ts`, supervisor and backend service.
+  Frontend `NotebookSessionService.inspectVariables`/`inspectVariableDetail` require workspace trust
+  and an already-running idle session, are single-flight per notebook and store an in-memory
+  `VariableSnapshotView` only (never notebook metadata, logs, exports or AI context). Snapshots are
+  marked stale and emitted through `onDidChangeVariables` after runs, edits, interrupts,
+  target/session/restart/shutdown, transport loss or trust changes; in-flight replies are dropped by a
+  context version + session/generation/target/model check. `inspectVariables` sends one fixed
+  `inspectVariables` schema-versioned frame with no caller-supplied code; the supervisor requires
+  owner/document/generation/ready/idle state, rejects concurrent inspection or batch dispatch during
+  inspection, and validates helper responses (100 rows, 80-Unicode-code-point names counted like
+  Python `len` on both runtimes, 24-char coarse types, 64-char type names/160-char previews, 64 KiB,
+  sequence/generation). `python/notebook_helper.py` evaluates one fixed `nuke-variables-v2`
+  `user_expressions` expression through an empty silent execute request (`silent=True`,
+  `store_history=False`) while the runner is idle: it reads the namespace mapping, uses identity-based
+  type checks (`is`, never type tuple membership/equality or `isinstance`) to build bounded previews
+  (scalar text, ndarray shape/dtype, DataFrame/Series dimensions, container item counts) without
+  invoking custom metaclass equality/name/attribute hooks, arbitrary repr/str/attribute/property
+  access or object evaluation, excludes private names and IPython internals, and never emits notebook
+  events or changes execution counts/history. Unsupported/custom types use a passive `object` label
+  for typeName/preview and `<object>` detail summaries; known exact builtins/ndarray/DataFrame/Series
+  keep their labels. Explicit detail requests add a validated `variableName` encoded with
+  `repr(name)` (supplementary Unicode safe, including nonterminal `missing` responses) and a separate
+  fixed `build_variable_detail_expression(name)` evaluation for bounded scalar text (4,000 chars,
+  with `truncated` when shortened), numeric ndarray heatmap/line data (max 32×32 or 256 values),
+  Series data, or explicit primitive-only DataFrame preview serialization (attrs-free
+  `to_numpy(dtype=object)` slices and cell identity checks, preserving full float precision through
+  `json.dumps`, integer columns normalized to strings, max 12×8 cells; no `iloc`/`itertuples` or
+  container attrs deepcopy). Unsafe integers outside JavaScript's safe range (±9007199254740991) in
+  an ndarray or Series preview return an explicit summary that disables numeric preview instead of
+  emitting lossy JSON numbers. Table `truncated` is true when preview dimensions are capped or any
+  cell string is shortened to 200 chars or any column label to 120 chars; unsupported objects/cells
+  never have methods or properties invoked and fall back to passive summary/`<unsupported>` values.
+  The helper parser preserves `truncated` for value/summary/array/table details, and supervisor,
+  service and UI propagate it. This is not a read-only guarantee: because it uses kernel execute requests, registered
+  IPython execute hooks such as `post_execute` may run; the Variables tab copy and user docs disclose
+  this execution semantics. The 64 KiB summary byte limit is enforced before literal parsing, and
+  unsupported names (over 80 chars or control characters) are skipped individually with `truncated`
+  reported and `totalCount` retaining all eligible user names rather than failing the whole namespace.
+  Helper and supervisor timeouts are bounded (2 s / 2.5 s), and malformed/unsupported responses fail
+  closed. `notebook-workbench-variables-model.ts` owns availability/status copy, search filter,
+  preview/type formatting, numeric range/series derivation and the polite live-region announcement
+  for completed or refreshed snapshots (failures remain alerts). `notebook-workbench-variable-detail.tsx`
+  renders passive scalar text, SVG heatmap/line plots and bounded DataFrame table/plot from the
+  validated detail DTO with clear truncation notices for scalar/summary text, row/column caps and
+  shortened table cell/label text. The tab never inspects or starts a kernel on open,
+  shows explicit Inspect/Refresh, busy/trust/no-session reasons, stale explanations, searchable
+  names/types/previews table, on-demand detail preview and Return to Notebook focus.
+- `workbench/notebook-compatibility-guidance.ts` is a passive detector over notebook metadata,
+  cell languages and saved output MIME identities only (non-Python kernelspec/cell language and
+  widget state/view MIME). `notebook-workbench-compatibility-banner.tsx` renders a `role="note"`
+  banner preserving all content and offering **Open in JupyterLab** for saved `file:` notebooks via
+  `nuke.notebook.openInJupyterLab` (spawns `jupyter lab <path>` in a terminal); it never modifies
+  metadata, rewrites widget bundles or executes non-Python cells.
+- Interactive `input()` uses `allow_stdin=True` in the helper's kernel execute request, validated
+  `inputRequest` (runId, cellHandle, inputId, sanitized/bounded prompt, password flag) and
+  `inputReply` (session/document/inputId/value or cancelled) frames plus `NotebookSessionService`
+  QuickInput prompts. `handleInputRequest` validates UTF-8 ≤64 KiB through `validateInput` and after
+  prompt resolution, re-opening/retaining the prompt for correction or cancel instead of submitting
+  an oversized value; backend `unsupported` reply rejections re-prompt when still active. Cancel
+  interrupts the blocked kernel read directly without sending an empty `input_reply` first, so the
+  following statement can never run in the race window. Reply resolves only the pending input for
+  the matching active cell/session generation; stale/late prompts/replies after run end, restart,
+  shutdown, target change or transport loss are dropped. Helper process protocol stdin remains
+  separate from kernel stdin.
 
 Workbench mode is independent of execution ownership; it does not change native execution gating.
 The stock built-in pack, `vscode.ipynb`, `vscode.builtin-notebook-renderers` and `vscode.python` are

@@ -1399,12 +1399,12 @@ test.describe('notebook workbench interface', () => {
             expect(loadStream?.name).toBe('stdout');
             await captureEvidenceScreenshot(page, testInfo, 'workbench-run-complete');
 
-            // Explicit kernel variable snapshot: names/coarse types only, no values,
-            // no automatic inspection when opening the tab and stale refresh after runs.
+            // Explicit kernel variable snapshot: bounded names/types/previews, no
+            // automatic inspection when opening the tab and stale refresh after runs.
             const inspector = container.locator('.nuke-notebook-workbench-inspector-pane');
             await inspector.getByRole('tab', { name: 'Variables' }).click();
             const variablesPanel = inspector.locator('.nuke-notebook-workbench-inspector-tab-panel');
-            await expect(variablesPanel).toContainText('values are never inspected');
+            await expect(variablesPanel).toContainText('safe bounded previews');
             const inspectVariablesButton = variablesPanel.getByRole('button', { name: 'Inspect variables' });
             await expect(inspectVariablesButton).toBeVisible();
             await expect.poll(async () => await inspectVariablesButton.getAttribute('aria-disabled'), { timeout: 30_000 }).not.toBe('true');
@@ -1412,11 +1412,12 @@ test.describe('notebook workbench interface', () => {
             await inspectVariablesButton.click();
             const variableTable = variablesPanel.locator('.nuke-notebook-workbench-inspector-variable-table');
             await expect(variableTable).toBeVisible({ timeout: 20_000 });
+            await expect(variablesPanel.getByLabel('Search variables')).toBeVisible();
             await expect(variableTable).toContainText('material');
             await expect(variableTable).toContainText('attenuation');
             await expect(variableTable).toContainText('str');
             await expect(variableTable).toContainText('float');
-            await expect(variableTable).not.toContainText('Concrete');
+            await expect(variableTable).toContainText('Concrete');
             await expect(variablesPanel).toContainText(/Snapshot #1/);
             const variablesLiveRegion = inspector.locator('.nuke-notebook-workbench-inspector-sr-only[role="status"][aria-live="polite"]');
             await expect(variablesLiveRegion).toContainText(/Variable snapshot #1 ready/i);

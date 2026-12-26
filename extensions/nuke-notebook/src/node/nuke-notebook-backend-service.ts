@@ -43,6 +43,7 @@ import {
     ExecuteBatchResult,
     InspectVariablesRequest,
     InspectVariablesResult,
+    NotebookInputReplyRequest,
     NukeNotebookBackendServiceInterface,
     NukeNotebookClient,
     NotebookServerEvent,
@@ -161,6 +162,10 @@ export class NotebookConnectionService implements NukeNotebookBackendServiceInte
 
     async executeBatch(request: ExecuteBatchRequest): Promise<ExecuteBatchResult> {
         return this.supervisor.executeBatch(this.ownerId, request);
+    }
+
+    async inputReply(request: NotebookInputReplyRequest): Promise<SessionActionResult> {
+        return this.supervisor.inputReply(this.ownerId, request);
     }
 
     async inspectVariables(request: InspectVariablesRequest): Promise<InspectVariablesResult> {

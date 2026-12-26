@@ -137,6 +137,23 @@ describe('embedded Workbench outline model', () => {
         expect(model.rows.map((row) => row.title)).toEqual(['Real section']);
     });
 
+    it('filters cells by standard cell tags and shows their parent headings', () => {
+        const cells = [
+            markdown(10, '# Study\n\n## Parameters'),
+            code(11, 'thickness = 20', { metadata: { metadata: { tags: ['parameters', 'tutorial'] } } }),
+            markdown(12, '## Results'),
+            code(13, 'print(thickness)', { metadata: { tags: ['results'] } })
+        ];
+        const byTag = buildEmbeddedOutlineModel({ documentKey: 'doc-tags', cells, filter: 'tutorial' });
+        expect(byTag.matchCount).toBe(1);
+        expect(byTag.rows.map((row) => [row.kind, row.title])).toEqual([
+            ['heading', 'Parameters'],
+            ['cell', 'thickness = 20']
+        ]);
+        const byRawTag = buildEmbeddedOutlineModel({ documentKey: 'doc-tags', cells, filter: 'RES' });
+        expect(byRawTag.rows.map((row) => row.title)).toEqual(['Results', 'print(thickness)']);
+    });
+
     it('filters heading and code labels, preserves matching counts and reports no matches', () => {
         const model = buildEmbeddedOutlineModel({
             documentKey: 'doc-1',

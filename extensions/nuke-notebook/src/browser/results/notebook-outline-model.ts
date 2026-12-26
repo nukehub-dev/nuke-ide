@@ -38,6 +38,7 @@ export interface OutlineCellLike {
     cellKind: number;
     language?: string;
     source: string;
+    tags?: string[];
     outputNames?: string[];
 }
 
@@ -56,6 +57,7 @@ export interface OutlineNode {
     cellHandle: number;
     /** Index in the model cell array at build time; navigation resolves handles, not this index. */
     index: number;
+    tags?: string[];
     outputNames?: string[];
 }
 
@@ -141,7 +143,8 @@ export function buildNotebookOutline(documentKey: string, cells: readonly Outlin
                     level: heading.level,
                     title: heading.text,
                     cellHandle: cell.handle,
-                    index
+                    index,
+                    ...(cell.tags && cell.tags.length > 0 ? { tags: [...cell.tags] } : {})
                 });
             });
             return;
@@ -154,6 +157,7 @@ export function buildNotebookOutline(documentKey: string, cells: readonly Outlin
             title: fallbackCellTitle(cell, codeOrdinal),
             cellHandle: cell.handle,
             index,
+            ...(cell.tags && cell.tags.length > 0 ? { tags: [...cell.tags] } : {}),
             outputNames: cell.outputNames?.slice(0, 4)
         });
     });

@@ -618,6 +618,23 @@ describe('NotebookSessionSupervisor executeBatch', () => {
         expect(statusEvents.map((event) => event.status)).toEqual(['starting', 'ready', 'busy', 'ready']);
     });
 
+    it('returns a structured failure for an error batch without a helper error payload', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const batchPromise = harness.supervisor.executeBatch('owner-1', batchRequest(started.session!, request.document));
+        await waitFor(() => child.receivedFrames.some((frame) => frame.type === 'executeBatch'));
+        child.send({ type: 'cellFinished', generation: 1, runId: 'run-1', cellHandle: 1, status: 'error', executionCount: 1 });
+        child.send({ type: 'batchFinished', generation: 1, runId: 'run-1', status: 'error' });
+        const result = await batchPromise;
+        expect(result).toMatchObject({
+            ok: false,
+            runId: 'run-1',
+            error: { code: 'unsupported', message: 'Notebook execution failed.' }
+        });
+        expect(events.some((event) => event.kind === 'batchFinished' && event.status === 'error')).toBe(true);
+    });
+
     it('verifies ownership, document/generation agreement, language, and source size', async () => {
         const harness = createHarness();
         const events: NotebookServerEvent[] = [];
@@ -794,6 +811,58 @@ describe('NotebookSessionSupervisor inspectVariables', () => {
             generation: 1
         });
         expect(events.filter((event) => event.kind !== 'sessionStatus')).toHaveLength(0);
+    });
+
+    it('propagates truncated value and summary details and treats malformed truncation flags as false', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const session = started.session!;
+        const base = { schemaVersion: 1, session, document: request.document };
+        const inspectDetail = async (variableName: string, detail: Record<string, unknown>) => {
+            const promise = harness.supervisor.inspectVariables('owner-1', { ...base, variableName });
+            await waitFor(() =>
+                child.receivedFrames.some((frame) => frame.type === 'inspectVariables' && frame.variableName === variableName)
+            );
+            const frame = child.receivedFrames.find((item) => item.type === 'inspectVariables' && item.variableName === variableName)!;
+            child.send({
+                type: 'result',
+                command: 'inspectVariables',
+                requestId: frame.requestId,
+                schemaVersion: 1,
+                generation: 1,
+                ok: true,
+                detail,
+                snapshotSequence: 1
+            });
+            return promise;
+        };
+
+        await expect(
+            inspectDetail('label', { name: 'label', typeName: 'str', kind: 'value', text: 'abcd…', truncated: true })
+        ).resolves.toEqual({
+            schemaVersion: 1,
+            ok: true,
+            detail: { name: 'label', typeName: 'str', kind: 'value', text: 'abcd…', truncated: true },
+            snapshotSequence: 1,
+            generation: 1
+        });
+        await expect(
+            inspectDetail('huge', {
+                name: 'huge',
+                typeName: 'int',
+                kind: 'summary',
+                text: 'Numeric preview disabled.',
+                truncated: true
+            })
+        ).resolves.toMatchObject({
+            ok: true,
+            detail: { name: 'huge', typeName: 'int', kind: 'summary', text: 'Numeric preview disabled.', truncated: true }
+        });
+        await expect(inspectDetail('malformed', { name: 'malformed', kind: 'value', text: 'x', truncated: 'yes' })).resolves.toMatchObject({
+            ok: true,
+            detail: { name: 'malformed', kind: 'value', text: 'x', truncated: false }
+        });
     });
 
     it('counts Unicode code points for variable name length limits', async () => {

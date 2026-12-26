@@ -73,6 +73,19 @@ export class NukeNotebookToolsContribution implements NukeToolsContribution {
         });
 
         registry.registerItem({
+            id: 'nuke.notebook.openInJupyterLab',
+            label: NOTEBOOK_COMMAND_LABELS.OPEN_IN_JUPYTERLAB,
+            commandId: NOTEBOOK_COMMANDS.OPEN_IN_JUPYTERLAB,
+            category,
+            sectionOrder,
+            order: 'c1',
+            icon: 'link-external',
+            description: 'Open the saved notebook in JupyterLab in a terminal.',
+            keywords: ['jupyterlab', 'widgets', 'julia', 'compatibility', 'external'],
+            visible
+        });
+
+        registry.registerItem({
             id: 'nuke.notebook.useWorkspaceEnvironment',
             label: NOTEBOOK_COMMAND_LABELS.USE_WORKSPACE_ENVIRONMENT,
             commandId: NOTEBOOK_COMMANDS.USE_WORKSPACE_ENVIRONMENT,

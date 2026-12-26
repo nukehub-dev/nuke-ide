@@ -72,11 +72,13 @@ Untrusted workspaces allow passive viewing of text and bounded decoded images on
 Nuke Notebook executes verified local Python targets. The following Jupyter workflows remain outside the native surface; use an external JupyterLab environment on the same standard `.ipynb` files:
 
 - Remote Jupyter servers and remote kernel connections
-- Live interactive Jupyter widgets
-- Notebook-cell debugging and notebook-cell language-server features
+- Live interactive Jupyter widgets (saved widget outputs stay preserved and display through a safe passive fallback)
+- Notebook-cell debugging and notebook-cell language-server features (Jedi-backed cell completion, hover and signature help are native; BasedPyright notebook mapping is not)
 - Non-Python kernel execution (notebooks stay readable and editable with metadata preserved, but are never executed as Python)
-- Cell tag editing and slide-show presentation commands
-- Interactive windows
+- Slide-show presentation commands (standard cell tags themselves are editable in Workbench and filterable in the Outline)
+- Interactive Python windows (use the notebook cell or an external interactive Python/JupyterLab session)
+
+A passive compatibility banner appears when a notebook declares a non-Python kernelspec/cell language or contains saved widget output state. It explains the limitation, preserves every saved output and metadata field, and offers **Open in JupyterLab** for saved local `file:` notebooks by running `jupyter lab <path>` in a terminal. It never modifies the notebook or executes non-Python cells. Local `input()` and `getpass()` in Python cells use an explicit prompt in the IDE; cancelling interrupts the running cell.
 
 Your notebooks are standard `.ipynb` files with no Nuke-specific suffix or conversion step. To use an unsupported workflow, open the same file in JupyterLab with an environment that has `jupyterlab` installed or available, for example:
 

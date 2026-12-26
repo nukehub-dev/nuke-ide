@@ -46,7 +46,10 @@ import {
     PythonDefinitionLocation,
     PythonDefinitionResult,
     PythonHoverResult,
-    PythonIntelligenceRequest
+    PythonIntelligenceRequest,
+    PythonSignature,
+    PythonSignatureHelpResult,
+    PythonSignatureParameter
 } from '../common/nuke-python-intelligence';
 import { defaultSpawn, realpathDirectory, signalProcessTree, SpawnFunction } from './python-process-utils';
 import { PythonTargetLookup, resolveLaunchOrError } from './python-target-lookup';
@@ -67,6 +70,9 @@ interface JsonResponse {
     items?: unknown;
     contents?: unknown;
     locations?: unknown;
+    signatures?: unknown;
+    activeSignature?: unknown;
+    activeParameter?: unknown;
 }
 
 function boundedText(value: unknown, maxLength: number): string | undefined {
@@ -172,6 +178,66 @@ function normalizeDefinitions(raw: unknown): PythonDefinitionLocation[] {
     return locations;
 }
 
+function normalizeSignatures(raw: unknown): PythonSignature[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    const signatures: PythonSignature[] = [];
+    for (const entry of raw) {
+        if (signatures.length >= PYTHON_INTELLIGENCE_LIMITS.maxSignatures) {
+            break;
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            continue;
+        }
+        const record = entry as Record<string, unknown>;
+        const label = boundedText(record.label, 512);
+        if (!label) {
+            continue;
+        }
+        const parameters: PythonSignatureParameter[] = [];
+        if (Array.isArray(record.parameters)) {
+            for (const param of record.parameters) {
+                if (parameters.length >= PYTHON_INTELLIGENCE_LIMITS.maxSignatureParameters) {
+                    break;
+                }
+                if (!param || typeof param !== 'object' || Array.isArray(param)) {
+                    continue;
+                }
+                const paramRecord = param as Record<string, unknown>;
+                const paramLabel = boundedText(paramRecord.label, 256);
+                if (!paramLabel) {
+                    continue;
+                }
+                const documentation = boundedText(paramRecord.documentation, 1024);
+                parameters.push(documentation ? { label: paramLabel, documentation } : { label: paramLabel });
+            }
+        }
+        const signature: PythonSignature = { label, parameters };
+        const documentation = boundedText(record.documentation, 2048);
+        if (documentation) {
+            signature.documentation = documentation;
+        }
+        if (
+            typeof record.activeParameter === 'number' &&
+            Number.isInteger(record.activeParameter) &&
+            record.activeParameter >= 0 &&
+            record.activeParameter < parameters.length
+        ) {
+            signature.activeParameter = record.activeParameter;
+        }
+        signatures.push(signature);
+    }
+    return signatures;
+}
+
+function normalizedIndex(value: unknown, length: number): number | undefined {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value >= length) {
+        return undefined;
+    }
+    return value;
+}
+
 export class PythonIntelligenceService {
     private readonly lookup: PythonTargetLookup;
     private readonly spawn: SpawnFunction;
@@ -251,6 +317,36 @@ export class PythonIntelligenceService {
         return result;
     }
 
+    async signature(request: PythonIntelligenceRequest): Promise<PythonSignatureHelpResult> {
+        const failure = (error: string): PythonSignatureHelpResult => ({ ok: false, signatures: [], error });
+        const prepared = await this.prepare(request);
+        if (!prepared.ok) {
+            return failure(prepared.error);
+        }
+        const response = await this.invoke('signature', prepared.request);
+        if (!response.ok) {
+            return failure(response.error);
+        }
+        const signatures = normalizeSignatures(response.raw.signatures);
+        const result: PythonSignatureHelpResult = { ok: true, signatures };
+        const activeSignature = normalizedIndex(response.raw.activeSignature, signatures.length);
+        if (activeSignature !== undefined) {
+            result.activeSignature = activeSignature;
+        }
+        const activeSignatureRecord = activeSignature !== undefined ? signatures[activeSignature] : undefined;
+        const activeParameter =
+            normalizedIndex(response.raw.activeParameter, activeSignatureRecord?.parameters.length ?? 0) ??
+            activeSignatureRecord?.activeParameter;
+        if (activeParameter !== undefined) {
+            result.activeParameter = activeParameter;
+        }
+        const engine = boundedText(response.raw.engine, 64);
+        if (engine) {
+            result.engine = engine;
+        }
+        return result;
+    }
+
     private async prepare(request: PythonIntelligenceRequest): Promise<
         | {
               ok: true;
@@ -317,7 +413,7 @@ export class PythonIntelligenceService {
     }
 
     private async invoke(
-        kind: 'complete' | 'hover' | 'definition',
+        kind: 'complete' | 'hover' | 'definition' | 'signature',
         prepared: {
             targetId: string;
             targetRevision: string;

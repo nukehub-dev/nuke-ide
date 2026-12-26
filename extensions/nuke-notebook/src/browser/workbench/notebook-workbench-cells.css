@@ -1255,6 +1255,26 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     }
 }
 
+/* Workbench cell tag pills */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px 12px 6px calc(var(--nuke-wb-code-gutter, 36px) + var(--nuke-wb-code-gap, 6px) + 6px);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border: 1px solid var(--theia-badge-background, var(--theia-focusBorder));
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--theia-badge-background, #f37524) 12%, transparent);
+    color: var(--theia-descriptionForeground, var(--theia-foreground));
+    font-size: 11px;
+    line-height: 1.4;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell *,
     .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell *::before,

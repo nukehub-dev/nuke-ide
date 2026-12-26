@@ -26,10 +26,19 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+    MAX_PARAMETER_SWEEP_VALUES,
     formatParameterBoundaryDraft,
     formatParameterChangePreview,
     formatParameterDraft,
+    formatParameterLiteralChangePreview,
+    formatParameterScalar,
+    formatSweepPlanPreview,
+    groupDeclaredParameters,
+    parameterDraftFromLogSlider,
+    parameterSliderBounds,
+    parameterSliderPosition,
     parameterSpinbuttonDraftForKey,
+    parseSweepValues,
     stepParameterDraft,
     validateParameterDraft
 } from './notebook-workbench-parameter-controls-model';
@@ -173,5 +182,72 @@ describe('declared parameter draft controls', () => {
         expect(stepParameterDraft('1e-101', 1e-101, 1, 0, 1, 1e-101)).toBe('2e-101');
         expect(stepParameterDraft('1e-13', 1e-13, 1, 0, 1e-13, 1e-13)).toBe('1e-13');
         expect(stepParameterDraft('1e-13', 1e-13, -1, 0, 1, 1e-13)).toBe('0');
+    });
+});
+
+describe('declared scientific control helpers', () => {
+    it('groups parameters, formats literal previews and maps logarithmic sliders', () => {
+        const groups = groupDeclaredParameters([
+            { name: 'a', group: 'Shield' },
+            { name: 'b' },
+            { name: 'c', group: 'Shield' },
+            { name: 'd', group: 'Boundary' }
+        ]);
+        expect(groups.map((group) => ({ label: group.label, names: group.parameters.map((entry) => entry.name) }))).toEqual([
+            { label: 'Shield', names: ['a', 'c'] },
+            { label: undefined, names: ['b'] },
+            { label: 'Boundary', names: ['d'] }
+        ]);
+        expect(formatParameterLiteralChangePreview('material', '"concrete"', '"steel"', 'material')).toBe(
+            'material = "concrete" → material = "steel" material'
+        );
+        expect(formatParameterLiteralChangePreview('reflect', 'False', 'True')).toBe('reflect = False → reflect = True');
+        expect(formatParameterScalar(true)).toBe('True');
+        expect(formatParameterScalar(false)).toBe('False');
+        expect(formatParameterScalar(12.5)).toBe('12.5');
+        expect(formatSweepPlanPreview('thickness', [10, 20], 'cm')).toBe('thickness = 10, 20 cm');
+        expect(formatSweepPlanPreview('flag', [1])).toBe('flag = 1');
+
+        expect(parameterSliderBounds(0, 10, false, 0.5, false, true)).toEqual({ min: 0, max: 10, step: 0.5 });
+        expect(parameterSliderBounds(0, 10, false, 0.5, false, false)).toEqual({ min: 0, max: 10, step: 'any' });
+        expect(parameterSliderBounds(0, 10, false, 0.5, true, false)).toEqual({ min: 0, max: 10, step: 1 });
+        const logBounds = parameterSliderBounds(1, 1000, true, 1, false, true);
+        expect(logBounds.min).toBeCloseTo(0, 12);
+        expect(logBounds.max).toBeCloseTo(3, 12);
+        expect(typeof logBounds.step).toBe('number');
+        expect(parameterSliderPosition(10, 1, 1000, true)).toBeCloseTo(1, 12);
+        expect(parameterSliderPosition(5, 0, 10, false)).toBe(5);
+        expect(parameterDraftFromLogSlider(0, 1, 1000, 1)).toBe('1');
+        expect(parameterDraftFromLogSlider(1, 1, 1000, 1)).toBe('10');
+        expect(parameterDraftFromLogSlider(1.5, 1, 1000, 1)).toBe('32');
+        expect(parameterDraftFromLogSlider(99, 1, 1000, 1)).toBe('1000');
+        expect(parameterDraftFromLogSlider(-99, 1, 1000, 1, true)).toBe('1.0');
+    });
+
+    it('validates bounded comma-separated sweep values against range and step grid', () => {
+        const options = { min: 5, max: 50, step: 5, unit: 'cm', integerTarget: true, enforceStep: true };
+        expect(parseSweepValues('10, 20, 35', options)).toEqual({ ok: true, values: [10, 20, 35] });
+        expect(parseSweepValues('10\n20', options)).toEqual({ ok: true, values: [10, 20] });
+        expect(parseSweepValues('   ', options)).toEqual({ ok: false, reason: 'Enter at least one value.' });
+        expect(parseSweepValues('10, 12', options)).toEqual({ ok: false, reason: 'Value 2: Value must align to step 5 cm.' });
+        expect(parseSweepValues('10, 99', options)).toEqual({ ok: false, reason: 'Value 2: Value must be between 5 and 50 cm.' });
+        expect(parseSweepValues('10, 10.5', options)).toEqual({
+            ok: false,
+            reason: 'Value 2: Enter a whole number for this integer parameter.'
+        });
+        expect(parseSweepValues('10, 10', options)).toEqual({ ok: false, reason: 'Value 10 is listed more than once.' });
+        const tooMany = Array.from({ length: MAX_PARAMETER_SWEEP_VALUES + 1 }, (_, index) => String(5 + index * 5)).join(', ');
+        expect(parseSweepValues(tooMany, { ...options, max: 100 })).toEqual({
+            ok: false,
+            reason: `Enter at most ${MAX_PARAMETER_SWEEP_VALUES} sweep values.`
+        });
+        expect(parseSweepValues('5, 7.5, 10', { ...options, step: 2.5, integerTarget: false })).toEqual({
+            ok: true,
+            values: [5, 7.5, 10]
+        });
+        expect(parseSweepValues('5, 7.5, 10', { ...options, integerTarget: false, enforceStep: false })).toEqual({
+            ok: true,
+            values: [5, 7.5, 10]
+        });
     });
 });

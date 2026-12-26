@@ -88,7 +88,8 @@ function createFakes() {
     const intelligence = {
         complete: vi.fn(async () => ({ ok: true, items: [{ label: 'print' }] })),
         hover: vi.fn(async () => ({ ok: true, contents: ['def sqrt'] })),
-        definition: vi.fn(async () => ({ ok: true, locations: [] }))
+        definition: vi.fn(async () => ({ ok: true, locations: [] })),
+        signature: vi.fn(async () => ({ ok: true, signatures: [{ label: 'sqrt(x)', parameters: [{ label: 'x' }] }] }))
     };
     const languageServer = {
         start: vi.fn(async (ownerId: string, request: unknown, emit: (event: unknown) => void) => {
@@ -178,6 +179,11 @@ describe('NukePythonConnectionService', () => {
         expect(fakes.intelligence.hover).toHaveBeenCalledWith(intelligenceRequest);
         expect(await service.definition(intelligenceRequest)).toEqual({ ok: true, locations: [] });
         expect(fakes.intelligence.definition).toHaveBeenCalledWith(intelligenceRequest);
+        expect(await service.signature(intelligenceRequest)).toEqual({
+            ok: true,
+            signatures: [{ label: 'sqrt(x)', parameters: [{ label: 'x' }] }]
+        });
+        expect(fakes.intelligence.signature).toHaveBeenCalledWith(intelligenceRequest);
 
         const emit = fakes.emitters[0].emit;
         const output: PythonOutputEvent = {

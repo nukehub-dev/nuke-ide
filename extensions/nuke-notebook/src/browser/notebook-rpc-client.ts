@@ -46,6 +46,7 @@ import type {
     NukeNotebookBackendServiceInterface,
     NukeNotebookClient,
     NotebookEventEnvelope,
+    NotebookInputReplyRequest,
     NotebookServerEvent,
     RestartSessionResult,
     SessionActionRequest,
@@ -317,6 +318,10 @@ export class NotebookRpcClient implements NukeNotebookClient, Disposable {
         } finally {
             release.dispose();
         }
+    }
+
+    async inputReply(request: NotebookInputReplyRequest): Promise<SessionActionResult> {
+        return this.requireBackend().inputReply(request);
     }
 
     async interrupt(request: SessionActionRequest): Promise<SessionActionResult> {

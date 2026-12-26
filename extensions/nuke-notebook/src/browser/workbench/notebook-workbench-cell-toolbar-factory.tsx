@@ -54,6 +54,8 @@ import {
 } from '@theia/core/lib/common';
 import { ContextMenuRenderer } from '@theia/core/lib/browser';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
+import { QuickInputService } from '@theia/core/lib/common/quick-pick-service';
+import { formatCellTagsForEdit, parseCellTagsInput } from '../../common/notebook-cell-tags';
 import { NotebookCellCommands } from '@theia/notebook/lib/browser/contributions/notebook-cell-actions-contribution';
 import { NotebookContextManager } from '@theia/notebook/lib/browser/service/notebook-context-manager';
 import { NotebookEditorWidgetService } from '@theia/notebook/lib/browser/service/notebook-editor-widget-service';
@@ -81,7 +83,8 @@ import {
     moveCell,
     moveCellToolbarFocus,
     openCellMenu,
-    resolveCellToolbarActiveKey
+    resolveCellToolbarActiveKey,
+    setCellTags
 } from './notebook-workbench-cell-model';
 import type {
     CellActionKind,
@@ -727,6 +730,10 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
     @optional()
     protected readonly workbenchContext?: NotebookWorkbenchContext;
 
+    @inject(QuickInputService)
+    @optional()
+    protected readonly workbenchQuickInputService?: QuickInputService;
+
     private readonly workbenchContextChangeEmitter = new Emitter<void>();
     private readonly workbenchContextChange = this.workbenchContextChangeEmitter.event;
     private workbenchContextSubscription = new DisposableCollection();
@@ -888,6 +895,49 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
         };
     }
 
+    private async editCellTags(model: NotebookModel, cell: NotebookCellModel): Promise<void> {
+        if (readOnlyState(model) || model.cells.indexOf(cell) < 0) {
+            return;
+        }
+        const quickInput = this.workbenchQuickInputService;
+        if (!quickInput || typeof quickInput.input !== 'function') {
+            this.workbenchContext?.notify('Cell tag editing is unavailable in this host.', 'warning');
+            return;
+        }
+        const formatted = formatCellTagsForEdit(cell.metadata);
+        if (!formatted.ok || formatted.value === undefined) {
+            this.workbenchContext?.notify(formatted.message ?? 'Existing cell tags cannot be edited safely here.', 'warning');
+            return;
+        }
+        let value: string | undefined;
+        try {
+            value = await quickInput.input({
+                title: 'Edit Cell Tags',
+                prompt: 'Enter cell tags separated by commas.',
+                placeHolder: 'e.g. parameters, tutorial',
+                value: formatted.value,
+                validateInput: async (input: string) => {
+                    const parsed = parseCellTagsInput(input);
+                    return parsed.ok ? undefined : parsed.message;
+                }
+            });
+        } catch {
+            value = undefined;
+        }
+        if (value === undefined || model.cells.indexOf(cell) < 0) {
+            return;
+        }
+        const parsed = parseCellTagsInput(value);
+        if (!parsed.ok || !parsed.tags) {
+            this.workbenchContext?.notify(parsed.message ?? 'Cell tags could not be updated.', 'warning');
+            return;
+        }
+        const result = setCellTags(model, cell, parsed.tags);
+        if (!result.applied) {
+            this.workbenchContext?.notify(result.reason ?? 'Cell tags could not be updated.', 'warning');
+        }
+    }
+
     private invokeStockCommand(entry: CellMenuActionDescriptor, menuPath: string[], itemOptions: toolbarItemOptions): void {
         if (!entry.enabled) {
             return;
@@ -1005,6 +1055,9 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
                 break;
             case 'convert-to-markdown':
                 convertCell(model, cell, 'markdown');
+                break;
+            case 'edit-tags':
+                void this.editCellTags(model, cell);
                 break;
             case 'change-language': {
                 const commandId = WORKBENCH_CELL_COMMANDS.changeLanguage;

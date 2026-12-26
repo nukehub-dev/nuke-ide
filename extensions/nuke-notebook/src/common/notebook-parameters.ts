@@ -48,13 +48,20 @@ import {
 } from './notebook-file-contract';
 
 export const NUKE_NOTEBOOK_PARAMETERS_VERSION = 1;
+export const NUKE_NOTEBOOK_PARAMETERS_SCHEMA_VERSION = 2;
 
 export const DECLARED_PARAMETER_LIMITS = {
     maxDeclarations: 8,
     maxLabelLength: 80,
     maxUnitLength: 24,
+    maxGroupLength: 40,
+    maxOptions: 12,
+    maxOptionValueLength: 64,
     maxSourceBytes: 1024 * 1024
 } as const;
+
+export type DeclaredParameterType = 'number' | 'choice' | 'boolean';
+export type DeclaredNumberScale = 'linear' | 'log';
 
 export type DeclaredParameterIssueCode =
     | 'unsupported-schema'
@@ -67,10 +74,12 @@ export type DeclaredParameterIssueCode =
     | 'missing-assignment'
     | 'ambiguous-assignment'
     | 'nonliteral-assignment'
+    | 'type-mismatch'
     | 'name-mismatch'
     | 'source-version-mismatch'
     | 'value-out-of-range'
     | 'value-out-of-precision'
+    | 'value-not-allowed'
     | 'invalid-value'
     | 'stale-parameter'
     | 'read-only';
@@ -82,37 +91,85 @@ export interface DeclaredParameterIssue {
     readonly name?: string;
 }
 
-export interface DeclaredNumberParameter {
+export interface DeclaredParameterBase {
     readonly cellId: string;
     readonly name: string;
     readonly label: string;
+    readonly unit?: string;
+    readonly group?: string;
+    /** Digest of the assignment template with only the literal normalized. */
+    readonly sourceVersion: string;
+}
+
+export interface DeclaredNumberParameter extends DeclaredParameterBase {
     readonly unit: string;
     readonly type: 'number';
-    /** Digest of the assignment template with only the numeric literal normalized. */
-    readonly sourceVersion: string;
     readonly min: number;
     readonly max: number;
     readonly step: number;
+    readonly scale?: DeclaredNumberScale;
 }
+
+export interface DeclaredChoiceOption {
+    readonly value: string;
+    readonly label?: string;
+}
+
+export interface DeclaredChoiceParameter extends DeclaredParameterBase {
+    readonly type: 'choice';
+    readonly options: readonly DeclaredChoiceOption[];
+}
+
+export interface DeclaredBooleanParameter extends DeclaredParameterBase {
+    readonly type: 'boolean';
+    readonly trueLabel?: string;
+    readonly falseLabel?: string;
+}
+
+export type DeclaredParameter = DeclaredNumberParameter | DeclaredChoiceParameter | DeclaredBooleanParameter;
+
+export type ParameterScalar = number | string | boolean;
 
 export interface DeclaredParameterSet {
-    readonly schemaVersion: 1;
+    readonly schemaVersion: 1 | 2;
     readonly recipeId: string;
     readonly recipeVersion: string;
-    readonly declarations: readonly DeclaredNumberParameter[];
+    readonly declarations: readonly DeclaredParameter[];
 }
 
-export interface ParsedParameterAssignment {
+export interface ParsedAssignmentBase {
     readonly name: string;
     readonly literal: string;
     readonly literalStart: number;
     readonly literalEnd: number;
-    readonly value: number;
     readonly sourceVersion: string;
 }
 
+export interface ParsedNumberAssignment extends ParsedAssignmentBase {
+    readonly kind: 'number';
+    readonly value: number;
+}
+
+export interface ParsedStringAssignment extends ParsedAssignmentBase {
+    readonly kind: 'string';
+    readonly value: string;
+    readonly quote: "'" | '"';
+}
+
+export interface ParsedBooleanAssignment extends ParsedAssignmentBase {
+    readonly kind: 'boolean';
+    readonly value: boolean;
+}
+
+export type ParsedParameterValueAssignment = ParsedNumberAssignment | ParsedStringAssignment | ParsedBooleanAssignment;
+export type ParsedParameterAssignment = ParsedNumberAssignment;
+
 export type ParameterAssignmentParseResult =
-    { readonly ok: true; readonly assignment: ParsedParameterAssignment } | { readonly ok: false; readonly issue: DeclaredParameterIssue };
+    { readonly ok: true; readonly assignment: ParsedNumberAssignment } | { readonly ok: false; readonly issue: DeclaredParameterIssue };
+
+export type ParameterValueAssignmentParseResult =
+    | { readonly ok: true; readonly assignment: ParsedParameterValueAssignment }
+    | { readonly ok: false; readonly issue: DeclaredParameterIssue };
 
 export interface ParameterCellLike {
     readonly handle: number;
@@ -124,13 +181,32 @@ export interface ParameterCellLike {
     readonly language?: string;
 }
 
-export interface ResolvedDeclaredParameter extends DeclaredNumberParameter {
+interface ResolvedDeclaredBase {
     readonly cellHandle: number;
     readonly cellIndex: number;
-    readonly value: number;
     readonly source: string;
-    readonly assignment: ParsedParameterAssignment;
 }
+
+export type ResolvedDeclaredParameter =
+    | (DeclaredNumberParameter &
+          ResolvedDeclaredBase & {
+              readonly value: number;
+              readonly assignment: ParsedNumberAssignment;
+          })
+    | (DeclaredChoiceParameter &
+          ResolvedDeclaredBase & {
+              readonly value: string;
+              readonly assignment: ParsedStringAssignment;
+          })
+    | (DeclaredBooleanParameter &
+          ResolvedDeclaredBase & {
+              readonly value: boolean;
+              readonly assignment: ParsedBooleanAssignment;
+          });
+
+export type ResolvedNumberParameter = Extract<ResolvedDeclaredParameter, { type: 'number' }>;
+export type ResolvedChoiceParameter = Extract<ResolvedDeclaredParameter, { type: 'choice' }>;
+export type ResolvedBooleanParameter = Extract<ResolvedDeclaredParameter, { type: 'boolean' }>;
 
 export interface ResolvedParameterSet {
     readonly recipeId?: string;
@@ -144,12 +220,12 @@ export interface DeclaredParameterEditTarget {
     readonly name: string;
     readonly sourceVersion: string;
     readonly cellHandle?: number;
-    readonly expectedValue?: number;
+    readonly expectedValue?: ParameterScalar;
 }
 
 export interface PreparedParameterEdit {
     readonly parameter: ResolvedDeclaredParameter;
-    readonly value: number;
+    readonly value: ParameterScalar;
     readonly literal: string;
     readonly newSource: string;
 }
@@ -157,7 +233,8 @@ export interface PreparedParameterEdit {
 export type PrepareParameterEditResult =
     { readonly ok: true; readonly edit: PreparedParameterEdit } | { readonly ok: false; readonly issue: DeclaredParameterIssue };
 
-export interface DeclaredParameterInput {
+export interface DeclaredNumberParameterInput {
+    readonly type?: 'number';
     readonly cellId: string;
     readonly name: string;
     readonly label: string;
@@ -165,10 +242,46 @@ export interface DeclaredParameterInput {
     readonly min: number;
     readonly max: number;
     readonly step: number;
+    readonly scale?: DeclaredNumberScale;
+    readonly group?: string;
 }
 
+export interface DeclaredChoiceOptionInput {
+    readonly value: string;
+    readonly label?: string;
+}
+
+export interface DeclaredChoiceParameterInput {
+    readonly type: 'choice';
+    readonly cellId: string;
+    readonly name: string;
+    readonly label: string;
+    readonly unit?: string;
+    readonly group?: string;
+    readonly options: readonly DeclaredChoiceOptionInput[];
+}
+
+export interface DeclaredBooleanParameterInput {
+    readonly type: 'boolean';
+    readonly cellId: string;
+    readonly name: string;
+    readonly label: string;
+    readonly unit?: string;
+    readonly group?: string;
+    readonly trueLabel?: string;
+    readonly falseLabel?: string;
+}
+
+export type DeclaredParameterInput = DeclaredNumberParameterInput | DeclaredChoiceParameterInput | DeclaredBooleanParameterInput;
+
 const PARAMETER_SET_KEYS = new Set(['schemaVersion', 'recipeId', 'recipeVersion', 'declarations']);
-const DECLARATION_KEYS = new Set(['cellId', 'name', 'label', 'unit', 'type', 'sourceVersion', 'min', 'max', 'step']);
+const DECLARATION_KEYS_V1 = new Set(['cellId', 'name', 'label', 'unit', 'type', 'sourceVersion', 'min', 'max', 'step']);
+const DECLARATION_KEYS_V2_COMMON = new Set(['cellId', 'name', 'label', 'unit', 'type', 'sourceVersion', 'group']);
+const DECLARATION_KEYS_V2_NUMBER = new Set([...DECLARATION_KEYS_V2_COMMON, 'min', 'max', 'step', 'scale']);
+const DECLARATION_KEYS_V2_CHOICE = new Set([...DECLARATION_KEYS_V2_COMMON, 'options']);
+const DECLARATION_KEYS_V2_BOOLEAN = new Set([...DECLARATION_KEYS_V2_COMMON, 'trueLabel', 'falseLabel']);
+const OPTION_KEYS = new Set(['value', 'label']);
+const CHOICE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _./:+%()-]{0,63}$/;
 const PARAMETER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const RESERVED_PARAMETER_NAMES = new Set([
     'False',
@@ -218,6 +331,8 @@ const COMMENT_LINE_PATTERN = /^[ \t]*#.*$/;
 const ASSIGNMENT_LINE_PATTERN =
     /^([ \t]*)([A-Za-z_][A-Za-z0-9_]{0,63})([ \t]*=[ \t]*)([+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([ \t]*(?:#.*)?[ \t]*)$/;
 const NUMERIC_LITERAL_PATTERN = /^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const VALUE_ASSIGNMENT_LINE_PATTERN =
+    /^([ \t]*)([A-Za-z_][A-Za-z0-9_]{0,63})([ \t]*=[ \t]*)(True|False|"(?:[^"\\\r\n]*)"|'(?:[^'\\\r\n]*)')([ \t]*(?:#.*)?[ \t]*)$/;
 
 function issue(code: DeclaredParameterIssueCode, message: string, extra?: { cellId?: string; name?: string }): DeclaredParameterIssue {
     return {
@@ -320,6 +435,7 @@ export function parseParameterAssignment(source: string): ParameterAssignmentPar
             const literalStart = offset + match[1].length + match[2].length + match[3].length;
             const literalEnd = literalStart + literal.length;
             assignment = {
+                kind: 'number',
                 name,
                 literal,
                 literalStart,
@@ -343,9 +459,89 @@ export function parseParameterAssignment(source: string): ParameterAssignmentPar
     return { ok: true, assignment };
 }
 
+/**
+ * Parse a simple boolean (`True`/`False`) or unescaped quoted-string
+ * assignment in addition to the numeric literal form. Number-only callers keep
+ * using {@link parseParameterAssignment}; declarations opt into this parser
+ * for choice and boolean parameters. No source is ever executed.
+ */
+export function parseParameterValueAssignment(source: string): ParameterValueAssignmentParseResult {
+    const numeric = parseParameterAssignment(source);
+    if (numeric.ok) {
+        return { ok: true, assignment: numeric.assignment };
+    }
+    if (typeof source !== 'string' || source.length > DECLARED_PARAMETER_LIMITS.maxSourceBytes) {
+        return numeric;
+    }
+    let assignment: ParsedParameterValueAssignment | undefined;
+    let offset = 0;
+    while (offset <= source.length) {
+        let lineEnd = offset;
+        while (lineEnd < source.length && source[lineEnd] !== '\n' && source[lineEnd] !== '\r') {
+            lineEnd += 1;
+        }
+        const line = source.slice(offset, lineEnd);
+        if (!BLANK_LINE_PATTERN.test(line) && !COMMENT_LINE_PATTERN.test(line)) {
+            const match = VALUE_ASSIGNMENT_LINE_PATTERN.exec(line);
+            if (!match) {
+                return numeric;
+            }
+            if (assignment) {
+                return numeric;
+            }
+            const name = match[2];
+            const literal = match[4];
+            if (RESERVED_PARAMETER_NAMES.has(name)) {
+                return {
+                    ok: false,
+                    issue: issue('invalid-declaration', 'The parameter assignment name is a reserved Python keyword.')
+                };
+            }
+            const literalStart = offset + match[1].length + match[2].length + match[3].length;
+            const literalEnd = literalStart + literal.length;
+            const sourceVersion = sourceTemplateVersion(source, literalStart, literalEnd);
+            if (literal === 'True' || literal === 'False') {
+                assignment = {
+                    kind: 'boolean',
+                    name,
+                    literal,
+                    literalStart,
+                    literalEnd,
+                    value: literal === 'True',
+                    sourceVersion
+                };
+            } else {
+                const quote = literal[0] as "'" | '"';
+                assignment = {
+                    kind: 'string',
+                    name,
+                    literal,
+                    literalStart,
+                    literalEnd,
+                    value: literal.slice(1, -1),
+                    quote,
+                    sourceVersion
+                };
+            }
+        }
+        if (lineEnd >= source.length) {
+            break;
+        }
+        if (source[lineEnd] === '\r' && source[lineEnd + 1] === '\n') {
+            offset = lineEnd + 2;
+        } else {
+            offset = lineEnd + 1;
+        }
+    }
+    if (!assignment) {
+        return numeric;
+    }
+    return { ok: true, assignment };
+}
+
 /** Compute the stable source-version digest for a valid parameter assignment cell. */
 export function computeParameterSourceVersion(source: string): string | undefined {
-    const parsed = parseParameterAssignment(source);
+    const parsed = parseParameterValueAssignment(source);
     return parsed.ok ? parsed.assignment.sourceVersion : undefined;
 }
 
@@ -404,7 +600,7 @@ export function highestReachableParameterValue(min: number, max: number, step: n
 
 function validateIntegerParameterDeclaration(
     declaration: Pick<DeclaredNumberParameter, 'cellId' | 'name' | 'min' | 'max' | 'step'>,
-    assignment: ParsedParameterAssignment
+    assignment: Pick<ParsedNumberAssignment, 'literal'>
 ): DeclaredParameterIssue | undefined {
     if (isFloatParameterLiteral(assignment.literal)) {
         return undefined;
@@ -418,36 +614,44 @@ function validateIntegerParameterDeclaration(
     return undefined;
 }
 
-function validateDeclaredParameter(
-    raw: unknown
+function validateChoiceOptions(raw: unknown): DeclaredChoiceOption[] | undefined {
+    if (!Array.isArray(raw) || raw.length < 2 || raw.length > DECLARED_PARAMETER_LIMITS.maxOptions) {
+        return undefined;
+    }
+    const options: DeclaredChoiceOption[] = [];
+    const values = new Set<string>();
+    for (const candidate of raw) {
+        if (!isPlainObject(candidate) || Object.keys(candidate).some((key) => !OPTION_KEYS.has(key))) {
+            return undefined;
+        }
+        if (typeof candidate.value !== 'string' || !CHOICE_VALUE_PATTERN.test(candidate.value) || values.has(candidate.value)) {
+            return undefined;
+        }
+        let label: string | undefined;
+        if (candidate.label !== undefined) {
+            label = boundedDisplayText(candidate.label, DECLARED_PARAMETER_LIMITS.maxLabelLength);
+            if (!label) {
+                return undefined;
+            }
+        }
+        values.add(candidate.value);
+        options.push({ value: candidate.value, ...(label ? { label } : {}) });
+    }
+    return options;
+}
+
+function validateDeclaredNumberBody(
+    raw: Record<string, unknown>,
+    identity: {
+        readonly cellId: string;
+        readonly name: string;
+        readonly label: string;
+        readonly unit: string;
+        readonly sourceVersion: string;
+    },
+    extra: { readonly group?: string; readonly allowScale: boolean }
 ): { ok: true; declaration: DeclaredNumberParameter } | { ok: false; issue: DeclaredParameterIssue } {
-    if (!isPlainObject(raw)) {
-        return { ok: false, issue: issue('invalid-declaration', 'A parameter declaration is malformed.') };
-    }
-    if (Object.keys(raw).some((key) => !DECLARATION_KEYS.has(key))) {
-        return { ok: false, issue: issue('unsupported-schema', 'A parameter declaration contains unsupported fields.') };
-    }
-    const cellId = typeof raw.cellId === 'string' && isValidCellId(raw.cellId) ? raw.cellId : undefined;
-    const name =
-        typeof raw.name === 'string' && PARAMETER_NAME_PATTERN.test(raw.name) && !RESERVED_PARAMETER_NAMES.has(raw.name)
-            ? raw.name
-            : undefined;
-    if (!cellId || !name) {
-        return { ok: false, issue: issue('invalid-declaration', 'A parameter declaration has an invalid cell id or name.') };
-    }
-    const label = boundedDisplayText(raw.label, DECLARED_PARAMETER_LIMITS.maxLabelLength);
-    const unit = boundedDisplayText(raw.unit, DECLARED_PARAMETER_LIMITS.maxUnitLength);
-    const sourceVersion =
-        typeof raw.sourceVersion === 'string' && SOURCE_VERSION_PATTERN.test(raw.sourceVersion) ? raw.sourceVersion : undefined;
-    if (raw.type !== 'number' || !label || !unit || !sourceVersion) {
-        return {
-            ok: false,
-            issue: issue('invalid-declaration', `The declaration for '${name}' has an unsupported type, label, unit or source version.`, {
-                cellId,
-                name
-            })
-        };
-    }
+    const { cellId, name } = identity;
     const min = raw.min;
     const max = raw.max;
     const step = raw.step;
@@ -472,18 +676,199 @@ function validateDeclaredParameter(
             issue: issue('invalid-declaration', `The declaration for '${name}' has an invalid range or step.`, { cellId, name })
         };
     }
+    let scale: DeclaredNumberScale | undefined;
+    if (raw.scale !== undefined) {
+        if (!extra.allowScale || (raw.scale !== 'linear' && raw.scale !== 'log')) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The declaration for '${name}' has an unsupported scale.`, { cellId, name })
+            };
+        }
+        scale = raw.scale;
+        if (scale === 'log' && !(min > 0)) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The logarithmic parameter '${name}' requires a positive minimum.`, {
+                    cellId,
+                    name
+                })
+            };
+        }
+    }
+    return {
+        ok: true,
+        declaration: {
+            cellId,
+            name,
+            label: identity.label,
+            unit: identity.unit,
+            type: 'number',
+            sourceVersion: identity.sourceVersion,
+            min,
+            max,
+            step,
+            ...(scale ? { scale } : {}),
+            ...(extra.group ? { group: extra.group } : {})
+        }
+    };
+}
+
+function validateDeclaredParameter(
+    raw: unknown,
+    schemaVersion: 1 | 2
+): { ok: true; declaration: DeclaredParameter } | { ok: false; issue: DeclaredParameterIssue } {
+    if (!isPlainObject(raw)) {
+        return { ok: false, issue: issue('invalid-declaration', 'A parameter declaration is malformed.') };
+    }
+    if (schemaVersion === 1) {
+        if (Object.keys(raw).some((key) => !DECLARATION_KEYS_V1.has(key))) {
+            return { ok: false, issue: issue('unsupported-schema', 'A parameter declaration contains unsupported fields.') };
+        }
+        const cellId = typeof raw.cellId === 'string' && isValidCellId(raw.cellId) ? raw.cellId : undefined;
+        const name =
+            typeof raw.name === 'string' && PARAMETER_NAME_PATTERN.test(raw.name) && !RESERVED_PARAMETER_NAMES.has(raw.name)
+                ? raw.name
+                : undefined;
+        if (!cellId || !name) {
+            return { ok: false, issue: issue('invalid-declaration', 'A parameter declaration has an invalid cell id or name.') };
+        }
+        const label = boundedDisplayText(raw.label, DECLARED_PARAMETER_LIMITS.maxLabelLength);
+        const unit = boundedDisplayText(raw.unit, DECLARED_PARAMETER_LIMITS.maxUnitLength);
+        const sourceVersion =
+            typeof raw.sourceVersion === 'string' && SOURCE_VERSION_PATTERN.test(raw.sourceVersion) ? raw.sourceVersion : undefined;
+        if (raw.type !== 'number' || !label || !unit || !sourceVersion) {
+            return {
+                ok: false,
+                issue: issue(
+                    'invalid-declaration',
+                    `The declaration for '${name}' has an unsupported type, label, unit or source version.`,
+                    {
+                        cellId,
+                        name
+                    }
+                )
+            };
+        }
+        return validateDeclaredNumberBody(raw, { cellId, name, label, unit, sourceVersion }, { allowScale: false });
+    }
+    const type = raw.type;
+    if (type !== 'number' && type !== 'choice' && type !== 'boolean') {
+        return { ok: false, issue: issue('invalid-declaration', 'A parameter declaration has an unsupported type.') };
+    }
+    const allowedKeys =
+        type === 'number' ? DECLARATION_KEYS_V2_NUMBER : type === 'choice' ? DECLARATION_KEYS_V2_CHOICE : DECLARATION_KEYS_V2_BOOLEAN;
+    if (Object.keys(raw).some((key) => !allowedKeys.has(key))) {
+        return { ok: false, issue: issue('unsupported-schema', 'A parameter declaration contains unsupported fields.') };
+    }
+    const cellId = typeof raw.cellId === 'string' && isValidCellId(raw.cellId) ? raw.cellId : undefined;
+    const name =
+        typeof raw.name === 'string' && PARAMETER_NAME_PATTERN.test(raw.name) && !RESERVED_PARAMETER_NAMES.has(raw.name)
+            ? raw.name
+            : undefined;
+    if (!cellId || !name) {
+        return { ok: false, issue: issue('invalid-declaration', 'A parameter declaration has an invalid cell id or name.') };
+    }
+    const label = boundedDisplayText(raw.label, DECLARED_PARAMETER_LIMITS.maxLabelLength);
+    const sourceVersion =
+        typeof raw.sourceVersion === 'string' && SOURCE_VERSION_PATTERN.test(raw.sourceVersion) ? raw.sourceVersion : undefined;
+    if (!label || !sourceVersion) {
+        return {
+            ok: false,
+            issue: issue('invalid-declaration', `The declaration for '${name}' has an invalid label or source version.`, {
+                cellId,
+                name
+            })
+        };
+    }
+    let unit: string | undefined;
+    if (type === 'number') {
+        unit = boundedDisplayText(raw.unit, DECLARED_PARAMETER_LIMITS.maxUnitLength);
+        if (!unit) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The declaration for '${name}' requires a display unit.`, { cellId, name })
+            };
+        }
+    } else if (raw.unit !== undefined) {
+        unit = boundedDisplayText(raw.unit, DECLARED_PARAMETER_LIMITS.maxUnitLength);
+        if (!unit) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The declaration for '${name}' has an invalid unit.`, { cellId, name })
+            };
+        }
+    }
+    let group: string | undefined;
+    if (raw.group !== undefined) {
+        group = boundedDisplayText(raw.group, DECLARED_PARAMETER_LIMITS.maxGroupLength);
+        if (!group) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The declaration for '${name}' has an invalid group.`, { cellId, name })
+            };
+        }
+    }
+    if (type === 'number') {
+        return validateDeclaredNumberBody(
+            raw,
+            { cellId, name, label, unit: unit as string, sourceVersion },
+            { allowScale: true, ...(group ? { group } : {}) }
+        );
+    }
+    if (type === 'choice') {
+        const options = validateChoiceOptions(raw.options);
+        if (!options) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The choice parameter '${name}' has invalid options.`, { cellId, name })
+            };
+        }
+        return {
+            ok: true,
+            declaration: {
+                cellId,
+                name,
+                label,
+                ...(unit ? { unit } : {}),
+                ...(group ? { group } : {}),
+                type: 'choice',
+                options,
+                sourceVersion
+            }
+        };
+    }
+    let trueLabel: string | undefined;
+    let falseLabel: string | undefined;
+    if (raw.trueLabel !== undefined) {
+        trueLabel = boundedDisplayText(raw.trueLabel, DECLARED_PARAMETER_LIMITS.maxLabelLength);
+        if (!trueLabel) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The boolean parameter '${name}' has an invalid true label.`, { cellId, name })
+            };
+        }
+    }
+    if (raw.falseLabel !== undefined) {
+        falseLabel = boundedDisplayText(raw.falseLabel, DECLARED_PARAMETER_LIMITS.maxLabelLength);
+        if (!falseLabel) {
+            return {
+                ok: false,
+                issue: issue('invalid-declaration', `The boolean parameter '${name}' has an invalid false label.`, { cellId, name })
+            };
+        }
+    }
     return {
         ok: true,
         declaration: {
             cellId,
             name,
             label,
-            unit,
-            type: 'number',
+            ...(unit ? { unit } : {}),
+            ...(group ? { group } : {}),
+            type: 'boolean',
             sourceVersion,
-            min,
-            max,
-            step
+            ...(trueLabel ? { trueLabel } : {}),
+            ...(falseLabel ? { falseLabel } : {})
         }
     };
 }
@@ -508,7 +893,11 @@ export function parseDeclaredParameterMetadata(metadata: unknown): {
     if (!isPlainObject(raw)) {
         return { issues: [issue('unsupported-schema', 'Declared parameters use an unsupported schema.')] };
     }
-    if (Object.keys(raw).some((key) => !PARAMETER_SET_KEYS.has(key)) || raw.schemaVersion !== NUKE_NOTEBOOK_PARAMETERS_VERSION) {
+    const schemaVersion = raw.schemaVersion;
+    if (
+        Object.keys(raw).some((key) => !PARAMETER_SET_KEYS.has(key)) ||
+        (schemaVersion !== 1 && schemaVersion !== NUKE_NOTEBOOK_PARAMETERS_SCHEMA_VERSION)
+    ) {
         return { issues: [issue('unsupported-schema', 'Declared parameters use an unsupported schema.')] };
     }
     if (typeof raw.recipeId !== 'string' || !RECIPE_ID_PATTERN.test(raw.recipeId)) {
@@ -524,11 +913,11 @@ export function parseDeclaredParameterMetadata(metadata: unknown): {
     ) {
         return { issues: [issue('invalid-declaration', 'Declared parameter list is missing or exceeds the supported limit.')] };
     }
-    const declarations: DeclaredNumberParameter[] = [];
+    const declarations: DeclaredParameter[] = [];
     const names = new Set<string>();
     const cellIds = new Set<string>();
     for (const candidate of raw.declarations) {
-        const validated = validateDeclaredParameter(candidate);
+        const validated = validateDeclaredParameter(candidate, schemaVersion);
         if (!validated.ok) {
             return { issues: [validated.issue] };
         }
@@ -556,7 +945,7 @@ export function parseDeclaredParameterMetadata(metadata: unknown): {
     }
     return {
         set: {
-            schemaVersion: 1,
+            schemaVersion,
             recipeId: raw.recipeId,
             recipeVersion: raw.recipeVersion,
             declarations
@@ -643,7 +1032,7 @@ export function resolveDeclaredParameters(metadata: unknown, cells: readonly Par
             continue;
         }
         const source = readParameterCellSource(cell);
-        const assignmentResult = parseParameterAssignment(source);
+        const assignmentResult = declaration.type === 'number' ? parseParameterAssignment(source) : parseParameterValueAssignment(source);
         if (!assignmentResult.ok) {
             const code =
                 assignmentResult.issue.code === 'missing-assignment' ||
@@ -663,24 +1052,44 @@ export function resolveDeclaredParameters(metadata: unknown, cells: readonly Par
             issues.push(issue('source-version-mismatch', `The source for '${declaration.name}' changed since it was declared.`, extra));
             continue;
         }
-        const integerIssue = validateIntegerParameterDeclaration(declaration, assignment);
-        if (integerIssue) {
-            issues.push(integerIssue);
-            continue;
-        }
-        if (assignment.value < declaration.min || assignment.value > declaration.max) {
-            issues.push(issue('value-out-of-range', `The current value of '${declaration.name}' is outside its declared range.`, extra));
-            continue;
-        }
         const cellIndex = cells.findIndex((candidate) => candidate === cell);
-        parameters.push({
-            ...declaration,
-            cellHandle: cell.handle,
-            cellIndex,
-            value: assignment.value,
-            source,
-            assignment
-        });
+        const resolvedBase = { cellHandle: cell.handle, cellIndex, source };
+        if (declaration.type === 'number') {
+            if (assignment.kind !== 'number') {
+                issues.push(issue('type-mismatch', `The declared parameter '${declaration.name}' expects a numeric literal.`, extra));
+                continue;
+            }
+            const integerIssue = validateIntegerParameterDeclaration(declaration, assignment);
+            if (integerIssue) {
+                issues.push(integerIssue);
+                continue;
+            }
+            if (assignment.value < declaration.min || assignment.value > declaration.max) {
+                issues.push(
+                    issue('value-out-of-range', `The current value of '${declaration.name}' is outside its declared range.`, extra)
+                );
+                continue;
+            }
+            parameters.push({ ...declaration, ...resolvedBase, value: assignment.value, assignment });
+            continue;
+        }
+        if (declaration.type === 'choice') {
+            if (assignment.kind !== 'string') {
+                issues.push(issue('type-mismatch', `The declared parameter '${declaration.name}' expects a quoted string literal.`, extra));
+                continue;
+            }
+            if (!declaration.options.some((option) => option.value === assignment.value)) {
+                issues.push(issue('value-not-allowed', `The current value of '${declaration.name}' is not a declared option.`, extra));
+                continue;
+            }
+            parameters.push({ ...declaration, ...resolvedBase, value: assignment.value, assignment });
+            continue;
+        }
+        if (assignment.kind !== 'boolean') {
+            issues.push(issue('type-mismatch', `The declared parameter '${declaration.name}' expects True or False.`, extra));
+            continue;
+        }
+        parameters.push({ ...declaration, ...resolvedBase, value: assignment.value, assignment });
     }
     return {
         recipeId: parsed.set.recipeId,
@@ -711,9 +1120,9 @@ export function prepareParameterEdit(
     metadata: unknown,
     cells: readonly ParameterCellLike[],
     target: DeclaredParameterEditTarget,
-    newValue: number
+    newValue: ParameterScalar
 ): PrepareParameterEditResult {
-    if (!Number.isFinite(newValue)) {
+    if (typeof newValue === 'number' && !Number.isFinite(newValue)) {
         return { ok: false, issue: issue('invalid-value', 'Enter a finite number.') };
     }
     const resolved = resolveDeclaredParameters(metadata, cells);
@@ -757,55 +1166,84 @@ export function prepareParameterEdit(
             })
         };
     }
-    const floatLiteral = isFloatParameterLiteral(parameter.assignment.literal);
-    if (!floatLiteral) {
-        if (!Number.isInteger(newValue)) {
+    let literal: string;
+    if (parameter.type === 'number') {
+        if (typeof newValue !== 'number' || !Number.isFinite(newValue)) {
             return {
                 ok: false,
-                issue: issue('invalid-value', 'Enter a whole number for this integer parameter.', {
+                issue: issue('invalid-value', 'Enter a finite number.', { cellId: target.cellId, name: target.name })
+            };
+        }
+        const floatLiteral = isFloatParameterLiteral(parameter.assignment.literal);
+        if (!floatLiteral) {
+            if (!Number.isInteger(newValue)) {
+                return {
+                    ok: false,
+                    issue: issue('invalid-value', 'Enter a whole number for this integer parameter.', {
+                        cellId: target.cellId,
+                        name: target.name
+                    })
+                };
+            }
+            if (!Number.isSafeInteger(newValue)) {
+                return {
+                    ok: false,
+                    issue: issue('value-out-of-precision', 'Enter an exactly representable integer value.', {
+                        cellId: target.cellId,
+                        name: target.name
+                    })
+                };
+            }
+        }
+        if (newValue < parameter.min || newValue > parameter.max) {
+            return {
+                ok: false,
+                issue: issue('value-out-of-range', `Value must be between ${parameter.min} and ${parameter.max} ${parameter.unit}.`, {
                     cellId: target.cellId,
                     name: target.name
                 })
             };
         }
-        if (!Number.isSafeInteger(newValue)) {
+        if (
+            isParameterValueOnStep(parameter.value, parameter.min, parameter.step) &&
+            !isParameterValueOnStep(newValue, parameter.min, parameter.step)
+        ) {
             return {
                 ok: false,
-                issue: issue('value-out-of-precision', 'Enter an exactly representable integer value.', {
+                issue: issue('invalid-value', `Value must align to step ${parameter.step}.`, {
                     cellId: target.cellId,
                     name: target.name
                 })
             };
         }
+        literal = formatParameterLiteral(newValue, floatLiteral);
+    } else if (parameter.type === 'choice') {
+        if (typeof newValue !== 'string' || !parameter.options.some((option) => option.value === newValue)) {
+            return {
+                ok: false,
+                issue: issue('value-not-allowed', 'Choose one of the declared options.', {
+                    cellId: target.cellId,
+                    name: target.name
+                })
+            };
+        }
+        literal = `${parameter.assignment.quote}${newValue}${parameter.assignment.quote}`;
+    } else {
+        if (typeof newValue !== 'boolean') {
+            return {
+                ok: false,
+                issue: issue('invalid-value', 'Enter True or False.', { cellId: target.cellId, name: target.name })
+            };
+        }
+        literal = newValue ? 'True' : 'False';
     }
-    if (newValue < parameter.min || newValue > parameter.max) {
-        return {
-            ok: false,
-            issue: issue('value-out-of-range', `Value must be between ${parameter.min} and ${parameter.max} ${parameter.unit}.`, {
-                cellId: target.cellId,
-                name: target.name
-            })
-        };
-    }
-    if (
-        isParameterValueOnStep(parameter.value, parameter.min, parameter.step) &&
-        !isParameterValueOnStep(newValue, parameter.min, parameter.step)
-    ) {
-        return {
-            ok: false,
-            issue: issue('invalid-value', `Value must align to step ${parameter.step}.`, {
-                cellId: target.cellId,
-                name: target.name
-            })
-        };
-    }
-    const literal = formatParameterLiteral(newValue, floatLiteral);
     const newSource = `${parameter.source.slice(0, parameter.assignment.literalStart)}${literal}${parameter.source.slice(
         parameter.assignment.literalEnd
     )}`;
-    const reparsed = parseParameterAssignment(newSource);
+    const reparsed = parseParameterValueAssignment(newSource);
     if (
         !reparsed.ok ||
+        reparsed.assignment.kind !== parameter.assignment.kind ||
         reparsed.assignment.name !== parameter.name ||
         reparsed.assignment.value !== newValue ||
         reparsed.assignment.sourceVersion !== parameter.sourceVersion
@@ -844,13 +1282,46 @@ export function createDeclaredParameterSet(
         metadata: cell.metadata,
         cellType: cell.cell_type
     }));
-    const declarations: DeclaredNumberParameter[] = [];
+    const schemaVersion: 1 | 2 = inputs.some((input) => {
+        const type = input.type ?? 'number';
+        return type !== 'number' || input.group !== undefined || (type === 'number' && input.scale !== undefined);
+    })
+        ? 2
+        : 1;
+    const declarations: DeclaredParameter[] = [];
     for (const input of inputs) {
-        const probe = validateDeclaredParameter({
-            ...input,
-            type: 'number',
-            sourceVersion: 'v1-0000000000000000'
-        });
+        const type = input.type ?? 'number';
+        const common = {
+            cellId: input.cellId,
+            name: input.name,
+            label: input.label,
+            sourceVersion: 'v1-0000000000000000',
+            ...('group' in input && input.group !== undefined ? { group: input.group } : {}),
+            ...(input.unit !== undefined ? { unit: input.unit } : {})
+        };
+        const rawDeclaration: Record<string, unknown> =
+            type === 'choice'
+                ? { ...common, type: 'choice', options: 'options' in input ? input.options : undefined }
+                : type === 'boolean'
+                  ? {
+                        ...common,
+                        type: 'boolean',
+                        ...('trueLabel' in input && input.trueLabel !== undefined ? { trueLabel: input.trueLabel } : {}),
+                        ...('falseLabel' in input && input.falseLabel !== undefined ? { falseLabel: input.falseLabel } : {})
+                    }
+                  : {
+                        ...common,
+                        type: 'number',
+                        min: 'min' in input ? input.min : undefined,
+                        max: 'max' in input ? input.max : undefined,
+                        step: 'step' in input ? input.step : undefined,
+                        ...('scale' in input && input.scale !== undefined ? { scale: input.scale } : {})
+                    };
+        if (schemaVersion === 1) {
+            delete rawDeclaration.group;
+            delete rawDeclaration.scale;
+        }
+        const probe = validateDeclaredParameter(rawDeclaration, schemaVersion);
         if (!probe.ok) {
             return { ok: false, issue: probe.issue };
         }
@@ -871,7 +1342,7 @@ export function createDeclaredParameterSet(
                 issue: issue('missing-cell', `The cell for '${input.name}' is not present.`, { cellId: input.cellId, name: input.name })
             };
         }
-        const parsed = parseParameterAssignment(readParameterCellSource(cell));
+        const parsed = parseParameterValueAssignment(readParameterCellSource(cell));
         if (!parsed.ok) {
             return { ok: false, issue: { ...parsed.issue, cellId: input.cellId, name: input.name } };
         }
@@ -884,14 +1355,52 @@ export function createDeclaredParameterSet(
                 })
             };
         }
-        const integerIssue = validateIntegerParameterDeclaration(probe.declaration, parsed.assignment);
-        if (integerIssue) {
-            return { ok: false, issue: integerIssue };
-        }
-        if (parsed.assignment.value < input.min || parsed.assignment.value > input.max) {
+        if (probe.declaration.type === 'number') {
+            if (parsed.assignment.kind !== 'number') {
+                return {
+                    ok: false,
+                    issue: issue('type-mismatch', `The declaration for '${input.name}' expects a numeric literal.`, {
+                        cellId: input.cellId,
+                        name: input.name
+                    })
+                };
+            }
+            const integerIssue = validateIntegerParameterDeclaration(probe.declaration, parsed.assignment);
+            if (integerIssue) {
+                return { ok: false, issue: integerIssue };
+            }
+            if (parsed.assignment.value < probe.declaration.min || parsed.assignment.value > probe.declaration.max) {
+                return {
+                    ok: false,
+                    issue: issue('value-out-of-range', `The current value of '${input.name}' is outside its declared range.`, {
+                        cellId: input.cellId,
+                        name: input.name
+                    })
+                };
+            }
+        } else if (probe.declaration.type === 'choice') {
+            if (parsed.assignment.kind !== 'string') {
+                return {
+                    ok: false,
+                    issue: issue('type-mismatch', `The declaration for '${input.name}' expects a quoted string literal.`, {
+                        cellId: input.cellId,
+                        name: input.name
+                    })
+                };
+            }
+            if (!probe.declaration.options.some((option) => option.value === parsed.assignment.value)) {
+                return {
+                    ok: false,
+                    issue: issue('value-not-allowed', `The current value of '${input.name}' is not a declared option.`, {
+                        cellId: input.cellId,
+                        name: input.name
+                    })
+                };
+            }
+        } else if (parsed.assignment.kind !== 'boolean') {
             return {
                 ok: false,
-                issue: issue('value-out-of-range', `The current value of '${input.name}' is outside its declared range.`, {
+                issue: issue('type-mismatch', `The declaration for '${input.name}' expects True or False.`, {
                     cellId: input.cellId,
                     name: input.name
                 })
@@ -899,7 +1408,7 @@ export function createDeclaredParameterSet(
         }
         declarations.push({ ...probe.declaration, sourceVersion: parsed.assignment.sourceVersion });
     }
-    const set: DeclaredParameterSet = { schemaVersion: 1, recipeId, recipeVersion, declarations };
+    const set: DeclaredParameterSet = { schemaVersion, recipeId, recipeVersion, declarations };
     const revalidated = parseDeclaredParameterMetadata({
         [NUKE_NOTEBOOK_METADATA_NAMESPACE]: { version: NUKE_NOTEBOOK_PARAMETERS_VERSION, parameters: set }
     });
