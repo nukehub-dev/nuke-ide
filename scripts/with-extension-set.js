@@ -10,9 +10,13 @@
  *
  * Selection is driven by environment variables:
  *   NUKE_EXTENSIONS=a,b          allow-list: bundle only these optional extensions
- *                                (`all` = every optional extension)
+ *                                (`all` = every optional extension, `none` = no
+ *                                optional extensions, only required extensions)
  *   NUKE_EXCLUDE_EXTENSIONS=a,b  deny-list: drop these from the default set
  *   (neither set)                default: bundle everything except DEFAULT_EXCLUDED
+ *
+ * Minimal builds that bundle only the required extensions use
+ * `NUKE_EXTENSIONS=none`; there is no plugin profile switch.
  *
  * `nukelab-integration` only applies to NukeLab deployments and is excluded by
  * default; opt in with NUKE_EXTENSIONS=all or by listing it explicitly.
@@ -25,35 +29,17 @@
  *   node scripts/with-extension-set.js <app-dir> <command>
  *   node scripts/with-extension-set.js --dry-run [app-dir]
  *
- * Adding a new extension: register it in REQUIRED or OPTIONAL below (with its
- * local extension dependencies) and in the apps' package.json dependencies.
+ * Adding a new extension: register it in `scripts/extension-catalog.js`
+ * (REQUIRED/OPTIONAL with local extension dependencies) and in the apps'
+ * package.json dependencies.
  */
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL } = require('./extension-catalog.js');
 
-/** Extensions every app needs; never pruned. */
-const REQUIRED = ['nuke-core', 'nuke-essentials'];
-
-/** Optional extensions mapped to their local extension dependencies. */
-const OPTIONAL = {
-    'nuke-ai': [],
-    'nuke-docs': [],
-    'nuke-fileinfo': [],
-    'nuke-sysmon': [],
-    'nuke-visualizer': [],
-    'openmc-studio': ['nuke-visualizer'],
-    'nuke-cad': [],
-    'festim-studio': ['nuke-visualizer'],
-    'openfoam-studio': ['nuke-visualizer'],
-    'nukelab-integration': []
-};
-
-/** Optional extensions excluded unless explicitly selected (NUKE_EXTENSIONS). */
-const DEFAULT_EXCLUDED = ['nukelab-integration'];
-
-/** Allow-list token selecting every optional extension. */
-const ALL = 'all';
+/** Allow-list token selecting no optional extensions (minimal build). */
+const NONE = 'none';
 
 const APP_DIRS = ['applications/browser', 'applications/electron'];
 
@@ -80,8 +66,25 @@ function computeExclusion(availableOptional, env) {
     const notes = [];
     const allowList = parseList(env.NUKE_EXTENSIONS);
     const denyList = parseList(env.NUKE_EXCLUDE_EXTENSIONS);
+    const hasNone = allowList.includes(NONE);
+    const otherAllowEntries = allowList.filter((name) => name !== NONE);
 
-    for (const name of [...allowList, ...denyList]) {
+    if (hasNone && otherAllowEntries.length > 0) {
+        throw new Error(`NUKE_EXTENSIONS=none cannot be combined with other extension names or "${ALL}" (got: ${allowList.join(', ')})`);
+    }
+
+    for (const name of allowList) {
+        if (name === ALL || name === NONE) {
+            continue;
+        }
+        if (!known.includes(name)) {
+            throw new Error(`Unknown extension "${name}". Known optional extensions: ${known.join(', ')}`);
+        }
+        if (!availableOptional.includes(name)) {
+            notes.push(`"${name}" is not a dependency of this app; ignoring`);
+        }
+    }
+    for (const name of denyList) {
         if (name === ALL) {
             continue;
         }
@@ -91,6 +94,13 @@ function computeExclusion(availableOptional, env) {
         if (!availableOptional.includes(name)) {
             notes.push(`"${name}" is not a dependency of this app; ignoring`);
         }
+    }
+
+    if (hasNone) {
+        return {
+            excluded: [...availableOptional],
+            notes: ['NUKE_EXTENSIONS=none excludes all optional extensions; only required extensions are bundled']
+        };
     }
 
     if (allowList.length > 0) {
@@ -292,4 +302,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL, computeExclusion, parseList };
+module.exports = { REQUIRED, OPTIONAL, DEFAULT_EXCLUDED, ALL, NONE, computeExclusion, parseList };

@@ -99,9 +99,9 @@ Settings are available in **Settings → Nuke Utils**:
 | `nuke.pipExtraIndexUrl`    | Extra pip index URL for private packages (e.g., Azure Artifacts) |
 | `nuke.condaChannels`       | Comma-separated conda channels (default: `conda-forge`)          |
 
-### Using with MS Python Extension
+### Using with a Personally Installed MS Python Extension
 
-If you're using the Microsoft Python extension, set `nuke.showStatusBar` to:
+NukeIDE does not bundle Microsoft Python/Jupyter compatibility providers; Nuke Notebook and Nuke Python are the native execution providers, and personal extensions are left untouched. If you personally install the Microsoft Python extension, set `nuke.showStatusBar` to:
 
 - **`auto`** (recommended): Only shows when environment is not configured. Hides once configured to avoid duplication.
 - **`never`**: Use Commands (Tools menu) for environment management instead.

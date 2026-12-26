@@ -41,6 +41,7 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
+import { resolveAsarUnpacked } from 'nuke-core/lib/node/utils/asar-helper';
 import { NukeAISkillService } from '../../common/nuke-ai-protocol';
 
 /** Relative location of the skill root from both the source and compiled service files. */
@@ -70,20 +71,41 @@ export class NukeAISkillServiceImpl implements NukeAISkillService {
 }
 
 /**
+ * Prefer the physical `app.asar.unpacked` sibling when electron-builder unpacks
+ * a skill root from the archive. The renderer file service watches contributed
+ * plugin roots; watching a path inside `app.asar` fails with EBADF, while the
+ * unpacked sibling is an ordinary directory that also supports normal reads.
+ */
+function unpackedSkillsDirectory(candidate: string): string | undefined {
+    const unpacked = resolveAsarUnpacked(candidate);
+    return unpacked !== candidate && isNukeAiSkillsDirectory(unpacked) ? unpacked : undefined;
+}
+
+function physicalNukeAiSkillsDirectory(candidate: string): string | undefined {
+    return unpackedSkillsDirectory(candidate) ?? (isNukeAiSkillsDirectory(candidate) ? candidate : undefined);
+}
+
+/**
  * Resolve the skill root without reading any skill content.
  *
  * The direct path is accepted only when it is literally
  * `<somewhere>/nuke-ai/skills` and exists. Otherwise the `nuke-ai` package
- * root is located from `fromDir` and its `skills` directory is used. This
+ * root is located from `fromDir` and its `skills` directory is used. Packaged
+ * ASAR paths resolve to their unpacked physical sibling when available. This
  * function never throws; a missing installation still returns a stable path.
  */
 export function resolveNukeAISkillRoots(fromDir: string = __dirname, logger?: ILogger): string[] {
     const direct = path.resolve(fromDir, ...DIRECT_SKILL_ROOT_FROM_DIRNAME);
-    if (isNukeAiSkillsDirectory(direct)) {
-        return [direct];
+    const directRoot = physicalNukeAiSkillsDirectory(direct);
+    if (directRoot) {
+        return [directRoot];
     }
     const packageRoot = findNukeAiPackageRoot(fromDir);
-    const resolved = packageRoot ? path.join(packageRoot, 'skills') : (findInstalledSkillRoot() ?? direct);
+    const packageSkills = packageRoot ? path.join(packageRoot, 'skills') : undefined;
+    const packageRootSkills = packageSkills
+        ? (unpackedSkillsDirectory(packageSkills) ?? (existsSync(packageSkills) ? packageSkills : undefined))
+        : undefined;
+    const resolved = packageRootSkills ?? findInstalledSkillRoot() ?? direct;
     logger?.warn(`[NukeAi] Expected the skill root at ${direct} but resolved ${resolved}.`);
     return [resolved];
 }
@@ -107,8 +129,9 @@ function findInstalledSkillRoot(): string | undefined {
         path.resolve(process.cwd(), '../extensions/nuke-ai/skills')
     );
     for (const candidate of candidates) {
-        if (isNukeAiSkillsDirectory(candidate)) {
-            return candidate;
+        const resolved = physicalNukeAiSkillsDirectory(candidate);
+        if (resolved) {
+            return resolved;
         }
     }
     return undefined;

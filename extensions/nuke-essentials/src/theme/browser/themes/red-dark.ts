@@ -25,6 +25,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // *****************************************************************************
 
+import { createTokenColors, DARK_TOKEN_PALETTE } from './token-colors';
+
 export const redDarkTheme = {
     $schema: 'vscode://schemas/color-theme',
     name: 'Red Dark',
@@ -234,6 +236,6 @@ export const redDarkTheme = {
         'keybindingLabel.border': '#3c3c3c',
         'keybindingLabel.bottomBorder': '#3c3c3c'
     },
-    tokenColors: [],
+    tokenColors: createTokenColors(DARK_TOKEN_PALETTE),
     semanticHighlighting: true
 };

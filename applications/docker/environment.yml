@@ -10,6 +10,19 @@ dependencies:
   - python=3.13
   - nodejs=24
   - pip
+  # Native notebook runtime (nuke-notebook): standard Jupyter kernel client and
+  # ipykernel; IPython stays below 9 for build123d/FESTIM compatibility.
+  - ipykernel
+  - jupyter_client
+  # nbformat validates .ipynb interoperability fixtures in the full profile.
+  - nbformat
+  # Python development workflows (nuke-python): pytest runner, Ruff
+  # formatter/linter, debugpy stdio debugger and Jedi completion helper; all
+  # remain optional per-target tools.
+  - pytest
+  - ruff
+  - debugpy>=1.8,<2
+  - jedi>=0.18,<1
   # Core scientific stack
   - numpy
   - scipy

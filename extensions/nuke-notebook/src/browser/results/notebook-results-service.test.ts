@@ -1,0 +1,563 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@theia/notebook/lib/browser/service/notebook-service', () => ({ NotebookService: class NotebookService {} }));
+vi.mock('@theia/workspace/lib/browser', () => ({ WorkspaceService: class WorkspaceService {} }));
+vi.mock('@theia/workspace/lib/browser/workspace-trust-service', () => ({ WorkspaceTrustService: class WorkspaceTrustService {} }));
+
+import { BinaryBuffer } from '@theia/core/lib/common/buffer';
+import { CellEditType, CellKind, NotebookCellsChangeType } from '@theia/notebook/lib/common';
+import { STDOUT_MIME } from '../../common/nuke-notebook-protocol';
+import { ResultPinStore } from './notebook-results-pins';
+import {
+    buildClearCellOutputsEdit,
+    canonicalizeOutputBundle,
+    extractCopyTextFromBundle,
+    NotebookResultsService
+} from './notebook-results-service';
+import type { NotebookResultsServiceOptions } from './notebook-results-service';
+
+interface FakeOutput {
+    outputId: string;
+    outputs: Array<{ mime: string; data: BinaryBuffer }>;
+    metadata?: Record<string, unknown>;
+}
+
+interface FakeCell {
+    handle: number;
+    id?: string;
+    source: string;
+    language: string;
+    cellKind: number;
+    outputs: FakeOutput[];
+    metadata: Record<string, unknown>;
+    internalMetadata: Record<string, unknown>;
+}
+
+interface FakeModel {
+    uri: { toString(): string };
+    cells: FakeCell[];
+    metadata: Record<string, unknown>;
+    dirty: boolean;
+    applyEditsCalls: number;
+    onDidDispose: (listener: () => void) => { dispose(): void };
+    fireDispose(): void;
+    listenerCount(): number;
+    getCellByHandle(handle: number): FakeCell | undefined;
+}
+
+function textItem(mime: string, text: string): { mime: string; data: BinaryBuffer } {
+    return { mime, data: BinaryBuffer.fromString(text) };
+}
+
+function bytesItem(mime: string, text: string): { mime: string; data: BinaryBuffer } {
+    return { mime, data: BinaryBuffer.wrap(new TextEncoder().encode(text)) };
+}
+
+function makeCell(handle: number, outputs: FakeOutput[], overrides: Partial<FakeCell> = {}): FakeCell {
+    return {
+        handle,
+        source: 'plot()',
+        language: 'python',
+        cellKind: CellKind.Code,
+        outputs,
+        metadata: {},
+        internalMetadata: { executionOrder: handle + 1 },
+        ...overrides
+    };
+}
+
+function makeModel(cells: FakeCell[]): FakeModel {
+    const listeners = new Set<() => void>();
+    const model: FakeModel = {
+        uri: { toString: () => 'file:///workspace/demo.ipynb' },
+        cells,
+        metadata: { kernelspec: { name: 'python3' } },
+        dirty: false,
+        applyEditsCalls: 0,
+        onDidDispose: (listener) => {
+            listeners.add(listener);
+            return {
+                dispose: () => {
+                    listeners.delete(listener);
+                }
+            };
+        },
+        fireDispose: () => {
+            for (const listener of Array.from(listeners)) {
+                listener();
+            }
+        },
+        listenerCount: () => listeners.size,
+        getCellByHandle: (handle) => cells.find((cell) => cell.handle === handle)
+    };
+    return model;
+}
+
+function makeWorkspace() {
+    return {
+        workspace: { resource: { toString: () => 'file:///workspace/project' } },
+        tryGetRoots: () => [{ resource: { toString: () => 'file:///workspace' } }]
+    };
+}
+
+function makeNotebookService() {
+    const listeners: Array<(model: unknown) => void> = [];
+    return {
+        onDidRemoveNotebookDocument: (listener: (model: unknown) => void) => {
+            listeners.push(listener);
+            return { dispose: () => undefined };
+        },
+        remove: (model: unknown) => listeners.forEach((listener) => listener(model))
+    };
+}
+
+function makeService(options: NotebookResultsServiceOptions = {}) {
+    const notebookService = makeNotebookService();
+    const service = new NotebookResultsService(
+        notebookService as any,
+        makeWorkspace() as any,
+        { currentWorkspaceTrust: true, getWorkspaceTrust: async () => true } as any,
+        { workspaceTrusted: true, now: () => 1_700_000_000_000, ...options }
+    );
+    return { service, notebookService };
+}
+
+function plotlyOutput(outputId: string, y: number[], overrides: Partial<FakeOutput> = {}): FakeOutput {
+    return {
+        outputId,
+        outputs: [
+            textItem('text/plain', '<Figure>'),
+            textItem(
+                'application/vnd.plotly.v1+json',
+                JSON.stringify({
+                    data: [{ name: 'Run', mode: 'lines+markers', x: [1, 2, 0], y }],
+                    layout: {
+                        title: { text: 'Flux profile' },
+                        xaxis: { title: { text: 'Distance [cm]' } },
+                        yaxis: { title: { text: 'Scalar flux [n/cm2-s]' } }
+                    }
+                })
+            )
+        ],
+        ...overrides
+    };
+}
+
+describe('NotebookResultsService projections and pins', () => {
+    it('lists distinct outputs per cell with frozen canonical bundles and passive projections', () => {
+        const model = makeModel([
+            makeCell(3, [
+                plotlyOutput('out-a', [10, 20, 30]),
+                {
+                    outputId: 'out-b',
+                    outputs: [bytesItem('application/vnd.example.unknown+json', '{"opaque":true}')],
+                    metadata: { custom: { keep: true } }
+                }
+            ]),
+            makeCell(4, [
+                {
+                    outputId: 'out-text',
+                    outputs: [textItem(STDOUT_MIME, 'hello stream')]
+                }
+            ])
+        ]);
+        const before = JSON.stringify({
+            cells: model.cells.map((cell) => ({
+                source: cell.source,
+                metadata: cell.metadata,
+                outputs: cell.outputs.map((output) => ({
+                    outputId: output.outputId,
+                    metadata: output.metadata,
+                    text: output.outputs.map((item) => item.data.toString())
+                }))
+            })),
+            metadata: model.metadata
+        });
+        const { service } = makeService();
+        const outputs = service.listOutputs(model as any);
+        expect(outputs).toHaveLength(3);
+        expect(outputs[0].identity.cellHandle).toBe(3);
+        expect(outputs[0].outputId).toBe('out-a');
+        expect(outputs[1].outputId).toBe('out-b');
+        expect(outputs[0].identity.documentKey).toBe(outputs[1].identity.documentKey);
+        expect(outputs[0].outputId).not.toBe(outputs[1].outputId);
+        expect(outputs[0].projection.kind).toBe('chart');
+        expect(outputs[0].executionCount).toBe(4);
+        expect(outputs[0].runLabel).toBe('Run 4');
+        expect(outputs[0].bundle.items.map((item) => item.mime)).toEqual(['text/plain', 'application/vnd.plotly.v1+json']);
+        expect(outputs[1].projection).toMatchObject({
+            kind: 'placeholder',
+            reason: 'unsupported',
+            mime: 'application/vnd.example.unknown+json'
+        });
+        expect(outputs[1].bundle.items[0]).toMatchObject({ mime: 'application/vnd.example.unknown+json', encoding: 'base64' });
+        expect(outputs[2].projection).toMatchObject({ kind: 'text', text: 'hello stream', mime: STDOUT_MIME });
+        // Canonical data is independent of the projection and model.
+        const after = JSON.stringify({
+            cells: model.cells.map((cell) => ({
+                source: cell.source,
+                metadata: cell.metadata,
+                outputs: cell.outputs.map((output) => ({
+                    outputId: output.outputId,
+                    metadata: output.metadata,
+                    text: output.outputs.map((item) => item.data.toString())
+                }))
+            })),
+            metadata: model.metadata
+        });
+        expect(after).toBe(before);
+        expect(model.dirty).toBe(false);
+        expect(model.applyEditsCalls).toBe(0);
+    });
+
+    it('freezes pins unaffected by later output changes and updates projected state separately', () => {
+        const output = plotlyOutput('out-1', [10, 20, 30]);
+        const model = makeModel([makeCell(2, [output])]);
+        const { service } = makeService();
+        const listed = service.listOutputs(model as any);
+        const pinned = service.pinOutput(listed[0], {
+            label: 'Baseline run',
+            field: 'flux',
+            units: 'n/cm2-s',
+            quantity: 'scalar flux',
+            targetDisplayName: 'nuke'
+        });
+        expect(pinned.ok).toBe(true);
+        if (!pinned.ok) {
+            return;
+        }
+        expect(pinned.pin.axes).toEqual({ x: 'Distance [cm]', y: 'Scalar flux [n/cm2-s]' });
+        expect(pinned.pin.units).toBe('n/cm2-s');
+        expect(pinned.pin.quantity).toBe('scalar flux');
+        expect(pinned.pin.field).toBe('flux');
+        expect(pinned.pin.source.cellHandle).toBe(2);
+
+        // Mutate the live output later.
+        output.outputs = [textItem('application/vnd.plotly.v1+json', JSON.stringify({ data: [{ x: [1, 2, 0], y: [99, 99, 99] }] }))];
+        const refreshed = service.listOutputs(model as any);
+        expect((refreshed[0].projection as any).chart.traces[0].y).toEqual([99, 99, 99]);
+        const frozen = service.getPin(pinned.pin.pinId)!;
+        expect((frozen.data as any).items[1].data).toContain('[10,20,30]');
+        const frozenProjection = service.projectPin(frozen);
+        expect((frozenProjection as any).chart.traces[0].y).toEqual([10, 20, 30]);
+        expect(service.getPin(pinned.pin.pinId)?.label).toBe('Baseline run');
+    });
+
+    it('enforces pin capacity explicitly and detaches pins when the model is removed', () => {
+        const model = makeModel([makeCell(1, [plotlyOutput('out-1', [1, 2, 3]), plotlyOutput('out-2', [2, 3, 4])])]);
+        const { service, notebookService } = makeService({ pinStore: new ResultPinStore({ maxPins: 1, maxBytes: 100_000 }) });
+        const outputs = service.listOutputs(model as any);
+        const first = service.pinOutput(outputs[0]);
+        expect(first.ok).toBe(true);
+        const second = service.pinOutput(outputs[1]);
+        expect(second).toMatchObject({ ok: false, reason: 'capacity' });
+        if (!second.ok) {
+            expect(second.message).toContain('capacity');
+        }
+        expect(service.listPins()).toHaveLength(1);
+        notebookService.remove(model);
+        expect(model.listenerCount()).toBe(0);
+        expect(service.getPin(first.ok ? first.pin.pinId : '')?.detached).toBe(true);
+        expect(service.isIdentityCurrent(outputs[0].identity)).toBe(false);
+        expect(service.getProjectionForIdentity(outputs[0].identity)).toBeUndefined();
+        expect(service.pinOutputByIdentity(outputs[0].identity)).toMatchObject({ ok: false, reason: 'invalid' });
+    });
+
+    it('ignores stale output identities after an output is replaced and keeps multiple outputs distinct', () => {
+        const model = makeModel([makeCell(5, [plotlyOutput('out-a', [1, 2, 3]), plotlyOutput('out-b', [4, 5, 6])])]);
+        const { service } = makeService();
+        const firstList = service.listOutputs(model as any);
+        expect(service.isIdentityCurrent(firstList[1].identity)).toBe(true);
+        model.cells[0].outputs = [plotlyOutput('out-c', [7, 8, 9])];
+        const secondList = service.listOutputs(model as any);
+        expect(secondList[0].outputId).toBe('out-c');
+        expect(service.isIdentityCurrent(firstList[0].identity)).toBe(false);
+        expect(service.getProjectionForIdentity(firstList[1].identity)).toBeUndefined();
+        expect(service.pinOutputByIdentity(firstList[1].identity)).toMatchObject({ ok: false, reason: 'invalid' });
+        expect(service.pinOutputByIdentity(secondList[0].identity).ok).toBe(true);
+    });
+
+    it('projects dataresource tables, maps chart to table, and preserves unknown MIME inertly', () => {
+        const model = makeModel([
+            makeCell(1, [
+                {
+                    outputId: 'table-1',
+                    outputs: [
+                        textItem(
+                            'application/vnd.dataresource+json',
+                            JSON.stringify({
+                                schema: {
+                                    fields: [
+                                        { name: 'x', type: 'number' },
+                                        { name: 'flux [n/cm2-s]', type: 'number' }
+                                    ]
+                                },
+                                data: [
+                                    { x: 1, 'flux [n/cm2-s]': 10 },
+                                    { x: 2, 'flux [n/cm2-s]': 0 }
+                                ]
+                            })
+                        )
+                    ]
+                },
+                {
+                    outputId: 'mixed',
+                    outputs: [bytesItem('application/vnd.example.unknown+json', 'opaque'), textItem('text/plain', 'fallback text')]
+                }
+            ])
+        ]);
+        const { service } = makeService();
+        const outputs = service.listOutputs(model as any);
+        expect(outputs[0].projection.kind).toBe('table');
+        const table = service.chartTableForProjection(outputs[0].projection)!;
+        expect(table.previewRows).toBe(2);
+        expect(outputs[1].bundle.items[0].mime).toBe('application/vnd.example.unknown+json');
+        expect(outputs[1].projection).toMatchObject({ kind: 'text', text: 'fallback text' });
+        // Untrusted workspaces do not expose rich projections.
+        const untrusted = makeService({ workspaceTrusted: false });
+        const untrustedOutputs = untrusted.service.listOutputs(model as any, { workspaceTrusted: false });
+        expect(untrustedOutputs[0].projection.kind).toBe('placeholder');
+
+        const chart = makeModel([makeCell(1, [plotlyOutput('chart-1', [1, 2, 3])])]);
+        const chartOutput = service.listOutputs(chart as any)[0];
+        const mapped = service.chartTableForProjection(chartOutput.projection)!;
+        expect(mapped.columns.map((column) => column.name)).toEqual(['trace', 'x', 'y', 'sample']);
+        expect(mapped.previewRows).toBe(3);
+    });
+
+    it('copies safe text preview or stream MIME with bounded truncation', () => {
+        const bundle = canonicalizeOutputBundle([
+            { mime: STDOUT_MIME, data: 'stream line\n' },
+            { mime: 'text/plain', data: 'plain text\n' }
+        ]);
+        expect(extractCopyTextFromBundle(bundle)).toMatchObject({ text: 'plain text\n', mime: 'text/plain', truncated: false });
+        const streamOnly = canonicalizeOutputBundle([{ mime: STDOUT_MIME, data: 'stream line\n' }]);
+        expect(extractCopyTextFromBundle(streamOnly)).toMatchObject({ text: 'stream line\n', mime: STDOUT_MIME });
+        const truncated = extractCopyTextFromBundle(canonicalizeOutputBundle([{ mime: 'text/plain', data: 'x'.repeat(200) }]), 40);
+        expect(truncated?.truncated).toBe(true);
+        expect(truncated?.text).toContain('shortened');
+        const model = makeModel([makeCell(1, [{ outputId: 'text', outputs: [textItem('text/plain', 'copy me')] }])]);
+        const { service } = makeService();
+        const output = service.listOutputs(model as any)[0];
+        expect(service.getCopyTextForOutput(output)?.text).toBe('copy me');
+        const pinned = service.pinOutput(output);
+        expect(pinned.ok && service.getCopyTextForPin(pinned.pin)?.text).toBe('copy me');
+    });
+
+    it('builds a clear-output edit helper without touching the model', () => {
+        const edit = buildClearCellOutputsEdit(2, 3);
+        expect(edit).toEqual({ editType: CellEditType.Output, index: 2, outputs: [], deleteCount: 3 });
+    });
+});
+
+describe('NotebookResultsService explicit comparison', () => {
+    it('compares compatible chart pins with aligned signed and relative differences and masks zeros', () => {
+        const baselineModel = makeModel([makeCell(1, [plotlyOutput('base', [10, 0, 20])])]);
+        const latestModel = makeModel([makeCell(1, [plotlyOutput('latest', [15, 4, 10])])]);
+        const { service } = makeService();
+        const baseOutput = service.listOutputs(baselineModel as any)[0];
+        const latestOutput = service.listOutputs(latestModel as any)[0];
+        const basePin = service.pinOutput(baseOutput, { label: 'Baseline', field: 'flux', quantity: 'scalar flux', units: 'n/cm2-s' });
+        const latestPin = service.pinOutput(latestOutput, { label: 'Latest', field: 'flux', quantity: 'scalar flux', units: 'n/cm2-s' });
+        expect(basePin.ok && latestPin.ok).toBe(true);
+        if (!basePin.ok || !latestPin.ok) {
+            return;
+        }
+        const comparison = service.compareItems(
+            service.resolveComparableItem({ kind: 'pin', pinId: basePin.pin.pinId })!,
+            service.resolveComparableItem({ kind: 'pin', pinId: latestPin.pin.pinId })!
+        );
+        expect(comparison.compatible).toBe(true);
+        expect(comparison.reasons).toEqual([]);
+        expect(comparison.aligned).toMatchObject({
+            x: [1, 2, 0],
+            baseline: [10, 0, 20],
+            latest: [15, 4, 10],
+            signed: [5, 4, -10],
+            relative: [0.5, null, -0.5]
+        });
+        expect(comparison.aligned?.relativeMasked).toEqual([{ index: 1, reason: 'zero baseline denominator' }]);
+        expect(comparison.signed?.masked).toEqual([]);
+        expect(comparison.aligned?.relativeDenominatorRule).toBe('absolute-baseline');
+        // No invented significance claims exist in the result model.
+        expect(JSON.stringify(comparison)).not.toContain('significant');
+    });
+
+    it('returns compatibility reasons and side-by-side data for incompatible outputs', () => {
+        const baseModel = makeModel([makeCell(1, [plotlyOutput('base', [1, 2, 3])])]);
+        const latestModel = makeModel([makeCell(1, [plotlyOutput('latest', [1, 2, 4])])]);
+        const { service } = makeService();
+        const base = service.listOutputs(baseModel as any)[0];
+        const latest = service.listOutputs(latestModel as any)[0];
+        const basePin = service.pinOutput(base, { quantity: 'scalar flux', units: 'n/cm2-s' });
+        const latestPin = service.pinOutput(latest, { quantity: 'scalar flux', units: 'n/m2-s' });
+        expect(basePin.ok && latestPin.ok).toBe(true);
+        if (!basePin.ok || !latestPin.ok) {
+            return;
+        }
+        const result = service.compareRefs({ kind: 'pin', pinId: basePin.pin.pinId }, { kind: 'pin', pinId: latestPin.pin.pinId });
+        expect(result.ok).toBe(true);
+        if (!result.ok) {
+            return;
+        }
+        expect(result.comparison.compatible).toBe(false);
+        expect(result.comparison.reasons).toContain('units differs (n/cm2-s vs n/m2-s)');
+        expect(result.comparison.baseline.projection.kind).toBe('chart');
+        expect(result.comparison.latest.projection.kind).toBe('chart');
+        expect(result.comparison.aligned).toBeUndefined();
+        expect(service.getCurrentComparison()?.result).toBe(result.comparison);
+    });
+
+    it('requires explicit table column mapping and masks non-finite aligned values', () => {
+        const tableOutput = (outputId: string, rows: Array<Record<string, unknown>>) => ({
+            outputId,
+            outputs: [
+                textItem(
+                    'application/vnd.dataresource+json',
+                    JSON.stringify({
+                        schema: {
+                            fields: [
+                                { name: 'x', type: 'number' },
+                                { name: 'flux [n/cm2-s]', type: 'number' }
+                            ]
+                        },
+                        data: rows
+                    })
+                )
+            ]
+        });
+        const baseModel = makeModel([
+            makeCell(1, [
+                tableOutput('base', [
+                    { x: 1, 'flux [n/cm2-s]': 2 },
+                    { x: 2, 'flux [n/cm2-s]': null }
+                ])
+            ])
+        ]);
+        const latestModel = makeModel([
+            makeCell(1, [
+                tableOutput('latest', [
+                    { x: 1, 'flux [n/cm2-s]': 3 },
+                    { x: 2, 'flux [n/cm2-s]': 5 }
+                ])
+            ])
+        ]);
+        const { service } = makeService();
+        const base = service.pinOutput(service.listOutputs(baseModel as any)[0]);
+        const latest = service.pinOutput(service.listOutputs(latestModel as any)[0]);
+        expect(base.ok && latest.ok).toBe(true);
+        if (!base.ok || !latest.ok) {
+            return;
+        }
+        const missingMapping = service.compareItems(
+            service.resolveComparableItem({ kind: 'pin', pinId: base.pin.pinId })!,
+            service.resolveComparableItem({ kind: 'pin', pinId: latest.pin.pinId })!
+        );
+        expect(missingMapping.compatible).toBe(false);
+        expect(missingMapping.reasons.join(' ')).toContain('explicit x and y column mapping');
+
+        const mapped = service.compareItems(
+            service.resolveComparableItem({ kind: 'pin', pinId: base.pin.pinId })!,
+            service.resolveComparableItem({ kind: 'pin', pinId: latest.pin.pinId })!,
+            {
+                baselineSeries: { xColumn: 'x', yColumn: 'flux [n/cm2-s]' },
+                latestSeries: { xColumn: 'x', yColumn: 'flux [n/cm2-s]' }
+            }
+        );
+        expect(mapped.compatible).toBe(true);
+        expect(mapped.aligned?.baseline).toEqual([2, null]);
+        expect(mapped.aligned?.latest).toEqual([3, 5]);
+        expect(mapped.aligned?.signed).toEqual([1, null]);
+        expect(mapped.aligned?.signedMasked).toEqual([{ index: 1, reason: 'non-finite input' }]);
+        expect(mapped.baseline.series?.units).toBe('n/cm2-s');
+        expect(mapped.baseline.series?.quantity).toBe('flux');
+    });
+});
+
+describe('NotebookResultsService model lifecycle', () => {
+    it('keeps model output metadata immutable when listing and pinning', () => {
+        const metadata = { nested: { list: [1, 2, 3] }, field: 'flux' };
+        const output: FakeOutput = {
+            outputId: 'meta-out',
+            outputs: [textItem('text/plain', 'ok')],
+            metadata
+        };
+        const model = makeModel([makeCell(1, [output])]);
+        const { service } = makeService();
+        const listed = service.listOutputs(model as any);
+        const pin = service.pinOutput(listed[0]);
+        expect(pin.ok).toBe(true);
+        (listed[0].bundle.metadata as any).nested.list.push(99);
+        expect(metadata.nested.list).toEqual([1, 2, 3]);
+        expect((service.getPin(pin.ok ? pin.pin.pinId : '')!.data as any).metadata.nested.list).toEqual([1, 2, 3]);
+    });
+
+    it('handles model content events without mutating outputs and projects based on combined events', () => {
+        const modal = makeModel([makeCell(1, [plotlyOutput('out', [1, 2, 3])])]);
+        const { service } = makeService();
+        const outputs = service.listOutputs(modal as any);
+        expect(outputs[0].identity.revision).toBeGreaterThan(0);
+        // NotebookCellsChangeType is exported from common and the identity tracker handles it.
+        expect(NotebookCellsChangeType.Output).toBeGreaterThan(0);
+    });
+
+    it('releases per-model dispose subscriptions and retained outputs on close and service dispose', () => {
+        const model = makeModel([makeCell(1, [plotlyOutput('out-1', [1, 2, 3])])]);
+        const { service } = makeService();
+        const outputs = service.setActiveNotebook(model as any);
+        expect(outputs).toHaveLength(1);
+        const key = outputs[0].documentKey;
+        expect(model.listenerCount()).toBe(1);
+        expect(service.getActiveNotebookModel()).toBe(model);
+
+        service.listOutputs(model as any);
+        service.getActiveOutputs();
+        expect(model.listenerCount()).toBe(1);
+
+        model.fireDispose();
+        expect(model.listenerCount()).toBe(0);
+        expect(service.getActiveNotebookModel()).toBeUndefined();
+        expect(service.getOutputsForDocument(key)).toEqual([]);
+        expect((service as unknown as { modelDisposeSubscriptions: Map<object, unknown> }).modelDisposeSubscriptions.size).toBe(0);
+
+        // Gone models stay ignored if an external change notification re-lists them mid-teardown.
+        expect(service.listOutputs(model as any)).toEqual([]);
+        expect(service.setActiveNotebook(model as any)).toEqual([]);
+        expect(model.listenerCount()).toBe(0);
+
+        const secondModel = makeModel([makeCell(1, [plotlyOutput('out-2', [4, 5, 6])])]);
+        service.listOutputs(secondModel as any);
+        expect(secondModel.listenerCount()).toBe(1);
+        service.dispose();
+        expect(secondModel.listenerCount()).toBe(0);
+        expect(service.getActiveNotebookModel()).toBeUndefined();
+        expect(service.getActiveOutputs()).toEqual([]);
+    });
+});

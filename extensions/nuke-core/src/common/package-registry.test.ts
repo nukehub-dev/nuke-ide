@@ -45,7 +45,7 @@ const REGISTRY_PATH = path.join(REPO_ROOT, 'extensions/nuke-core/src/common/pack
 const ENVIRONMENT_PATH = path.join(REPO_ROOT, 'applications/docker/environment.yml');
 const INSTALLER_PATH = path.join(REPO_ROOT, 'extensions/openmc-studio/src/browser/services/openmc-installer-service.ts');
 const OPTIMIZATION_PATH = path.join(REPO_ROOT, 'extensions/openmc-studio/src/node/optimization-backend-service.ts');
-const EXTENSION_PACKAGES = ['nuke-cad', 'nuke-visualizer', 'openmc-studio'].map((ext) => ({
+const EXTENSION_PACKAGES = ['nuke-cad', 'nuke-visualizer', 'openmc-studio', 'nuke-notebook', 'nuke-python'].map((ext) => ({
     extension: ext,
     file: path.join(REPO_ROOT, 'extensions', ext, 'src/common/packages.json')
 }));

@@ -8,6 +8,7 @@
 # Open:   http://localhost:3000
 #
 # Optional extensions can be left out of the bundled IDE via build args, e.g.:
+#   docker build --build-arg NUKE_EXTENSIONS=none ...           # minimal build: only nuke-core/nuke-essentials
 #   docker build --build-arg NUKE_EXTENSIONS=all ...            # also bundle nukelab-integration (NukeLab-only, off by default)
 #   docker build --build-arg NUKE_EXCLUDE_EXTENSIONS=nuke-sysmon ...
 # (see scripts/with-extension-set.js; unset args bundle every extension except nukelab-integration)
@@ -34,6 +35,13 @@ COPY . .
 RUN yarn install --frozen-lockfile \
     && yarn build:browser \
     && yarn download:plugins \
+    # Stage and verify the built-in plugin inventory in a private build tree,
+    # then replace the shared download directory with the verified tree so the
+    # runtime image contains only the declared plugin set.
+    && node scripts/plugin-inventory.js stage --source plugins --out .plugins-runtime \
+    && rm -rf plugins \
+    && mv .plugins-runtime plugins \
+    && test -f plugins/.nuke-plugins.json \
     # Slim the runtime payload: download caches and dev-only dependencies the
     # browser backend never loads. Must happen in this stage so the files never
     # reach the final image layers.
@@ -89,7 +97,7 @@ RUN /opt/conda/envs/ide/bin/pip install --no-deps build123d==0.9.1 ocpsvg==0.6.0
         > /opt/conda/envs/ide/lib/python3.13/site-packages/_nuke_ocp79.pth \
     && rm -rf /root/.cache
 
-# Built application (browser bundle, extensions, plugins, node_modules)
+# Built application (browser bundle, extensions, verified plugins, node_modules)
 WORKDIR /opt/nuke-ide
 COPY --from=build /opt/nuke-ide /opt/nuke-ide
 
@@ -105,6 +113,7 @@ EXPOSE 3000
 WORKDIR /opt/nuke-ide/applications/browser
 # nuke-core auto-detects the 'ide' conda env (it satisfies all package
 # requirements), so no IDE configuration is needed inside the container.
-CMD ["node", "../../node_modules/.bin/theia", "start", \
-     "--plugins=local-dir:../../plugins", \
-     "--hostname=0.0.0.0", "--port=3000"]
+# Validate the baked plugin inventory against the browser extension-set
+# manifest before starting; a missing or mismatched inventory fails fast
+# instead of serving unexpected plugins or extension sets.
+CMD ["sh", "-c", "node ../../scripts/plugin-inventory.js check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json && exec node ../../node_modules/.bin/theia start --plugins=local-dir:../../plugins --hostname=0.0.0.0 --port=3000"]

@@ -34,12 +34,14 @@
  * @module nuke-core/common
  */
 export * from './nuke-core-protocol';
+export * from './python-target-protocol';
 export * from './nuke-context-action-protocol';
 export * from './nuke-mesh-handoff-protocol';
 export * from './nuke-ai-command-protocol';
 export * from './nuke-plan-protocol';
 export * from './nuke-prompt-action-protocol';
 export * from './toolchain-protocol';
+export * from './nuke-analysis-recipe-protocol';
 
 // Re-export backend service interface
 export { NukeCoreBackendServiceInterface, NukeCoreBackendService } from './nuke-core-protocol';

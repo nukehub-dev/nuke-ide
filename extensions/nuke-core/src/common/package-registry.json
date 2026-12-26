@@ -85,5 +85,29 @@
   },
   "svgelements": {
     "condaSpec": "svgelements"
+  },
+  "ipykernel": {
+    "condaSpec": "ipykernel",
+    "pipSpec": "ipykernel>=6.29,<8"
+  },
+  "jupyter_client": {
+    "condaSpec": "jupyter_client",
+    "pipSpec": "jupyter-client>=8,<9"
+  },
+  "pytest": {
+    "condaSpec": "pytest",
+    "pipSpec": "pytest>=7,<9"
+  },
+  "ruff": {
+    "condaSpec": "ruff",
+    "pipSpec": "ruff"
+  },
+  "debugpy": {
+    "condaSpec": "debugpy>=1.8,<2",
+    "pipSpec": "debugpy>=1.8,<2"
+  },
+  "jedi": {
+    "condaSpec": "jedi>=0.18,<1",
+    "pipSpec": "jedi>=0.18,<1"
   }
 }

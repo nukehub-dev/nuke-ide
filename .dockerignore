@@ -3,6 +3,8 @@ node_modules
 applications/*/node_modules
 extensions/*/node_modules
 plugins
+.plugins-*/
+applications/electron/.plugins-*/
 applications/electron/dist
 applications/electron/out
 applications/docker/workspace

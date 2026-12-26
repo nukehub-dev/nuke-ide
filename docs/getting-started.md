@@ -31,6 +31,8 @@ Welcome to NukeIDE! This guide will help you get up and running quickly.
    yarn download:plugins
    ```
 
+   Standard `yarn download:plugins` installs only the pinned built-in Theia extension pack and icon theme — including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins — with no Microsoft Python/Jupyter providers or plugin profiles. Downloads verify the complete isolated plugin tree before atomically replacing `plugins/`; failed downloads leave the existing tree untouched.
+
 See the [Installation](installation.md) page for detailed platform-specific instructions and troubleshooting.
 
 ## Running NukeIDE
@@ -54,6 +56,19 @@ Then open `http://localhost:3000` in your browser.
 yarn build:electron
 yarn start:electron
 ```
+
+## Notebooks
+
+NukeIDE opens and creates standard Jupyter notebooks (`.ipynb`) with the **Jupyter Notebook** editor. Notebooks use the **Notebook Workbench** interface by default, and existing `.ipynb` files open without conversion.
+
+1. Open an existing `.ipynb` file or choose **File → New → New Jupyter Notebook** (also available from the command palette and Nuke Tools). Saving an untitled notebook uses **Save As**.
+2. Select a Python environment with **Select Kernel**.
+3. Run a cell or **Run All** to execute cells. Saved outputs remain readable before a kernel starts, and saving stores standard nbformat 4 `.ipynb` files.
+4. To use the stock Theia notebook layout instead, set `"nuke.notebook.interface": "classic"` in user settings or `.nuke-ide/settings.json` and reopen the notebook. Invalid preference values and Workbench render failures fall back safely to Classic.
+
+Native notebook execution adds **Nuke Notebook: Choose Notebook Environment**. That picker shows the target path, Python version and notebook readiness before any kernel starts, and missing notebook support can be previewed and installed explicitly for that target. **Nuke Notebook: Use Workspace Environment** switches the notebook to the workspace environment; native execution is the only notebook execution route.
+
+See [Notebooks](../extensions/nuke-notebook/docs/user/notebooks.md) for Workbench editing, execution, saving and keyboard shortcuts, [Scientific Results](../extensions/nuke-notebook/docs/user/results.md) for outline, pins and comparisons, and [Compatibility and Trust](../extensions/nuke-notebook/docs/user/compatibility.md) for Classic fallback, native execution and plugin inventory, personal plugin handling, unsupported Jupyter workflows and passive-output trust.
 
 ## Next Steps
 

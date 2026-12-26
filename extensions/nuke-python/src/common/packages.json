@@ -1,0 +1,38 @@
+{
+  "testing": [
+    {
+      "name": "pytest",
+      "required": false,
+      "condaSpec": "pytest",
+      "pipSpec": "pytest>=7,<9",
+      "minVersion": "7",
+      "maxVersion": "9"
+    },
+    {
+      "name": "ruff",
+      "required": false,
+      "condaSpec": "ruff",
+      "pipSpec": "ruff"
+    }
+  ],
+  "debugging": [
+    {
+      "name": "debugpy",
+      "required": false,
+      "condaSpec": "debugpy>=1.8,<2",
+      "pipSpec": "debugpy>=1.8,<2",
+      "minVersion": "1.8",
+      "maxVersion": "2"
+    }
+  ],
+  "intelligence": [
+    {
+      "name": "jedi",
+      "required": false,
+      "condaSpec": "jedi>=0.18,<1",
+      "pipSpec": "jedi>=0.18,<1",
+      "minVersion": "0.18",
+      "maxVersion": "1"
+    }
+  ]
+}

@@ -55,6 +55,7 @@ import { PreferenceContribution } from '@theia/core/lib/common/preferences';
 import { URI } from '@theia/core/lib/common/uri';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
 import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
+import { NukeAnalysisRecipeContribution } from 'nuke-core/lib/common/nuke-analysis-recipe-protocol';
 import { NUKE_AI_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { NukeToolsContribution, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeToolchainContribution } from 'nuke-core/lib/common';
@@ -86,6 +87,7 @@ import {
 } from './widgets/openfoam-results-outline-widget';
 import { OPENFOAM_CASE_EDIT_WIDGET_ID, OpenFOAMCaseEditWidget } from './widgets/openfoam-case-edit-widget';
 import { OpenFOAMCaseEditCommandContribution } from './commands/openfoam-case-edit-commands';
+import { OpenFOAMNotebookCommandContribution, OpenFOAMNotebookRecipeContribution } from './notebook/openfoam-notebook-recipes';
 import {
     OPENFOAM_MESH_INSPECTION_WIDGET_ID,
     OpenFOAMMeshInspectionCommandContribution,
@@ -350,4 +352,9 @@ export default new ContainerModule((bind) => {
             createWidget: () => ctx.container.get(OpenFOAMDerivedViewWidget)
         }))
         .inSingletonScope();
+
+    bind(OpenFOAMNotebookRecipeContribution).toSelf().inSingletonScope();
+    bind(NukeAnalysisRecipeContribution).toService(OpenFOAMNotebookRecipeContribution);
+    bind(OpenFOAMNotebookCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(OpenFOAMNotebookCommandContribution);
 });

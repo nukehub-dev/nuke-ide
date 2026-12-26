@@ -1,0 +1,251 @@
+/* Nuke Notebook Workbench integrated three-column editor layout. */
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout {
+    position: relative;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: var(--nuke-wb-outline-track, 0px) minmax(0, 1fr) var(--nuke-wb-inspector-track, 0px);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+        'header header header'
+        'outline viewport inspector';
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* Scope Workbench layout and header placement through the container class set
+ * synchronously by the shell before paint, so Classic containers never match
+ * and per-cell selection does not re-evaluate :has() ancestor scopes. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-header {
+    position: relative;
+    z-index: 8;
+    grid-area: header;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .theia-notebook-viewport {
+    grid-area: viewport;
+    box-sizing: border-box;
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--theia-editor-background);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-scroll-container {
+    min-width: 0;
+    min-height: 0;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .theia-notebook-overlay {
+    right: calc(var(--nuke-wb-inspector-track, 0px) + 18px);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-pane {
+    position: relative;
+    z-index: 4;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--nuke-workbench-pane-background, var(--theia-sideBar-background, var(--theia-editorWidget-background)));
+    color: var(--theia-sideBar-foreground, var(--theia-foreground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: var(--theia-ui-font-size1, 12px);
+    line-height: 1.45;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-outline-pane {
+    grid-area: outline;
+    border-right: 1px solid var(--nuke-workbench-separator, var(--theia-editorWidget-border, var(--theia-panel-border)));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-inspector-pane {
+    grid-area: inspector;
+    border-left: 1px solid var(--nuke-workbench-separator, var(--theia-editorWidget-border, var(--theia-panel-border)));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-pane.nuke-notebook-workbench-pane-sheet {
+    grid-area: viewport;
+    position: relative;
+    z-index: 20;
+    align-self: stretch;
+    justify-self: start;
+    width: min(320px, 88%);
+    max-width: none;
+    height: 100%;
+    box-shadow: var(--theia-shadow, 0 6px 18px rgba(0, 0, 0, 0.22));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-outline-pane.nuke-notebook-workbench-pane-sheet {
+    border-right: 1px solid var(--nuke-workbench-separator, var(--theia-editorWidget-border, var(--theia-panel-border)));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-inspector-pane.nuke-notebook-workbench-pane-sheet {
+    justify-self: end;
+    border-left: 1px solid var(--nuke-workbench-separator, var(--theia-editorWidget-border, var(--theia-panel-border)));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-pane.nuke-notebook-workbench-pane-full {
+    justify-self: stretch;
+    width: 100%;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-sheet-scrim {
+    grid-area: viewport;
+    position: relative;
+    z-index: 19;
+    align-self: stretch;
+    justify-self: stretch;
+    background: color-mix(in srgb, var(--theia-editor-background) 40%, transparent);
+}
+
+/* Inline panes let the separator reach across the boundary; their content
+ * wrappers keep their own children clipped. Sheet panes stay clipped. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout > .nuke-notebook-workbench-pane-inline {
+    overflow: visible;
+}
+
+/* Resize separators: the visible rule stays 1px on the pane border while the
+ * transparent hit target is 25px wide (the 1px border edge plus 24px) to meet
+ * the 24px minimum target size. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator {
+    position: absolute;
+    z-index: 10;
+    top: 0;
+    bottom: 0;
+    width: 25px;
+    cursor: col-resize;
+    touch-action: none;
+    background: transparent;
+    outline: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator-outline {
+    right: -25px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator-inspector {
+    left: -1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 1px;
+    background: transparent;
+    transition: background-color 120ms ease;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator:hover::after,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator:focus-visible::after {
+    background: var(--theia-focusBorder);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-separator:focus-visible {
+    outline: none;
+}
+
+/* Shared pane chrome */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 10px 12px 6px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane-title {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--theia-ui-font-size2, 13px);
+    font-weight: 600;
+    color: var(--theia-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane-icon-button {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    cursor: pointer;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane-icon-button:hover {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane-icon-button:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane button:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane input:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane select:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-pane-error {
+    margin: 10px;
+    padding: 10px;
+    border: 1px dashed var(--theia-panel-border);
+    border-radius: 6px;
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    overflow-wrap: anywhere;
+}
+
+/* Theme-paired semantic tokens for panes and cards. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout {
+    --nuke-workbench-page: var(--theia-editor-background);
+    --nuke-workbench-pane-background: var(--theia-sideBar-background, var(--theia-editorWidget-background));
+    --nuke-workbench-card: color-mix(in srgb, var(--theia-editor-background) 88%, var(--theia-sideBar-background, #888) 12%);
+    --nuke-workbench-card-border: var(--theia-editorWidget-border, var(--theia-panel-border));
+    --nuke-workbench-separator: var(--theia-editorWidget-border, var(--theia-panel-border));
+    --nuke-workbench-muted: color-mix(in srgb, var(--theia-descriptionForeground, #606972) 55%, var(--theia-foreground, #24282d));
+    --nuke-workbench-accent: var(--theia-focusBorder);
+    --nuke-workbench-active-wash: color-mix(in srgb, var(--theia-focusBorder) 8%, transparent);
+    --nuke-workbench-success: var(--theia-charts-green, #388a34);
+    --nuke-workbench-error: var(--theia-errorForeground, #e51400);
+}
+
+body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
+    --nuke-workbench-card: color-mix(in srgb, var(--theia-editor-background) 92%, var(--theia-sideBar-background, #222) 8%);
+    --nuke-workbench-pane-background: color-mix(in srgb, var(--theia-sideBar-background, #1e1e1e) 92%, var(--theia-editor-background) 8%);
+    --nuke-workbench-active-wash: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
+}

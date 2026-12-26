@@ -25,6 +25,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // *****************************************************************************
 
+import { createTokenColors, LIGHT_TOKEN_PALETTE } from './token-colors';
+
 export const lightTheme = {
     $schema: 'vscode://schemas/color-theme',
     name: 'Light',
@@ -236,6 +238,6 @@ export const lightTheme = {
         'keybindingLabel.border': '#ddd6ca',
         'keybindingLabel.bottomBorder': '#ddd6ca'
     },
-    tokenColors: [],
+    tokenColors: createTokenColors(LIGHT_TOKEN_PALETTE),
     semanticHighlighting: true
 };

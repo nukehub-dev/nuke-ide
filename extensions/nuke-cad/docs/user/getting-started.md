@@ -254,6 +254,10 @@ When the geometry service runs a script build it writes several files beside
 | `model.regions.json`      | Named volumes, materials, surfaces, and mesh sizes |
 | `model.mesh.report.json`  | Mesh quality metrics                               |
 
+### Analyze a CAD document in a notebook
+
+Run **CAD: Analyze Model in Notebook** (`nuke.cad.analyzeInNotebook`) from the Command Palette. A clean saved active `.nuke-cad` document is offered first (plus **Browse**); a document with unsaved edits is refused so the notebook never reads a stale saved snapshot, and the command never saves or rebuilds the model. The inserted Markdown report summarizes the saved file's units, parameters, bodies, and features, and the editable Python cell reads an explicitly exported dimensions/properties table when present; otherwise it leaves a placeholder path and warning. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+
 ### Mesh for FESTIM
 
 **Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) opens a mesh-options dialog, then runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; when it is absent, both are hidden.

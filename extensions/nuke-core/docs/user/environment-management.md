@@ -34,6 +34,8 @@ missing, verify that it imports in the selected environment and retry the check.
    - **Other** — poetry, pyenv, system Python
 3. Selecting a different environment switches to it. Selecting the currently active one opens its actions instead.
 
+Environment rows include advisory notebook readiness (`Checking`, `Notebook ready`, `Install notebook support`, `Unsupported version` or `Unavailable — reason`) next to the Python version. Readiness never blocks switching or solver use, starts no kernels, waits at most 1.5 seconds before leaving a row as `Checking`, caches exact-revision results for 30 seconds, and refreshes when you choose **Refresh environments** or **Refresh**.
+
 ### Via Command Palette
 
 1. Open the Command Palette (`Ctrl+Shift+P` or `F1`).
@@ -84,7 +86,8 @@ For more options on a specific environment, run **"Nuke: Environment Actions"**:
 
 1. Run **"Nuke: Delete Environment"** from the Command Palette.
 2. Select the environment to delete.
-3. **Type the environment name** to confirm deletion.
+3. If registered consumers report active work (for example running notebook sessions using that environment), review the affected items and choose **Delete Anyway** or **Cancel**. The warning does not stop unrelated processes.
+4. **Type the environment name** to confirm deletion.
 
 **What can be deleted:**
 
@@ -93,7 +96,7 @@ For more options on a specific environment, run **"Nuke: Environment Actions"**:
 | ✅ Yes     | Venvs, virtualenvs, and conda envs in `~/.nuke-ide/envs/` |
 | ❌ No      | System Python, pyenv, poetry, and base conda environments |
 
-> **Warning:** Deletion is permanent. The type-to-confirm step prevents accidental removal.
+> **Warning:** Deletion is permanent. The active-work warning and type-to-confirm step prevent accidental removal; deleting an environment does not explicitly terminate unrelated running processes.
 
 ---
 
@@ -126,3 +129,14 @@ Nuke Core scans your workspace for common Python configuration files and suggest
 | Create venv               | `Ctrl+Shift+P` → "Nuke: Create Environment" → select venv                              |
 | Delete env                | `Ctrl+Shift+P` → "Nuke: Delete Environment" → type to confirm                          |
 | Let workspace auto-detect | Just open a folder with `environment.yml` or `requirements.txt`                        |
+
+---
+
+## Target-Scoped Python for Notebooks
+
+Notebooks and other target-aware tools select a Python environment by an opaque target id and exact revision instead of trusting a path from the browser. Each listed target reports its environment kind, display name, optional disambiguating path, Python version, and current revision.
+
+- Readiness checks target only the requested revision and run against that exact interpreter. States are `ready`, `needsInstall`, `unsupported` (Python older than 3.9), or `unavailable` (deleted, rebuilt, or unknown target). Core's status-bar and environment-command pickers show this notebook readiness as advisory row text; the **Delete Environment** picker stays lean without readiness rows.
+- Targeted install previews commands for the exact target and never executes them. Packages that cannot be installed in a non-conda environment (such as conda-only packages) are reported as skipped.
+- Rebuilding an environment or replacing its interpreter changes its revision, so a stale selection asks you to refresh instead of running against the wrong environment.
+- Child processes receive a filtered environment: scientific settings such as `OPENMC_*` and `NUKE_DIR` are preserved, IDE credentials and internal Theia/VSCode variables are removed, and the target environment's binary directory is prepended to `PATH` with `VIRTUAL_ENV` or `CONDA_PREFIX` set.

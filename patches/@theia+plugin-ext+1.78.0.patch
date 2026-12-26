@@ -1,0 +1,637 @@
+diff --git a/node_modules/@theia/plugin-ext/lib/main/browser/documents-main.js b/node_modules/@theia/plugin-ext/lib/main/browser/documents-main.js
+index 37bb8d3..0fb00f6 100644
+--- a/node_modules/@theia/plugin-ext/lib/main/browser/documents-main.js
++++ b/node_modules/@theia/plugin-ext/lib/main/browser/documents-main.js
+@@ -119,8 +119,12 @@ export class DocumentsMainImpl {
+         }
+     }
+     onModelAdded(model) {
++        if (model.isDisposed()) {
++            return;
++        }
+         const modelUri = model.textEditorModel.uri;
+         const key = modelUri.toString();
++        this.syncedModels.get(key)?.dispose();
+         const toDispose = new DisposableCollection(model.textEditorModel.onDidChangeContent(e => this.proxy.$acceptModelChanged(modelUri, {
+             eol: e.eol,
+             versionId: e.versionId,
+@@ -132,6 +136,11 @@ export class DocumentsMainImpl {
+                 rangeOffset: c.rangeOffset
+             }))
+         }, model.dirty)), Disposable.create(() => this.syncedModels.delete(key)));
++        toDispose.push(model.onWillDispose(() => {
++            if (this.syncedModels.get(key) === toDispose) {
++                toDispose.dispose();
++            }
++        }));
+         this.syncedModels.set(key, toDispose);
+         this.toDispose.push(toDispose);
+     }
+diff --git a/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.d.ts b/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.d.ts
+index 990c01a..a2867fa 100644
+--- a/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.d.ts
++++ b/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.d.ts
+@@ -38,7 +38,7 @@ export declare class CellOutputWebviewImpl implements CellOutputWebview, Disposa
+     readonly id: string;
+     protected editor: NotebookEditorWidget | undefined;
+     protected element?: HTMLDivElement;
+-    protected webviewWidget: WebviewWidget;
++    protected webviewWidget?: WebviewWidget;
+     protected webviewWidgetInitialized: Deferred<void>;
+     protected toDispose: DisposableCollection;
+     protected isDisposed: boolean;
+diff --git a/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.js b/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.js
+index 9c12ee3..25a417a 100644
+--- a/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.js
++++ b/node_modules/@theia/plugin-ext/lib/main/browser/notebooks/renderers/cell-output-webview.js
+@@ -169,6 +169,9 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+         this.isDisposed = false;
+     }
+     async init(notebook, editor) {
++        if (this.isDisposed) {
++            return;
++        }
+         this.notebook = notebook;
+         this.editor = editor;
+         this.options = this.notebookOptionsService.computeOutputOptions();
+@@ -176,10 +179,15 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+             this.options = options;
+             this.updateStyles();
+         }));
+-        this.webviewWidget = await this.widgetManager.getOrCreateWidget(WebviewWidget.FACTORY_ID, { id: this.id });
++        const webviewWidget = await this.widgetManager.getOrCreateWidget(WebviewWidget.FACTORY_ID, { id: this.id });
++        if (this.isDisposed) {
++            this.disposeWebviewWidget(webviewWidget);
++            return;
++        }
++        this.webviewWidget = webviewWidget;
+         this.webviewWidgetInitialized.resolve();
+         // this.webviewWidget.parent = this.editor ?? null;
+-        this.webviewWidget.setContentOptions({
++        webviewWidget.setContentOptions({
+             allowScripts: true,
+             // eslint-disable-next-line max-len
+             // list taken from https://github.com/microsoft/vscode/blob/a27099233b956dddc2536d4a0d714ab36266d897/src/vs/workbench/contrib/notebook/browser/view/renderers/backLayerWebView.ts#L762-L774
+@@ -193,31 +201,35 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+                 'cellOutput.enableScrolling',
+             ],
+         });
+-        this.webviewWidget.setHTML(await this.createWebviewContent());
+-        this.notebook.onDidAddOrRemoveCell(e => {
++        const content = await this.createWebviewContent();
++        if (this.isDisposed) {
++            return;
++        }
++        webviewWidget.setHTML(content);
++        this.toDispose.push(this.notebook.onDidAddOrRemoveCell(e => {
+             if (e.newCellIds) {
+                 const newCells = e.newCellIds.map(id => this.notebook.cells.find(cell => cell.handle === id)).filter(cell => !!cell);
+                 newCells.forEach(cell => this.attachCellAndOutputListeners(cell));
+             }
+-        });
++        }));
+         this.notebook.cells.forEach(cell => this.attachCellAndOutputListeners(cell));
+         if (this.editor) {
+             this.toDispose.push(this.editor.onDidPostKernelMessage(message => {
+-                this.webviewWidget.sendMessage({
++                this.webviewWidget?.sendMessage({
+                     type: 'customKernelMessage',
+                     message
+                 });
+             }));
+             this.toDispose.push(this.editor.onPostRendererMessage(messageObj => {
+-                this.webviewWidget.sendMessage({
++                this.webviewWidget?.sendMessage({
+                     type: 'customRendererMessage',
+                     ...messageObj
+                 });
+             }));
+         }
+-        this.webviewWidget.onMessage((message) => {
++        this.toDispose.push(webviewWidget.onMessage((message) => {
+             this.handleWebviewMessage(message);
+-        });
++        }));
+     }
+     attachCellAndOutputListeners(cell) {
+         this.toDispose.push(cell.onDidChangeOutputs(outputChange => this.updateOutputs([{
+@@ -237,7 +249,7 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+         }));
+         this.toDispose.push(cell.onDidCellHeightChange(height => this.setCellHeight(cell, height)));
+         this.toDispose.push(cell.onDidChangeOutputVisibility(visible => {
+-            this.webviewWidget.sendMessage({
++            this.webviewWidget?.sendMessage({
+                 type: 'outputVisibilityChanged',
+                 cellHandle: cell.handle,
+                 visible
+@@ -247,27 +259,37 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+     render() {
+         return _jsx("div", { className: 'theia-notebook-cell-output-webview', ref: element => {
+                 this.element = element ?? undefined;
+-                if (element) {
++                if (element && !this.isDisposed) {
+                     this.webviewWidgetInitialized.promise
+-                        .then(() => this.attachWebview())
++                        .then(() => {
++                        if (!this.isDisposed) {
++                            this.attachWebview();
++                        }
++                    })
+                         .catch(error => this.logger.error('Failed to attach notebook output webview.', error));
+                 }
+             } });
+     }
+     attachWebview() {
+-        if (this.element && !this.isAttached()) {
+-            this.webviewWidget.processMessage(new Message('before-attach'));
+-            this.element.appendChild(this.webviewWidget.node);
+-            this.webviewWidget.processMessage(new Message('after-attach'));
+-            this.webviewWidget.setIframeHeight(0);
++        const webviewWidget = this.webviewWidget;
++        if (!this.isDisposed && this.element && webviewWidget && !this.isAttached()) {
++            webviewWidget.processMessage(new Message('before-attach'));
++            this.element.appendChild(webviewWidget.node);
++            webviewWidget.processMessage(new Message('after-attach'));
++            webviewWidget.setIframeHeight(0);
+         }
+     }
+     isAttached() {
+-        return this.element?.contains(this.webviewWidget.node) ?? false;
++        const webviewWidget = this.webviewWidget;
++        return !!webviewWidget && (this.element?.contains(webviewWidget.node) ?? false);
+     }
+     updateOutputs(updates) {
+-        if (this.webviewWidget.isHidden) {
+-            this.webviewWidget.show();
++        const webviewWidget = this.webviewWidget;
++        if (this.isDisposed || !webviewWidget || !this.notebook) {
++            return;
++        }
++        if (webviewWidget.isHidden) {
++            webviewWidget.show();
+         }
+         const visibleCells = this.notebook.getVisibleCells();
+         const visibleCellHandleLookup = new Set(visibleCells.map(cell => cell.handle));
+@@ -283,10 +305,14 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+             }))
+         };
+         if (updateOutputMessage.changes.length > 0) {
+-            this.webviewWidget.sendMessage(updateOutputMessage);
++            webviewWidget.sendMessage(updateOutputMessage);
+         }
+     }
+     cellsChanged(cellEvents) {
++        const webviewWidget = this.webviewWidget;
++        if (this.isDisposed || !webviewWidget || !this.notebook) {
++            return;
++        }
+         const changes = [];
+         const outputChanges = [];
+         const visibleCellLookup = new Set(this.notebook.getVisibleCells());
+@@ -322,12 +348,12 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+                 })));
+             }
+         }
+-        this.webviewWidget.sendMessage({
++        webviewWidget.sendMessage({
+             type: 'cellsChanged',
+             changes: changes.filter(e => e)
+         });
+         if (outputChanges.length > 0) {
+-            this.webviewWidget.sendMessage({
++            webviewWidget.sendMessage({
+                 type: 'outputChanged',
+                 changes: outputChanges
+             });
+@@ -358,7 +384,7 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+     }
+     setCellHeight(cell, height) {
+         if (!this.isDisposed) {
+-            this.webviewWidget.sendMessage({
++            this.webviewWidget?.sendMessage({
+                 type: 'cellHeightUpdate',
+                 cellHandle: cell.handle,
+                 cellKind: cell.cellKind,
+@@ -368,8 +394,8 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+     }
+     async requestOutputPresentationUpdate(cellHandle, output) {
+         const selectedMime = await this.quickPickService.show(output.outputs.map(item => ({ label: item.mime })), { description: nls.localizeByDefault('Select mimetype to render for current output') });
+-        if (selectedMime) {
+-            this.webviewWidget.sendMessage({
++        if (selectedMime && !this.isDisposed) {
++            this.webviewWidget?.sendMessage({
+                 type: 'changePreferredMimetype',
+                 cellHandle,
+                 outputId: output.outputId,
+@@ -378,6 +404,9 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+         }
+     }
+     handleWebviewMessage(message) {
++        if (this.isDisposed) {
++            return;
++        }
+         if (!this.editor) {
+             throw new Error('No editor found for cell output webview');
+         }
+@@ -395,7 +424,7 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+                 this.messagingService.getScoped(this.editor.id).postMessage(message.rendererId, message.message);
+                 break;
+             case 'didRenderOutput':
+-                this.webviewWidget.setIframeHeight(message.bodyHeight);
++                this.webviewWidget?.setIframeHeight(message.bodyHeight);
+                 this.onDidRenderOutputEmitter.fire({
+                     cellHandle: message.cellHandle,
+                     outputId: message.outputId,
+@@ -425,14 +454,14 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+                 break;
+             case 'cellHeightRequest':
+                 const cellHeight = this.notebook.getCellByHandle(message.cellHandle)?.cellHeight ?? 0;
+-                this.webviewWidget.sendMessage({
++                this.webviewWidget?.sendMessage({
+                     type: 'cellHeightUpdate',
+                     cellHandle: message.cellHandle,
+                     height: cellHeight
+                 });
+                 break;
+             case 'bodyHeightChange':
+-                this.webviewWidget.setIframeHeight(message.height);
++                this.webviewWidget?.setIframeHeight(message.height);
+                 break;
+         }
+     }
+@@ -445,7 +474,7 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+         return kernelPreloads.concat(staticPreloads);
+     }
+     updateStyles() {
+-        this.webviewWidget.sendMessage({
++        this.webviewWidget?.sendMessage({
+             type: 'notebookStyles',
+             styles: this.generateStyles()
+         });
+@@ -496,9 +525,45 @@ let CellOutputWebviewImpl = class CellOutputWebviewImpl {
+             const __name = (target, value) => Object.defineProperty(target, 'name', { value, configurable: true });
+                 (${outputWebviewPreload})(JSON.parse(decodeURIComponent("${encodeURIComponent(JSON.stringify(ctx))}")))`;
+     }
++    disposeWebviewWidget(webviewWidget) {
++        if (!webviewWidget) {
++            return;
++        }
++        try {
++            if (!webviewWidget.isDisposed) {
++                // The widget node is mounted directly in the notebook output container
++                // rather than through Lumino's attach/detach lifecycle. If React has
++                // already removed that container, Lumino's dispose would throw because
++                // the attached flag and node connectivity disagree. Detach with the
++                // same messages used by attachWebview() before disposing.
++                if (webviewWidget.isAttached) {
++                    webviewWidget.processMessage(new Message('before-detach'));
++                    webviewWidget.node.remove();
++                    webviewWidget.processMessage(new Message('after-detach'));
++                }
++                webviewWidget.dispose();
++            }
++        }
++        catch (error) {
++            this.logger?.warn?.('Failed to dispose notebook output webview widget.', error);
++        }
++        finally {
++            webviewWidget.node.remove();
++        }
++    }
+     dispose() {
++        if (this.isDisposed) {
++            return;
++        }
+         this.isDisposed = true;
+         this.toDispose.dispose();
++        const webviewWidget = this.webviewWidget;
++        this.webviewWidget = undefined;
++        this.disposeWebviewWidget(webviewWidget);
++        this.element = undefined;
++        this.editor = undefined;
++        this.notebook = undefined;
++        this.onDidRenderOutputEmitter.dispose();
+     }
+ };
+ __decorate([
+diff --git a/node_modules/@theia/plugin-ext/src/main/browser/documents-main.ts b/node_modules/@theia/plugin-ext/src/main/browser/documents-main.ts
+index c899a70..c25de35 100644
+--- a/node_modules/@theia/plugin-ext/src/main/browser/documents-main.ts
++++ b/node_modules/@theia/plugin-ext/src/main/browser/documents-main.ts
+@@ -155,8 +155,12 @@ export class DocumentsMainImpl implements DocumentsMain, Disposable {
+     }
+ 
+     private onModelAdded(model: MonacoEditorModel): void {
++        if (model.isDisposed()) {
++            return;
++        }
+         const modelUri = model.textEditorModel.uri;
+         const key = modelUri.toString();
++        this.syncedModels.get(key)?.dispose();
+ 
+         const toDispose = new DisposableCollection(
+             model.textEditorModel.onDidChangeContent(e =>
+@@ -175,6 +179,11 @@ export class DocumentsMainImpl implements DocumentsMain, Disposable {
+             ),
+             Disposable.create(() => this.syncedModels.delete(key))
+         );
++        toDispose.push(model.onWillDispose(() => {
++            if (this.syncedModels.get(key) === toDispose) {
++                toDispose.dispose();
++            }
++        }));
+         this.syncedModels.set(key, toDispose);
+         this.toDispose.push(toDispose);
+     }
+diff --git a/node_modules/@theia/plugin-ext/src/main/browser/notebooks/renderers/cell-output-webview.tsx b/node_modules/@theia/plugin-ext/src/main/browser/notebooks/renderers/cell-output-webview.tsx
+index f1ce54c..0a7b27e 100644
+--- a/node_modules/@theia/plugin-ext/src/main/browser/notebooks/renderers/cell-output-webview.tsx
++++ b/node_modules/@theia/plugin-ext/src/main/browser/notebooks/renderers/cell-output-webview.tsx
+@@ -250,7 +250,7 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+ 
+     protected element?: HTMLDivElement; // React.createRef<HTMLDivElement>();
+ 
+-    protected webviewWidget: WebviewWidget;
++    protected webviewWidget?: WebviewWidget;
+     protected webviewWidgetInitialized = new Deferred();
+ 
+     protected toDispose = new DisposableCollection();
+@@ -258,6 +258,9 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+     protected isDisposed = false;
+ 
+     async init(notebook: NotebookModel, editor: NotebookEditorWidget): Promise<void> {
++        if (this.isDisposed) {
++            return;
++        }
+         this.notebook = notebook;
+         this.editor = editor;
+         this.options = this.notebookOptionsService.computeOutputOptions();
+@@ -266,12 +269,16 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+             this.updateStyles();
+         }));
+ 
+-        this.webviewWidget = await this.widgetManager.getOrCreateWidget(WebviewWidget.FACTORY_ID, { id: this.id });
+-
++        const webviewWidget = await this.widgetManager.getOrCreateWidget(WebviewWidget.FACTORY_ID, { id: this.id });
++        if (this.isDisposed) {
++            this.disposeWebviewWidget(webviewWidget);
++            return;
++        }
++        this.webviewWidget = webviewWidget;
+         this.webviewWidgetInitialized.resolve();
+ 
+         // this.webviewWidget.parent = this.editor ?? null;
+-        this.webviewWidget.setContentOptions({
++        webviewWidget.setContentOptions({
+             allowScripts: true,
+             // eslint-disable-next-line max-len
+             // list taken from https://github.com/microsoft/vscode/blob/a27099233b956dddc2536d4a0d714ab36266d897/src/vs/workbench/contrib/notebook/browser/view/renderers/backLayerWebView.ts#L762-L774
+@@ -285,26 +292,30 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+                 'cellOutput.enableScrolling',
+             ],
+         });
+-        this.webviewWidget.setHTML(await this.createWebviewContent());
++        const content = await this.createWebviewContent();
++        if (this.isDisposed) {
++            return;
++        }
++        webviewWidget.setHTML(content);
+ 
+-        this.notebook.onDidAddOrRemoveCell(e => {
++        this.toDispose.push(this.notebook.onDidAddOrRemoveCell(e => {
+             if (e.newCellIds) {
+                 const newCells = e.newCellIds.map(id => this.notebook.cells.find(cell => cell.handle === id)).filter(cell => !!cell) as NotebookCellModel[];
+                 newCells.forEach(cell => this.attachCellAndOutputListeners(cell));
+             }
+-        });
++        }));
+         this.notebook.cells.forEach(cell => this.attachCellAndOutputListeners(cell));
+ 
+         if (this.editor) {
+             this.toDispose.push(this.editor.onDidPostKernelMessage(message => {
+-                this.webviewWidget.sendMessage({
++                this.webviewWidget?.sendMessage({
+                     type: 'customKernelMessage',
+                     message
+                 });
+             }));
+ 
+             this.toDispose.push(this.editor.onPostRendererMessage(messageObj => {
+-                this.webviewWidget.sendMessage({
++                this.webviewWidget?.sendMessage({
+                     type: 'customRendererMessage',
+                     ...messageObj
+                 });
+@@ -312,9 +323,9 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+ 
+         }
+ 
+-        this.webviewWidget.onMessage((message: FromWebviewMessage) => {
++        this.toDispose.push(webviewWidget.onMessage((message: FromWebviewMessage) => {
+             this.handleWebviewMessage(message);
+-        });
++        }));
+     }
+ 
+     attachCellAndOutputListeners(cell: NotebookCellModel): void {
+@@ -335,7 +346,7 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+         }));
+         this.toDispose.push(cell.onDidCellHeightChange(height => this.setCellHeight(cell, height)));
+         this.toDispose.push(cell.onDidChangeOutputVisibility(visible => {
+-            this.webviewWidget.sendMessage({
++            this.webviewWidget?.sendMessage({
+                 type: 'outputVisibilityChanged',
+                 cellHandle: cell.handle,
+                 visible
+@@ -346,30 +357,40 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+     render(): React.JSX.Element {
+         return <div className='theia-notebook-cell-output-webview' ref={element => {
+             this.element = element ?? undefined;
+-            if (element) {
++            if (element && !this.isDisposed) {
+                 this.webviewWidgetInitialized.promise
+-                    .then(() => this.attachWebview())
++                    .then(() => {
++                        if (!this.isDisposed) {
++                            this.attachWebview();
++                        }
++                    })
+                     .catch(error => this.logger.error('Failed to attach notebook output webview.', error));
+             }
+         }}></div>;
+     }
+ 
+     protected attachWebview(): void {
+-        if (this.element && !this.isAttached()) {
+-            this.webviewWidget.processMessage(new Message('before-attach'));
+-            this.element.appendChild(this.webviewWidget.node);
+-            this.webviewWidget.processMessage(new Message('after-attach'));
+-            this.webviewWidget.setIframeHeight(0);
++        const webviewWidget = this.webviewWidget;
++        if (!this.isDisposed && this.element && webviewWidget && !this.isAttached()) {
++            webviewWidget.processMessage(new Message('before-attach'));
++            this.element.appendChild(webviewWidget.node);
++            webviewWidget.processMessage(new Message('after-attach'));
++            webviewWidget.setIframeHeight(0);
+         }
+     }
+ 
+     isAttached(): boolean {
+-        return this.element?.contains(this.webviewWidget.node) ?? false;
++        const webviewWidget = this.webviewWidget;
++        return !!webviewWidget && (this.element?.contains(webviewWidget.node) ?? false);
+     }
+ 
+     updateOutputs(updates: CellOutputUpdate[]): void {
+-        if (this.webviewWidget.isHidden) {
+-            this.webviewWidget.show();
++        const webviewWidget = this.webviewWidget;
++        if (this.isDisposed || !webviewWidget || !this.notebook) {
++            return;
++        }
++        if (webviewWidget.isHidden) {
++            webviewWidget.show();
+         }
+ 
+         const visibleCells = this.notebook.getVisibleCells();
+@@ -388,11 +409,15 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+         };
+ 
+         if (updateOutputMessage.changes.length > 0) {
+-            this.webviewWidget.sendMessage(updateOutputMessage);
++            webviewWidget.sendMessage(updateOutputMessage);
+         }
+     }
+ 
+     cellsChanged(cellEvents: NotebookContentChangedEvent[]): void {
++        const webviewWidget = this.webviewWidget;
++        if (this.isDisposed || !webviewWidget || !this.notebook) {
++            return;
++        }
+         const changes: Array<CellsMoved | CellsSpliced> = [];
+         const outputChanges: CellOutputChange[] = [];
+ 
+@@ -430,12 +455,12 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+             }
+         }
+ 
+-        this.webviewWidget.sendMessage({
++        webviewWidget.sendMessage({
+             type: 'cellsChanged',
+             changes: changes.filter(e => e)
+         } as CellsChangedMessage);
+         if (outputChanges.length > 0) {
+-            this.webviewWidget.sendMessage({
++            webviewWidget.sendMessage({
+                 type: 'outputChanged',
+                 changes: outputChanges
+             });
+@@ -469,7 +494,7 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+ 
+     setCellHeight(cell: NotebookCellModel, height: number): void {
+         if (!this.isDisposed) {
+-            this.webviewWidget.sendMessage({
++            this.webviewWidget?.sendMessage({
+                 type: 'cellHeightUpdate',
+                 cellHandle: cell.handle,
+                 cellKind: cell.cellKind,
+@@ -482,8 +507,8 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+         const selectedMime = await this.quickPickService.show(
+             output.outputs.map(item => ({ label: item.mime })),
+             { description: nls.localizeByDefault('Select mimetype to render for current output') });
+-        if (selectedMime) {
+-            this.webviewWidget.sendMessage({
++        if (selectedMime && !this.isDisposed) {
++            this.webviewWidget?.sendMessage({
+                 type: 'changePreferredMimetype',
+                 cellHandle,
+                 outputId: output.outputId,
+@@ -493,6 +518,9 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+     }
+ 
+     protected handleWebviewMessage(message: FromWebviewMessage): void {
++        if (this.isDisposed) {
++            return;
++        }
+         if (!this.editor) {
+             throw new Error('No editor found for cell output webview');
+         }
+@@ -511,7 +539,7 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+                 this.messagingService.getScoped(this.editor.id).postMessage(message.rendererId, message.message);
+                 break;
+             case 'didRenderOutput':
+-                this.webviewWidget.setIframeHeight(message.bodyHeight);
++                this.webviewWidget?.setIframeHeight(message.bodyHeight);
+                 this.onDidRenderOutputEmitter.fire({
+                     cellHandle: message.cellHandle,
+                     outputId: message.outputId,
+@@ -541,14 +569,14 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+                 break;
+             case 'cellHeightRequest':
+                 const cellHeight = this.notebook.getCellByHandle(message.cellHandle)?.cellHeight ?? 0;
+-                this.webviewWidget.sendMessage({
++                this.webviewWidget?.sendMessage({
+                     type: 'cellHeightUpdate',
+                     cellHandle: message.cellHandle,
+                     height: cellHeight
+                 });
+                 break;
+             case 'bodyHeightChange':
+-                this.webviewWidget.setIframeHeight(message.height);
++                this.webviewWidget?.setIframeHeight(message.height);
+                 break;
+         }
+     }
+@@ -564,7 +592,7 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+     }
+ 
+     protected updateStyles(): void {
+-        this.webviewWidget.sendMessage({
++        this.webviewWidget?.sendMessage({
+             type: 'notebookStyles',
+             styles: this.generateStyles()
+         });
+@@ -619,8 +647,43 @@ export class CellOutputWebviewImpl implements CellOutputWebview, Disposable {
+                 (${outputWebviewPreload})(JSON.parse(decodeURIComponent("${encodeURIComponent(JSON.stringify(ctx))}")))`;
+     }
+ 
++    protected disposeWebviewWidget(webviewWidget: WebviewWidget | undefined): void {
++        if (!webviewWidget) {
++            return;
++        }
++        try {
++            if (!webviewWidget.isDisposed) {
++                // The widget node is mounted directly in the notebook output container
++                // rather than through Lumino's attach/detach lifecycle. If React has
++                // already removed that container, Lumino's dispose would throw because
++                // the attached flag and node connectivity disagree. Detach with the
++                // same messages used by attachWebview() before disposing.
++                if (webviewWidget.isAttached) {
++                    webviewWidget.processMessage(new Message('before-detach'));
++                    webviewWidget.node.remove();
++                    webviewWidget.processMessage(new Message('after-detach'));
++                }
++                webviewWidget.dispose();
++            }
++        } catch (error) {
++            this.logger?.warn?.('Failed to dispose notebook output webview widget.', error);
++        } finally {
++            webviewWidget.node.remove();
++        }
++    }
++
+     dispose(): void {
++        if (this.isDisposed) {
++            return;
++        }
+         this.isDisposed = true;
+         this.toDispose.dispose();
++        const webviewWidget = this.webviewWidget;
++        this.webviewWidget = undefined;
++        this.disposeWebviewWidget(webviewWidget);
++        this.element = undefined;
++        this.editor = undefined;
++        this.notebook = undefined as unknown as NotebookModel;
++        this.onDidRenderOutputEmitter.dispose();
+     }
+ }

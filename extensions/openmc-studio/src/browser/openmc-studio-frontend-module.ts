@@ -53,6 +53,7 @@ import { OpenMCStudioBackendService, OpenMCStudioClient, OPENMC_STUDIO_BACKEND_P
 import { NukeToolsContribution } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
 import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
+import { NukeAnalysisRecipeContribution } from 'nuke-core/lib/common/nuke-analysis-recipe-protocol';
 
 // Service imports
 import { OpenMCStudioService } from './openmc-studio-service';
@@ -61,6 +62,7 @@ import { OpenMCXMLGenerationService } from './xml-generator/xml-generation-servi
 import { OpenMCSimulationRunner } from './widgets/simulation-dashboard/simulation-runner';
 import { OpenMCPythonExporter } from './script-generator/python-exporter';
 import { OpenMCCapabilities, OpenMCContextContribution } from './capabilities/openmc-capabilities';
+import { OpenMCNotebookCommandContribution, OpenMCNotebookRecipeContribution } from './notebook/openmc-notebook-recipes';
 import { OpenMCChangeProposalService } from './capabilities/openmc-change-proposal-service';
 import { OpenMCActiveWidgetProvider, OpenMCUiContextService } from './capabilities/openmc-ui-context-service';
 import { OpenMCMaterialCapabilities } from './capabilities/openmc-material-capabilities';
@@ -370,6 +372,11 @@ export default new ContainerModule((bind: interfaces.Bind) => {
             createWidget: () => container.get(ShutdownDoseWidget)
         }))
         .inSingletonScope();
+
+    bind(OpenMCNotebookRecipeContribution).toSelf().inSingletonScope();
+    bind(NukeAnalysisRecipeContribution).toService(OpenMCNotebookRecipeContribution);
+    bind(OpenMCNotebookCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(OpenMCNotebookCommandContribution);
 
     console.log('[OpenMC Studio] Frontend module initialized');
 });

@@ -50,14 +50,28 @@ import { injectable, inject } from '@theia/core/shared/inversify';
 import { CommandContribution, CommandRegistry, MenuContribution, MenuModelRegistry } from '@theia/core/lib/common';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { QuickPickService, QuickInputService } from '@theia/core/lib/browser/quick-input';
-import { QuickPickItem, QuickPickSeparator } from '@theia/core/lib/common/quick-pick-service';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { WindowService } from '@theia/core/lib/browser/window/window-service';
-import { EnvironmentActionsHelper, NukeCoreService } from '../services';
+import {
+    EnvironmentActionsHelper,
+    NukeCoreService,
+    NukeEnvironmentDeletionRegistry,
+    NotebookReadinessPickerService,
+    buildEnvironmentPickerItems as buildSharedEnvironmentPickerItems,
+    formatEnvironmentDeletionInquiry,
+    type EnvironmentPickerAction,
+    type EnvironmentPickerEntry,
+    type NotebookReadinessDisplay
+} from '../services';
 import { NukeEnvironment } from '../../common/nuke-core-protocol';
 import { NukeCoreCommands } from './index';
 import { NukeMenus } from '../nuke-core-menus';
+
+const ENVIRONMENT_PICKER_ACTIONS: EnvironmentPickerAction[] = [
+    { label: '➕ Create new environment', value: '__create__' },
+    { label: '🔄 Refresh environments', value: '__refresh__' }
+];
 
 @injectable()
 export class NukeEnvironmentCommandContribution implements CommandContribution, MenuContribution {
@@ -84,6 +98,12 @@ export class NukeEnvironmentCommandContribution implements CommandContribution, 
 
     @inject(EnvironmentActionsHelper)
     protected readonly envActions: EnvironmentActionsHelper;
+
+    @inject(NotebookReadinessPickerService)
+    protected readonly notebookReadiness: NotebookReadinessPickerService;
+
+    @inject(NukeEnvironmentDeletionRegistry)
+    protected readonly deletionRegistry: NukeEnvironmentDeletionRegistry;
 
     /**
      * Registers environment-related commands with the application command registry.
@@ -158,7 +178,8 @@ export class NukeEnvironmentCommandContribution implements CommandContribution, 
                 return;
             }
 
-            const items = this.buildEnvironmentPickerItems(environments, current, true);
+            const readiness = await this.notebookReadiness.getPickerReadiness(environments);
+            const items = this.buildEnvironmentPickerItems(environments, current, true, readiness);
             const selected = await this.quickPick.show(items, {
                 placeholder: 'Select Nuke Environment'
             });
@@ -171,6 +192,7 @@ export class NukeEnvironmentCommandContribution implements CommandContribution, 
             if (value === '__create__') {
                 await this.createEnvironment();
             } else if (value === '__refresh__') {
+                this.notebookReadiness.invalidate();
                 await this.switchEnvironment();
             } else if (typeof value === 'object' && value) {
                 const env = value as NukeEnvironment;
@@ -201,7 +223,8 @@ export class NukeEnvironmentCommandContribution implements CommandContribution, 
             }
 
             const current = await this.nukeCore.getSelectedEnvironment();
-            const items = this.buildEnvironmentPickerItems(environments, current);
+            const readiness = await this.notebookReadiness.getPickerReadiness(environments);
+            const items = this.buildEnvironmentPickerItems(environments, current, true, readiness);
             const selected = await this.quickPick.show(items, {
                 placeholder: 'Select environment for actions'
             });
@@ -215,6 +238,7 @@ export class NukeEnvironmentCommandContribution implements CommandContribution, 
                 await this.createEnvironment();
                 return;
             } else if (value === '__refresh__') {
+                this.notebookReadiness.invalidate();
                 await this.environmentActions();
                 return;
             }
@@ -390,6 +414,24 @@ export class NukeEnvironmentCommandContribution implements CommandContribution, 
 
             const env = value as NukeEnvironment;
 
+            try {
+                const inquiry = await this.deletionRegistry.collectImpacts(env);
+                if (inquiry.hasBlockingImpact) {
+                    const choice = await this.messageService.warn(
+                        formatEnvironmentDeletionInquiry(env, inquiry),
+                        'Delete Anyway',
+                        'Cancel'
+                    );
+                    if (choice !== 'Delete Anyway') {
+                        this.messageService.info('Deletion cancelled.');
+                        return;
+                    }
+                }
+            } catch {
+                this.messageService.error('Could not check active work before deleting the environment.');
+                return;
+            }
+
             // Type-to-confirm safety
             const confirmInput = await this.quickInput.input({
                 prompt: `Type "${env.name}" to confirm deletion. This cannot be undone.`,
@@ -420,44 +462,20 @@ export class NukeEnvironmentCommandContribution implements CommandContribution, 
      * @param environments - List of available environments.
      * @param current - Currently active environment (receives a checkmark).
      * @param includeActions - Whether to append "Create" and "Refresh" action items.
+     * @param readiness - Advisory notebook readiness display keyed by environment picker key.
      * @returns Array of quick-pick items and separators ready for display.
      */
     protected buildEnvironmentPickerItems(
         environments: NukeEnvironment[],
         current?: NukeEnvironment,
-        includeActions = true
-    ): Array<(QuickPickItem & { value?: unknown }) | QuickPickSeparator> {
-        const condaEnvs = environments.filter((e) => e.type === 'conda');
-        const venvEnvs = environments.filter((e) => e.type === 'venv' || e.type === 'virtualenv');
-        const otherEnvs = environments.filter((e) => !['conda', 'venv', 'virtualenv'].includes(e.type));
-
-        const items: Array<(QuickPickItem & { value?: unknown }) | QuickPickSeparator> = [];
-
-        const addGroup = (label: string, envs: NukeEnvironment[], icon: string) => {
-            if (envs.length === 0) return;
-            items.push({ type: 'separator', label } as QuickPickSeparator);
-            for (const env of envs) {
-                const isActive = current?.pythonPath === env.pythonPath;
-                const activeBadge = isActive ? '✓ ' : '';
-                items.push({
-                    label: `${activeBadge}${icon} ${env.name}`,
-                    description: env.version || '',
-                    detail: env.pythonPath,
-                    value: env
-                });
-            }
-        };
-
-        addGroup('Conda Environments', condaEnvs, '🐍');
-        addGroup('Virtual Environments', venvEnvs, '📦');
-        addGroup('Other', otherEnvs, '🐧');
-
-        if (includeActions) {
-            items.push({ type: 'separator', label: 'Actions' } as QuickPickSeparator);
-            items.push({ label: '➕ Create new environment', value: '__create__' });
-            items.push({ label: '🔄 Refresh environments', value: '__refresh__' });
-        }
-
-        return items;
+        includeActions = true,
+        readiness?: ReadonlyMap<string, NotebookReadinessDisplay>
+    ): EnvironmentPickerEntry[] {
+        return buildSharedEnvironmentPickerItems(environments, {
+            current,
+            includeActions,
+            actions: ENVIRONMENT_PICKER_ACTIONS,
+            readiness
+        });
     }
 }

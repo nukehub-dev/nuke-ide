@@ -505,6 +505,10 @@ After a run, the Simulation tab surfaces one-click open actions for files OpenMC
 
 Lost-particle restart files (`particle_<batch>_<id>.h5`) are also moved into a `particles/` subfolder (or `output/particles/`) after a run. The file currently selected as the simulation restart file is left in place so re-running from it keeps working.
 
+### Analyze in Notebook
+
+Run **OpenMC: Analyze Statepoint in Notebook** (`nuke.openmc.analyzeStatepoint`) from the Command Palette. When the viewer has a loaded statepoint, the picker offers that file first (plus **Browse**); otherwise choose an `.h5` or `.hdf5` statepoint inside the workspace. The preview reads real metadata only when the selected file matches the loaded statepoint and otherwise inserts runtime discovery cells; it never assumes eigenvalue mode or normalization, and never starts OpenMC. After confirmation, **Open in Visualizer** uses the verified artifact flow. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+
 ### Kinetics (IFP)
 
 Enable iterated fission probability kinetics (eigenvalue mode only): IFP generations (must not exceed inactive batches), precursor group count for β_eff, and toggles for β_eff and Λ_eff (generation time). The required IFP tallies are auto-generated on export and badged **auto** in the Tallies tab; results appear in the Statepoint Viewer's Kinetics (IFP) tab.

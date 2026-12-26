@@ -74,7 +74,13 @@ import {
     NukeCapabilityContextService,
     NukeCapabilityRegistry
 } from '../common/nuke-capability-protocol';
-import { EnvironmentActionsHelper, NukeCoreService, NukeCoreVisibilityService } from './services';
+import {
+    EnvironmentActionsHelper,
+    NukeCoreService,
+    NukeCoreVisibilityService,
+    NukeEnvironmentDeletionRegistry,
+    NotebookReadinessPickerService
+} from './services';
 import { NukeCapabilityContextServiceImpl } from './capabilities/nuke-capability-context-service';
 import { NukeCapabilityRegistryImpl } from './capabilities/nuke-capability-registry';
 import { NukeUndoService, NukeUndoServiceImpl } from './capabilities/nuke-undo-service';
@@ -84,6 +90,8 @@ import { NukePromptActionContribution, NukePromptActionRegistry } from '../commo
 import { NukePromptActionRegistryImpl } from './capabilities/nuke-prompt-action-registry';
 import { NukeToolchainContribution, NukeToolchainRegistry } from '../common/toolchain-protocol';
 import { NukeToolchainRegistryImpl } from './services/toolchain-registry';
+import { NukeAnalysisRecipeContribution, NukeAnalysisRecipeRegistry } from '../common/nuke-analysis-recipe-protocol';
+import { NukeAnalysisRecipeRegistryImpl } from './capabilities/nuke-analysis-recipe-registry';
 import { bindNukeCorePreferences } from './nuke-core-preferences';
 import { NukeCoreMenuContribution } from './nuke-core-menus';
 import { NukePreferenceLayoutProvider } from './nuke-core-preference-layout';
@@ -150,6 +158,10 @@ export default new ContainerModule(
         bindContributionProvider(bind, NukeToolchainContribution);
         bind(NukeToolchainRegistry).to(NukeToolchainRegistryImpl).inSingletonScope();
 
+        // Neutral analysis recipes (domains contribute, notebook inserts)
+        bindContributionProvider(bind, NukeAnalysisRecipeContribution);
+        bind(NukeAnalysisRecipeRegistry).to(NukeAnalysisRecipeRegistryImpl).inSingletonScope();
+
         // Backend service proxy
         bind<NukeCoreBackendServiceInterface>(NukeCoreBackendService)
             .toDynamicValue((ctx) => {
@@ -161,8 +173,12 @@ export default new ContainerModule(
         // Frontend service
         bind(NukeCoreService).toSelf().inSingletonScope();
 
+        // Shared notebook readiness probes for environment pickers
+        bind(NotebookReadinessPickerService).toSelf().inSingletonScope();
+
         // Environment actions helper (shared between status bar and commands)
         bind(EnvironmentActionsHelper).toSelf().inSingletonScope();
+        bind(NukeEnvironmentDeletionRegistry).toSelf().inSingletonScope();
 
         // Status bar visibility service (for dependent extensions)
         bind(NukeCoreVisibilityService).toSelf().inSingletonScope();

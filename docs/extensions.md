@@ -11,10 +11,47 @@ The foundational extension for Python environment management and shared infrastr
 - Auto-detect, create, and switch Python environments (conda, venv, poetry, pyenv)
 - Install packages with live terminal output (pip, uv, conda)
 - Run health checks and diagnostics
-- Context-aware status bar with quick-switcher
+- Context-aware status bar with quick-switcher that shows advisory notebook readiness per environment without blocking selection
 - Workspace auto-detection for `environment.yml` and `requirements.txt`
 
 [User Guide](../extensions/nuke-core/docs/user/getting-started.md) · [Developer Guide](../extensions/nuke-core/docs/dev/index.md)
+
+---
+
+### Nuke Notebook
+
+Optional native scientific notebook extension for standard Jupyter `.ipynb` files.
+
+- Uses the built-in **Jupyter Notebook** editor (`jupyter-notebook`) and existing ipynb serializer; no proprietary format or conversion
+- **New Jupyter Notebook** opens one untitled portable standard notebook with a Python kernelspec hint and no kernel process, without overwriting existing files; saving uses explicit Save As
+- Target-aware local Python execution through Core's opaque interpreter targets: **Select Kernel**, workspace suggestion, readiness (`Checking`, `Notebook ready`, `Install notebook support`), explicit targeted install preview, and **Use in Active Notebook**
+- One session per open notebook model with connection-scoped ownership, split-editor sharing, interrupt, confirm-before-restart, shutdown, session list, trust checks and orphan cleanup
+- Standard cell execution, saved output and execution counts through the stock Run All toolbar and cell shortcuts; queued removed/edited cells are skipped, failed cells stop the batch
+- **Workbench** notebook interface (default when `nuke.notebook.interface` is unset; set `classic` to keep the stock toolbar) adds an editor-local resizable three-column workspace with a centered compact document, theme-aware Python syntax colors, optional locally remembered code wrapping, embedded filterable Notebook Outline with cell-tag filtering, safe declared inputs and verified Open in Visualizer, Session/Pins inspector with selected-result summaries and in-memory comparison, unified code/output cards with circular run controls, inline Plot/Table/Pin scientific charts (hover values, zoom/pan/reset, PNG export with title and series legend), standard cell-tag pills and editing, grouped numeric/log/choice/boolean declared parameter controls with explicit Run Section and bounded sweep/pin workflows, searchable in-memory Variables snapshots with bounded detail heatmap/line/table/plot previews, friendly MIME-free pin notifications, a responsive right-aligned kernel/Inspect toolbar, accessible contextual cell actions (Duplicate clears execution counts; lossy conversions that would drop attachments or outputs are disabled with a reason) and a compact runtime status/recovery banner; preserved stock/contributed actions, keyboard navigation, responsive sheets and automatic Classic fallback (including invalid or unreadable preferences and render failures) keep the open model untouched when switching
+- Native Python notebook cells have target-aware completion, hover and signature help over preceding Python cells and the selected/suggested notebook kernel target; interactive `input()`/`getpass()` prompts, a unified Workspace/Other kernel picker, and passive non-Python/widget compatibility guidance with **Open in JupyterLab** for saved files preserve saved content
+- Safe passive output policy for text, traceback, images, JSON, tables and Plotly charts with bounded display and inert unknown MIME; standard MIME bundles stay unchanged
+- Outline navigation with cell-tag filtering, execution state badges, jump to running/failure, run section, output copy/clear, bounded pins and compatible-explicit comparisons, validated declared parameter controls (numeric/log/choice/boolean with groups, explicit Run Section and bounded pinning sweeps) with literal-only undoable source edits, explicit bounded idle-kernel variable snapshots with search and on-demand heatmap/line/table/plot detail previews, interactive `input()`/`getpass()` prompts, cell-tag editing, passive non-Python/widget compatibility guidance with JupyterLab handoff, and **Open in Visualizer** for verified workspace artifacts resolved in the notebook's own workspace root
+- Domain analysis handoffs through reviewed recipes such as **Analyze in Notebook** (OpenMC statepoint, CAD properties, FESTIM CSV, OpenFOAM monitored series) with preview, stale-artifact refusal and one undoable insertion
+- Built-in plugin inventory: standard `yarn download:plugins` installs only the pinned Theia built-in extension pack and icon theme — including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins — with no Microsoft Python/Jupyter providers or plugin profiles; downloads verify a complete isolated tree (required built-ins, entrypoints, allowed inventory and symlink refusal) before atomically replacing `plugins/` and preserve unrelated entries, and every launch stages an isolated per-launch tree. Native notebook execution and Nuke Python are the only execution and editor-action providers; minimal builds use `NUKE_EXTENSIONS=none`
+- Core environment deletion warns about active notebook sessions using that environment before deletion proceeds
+
+[Documentation](../extensions/nuke-notebook/docs/README.md) · [User Guide](../extensions/nuke-notebook/docs/user/notebooks.md) · [Results](../extensions/nuke-notebook/docs/user/results.md) · [Analysis Recipes](../extensions/nuke-notebook/docs/user/analysis-recipes.md) · [Compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) · [Plugin Inventory](../extensions/nuke-notebook/docs/dev/plugin-inventory.md) · [Native Controller](../extensions/nuke-notebook/docs/dev/native-controller.md) · [Runtime](../extensions/nuke-notebook/docs/dev/runtime.md)
+
+---
+
+### Nuke Python
+
+Optional target-aware Python development workflows independent of notebooks.
+
+- **Run Python File** and **Run Selection** execute with structured argv and the exact Core interpreter target, honoring configured arguments and streaming output to an output channel without shell quoting
+- Persistent selection REPL in a framed Python runner with target/workspace reuse, stop and restart
+- **Format Python Document** and **Lint Python Document** through Ruff with explicit diff/diagnostics and no forced format-on-save
+- Pytest **Discover Tests** and **Run Tests** plus a **Nuke Python (pytest)** Test Explorer controller with explicit interpreter, project root, controlled event plugin and bounded node IDs/tracebacks
+- Target-aware completion, hover, signature help and **Go to Definition** through the selected interpreter for files and notebook kernel cells (Jedi when present, keyword fallback otherwise); an opt-in BasedPyright language server adds type diagnostics, hover, definition and references with target-bound sessions, backend-authorized trust and server paths, startup race revalidation, workspace config guards and preview-only rename
+- **Debug Python File** through the Nuke-owned `nuke-python` debugpy launch configuration with breakpoints, stepping, variables and stack in the debug UI
+- Nuke Python owns visible Python editor actions, language providers, pytest Test Explorer integration, language-server commands and debugger actions whenever it is installed, with no plugin profile or action-owner gating; Python editing and execution remain available when Notebook is excluded. See [Python tools](../extensions/nuke-python/docs/user/python-tools.md#debugging) for debugging and `launch.json` configuration, and [Compatibility](../extensions/nuke-notebook/docs/user/compatibility.md#plugin-inventory-and-native-execution) for the plugin inventory and personal plugin handling
+
+[Documentation](../extensions/nuke-python/docs/README.md) · [User Guide](../extensions/nuke-python/docs/user/python-tools.md) · [Developer Guide](../extensions/nuke-python/docs/dev/index.md)
 
 ---
 
@@ -165,6 +202,6 @@ Parametric CAD / meshing / FEM extension with two authoring modes.
 3. Implement frontend and/or backend contributions.
 4. Add a `docs/` folder with user and developer guides; the docs widget discovers it on restart.
 5. Register the extension in `applications/browser/package.json` and `applications/electron/package.json`.
-6. Register it as `REQUIRED` or `OPTIONAL` in `scripts/with-extension-set.js` so builds and Docker images include it.
+6. Register it as `REQUIRED` or `OPTIONAL` in `scripts/extension-catalog.js` (re-exported by `scripts/with-extension-set.js`) so builds and Docker images include it.
 
 For more details, see the developer guides for [Nuke Visualizer](../extensions/nuke-visualizer/docs/dev/adding-a-plugin.md) and [OpenMC Studio](../extensions/openmc-studio/docs/dev/adding-a-widget.md).

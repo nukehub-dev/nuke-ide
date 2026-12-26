@@ -29,6 +29,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { load as loadYaml } from 'js-yaml';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { parseSkillFile, validateSkillDescription } from '@theia/ai-core/lib/common/skill';
 import { NUKE_CAPABILITY_CATALOG } from '../../common/nuke-capability-catalog';
@@ -102,6 +103,49 @@ describe('NukeAISkillServiceImpl', () => {
         } finally {
             fs.rmSync(temporary, { recursive: true, force: true });
         }
+    });
+
+    it('prefers the physical unpacked skill root for an Electron ASAR path', () => {
+        const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-ai-asar-root-'));
+        try {
+            const appAsar = path.join(temporary, 'app.asar');
+            const unpackedRoot = path.join(temporary, 'app.asar.unpacked', 'node_modules', 'nuke-ai', 'skills');
+            const packagedRoot = path.join(appAsar, 'node_modules', 'nuke-ai', 'skills');
+            const fromDir = path.join(appAsar, 'node_modules', 'nuke-ai', 'lib', 'node', 'skills');
+            fs.mkdirSync(path.join(packagedRoot, 'nuke-cad'), { recursive: true });
+            fs.writeFileSync(path.join(packagedRoot, 'nuke-cad', 'SKILL.md'), 'archive copy');
+            fs.mkdirSync(fromDir, { recursive: true });
+            fs.mkdirSync(path.join(unpackedRoot, 'nuke-cad'), { recursive: true });
+            fs.writeFileSync(path.join(unpackedRoot, 'nuke-cad', 'SKILL.md'), 'physical copy');
+
+            expect(resolveNukeAISkillRoots(fromDir)).toEqual([unpackedRoot]);
+        } finally {
+            fs.rmSync(temporary, { recursive: true, force: true });
+        }
+    });
+
+    it('keeps the packaged skill root when its unpacked sibling is unavailable', () => {
+        const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-ai-asar-fallback-'));
+        try {
+            const appAsar = path.join(temporary, 'app.asar');
+            const packagedRoot = path.join(appAsar, 'node_modules', 'nuke-ai', 'skills');
+            const fromDir = path.join(appAsar, 'node_modules', 'nuke-ai', 'lib', 'node', 'skills');
+            fs.mkdirSync(path.join(packagedRoot, 'nuke-cad'), { recursive: true });
+            fs.writeFileSync(path.join(packagedRoot, 'nuke-cad', 'SKILL.md'), 'archive copy');
+            fs.mkdirSync(fromDir, { recursive: true });
+
+            expect(resolveNukeAISkillRoots(fromDir)).toEqual([packagedRoot]);
+        } finally {
+            fs.rmSync(temporary, { recursive: true, force: true });
+        }
+    });
+
+    it('unpacks bundled nuke-ai skills in the Electron package configuration', () => {
+        const builderConfig = loadYaml(
+            fs.readFileSync(path.resolve(extensionRoot(), '..', '..', 'applications', 'electron', 'electron-builder.yml'), 'utf-8')
+        ) as { asarUnpack?: unknown };
+        expect(Array.isArray(builderConfig.asarUnpack)).toBe(true);
+        expect(builderConfig.asarUnpack).toContain('node_modules/nuke-ai/skills/**/*');
     });
 
     it('returns the packaged root with every skill directory', async () => {

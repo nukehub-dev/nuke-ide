@@ -44,6 +44,7 @@ import URI from '@theia/core/lib/common/uri';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import { TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { NukeCoreService } from './nuke-core-service';
+import { formatEnvironmentDeletionInquiry, NukeEnvironmentDeletionRegistry } from './environment-deletion-registry';
 import { NukeEnvironment, PackageDependency } from '../../common/nuke-core-protocol';
 
 /**
@@ -88,6 +89,9 @@ export class EnvironmentActionsHelper {
 
     @inject(NukeCoreService)
     protected readonly nukeCore: NukeCoreService;
+
+    @inject(NukeEnvironmentDeletionRegistry)
+    protected readonly deletionRegistry: NukeEnvironmentDeletionRegistry;
 
     /**
      * Show a quick-pick menu of actions for a given environment.
@@ -154,6 +158,20 @@ export class EnvironmentActionsHelper {
     }
 
     private async deleteEnvironment(env: NukeEnvironment): Promise<void> {
+        try {
+            const inquiry = await this.deletionRegistry.collectImpacts(env);
+            if (inquiry.hasBlockingImpact) {
+                const choice = await this.messageService.warn(formatEnvironmentDeletionInquiry(env, inquiry), 'Delete Anyway', 'Cancel');
+                if (choice !== 'Delete Anyway') {
+                    this.messageService.info('Deletion cancelled.');
+                    return;
+                }
+            }
+        } catch {
+            this.messageService.error('Could not check active work before deleting the environment.');
+            return;
+        }
+
         // Type-to-confirm safety
         const confirmInput = await this.quickInput.input({
             prompt: `Type "${env.name}" to confirm deletion. This cannot be undone.`,

@@ -41,6 +41,16 @@ omit =
     extensions/nuke-cad/python/foam_service.py
     extensions/nuke-cad/python/ocp_compat.py
     extensions/nuke-cad/python/reference_resolver.py
+    # Nuke Notebook subprocess helper: long-lived IPC process boundary exercised
+    # by the real helper integration tests; pure translation helpers are also
+    # covered directly, but subprocess-only kernel lifecycle statements stay out
+    # of the in-process coverage ratchet.
+    extensions/nuke-notebook/python/notebook_helper.py
+    # Nuke Python subprocess runners: the framed selection REPL and the pytest
+    # reporting plugin execute inside child Python processes and are exercised
+    # through real subprocess integration tests.
+    extensions/nuke-python/python/repl_runner.py
+    extensions/nuke-python/python/nuke_pytest_events.py
 
 [report]
 show_missing = true

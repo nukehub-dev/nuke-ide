@@ -53,10 +53,16 @@ files:
 
 # Place plugins and Python scripts outside the ASAR so external processes can access them
 extraResources:
-  - from: ../../plugins
+  - from: .plugins-staged
     to: app/plugins
     filter:
       - '**/*'
+      - '.nuke-plugins.json'
+  - from: ../../scripts
+    to: app/scripts
+    filter:
+      - plugin-inventory.js
+      - extension-catalog.js
   - from: ../../extensions/nuke-visualizer/python
     to: python/nuke-visualizer
   - from: ../../extensions/openmc-studio/python
@@ -69,10 +75,19 @@ asarUnpack:
   - 'node_modules/cpu-features/**/*'
   - 'node_modules/ssh2/**/*'
   - 'node_modules/@theia/*/prebuilds/**/*'
-  # Extension python files must be unpacked so external Python processes can read them
+  # Extension Python backends must be unpacked from node_modules so external
+  # Python processes can read helper scripts (an `extensions/*/python` glob
+  # cannot match the ../../extensions file-set source outside the app dir).
   - 'node_modules/nuke-visualizer/python/**/*'
   - 'node_modules/openmc-studio/python/**/*'
-  - 'extensions/*/python/**/*'
+  - 'node_modules/nuke-notebook/python/**/*'
+  - 'node_modules/nuke-python/python/**/*'
+  - 'node_modules/nuke-cad/python/**/*'
+  - 'node_modules/festim-studio/python/**/*'
+  - 'node_modules/openfoam-studio/python/**/*'
+  # NukeAI skills are watched and read by the renderer file service; watch
+  # requires a physical directory outside the ASAR archive
+  - 'node_modules/nuke-ai/skills/**/*'
 
 # Linux targets
 linux:

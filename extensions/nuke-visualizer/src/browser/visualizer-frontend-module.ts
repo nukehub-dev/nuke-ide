@@ -130,6 +130,7 @@ import { VisualizerCapabilities, VisualizerContextContribution } from './capabil
 import { VisualizerDiagnosticsCapabilities } from './capabilities/visualizer-diagnostics-capabilities';
 import { VisualizerUiContextService } from './services/visualizer-ui-context-service';
 import { VisualizerPromptActions } from './ai/visualizer-prompt-actions';
+import { NukeVisualizerNotebookCommandContribution } from './notebook/nuke-visualizer-notebook-handoff';
 import { VisualizerRecipeExecutor } from './ai/visualizer-recipe-executor';
 import { VisualizerRecipeCommandContribution } from './ai/visualizer-recipe-commands';
 
@@ -823,4 +824,7 @@ export default new ContainerModule((bind: interfaces.Bind) => {
     bind(CsgOutlineWidget).toSelf();
     bind(CsgOutlineContribution).toSelf().inSingletonScope();
     bind(CommandContribution).toService(CsgOutlineContribution);
+
+    bind(NukeVisualizerNotebookCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(NukeVisualizerNotebookCommandContribution);
 });

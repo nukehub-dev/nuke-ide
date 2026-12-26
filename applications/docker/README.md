@@ -19,10 +19,46 @@ yarn docker:build
 yarn docker:up
 ```
 
+## Plugin inventory and extension selection
+
+The image stages and verifies the default built-in plugin inventory at build
+time. Standard `yarn download:plugins` downloads only the built-in Theia pack
+and Material icon theme — including the built-in `.ipynb` serializer
+(`vscode.ipynb`), Python grammar (`vscode.python`), notebook renderers
+(`vscode.builtin-notebook-renderers`) and icon theme
+(`pkief.material-icon-theme`). No Microsoft Python or Jupyter compatibility
+providers are downloaded or pinned. The verified tree is baked into `plugins/`
+with a `.nuke-plugins.json` manifest (schema 1) listing the deployed plugin IDs.
+
+The browser `lib/extension-set.json` manifest is baked into the image as well.
+Container startup runs `node ../../scripts/plugin-inventory.js check-runtime
+--dir ../../plugins --extension-set ./lib/extension-set.json` from
+`applications/browser` before Theia starts, validating the baked plugin
+inventory against the deployed plugin directories and verifying the
+extension-set manifest. A missing, stale, or mismatched inventory or extension
+set fails closed instead of silently loading unexpected plugins or native
+extensions.
+
+Optional extensions are selected at build time with `NUKE_EXTENSIONS` /
+`NUKE_EXCLUDE_EXTENSIONS`, forwarded by `compose.yml`. By default every
+optional extension is bundled except `nukelab-integration`. Use
+`NUKE_EXTENSIONS=none` for a minimal build containing only the required
+`nuke-core` and `nuke-essentials` extensions, for example
+`NUKE_EXTENSIONS=none docker compose -f applications/docker/compose.yml up --build`,
+or `NUKE_EXTENSIONS=all` to include `nukelab-integration`. Unknown extension
+names and `none` combined with other extension names fail at build time.
+
+There is no runtime plugin profile switch: the plugin inventory and extension
+set are baked into the image. To roll back, run a previous release image
+artifact. Workflows that relied on the removed Microsoft compatibility
+providers should use an external JupyterLab server or run a previous release
+artifact that still bundled those providers.
+
 ## What's inside
 
 - **Stage 1 (build)** — `node:24-bookworm`: `yarn install`, `yarn build:browser`,
-  `yarn download:plugins`.
+  `yarn download:plugins`, then plugin inventory staging/verification and
+  runtime validation wiring.
 - **Stage 2 (runtime)** — `condaforge/miniforge3` with the `ide` conda env
   (`environment.yml`): Python 3.13, Node 24, OpenMC, VTK,
   gmsh, OCP, `pythonocc-core` (`OCC`), pydagmc/moab, and

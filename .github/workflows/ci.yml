@@ -50,6 +50,11 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
 
+      - name: Apply Theia dependency patches
+        # Scriptless installs skip the root postinstall hook; apply the tracked
+        # patch-package patches before compiling or testing.
+        run: yarn patch-package --error-on-fail
+
       - name: Prettier
         run: yarn format:check
 
@@ -102,6 +107,11 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
 
+      - name: Apply Theia dependency patches
+        # Scriptless installs skip the root postinstall hook; apply the tracked
+        # patch-package patches before compiling or testing.
+        run: yarn patch-package --error-on-fail
+
       - name: Compile all extensions
         run: npx lerna run build
 
@@ -148,6 +158,14 @@ jobs:
           "$CONDA/envs/ide/bin/pip" install -q pytest pytest-cov
 
       - name: Run Python tests with coverage
+        env:
+          # Hosted runners expose unused RDMA devices that OpenMPI's UCX
+          # transport probes, printing errors to stdout (breaking one-JSON
+          # stdout contracts) or aborting during MPI init. Force TCP/ob1 for
+          # these single-process test runs.
+          OMPI_MCA_pml: ob1
+          OMPI_MCA_btl: self,tcp
+          UCX_TLS: tcp
         # Logic-layer coverage is ratcheted (fail_under in .coveragerc);
         # the rendering layer is excluded by design (see .coveragerc).
         # The suite runs in chunks in fresh processes: one long-lived process
@@ -163,11 +181,21 @@ jobs:
         run: |
           PY="$CONDA/envs/ide/bin/python"
           rm -f .coverage coverage.xml
+          "$PY" - <<'PY'
+          import importlib.util
+          import sys
+
+          missing = [name for name in ("jupyter_client", "ipykernel", "nbformat") if importlib.util.find_spec(name) is None]
+          if missing:
+              sys.exit("Full Python CI env is missing notebook dependencies: " + ", ".join(missing))
+          PY
           for d in "extensions/nuke-cad/tests/python/test_[a-e]*.py" \
                    "extensions/nuke-cad/tests/python/test_[f-j]*.py" \
                    "extensions/nuke-cad/tests/python/test_[k-l]*.py extensions/nuke-cad/tests/python/test_material_cards.py" \
-                   "extensions/nuke-cad/tests/python/test_mesh_*.py extensions/nuke-cad/tests/python/test_microstructure_service.py" \
+                   "extensions/nuke-cad/tests/python/test_mesh_*.py" \
+                   "extensions/nuke-cad/tests/python/test_microstructure_service.py" \
                    "extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python" \
+                   "extensions/nuke-notebook/tests/python extensions/nuke-python/tests/python" \
                    "extensions/nuke-visualizer/tests/python" \
                    "extensions/openmc-studio/tests/python" \
                    "extensions/openfoam-studio/tests/python"; do
@@ -231,6 +259,11 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
+
+      - name: Apply Theia dependency patches
+        # Scriptless installs skip the root postinstall hook; apply the tracked
+        # patch-package patches before compiling or testing.
+        run: yarn patch-package --error-on-fail
 
       # vitest imports compiled sibling packages (nuke-core/lib/...); --ignore-scripts skips the
       # lerna prepare build, so extensions must be compiled explicitly before running tests.

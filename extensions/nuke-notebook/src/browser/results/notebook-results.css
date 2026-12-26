@@ -1,0 +1,1149 @@
+/* Notebook Results dock: live previews, frozen pins and explicit comparisons. */
+
+.nuke-notebook-results-widget {
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--theia-sideBar-background, var(--theia-editor-background));
+    color: var(--theia-sideBar-foreground, var(--theia-foreground));
+}
+
+.nuke-notebook-results {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    font-size: var(--theia-ui-font-size1, 12px);
+    line-height: 1.4;
+}
+
+.nuke-notebook-results *,
+.nuke-notebook-results *::before,
+.nuke-notebook-results *::after {
+    box-sizing: border-box;
+}
+
+.nuke-notebook-results-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 10px 6px;
+    border-bottom: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    min-width: 0;
+}
+
+.nuke-notebook-results-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.nuke-notebook-results-context-label {
+    font-weight: 600;
+    font-size: var(--theia-ui-font-size2, 13px);
+}
+
+.nuke-notebook-results-context-value {
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-results-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    min-width: 0;
+}
+
+.nuke-notebook-tab {
+    appearance: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    padding: 3px 8px;
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.nuke-notebook-tab:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-notebook-tab:focus-visible,
+.nuke-notebook-link-button:focus-visible,
+.nuke-notebook-primary-button:focus-visible,
+.nuke-notebook-icon-button:focus-visible,
+.nuke-notebook-menu-item:focus-visible,
+.nuke-notebook-output-item:focus-visible,
+.nuke-notebook-pin-summary:focus-visible,
+.nuke-notebook-table-sort:focus-visible,
+.nuke-notebook-table:focus-visible,
+.nuke-notebook-chart-viewport:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-tab.active,
+.nuke-notebook-tab[aria-selected='true'],
+.nuke-notebook-tab[aria-pressed='true'] {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-list-activeSelectionBackground, var(--theia-sideBarSectionHeader-background));
+    font-weight: 600;
+}
+
+.nuke-notebook-results-overflow {
+    position: relative;
+    flex: 0 0 auto;
+}
+
+.nuke-notebook-icon-button {
+    appearance: none;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    padding: 1px 7px;
+    font: inherit;
+    line-height: 1.5;
+    cursor: pointer;
+}
+
+.nuke-notebook-overflow-menu {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 4px);
+    right: 0;
+    min-width: 210px;
+    max-width: min(320px, 80vw);
+    padding: 4px;
+    border: 1px solid var(--theia-menu-border, var(--theia-panel-border));
+    border-radius: 6px;
+    background: var(--theia-menu-background, var(--theia-editorWidget-background));
+    color: var(--theia-menu-foreground, var(--theia-foreground));
+    box-shadow: var(--theia-shadow, 0 2px 8px rgba(0, 0, 0, 0.3));
+}
+
+.nuke-notebook-menu-item {
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    padding: 5px 8px;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-menu-item:hover:not(:disabled) {
+    background: var(--theia-menu-selectionBackground, var(--theia-list-hoverBackground));
+}
+
+.nuke-notebook-menu-item:disabled,
+.nuke-notebook-link-button:disabled,
+.nuke-notebook-primary-button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.nuke-notebook-results-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.nuke-notebook-empty-state {
+    margin: 0;
+    padding: 14px 12px;
+    border: 1px dashed var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 6px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border: 1px solid var(--theia-badge-background, var(--theia-panel-border));
+    border-radius: 8px;
+    background: var(--theia-badge-background, var(--theia-sideBarSectionHeader-background));
+    color: var(--theia-badge-foreground, var(--theia-foreground));
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-link-button,
+.nuke-notebook-primary-button {
+    appearance: none;
+    border: 1px solid var(--theia-button-border, var(--theia-panel-border));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    padding: 2px 8px;
+    font: inherit;
+    cursor: pointer;
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+}
+
+.nuke-notebook-primary-button {
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+    border-color: var(--theia-button-border, var(--theia-button-background));
+}
+
+.nuke-notebook-link-button:hover:not(:disabled) {
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-notebook-primary-button:hover:not(:disabled) {
+    background: var(--theia-button-hoverBackground);
+}
+
+.nuke-notebook-output-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-notebook-output-item {
+    appearance: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    width: 100%;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 5px;
+    background: transparent;
+    color: var(--theia-foreground);
+    padding: 5px 8px;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+    min-width: 0;
+}
+
+.nuke-notebook-output-item:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-notebook-output-item.selected {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-list-activeSelectionBackground, var(--theia-list-hoverBackground));
+}
+
+.nuke-notebook-output-item-label,
+.nuke-notebook-output-item-kind {
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+.nuke-notebook-output-item-kind {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+}
+
+.nuke-notebook-output-card,
+.nuke-notebook-pin-detail,
+.nuke-notebook-side-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background, transparent);
+}
+
+.nuke-notebook-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-notebook-card-heading {
+    min-width: 0;
+    flex: 1 1 180px;
+}
+
+.nuke-notebook-card-heading h3 {
+    margin: 0;
+    font-size: var(--theia-ui-font-size1, 12px);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-card-heading p {
+    margin: 2px 0 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-notebook-status-note {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-projection-text {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.nuke-notebook-output-pre {
+    margin: 0;
+    padding: 8px;
+    max-height: 280px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+    background: var(--theia-textCodeBlock-background, var(--theia-editor-background));
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: var(--theia-code-font-size, 12px);
+}
+
+.nuke-notebook-projection-image {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-notebook-projection-image img {
+    max-width: 100%;
+    height: auto;
+    object-fit: contain;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    background: var(--theia-editor-background);
+}
+
+.nuke-notebook-projection-image figcaption {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-projection-placeholder {
+    margin: 0;
+    padding: 8px;
+    border: 1px dashed var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+/* Chart view */
+
+.nuke-notebook-chart-panel {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.nuke-notebook-chart {
+    margin: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.nuke-notebook-chart-viewport {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+    background: var(--theia-editor-background);
+    overflow: hidden;
+}
+
+.nuke-notebook-chart-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    min-height: 150px;
+}
+
+.nuke-notebook-chart-plot-bg {
+    fill: transparent;
+}
+
+.nuke-notebook-chart-grid {
+    stroke: var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    stroke-width: 1;
+    opacity: 0.6;
+}
+
+.nuke-notebook-chart-axis {
+    stroke: var(--theia-foreground);
+    stroke-width: 1;
+    opacity: 0.7;
+}
+
+.nuke-notebook-chart-tick {
+    fill: var(--theia-descriptionForeground);
+    color: var(--theia-descriptionForeground);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.nuke-notebook-chart-summary,
+.nuke-notebook-chart-heat-legend,
+.nuke-notebook-chart-sample {
+    fill: var(--theia-descriptionForeground);
+    color: var(--theia-descriptionForeground);
+    font-size: 11.5px;
+}
+
+.nuke-notebook-chart-title {
+    fill: var(--theia-foreground);
+    font-size: 13.5px;
+    font-weight: 650;
+}
+
+.nuke-notebook-chart-label {
+    fill: var(--theia-foreground);
+    color: var(--theia-foreground);
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+/* Interactive chart toolbar, hover readout and pan/zoom affordances */
+
+.nuke-notebook-chart-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    min-width: 0;
+    min-height: 24px;
+}
+
+.nuke-notebook-chart-toolbar-note {
+    flex: 1 1 120px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.nuke-notebook-chart-toolbar-actions {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    min-width: 0;
+}
+
+.nuke-notebook-chart-control {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 24px;
+    height: 24px;
+    margin: 0;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.nuke-notebook-chart-control:hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-chart-control:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-chart-control:disabled,
+.nuke-notebook-chart-control[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.nuke-notebook-chart-control .codicon {
+    font-size: 14px;
+    line-height: 1;
+}
+
+.nuke-notebook-chart-viewport[data-chart-zoomed='true'] {
+    cursor: grab;
+    touch-action: none;
+}
+
+.nuke-notebook-chart-viewport[data-chart-dragging='true'] {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.nuke-notebook-chart-hover-line {
+    stroke: var(--theia-descriptionForeground);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    opacity: 0.65;
+    pointer-events: none;
+}
+
+.nuke-notebook-chart-hover-point {
+    stroke: var(--theia-editor-background, var(--theia-background));
+    stroke-width: 1.5;
+    pointer-events: none;
+}
+
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-0,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-1,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-2,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-3,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-4,
+.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-5 {
+    fill: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
+}
+
+.nuke-notebook-chart-tooltip {
+    position: absolute;
+    z-index: 5;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 112px;
+    max-width: min(210px, calc(100% - 16px));
+    max-height: 220px;
+    overflow: auto;
+    padding: 7px 9px;
+    border: 1px solid var(--theia-menu-border, var(--theia-panel-border, #454545));
+    border-radius: 5px;
+    background: var(--theia-menu-background, var(--theia-editorWidget-background, #252526));
+    color: var(--theia-menu-foreground, var(--theia-foreground));
+    box-shadow: var(--theia-shadow, 0 3px 10px rgba(0, 0, 0, 0.25));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 11.5px;
+    line-height: 1.35;
+    pointer-events: none;
+}
+
+.nuke-notebook-chart-tooltip-x {
+    font-weight: 650;
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-chart-tooltip-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+}
+
+.nuke-notebook-chart-tooltip-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+
+.nuke-notebook-chart-tooltip-swatch {
+    flex: 0 0 auto;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
+}
+
+.nuke-notebook-chart-tooltip-series {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-chart-tooltip-value {
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family, var(--monaco-monospace-font, monospace));
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.nuke-notebook-chart-bar {
+    opacity: 0.8;
+    stroke: none;
+}
+
+.nuke-notebook-chart-series {
+    stroke-width: 2;
+    fill: none;
+}
+
+circle.nuke-notebook-chart-series {
+    stroke: none;
+    fill: var(--theia-charts-blue, #3794ff);
+}
+
+.nuke-notebook-chart-heat-cell {
+    fill: var(--theia-charts-blue, #3794ff);
+    stroke: var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    stroke-width: 0.3;
+}
+
+.nuke-notebook-chart-series-0 {
+    --nuke-wb-series: var(--theia-charts-blue, #3794ff);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
+}
+
+.nuke-notebook-chart-series-1 {
+    --nuke-wb-series: var(--theia-charts-orange, #d18616);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
+}
+
+.nuke-notebook-chart-series-2 {
+    --nuke-wb-series: var(--theia-charts-green, #388a34);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
+}
+
+.nuke-notebook-chart-series-3 {
+    --nuke-wb-series: var(--theia-charts-purple, #b180d7);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
+}
+
+.nuke-notebook-chart-series-4 {
+    --nuke-wb-series: var(--theia-charts-red, #e51400);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
+}
+
+.nuke-notebook-chart-series-5 {
+    --nuke-wb-series: var(--theia-charts-yellow, #e5ba00);
+    stroke: var(--nuke-wb-series);
+    fill: var(--nuke-wb-series);
+}
+
+.nuke-notebook-chart-legend {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-width: 0;
+}
+
+.nuke-notebook-chart-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-chart-legend-swatch {
+    flex: 0 0 auto;
+    overflow: visible;
+}
+
+.nuke-notebook-chart-legend-swatch line,
+.nuke-notebook-chart-legend-swatch circle {
+    stroke-width: 2;
+}
+
+.nuke-notebook-chart-flag {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.85em;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 6px;
+    padding: 0 4px;
+}
+
+.nuke-notebook-chart-summary,
+.nuke-notebook-chart-heat-legend,
+.nuke-notebook-chart-sample {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-chart-warnings {
+    margin: 0;
+    padding-left: 16px;
+    color: var(--theia-editorWarning-foreground, var(--theia-descriptionForeground));
+    overflow-wrap: anywhere;
+}
+
+/* Table view */
+
+.nuke-notebook-table-view {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.nuke-notebook-table-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 6px 10px;
+    min-width: 0;
+}
+
+.nuke-notebook-table-search {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 120px;
+    flex: 1 1 160px;
+    font-size: 0.9em;
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-table-search input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--theia-input-border, var(--theia-panel-border));
+    border-radius: 3px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    padding: 4px 6px;
+    font: inherit;
+}
+
+.nuke-notebook-table-search input:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.nuke-notebook-table-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-notebook-table-scope,
+.nuke-notebook-table-hint,
+.nuke-notebook-table-summary {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-table-scroll {
+    min-width: 0;
+    max-width: 100%;
+    overflow: auto;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+}
+
+.nuke-notebook-table {
+    border-collapse: collapse;
+    min-width: 100%;
+    font-size: 0.95em;
+}
+
+.nuke-notebook-table th,
+.nuke-notebook-table td {
+    border-bottom: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-right: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    padding: 3px 6px;
+    text-align: left;
+    vertical-align: top;
+    white-space: nowrap;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nuke-notebook-table th:last-child,
+.nuke-notebook-table td:last-child {
+    border-right: 0;
+}
+
+.nuke-notebook-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--theia-sideBarSectionHeader-background, var(--theia-editorWidget-background));
+}
+
+.nuke-notebook-table-sort {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--theia-foreground);
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-table-sort-indicator {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.85em;
+}
+
+.nuke-notebook-table-cell {
+    cursor: cell;
+}
+
+.nuke-notebook-table-cell.null {
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-table-cell.selected {
+    background: var(--theia-editor-selectionBackground, var(--theia-list-activeSelectionBackground));
+}
+
+.nuke-notebook-table-cell.active {
+    box-shadow: inset 0 0 0 1px var(--theia-focusBorder);
+}
+
+.nuke-notebook-table-empty {
+    padding: 10px;
+    color: var(--theia-descriptionForeground);
+    white-space: normal;
+}
+
+/* Pins */
+
+.nuke-notebook-pin-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-notebook-pin-list-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px 8px;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 5px;
+    padding: 5px 6px;
+    min-width: 0;
+}
+
+.nuke-notebook-pin-list-item.selected {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-list-activeSelectionBackground, var(--theia-list-hoverBackground));
+}
+
+.nuke-notebook-pin-summary {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--theia-foreground);
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1 1 180px;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.nuke-notebook-pin-label {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-pin-subline {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-pin-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-notebook-pin-metadata {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 4px 10px;
+    min-width: 0;
+}
+
+.nuke-notebook-pin-metadata > div {
+    min-width: 0;
+}
+
+.nuke-notebook-pin-metadata dt {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.85em;
+}
+
+.nuke-notebook-pin-metadata dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Compare */
+
+.nuke-notebook-compare-pickers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 6px 10px;
+    min-width: 0;
+}
+
+.nuke-notebook-compare-pickers label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 180px;
+    min-width: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+}
+
+.nuke-notebook-compare-pickers select,
+.nuke-notebook-table-mapping select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--theia-dropdown-border, var(--theia-input-border, var(--theia-panel-border)));
+    border-radius: 3px;
+    background: var(--theia-dropdown-background, var(--theia-input-background));
+    color: var(--theia-dropdown-foreground, var(--theia-input-foreground));
+    padding: 3px 5px;
+    font: inherit;
+}
+
+.nuke-notebook-compare-pickers select:focus-visible,
+.nuke-notebook-table-mapping select:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-table-mapping {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+    font-size: 0.9em;
+}
+
+.nuke-notebook-table-mapping span {
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-table-mapping select {
+    width: auto;
+    min-width: 100px;
+    flex: 1 1 120px;
+}
+
+.nuke-notebook-comparison {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.nuke-notebook-comparison-note {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-comparison-series {
+    margin: 0;
+    padding-left: 16px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-difference-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.nuke-notebook-comparison-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.nuke-notebook-comparison-chart h3,
+.nuke-notebook-side-card h3,
+.nuke-notebook-incompatible h3 {
+    margin: 0;
+    font-size: var(--theia-ui-font-size1, 12px);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-masked-list {
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+    padding: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-masked-list ul {
+    margin: 2px 0;
+    padding-left: 16px;
+}
+
+.nuke-notebook-incompatible {
+    border: 1px solid var(--theia-inputValidation-warningBorder, var(--theia-panel-border));
+    border-radius: 5px;
+    padding: 8px;
+    background: var(--theia-inputValidation-warningBackground, transparent);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-incompatible ul {
+    margin: 4px 0;
+    padding-left: 16px;
+}
+
+.nuke-notebook-incompatible p {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-side-by-side {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+.nuke-notebook-side-mime {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-aligned-details summary {
+    cursor: pointer;
+    color: var(--theia-foreground);
+    margin-bottom: 4px;
+}
+
+.nuke-notebook-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@media (max-width: 520px) {
+    .nuke-notebook-results-header {
+        padding: 6px 8px;
+    }
+
+    .nuke-notebook-results-panel {
+        padding: 8px;
+    }
+
+    .nuke-notebook-side-by-side,
+    .nuke-notebook-pin-metadata {
+        grid-template-columns: 1fr;
+    }
+
+    .nuke-notebook-results-context-value {
+        flex-basis: 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-notebook-results * {
+        transition: none !important;
+        animation: none !important;
+    }
+}

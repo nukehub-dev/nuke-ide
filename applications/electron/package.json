@@ -87,6 +87,8 @@
     "nuke-docs": "0.4.0",
     "nuke-sysmon": "0.4.0",
     "nuke-core": "0.4.0",
+    "nuke-notebook": "0.4.0",
+    "nuke-python": "0.4.0",
     "nuke-ai": "0.4.0",
     "nuke-visualizer": "0.4.0",
     "openmc-studio": "0.4.0",
@@ -107,15 +109,16 @@
   },
   "main": "scripts/electron-main.js",
   "scripts": {
-    "bundle": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode development && node ../../scripts/patch-electron-main.js",
-    "bundle:prod": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode production && node ../../scripts/patch-electron-main.js",
+    "bundle": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode development",
+    "bundle:prod": "yarn rebuild && node ../../scripts/generate-preload.js && theia build --mode production",
     "rebuild": "theia rebuild:electron --cacheRoot .. --modules node-pty,native-keymap,find-git-repositories,drivelist,keytar,ssh2",
-    "start": "theia start --plugins=local-dir:../../plugins",
+    "start": "node ../../scripts/start-with-isolated-plugins.js electron",
     "watch": "yarn rebuild && theia build --watch --mode development",
-    "dist": "electron-builder",
-    "dist:dir": "electron-builder --dir",
-    "package": "yarn bundle:prod && electron-builder",
-    "package:all": "yarn bundle:prod && electron-builder -mwl"
+    "dist": "yarn stage:plugins && electron-builder",
+    "dist:dir": "yarn stage:plugins && electron-builder --dir",
+    "package": "yarn bundle:prod && yarn stage:plugins && electron-builder",
+    "package:all": "yarn bundle:prod && yarn stage:plugins && electron-builder -mwl",
+    "stage:plugins": "node ../../scripts/stage-electron-plugins.js"
   },
   "theia": {
     "target": "electron",

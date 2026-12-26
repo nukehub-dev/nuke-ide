@@ -68,6 +68,38 @@ scripts. The FEM analysis panel additionally needs the external `ccx` (CalculiX)
 executable on `PATH` or pointed to with `NUKE_CCX` — it is not a Python
 package.
 
+### Notebook and Python tooling runtime
+
+Nuke Notebook and Nuke Python follow the interpreter selected in Nuke Core. The
+full Docker/CI environment installs the supported runtime lines, including the
+optional per-target `debugpy` debugger and `jedi` completion helper below; a
+selected target can preview and install missing notebook support explicitly.
+
+| Package                             | Supported line  | Purpose                                                     |
+| ----------------------------------- | --------------- | ----------------------------------------------------------- |
+| `ipykernel`                         | `>=6.29,<8`     | Local Python kernel launched by the notebook helper         |
+| `jupyter-client` (`jupyter_client`) | `>=8,<9`        | Kernel supervision, messaging and cleanup in Nuke Notebook  |
+| `ipython<9`                         | `>=8,<9`        | Interactive runtime; kept below 9 for CAD/FESTIM parity     |
+| `pytest`                            | `>=7,<9`        | Explicit Python test discovery and execution                |
+| `ruff`                              | current release | Python formatting and lint diagnostics                      |
+| `debugpy`                           | `>=1.8,<2`      | Optional launch debugging for standalone Python files       |
+| `jedi`                              | `>=0.18,<1`     | Optional target-specific Python completion/hover/definition |
+
+```bash
+conda install -c conda-forge ipykernel jupyter_client "ipython<9" pytest ruff "debugpy>=1.8,<2" "jedi>=0.18,<1"
+# or, inside a plain venv selected for a notebook:
+python -m pip install "ipykernel>=6.29,<8" "jupyter-client>=8,<9" "ipython<9" "debugpy>=1.8,<2" "jedi>=0.18,<1"
+```
+
+Nuke Notebook never starts a kernel or installs dependencies on open. Nuke
+Python and notebook execution stay optional: excluding `nuke-notebook` does
+not affect Python file tools, and excluding both does not affect CAD, OpenMC
+or FESTIM backends. Native notebook execution and Nuke Python are the only
+runtime providers (there are no plugin profiles); see the
+[Notebook compatibility guide](../extensions/nuke-notebook/docs/user/compatibility.md),
+[Plugin inventory](../extensions/nuke-notebook/docs/dev/plugin-inventory.md)
+and the [Python tools guide](../extensions/nuke-python/docs/user/python-tools.md).
+
 ### FESTIM Studio Python toolchain
 
 FESTIM Studio uses the FESTIM 2.2 line, DOLFINx, and h5py from the selected
@@ -177,15 +209,35 @@ cd nuke-ide
 # Install dependencies and build all workspaces
 yarn
 
-# Download Theia plugins (Python support, Jupyter, icons, etc.)
+# Download the built-in plugin inventory (no Microsoft providers)
 yarn download:plugins
 ```
+
+Standard `yarn download:plugins` installs only the pinned built-in Theia extension pack and icon theme, including the built-in `.ipynb` serializer, notebook renderers and Python grammar plugins; no Microsoft Python/Jupyter providers or plugin profiles are included. Downloads run in an isolated sibling directory and verify the complete inventory (required built-ins, entrypoints, allowed plugins and symlink refusal) before atomically replacing `plugins/`; a failed or incomplete download leaves the existing tree untouched, unrelated non-plugin entries are preserved and symlinked plugin roots are refused. Each launch stages its own isolated plugin tree, so a later download cannot disturb an active IDE.
+
+Native notebook execution and Nuke Python are the only execution and editor-action providers. If you need the removed Microsoft compatibility providers, keep or use a previous released NukeIDE artifact for rollback; unsupported Jupyter workflows open in external JupyterLab on the same `.ipynb` files. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin inventory](../extensions/nuke-notebook/docs/dev/plugin-inventory.md) for plugin, personal-extension and rollback details.
 
 The `yarn` command will:
 
 1. Install root dependencies
 2. Hoist shared packages
 3. Run `lerna run prepare` to compile all extensions (the applications are bundled separately)
+
+## Workspace settings
+
+NukeIDE reads workspace settings, tasks, launch configurations and snippets from `.nuke-ide/` instead of `.theia/`. `.vscode/` remains a secondary location and `.vscode/launch.json` files are still recognized. Existing `.theia/settings.json` files are not copied automatically, so move values you still need into `.nuke-ide/settings.json` by hand.
+
+Common settings:
+
+| Setting                   | Purpose                                                         |
+| ------------------------- | --------------------------------------------------------------- |
+| `nuke.pythonPath`         | Selected workspace Python interpreter (absolute path preferred) |
+| `nuke.python.arguments`   | Structured argv list passed to **Run Python File**              |
+| `nuke.notebook.interface` | `workbench` (default) or explicit `classic` notebook interface  |
+| `files.autoSave`          | Save policy used by notebook and Python workflows               |
+| `python.*`                | Left untouched for personally installed Python extensions       |
+
+For example, opt out of Workbench for one workspace by setting `"nuke.notebook.interface": "classic"` in `.nuke-ide/settings.json` and reopening the notebook. Personal user settings stay outside the workspace; do not paste workspace-specific interpreter paths into user settings when a project should use its own environment. See [Notebook compatibility](../extensions/nuke-notebook/docs/user/compatibility.md) for interface fallback and native execution, [Plugin inventory](../extensions/nuke-notebook/docs/dev/plugin-inventory.md) for plugin build/staging, and [Python tools](../extensions/nuke-python/docs/user/python-tools.md#debugging) for launch configuration details.
 
 ## Running
 
@@ -235,7 +287,7 @@ Output goes to `applications/browser/lib/`.
 yarn build:electron
 ```
 
-Output goes to `applications/electron/lib/`. `yarn build:electron:prod` additionally downloads the Theia plugins first and builds in production mode. Packaged installers are a separate step: `yarn dist` (or `yarn package:electron`, which runs the production build first) writes them to `applications/electron/dist/`.
+Output goes to `applications/electron/lib/`. `yarn build:electron:prod` additionally downloads the built-in plugin inventory first and builds in production mode. Packaged installers are a separate step: `yarn dist` (or `yarn package:electron`, which runs the production build first) writes them to `applications/electron/dist/`; Electron packaging validates the generated extension-set manifest and verified built-in plugin inventory before staging plugins into `.plugins-staged`. There is no plugin profile or profile override.
 
 ### All Extensions
 
@@ -254,16 +306,20 @@ yarn build:browser
 # Everything, including nukelab-integration
 NUKE_EXTENSIONS=all yarn build:browser
 
-# Bundle only the core IDE plus openmc-studio (nuke-visualizer is pulled in automatically)
-NUKE_EXTENSIONS=openmc-studio yarn build:browser
+# Minimal build: only required nuke-core and nuke-essentials extensions
+NUKE_EXTENSIONS=none yarn build:browser
+
+# Bundle openmc-studio with the notebook/Python extensions
+NUKE_EXTENSIONS=nuke-notebook,nuke-python,openmc-studio yarn build:browser
 
 # Drop additional extensions from the default set
 NUKE_EXCLUDE_EXTENSIONS=nuke-sysmon yarn build:browser
 ```
 
-- `NUKE_EXTENSIONS` — comma-separated allow-list of optional extensions to bundle (`all` = every optional extension).
+- `NUKE_EXTENSIONS` — comma-separated allow-list of optional extensions to bundle (`all` = every optional extension, `none` = no optional extensions, only required extensions).
 - `NUKE_EXCLUDE_EXTENSIONS` — comma-separated deny-list applied to the default set (ignored when `NUKE_EXTENSIONS` is set).
 - Unset: every extension is bundled except `nukelab-integration`, which only applies to NukeLab deployments and is opt-in.
+- `NUKE_EXTENSIONS=none` is the minimal build: it excludes all optional extensions, including `nuke-notebook` and `nuke-python`, and cannot be combined with other extension names. There is no plugin profile switch.
 - `nuke-core` and `nuke-essentials` are required and always ship. Local dependencies resolve automatically: selecting `openmc-studio`, `festim-studio`, or `openfoam-studio` pulls in `nuke-visualizer`; excluding `nuke-visualizer` also drops all three.
 - Run `yarn ext:list` to preview the resolved set per app without building.
 
@@ -273,7 +329,7 @@ The same variables are exposed as Docker build args (also passed through by `com
 NUKE_EXTENSIONS=all yarn docker:build
 ```
 
-The selection only affects the bundled IDE; it does not change the Docker Python environment.
+The selection only affects the bundled IDE; it does not change the Docker Python environment. Docker images and packaged Electron apps bake the single verified built-in plugin inventory (including the built-in `.ipynb` serializer, notebook renderers and Python grammar) and the generated extension-set manifest into the artifact. Startup validates the deployed plugin inventory and extension-set manifest and fails closed on a missing, stale or mismatched tree; there is no profile build arg or runtime switch. To roll back an installed deployment to a release that bundled the removed Microsoft compatibility providers, keep and run the previous packaged artifact.
 
 ## Troubleshooting
 
@@ -283,7 +339,7 @@ The selection only affects the bundled IDE; it does not change the Docker Python
 
 **Plugins fail to download**
 
-> Run `yarn download:plugins` again with a stable internet connection. Some Open VSX requests may time out.
+> Run `yarn download:plugins` again with a stable internet connection. The wrapper resolves the built-in plugin inventory, downloads into an isolated directory, verifies the complete inventory (required built-ins, entrypoints, allowed plugins and symlink refusal), and fails hard rather than ignoring errors or replacing an unverified tree. Standard `yarn download:plugins` fetches only the built-in inventory and atomically installs the verified tree after success; failed downloads leave the existing tree untouched. If an unexpected plugin directory in `plugins/` fails verification, remove only that directory and rerun; unrelated non-plugin entries are preserved automatically. Some Open VSX requests may time out.
 
 **Python backends not found**
 

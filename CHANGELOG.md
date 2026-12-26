@@ -7,80 +7,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+NukeIDE now includes Notebook Workbench and Nuke Python. Run standard `.ipynb` notebooks locally, compare scientific results
+and debug Python files in your selected environment. CAD adds guided sketching, feature previews and local draft recovery.
+
+**Upgrading from 0.4.0**
+
+- Nuke Notebook and Nuke Python replace the bundled Microsoft Python and Jupyter extensions. Personal extensions stay installed.
+- Open an existing `.ipynb` file without conversion and choose **Select Kernel** to run it with a local Python environment.
+- For remote kernels, live widgets, non-Python execution or notebook debugging, open the same file in JupyterLab.
+- To debug Python files, create a `nuke-python` launch configuration. NukeIDE leaves existing configurations untouched.
+- Keep a copy of NukeIDE 0.4.0 if your workflow requires the bundled Microsoft extensions.
+
 ### Added
 
-- nuke-cad: Search the Feature Tree by name, type or material and filter features by build status or suppression.
-- nuke-cad: Solver Diagnostics explains conflicts and redundancies and highlights individual constraints without changing your selection.
-- nuke-cad: Build errors let you find a failed feature in the tree or edit its parameters even when other solids still render.
-- nuke-cad: An optional first-solid guide walks you through drawing a rectangle, saving the sketch and building a box with Pad.
-- nuke-cad: Command search shows pinned favorites and recent commands. Pin a result or clear your history directly in search.
-- nuke-cad: Pocket, Revolve, Groove, Fillet and Chamfer open in Pad-style editors with diagrams, validation and preview status.
-- nuke-cad: A Select filter picks body, face, edge or vertex precisely, using optional topological vertex data from builds.
-- nuke-cad: Keyboard Shortcuts offers a searchable reference of document and sketch bindings from Inspect, search and the sketch toolbar.
-- nuke-cad: Repeat last feature reopens a fresh dialog for the last accepted creation against the current selection.
-- nuke-cad: The welcome card lists up to five workspace-scoped recent models with removal, clearing and script confirmation.
-- nuke-cad: Model Outline parameter uses expand to a grouped Show in Feature Tree list.
-- nuke-cad: Sketch placement accepts typed width/height, length/angle and radius values with editable fields,
-  driving dimensions and a placement-only angle note.
-- nuke-cad: Pad, blind Pocket and Fillet editors adjust their dimension by dragging a viewport handle with a live
-  guide, optional preview and exact Escape restore.
-- nuke-cad: Repair candidates highlight their matched face or edge on hover or focus and explain when a preview is
-  unavailable instead of guessing.
-- nuke-cad: A selection action bar beside a pick offers up to three relevant actions — including prefilled
-  Fillet/Chamfer, Sketch on Face, Measure, Fit and Hide/Isolate — plus More.
-- nuke-cad: Fit frames all visible selected solids and Previous View restores up to 10 prior camera poses without
-  changing the document.
-- nuke-cad: An opt-in Keep local recovery setting keeps unsaved CAD drafts and stable sketches per workspace on the
-  device for explicit Open copy, Discard copy, Clear recovery copies or Later.
+- nuke-cad: Follow the first-solid guide to sketch a rectangle, save it and build a box with Pad.
+- nuke-cad: Reopen up to five recent models per workspace and review Python scripts before running them.
+- nuke-cad: Search the Feature Tree by name, type or material and filter by build status or suppression.
+- nuke-cad: Trace parameter uses from Model Outline to the affected features in the tree.
+- nuke-cad: Solver Diagnostics highlights conflicting or redundant constraints without changing your selection.
+- nuke-cad: Jump from build errors to the failed feature and edit its parameters while other solids remain visible.
+- nuke-cad: Preview the matching face or edge before applying a repair.
+- nuke-cad: Enter width, height, length, angle or radius directly while placing sketch geometry.
+- nuke-cad: Preview and validate Pocket, Revolve, Groove, Fillet and Chamfer in dedicated editors.
+- nuke-cad: Drag a handle to adjust Pad length, blind Pocket depth or Fillet radius. Press Escape to restore the value.
+- nuke-cad: Filter picks by body, face, edge or vertex and use contextual actions to sketch, measure, isolate or edit.
+- nuke-cad: Fit all selected visible solids or use Previous View to revisit up to ten camera positions.
+- nuke-cad: Repeat the last feature with a fresh dialog and the current selection.
+- nuke-cad: Pin favorite commands, revisit recent commands and search keyboard shortcuts in document and sketch modes.
+- nuke-cad: Turn on local recovery to reopen unsaved models and completed sketch geometry as separate copies.
+- nuke-core: Environment pickers show notebook readiness and let you distinguish environments that share a Python executable.
+- nuke-core: Deleting a Python environment warns you about active notebook sessions that use it.
+- nuke-notebook: Run local Python kernels, preview missing packages and install notebook support in the selected environment.
+- nuke-notebook: Navigate headings and cells in the Outline. Run Section follows the selection even as you scroll.
+- nuke-notebook: Interrupt, restart or shut down a kernel and jump directly to running or failed cells.
+- nuke-notebook: After a lost connection, restart in the same environment without automatically rerunning cells.
+- nuke-notebook: Use completion, hover and signature help with the notebook kernel and preceding Python cells.
+- nuke-notebook: Answer `input()` and masked `getpass()` prompts in the editor. Cancel interrupts the waiting cell.
+- nuke-notebook: Edit standard cell tags, filter the Outline by tag and remember your Wrap Code preference.
+- nuke-notebook: Switch between plots and tables, inspect values, zoom, pan and export charts as PNG images.
+- nuke-notebook: Pin results in memory and compare compatible snapshots across runs.
+- nuke-notebook: Search variables in an idle kernel and preview scalars, arrays and DataFrames as text, charts or tables.
+- nuke-notebook: Adjust declared parameters with sliders, dropdowns and checkboxes. Preview and undo edits without running code.
+- nuke-notebook: Run a section with up to eight parameter values and pin successful results. Editing the section stops the sweep.
+- nuke-notebook: Analyze OpenMC statepoints, CAD models, FESTIM results and OpenFOAM series in editable notebook cells.
+- nuke-notebook: Open verified notebook inputs in Nuke Visualizer from the workspace that contains the notebook.
+- nuke-python: Run Python files with arguments or send selected code to a persistent REPL in the selected environment.
+- nuke-python: Use Jedi for completion, hover, signature help and Go to Definition in Python files.
+- nuke-python: Format and lint Python with Ruff and review diagnostics in the Problems panel.
+- nuke-python: Discover and run pytest tests in Test Explorer and inspect failures by file or test case.
+- nuke-python: Debug saved Python files with debugpy using breakpoints, stepping, variables and the call stack.
+- nuke-python: Optionally start experimental BasedPyright support for diagnostics, references and rename previews.
 
 ### Changed
 
-- nuke-cad: New Document adds search, category filters and shape drawings to help you find components and example projects.
-- nuke-cad: Sketch tools show names and step-by-step prompts as you draw, with a compact palette for narrow panes.
-- nuke-cad: Click a ribbon section name to see every command. Section names stay readable as you resize the viewport.
-- nuke-cad: Feature rows keep Edit visible and group other actions in a keyboard-accessible menu so names fit in narrow panels.
+- nuke-cad: Search and filter components and example projects by category in New Document.
+- nuke-cad: Sketch tools show names, placement prompts and suggested constraints for the selected geometry.
+- nuke-cad: Ribbon sections, feature actions and the sketch palette adapt to narrow panes.
 - nuke-cad: Pad shows the extrusion extent, highlights invalid fields and reports preview progress beside the controls.
-- nuke-cad: Empty assemblies start with a compact Add Instance button, leaving more space for the model.
-- nuke-cad: Select sketch geometry to see named constraint suggestions in the top bar, with checks for relations already applied.
-- nuke-cad: Undo and Redo tooltips, menus and search results name the next step (for example Undo Create Pad), including sketch actions.
-- nuke-cad: Exploded-view measurements show a warning with Reset Explode, keep temporary readings unpinnable and announce cleared picks.
-- nuke-cad: Creating a feature with a new body is one Undo step for the feature and generated body together; explicitly added bodies remain separate.
-- nuke-cad: Sectioned models pick, hover, cycle, box-select, measure and highlight only geometry retained on the visible
-  side of the cut; changing the cut clears stale hover and pending picks.
-- nuke-cad: Isolate remembers the hidden set from session start; Exit Isolation restores it from the viewport status
-  chip or Model Outline, while Show All clears it.
-- nuke-cad: Model switches, file opens, recovery restores and viewport close confirm Save and continue / Discard /
-  Cancel, protect live sketches and editors, validate candidates first and keep newer edits safe from stale saves.
+- nuke-cad: Empty assemblies start with a compact Add Instance button.
+- nuke-cad: Undo and Redo name the action. Creating a feature and its new body takes one Undo step.
+- nuke-cad: Preview dependent features before deletion and undo the entire deletion in one step.
+- nuke-cad: Section cuts limit picking, box selection and measurement to visible geometry.
+- nuke-cad: Exit Isolation restores the previous visibility settings. Show All clears isolation.
+- nuke-cad: Exploded measurements are temporary and cannot be pinned. Reset Explode restores normal measurements.
+- nuke-cad: Switching models or closing a viewport prompts you to resolve unsaved work and active edits.
+- nuke-core: Plugin downloads verify built-ins before replacement and leave running IDE sessions and private projects untouched.
+- nuke-essentials: Light and dark themes distinguish Python keywords, numbers, strings, functions and types.
+- nuke-notebook: Workbench opens by default with a resizable Outline and inspector. Select Classic in Settings and reopen to switch.
+- nuke-notebook: Saved outputs display without starting a kernel. Unsupported notebooks offer Open in JupyterLab.
+
+### Removed
+
+- nuke-core: The default installation no longer includes `ms-python.python`, `ms-toolsai.jupyter` or their companion extensions.
 
 ### Fixed
 
-- nuke-cad: Creating a feature on an existing body keeps that body's saved label instead of renaming it to the feature default.
-- nuke-cad: Refused new-body feature creation leaves no temporary body in the document or undo history.
-- nuke-cad: You can switch recent models while one opens. Only the latest selection loads into the viewport.
-- nuke-cad: Removing a pending recent model or clearing the list keeps it from opening.
-- nuke-cad: Cancelling Open CAD Model leaves an existing load running and clears the loading indicator when it finishes.
-- nuke-cad: Retry asks for confirmation again before running a recent Python model.
-- nuke-cad: Feature editors show the disabled preview prompt instead of Building… until preview is turned on.
-- nuke-cad: Clear recent also disables Repeat, and the transient Repeat search row no longer shows a pin button.
-- nuke-cad: Body selection excludes hidden solids when grouping a body's visible solids.
-- nuke-cad: Find in Feature Tree reveals collapsed or filtered features and lets you return to your results.
-- nuke-cad: The Feature Tree shows the Built checkmark for geometry restored from the cache.
-- nuke-cad: Editing a Pad now clears the previous axis, end limits and draft angle when you reset those options.
-- nuke-cad: Document rebuild notifications now use singular labels for one solid or triangle.
-- nuke-cad: Icons now line up with their labels on dialog and assembly buttons, including Save and Cancel.
-- nuke-cad: Changing a feature draft or switching documents prevents an outdated preview from replacing the current one.
-- nuke-cad: Deleting a feature previews all transitive dependents, rejects stale confirmations and undoes in one step.
-- nuke-cad: Queued saves, late model loads, AI rollback and recovered-copy saves keep newer edits instead of replacing or clearing them.
-- nuke-cad: Component and example documents write their destination first and keep the current model if the write fails.
-- nuke-cad: Recovery keeps completed sketch geometry across gestures, notifies once per draft set and drops only the restored draft on save.
-- nuke-cad: Headless FESTIM/region commands return errors instead of replacement dialogs; repair Escape works despite keybindings.
-- nuke-cad: Explorer native opens and AI template creation keep edits made while loading or choosing a destination.
-- nuke-cad: Recovery cleanup conditionally deletes only the validated draft inside one IndexedDB transaction, preserving newer checkpoints.
-- nuke-cad: Newly created component templates and example projects appear in Recent Models.
-- nuke-cad: Large STEP files use a scale-aware display tolerance on first open, and killed model processes report their signal or likely out-of-memory cause instead of a null exit code.
-- nuke-core: Background package detection no longer overrides a newly configured Python environment.
-- nuke-core: Python environment and package checks no longer block file opening and other IDE requests during startup.
-- nuke-visualizer: Cross-section options load on demand, and the IDE stays responsive while Visualizer scripts run.
+- nuke-ai: Bundled desktop skills load without triggering a misleading large-workspace warning.
+- nuke-cad: Editing a feature preserves existing body names. Rejected features leave no temporary body or undo entry.
+- nuke-cad: Recent models include new templates and examples. A delayed open can no longer replace a newer selection.
+- nuke-cad: Retrying a recent Python model asks for confirmation again. Removing a pending entry cancels its open.
+- nuke-cad: Clearing recent commands also clears Repeat. Cancelling the file picker lets an existing model load finish.
+- nuke-cad: Changing a draft or switching documents clears outdated previews. Disabled previews show the correct prompt.
+- nuke-cad: Body selection skips hidden solids and Find in Feature Tree reveals collapsed or filtered features.
+- nuke-cad: Cached builds show their Built checkmark and Pad resets clear old extent, direction and draft settings.
+- nuke-cad: Dialog icons align with their labels and build messages use the correct singular and plural forms.
+- nuke-cad: Saves, model opens and template creation preserve edits made while those operations are in progress.
+- nuke-cad: Recovery keeps the latest draft when an older copy is saved or discarded.
+- nuke-cad: Headless FESTIM and region selection commands report errors without opening dialogs. Escape closes the repair menu.
+- nuke-cad: Large STEP files open with a more suitable display tolerance. Interrupted builds explain possible memory pressure.
+- nuke-core: Python package checks keep the IDE responsive at startup and preserve your selected environment.
+- nuke-core: Incomplete plugin downloads leave the existing installation intact. Packaged apps check for missing plugins at startup.
+- nuke-core: Desktop installations can launch Python tools for notebooks, CAD, FESTIM and OpenFOAM.
+- nuke-essentials: Status bar controls stay reachable in narrow windows and at 200% zoom.
+- nuke-notebook: New notebooks stay untitled until saved. Save As protects newer edits and detects competing file changes.
+- nuke-notebook: Save As identifies recovery copies when a conflict prevents restoring the original file.
+- nuke-notebook: Saved analysis cells keep their source information when you reopen a notebook in NukeIDE or JupyterLab.
+- nuke-notebook: Duplicating a cell clears its outputs and count. Conversions that would lose attachments or outputs are blocked.
+- nuke-notebook: Reopening after discarding edits restores the saved file. Large notebooks respond faster during runs and scrolling.
+- nuke-notebook: Keyboard focus returns to the correct editor after closing a menu or pane, including in split views.
+- nuke-notebook: Screen readers can access precise result values and hear when a variable snapshot is ready.
+- nuke-visualizer: Cross-section options load on demand and the IDE stays responsive while Visualizer scripts run.
 - nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.
 
 ## [0.4.0] - 2026-12-19
@@ -446,7 +472,8 @@ First tagged release.
   `cadquery-ocp`/`cadquery_vtk` pins and the Dockerfile's VTK force-reinstall
   repair step are gone.
 
-[Unreleased]: https://github.com/nukehub-dev/nuke-ide/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/nukehub-dev/nuke-ide/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/nukehub-dev/nuke-ide/releases/tag/v0.4.0
 [0.3.0]: https://github.com/nukehub-dev/nuke-ide/releases/tag/v0.3.0
 [0.2.1]: https://github.com/nukehub-dev/nuke-ide/releases/tag/v0.2.1
 [0.2.0]: https://github.com/nukehub-dev/nuke-ide/releases/tag/v0.2.0

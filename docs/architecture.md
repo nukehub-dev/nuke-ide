@@ -13,6 +13,8 @@ nuke-ide/
 │
 ├── extensions/            # Theia extensions (plugins)
 │   ├── nuke-core/         # Python env management, health checks, status bar
+│   ├── nuke-notebook/     # Native .ipynb notebooks, sessions, safe results
+│   ├── nuke-python/       # Target-aware Python run, Ruff, pytest and debug
 │   ├── nuke-ai/           # AI runtime and capability-backed tools
 │   ├── nuke-visualizer/   # 3D/2D visualization framework
 │   ├── openmc-studio/     # No-code OpenMC simulation workspace
@@ -71,6 +73,8 @@ Many extensions rely on Python backends:
 1. **Nuke Core** manages Python environments (conda, venv, poetry, etc.).
 2. Extensions spawn Python processes via RPC to perform heavy computation (OpenMC runs, VTK file conversion, mesh processing); the frontend renders VTK output natively with three.js.
 3. Output is streamed back to the IDE and displayed in terminals or custom widgets.
+
+Notebook and Python workflows are native: `nuke-notebook` runs standard `.ipynb` files through local Python target sessions and `nuke-python` owns Python file actions and intelligence. NukeIDE ships no Microsoft Python/Jupyter compatibility providers or plugin profiles; the app loads a single pinned built-in Open VSX plugin inventory (built-in extension pack and icon theme) staged per launch. Unsupported Jupyter workflows use external JupyterLab, and personally installed extensions stay untouched. See [Compatibility and trust](../extensions/nuke-notebook/docs/user/compatibility.md) and [Plugin inventory](../extensions/nuke-notebook/docs/dev/plugin-inventory.md).
 
 ## Documentation Architecture
 

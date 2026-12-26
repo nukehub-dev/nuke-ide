@@ -1,0 +1,246 @@
+/* Workbench Notebook Outline dock. All selectors scoped to the outline root. */
+
+.nuke-notebook-outline-widget {
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--theia-sideBar-background, var(--theia-editor-background));
+    color: var(--theia-sideBar-foreground, var(--theia-foreground));
+}
+
+.nuke-notebook-outline {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    font-size: var(--theia-ui-font-size1, 12px);
+    line-height: 1.4;
+}
+
+.nuke-notebook-outline *,
+.nuke-notebook-outline *::before,
+.nuke-notebook-outline *::after {
+    box-sizing: border-box;
+}
+
+.nuke-notebook-outline-header {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px 6px;
+    border-bottom: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+}
+
+.nuke-notebook-outline-header h2 {
+    margin: 0;
+    font-size: var(--theia-ui-font-size2, 13px);
+    font-weight: 600;
+}
+
+.nuke-notebook-outline-filter-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.nuke-notebook-outline-filter {
+    width: 100%;
+    min-width: 0;
+    padding: 4px 6px;
+    background: var(--theia-input-background, var(--theia-editor-background));
+    color: var(--theia-input-foreground, var(--theia-foreground));
+    border: 1px solid var(--theia-input-border, var(--theia-panel-border));
+    border-radius: 3px;
+    font: inherit;
+}
+
+.nuke-notebook-outline-filter:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.nuke-notebook-outline-match-count {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0, 11px);
+}
+
+.nuke-notebook-outline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.nuke-notebook-outline-actions button,
+.nuke-notebook-outline-section-run {
+    appearance: none;
+    border: 1px solid var(--theia-button-border, transparent);
+    border-radius: 3px;
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+    padding: 3px 7px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-outline-actions button {
+    background: transparent;
+    color: var(--theia-foreground);
+    border-color: var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+}
+
+.nuke-notebook-outline-actions button:hover:not(:disabled),
+.nuke-notebook-outline-section-run:hover:not(:disabled) {
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-notebook-outline-actions button:disabled,
+.nuke-notebook-outline-section-run:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.nuke-notebook-outline-actions button:focus-visible,
+.nuke-notebook-outline-section-run:focus-visible,
+.nuke-notebook-outline-row-button:focus-visible,
+.nuke-notebook-outline-disclosure:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.nuke-notebook-outline-nav {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 6px 4px;
+}
+
+.nuke-notebook-outline-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.nuke-notebook-outline-row-item {
+    min-width: 0;
+}
+
+.nuke-notebook-outline-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    border-radius: 3px;
+}
+
+.nuke-notebook-outline-row:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-notebook-outline-row.current {
+    background: var(--theia-list-activeSelectionBackground, var(--theia-list-hoverBackground));
+    color: var(--theia-list-activeSelectionForeground, var(--theia-foreground));
+}
+
+.nuke-notebook-outline-disclosure,
+.nuke-notebook-outline-disclosure-spacer {
+    flex: 0 0 18px;
+    width: 18px;
+    height: 22px;
+}
+
+.nuke-notebook-outline-disclosure {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: transparent;
+    color: var(--theia-foreground);
+    border: 0;
+    cursor: pointer;
+}
+
+.nuke-notebook-outline-row-button {
+    appearance: none;
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    padding: 4px 6px 4px 2px;
+    background: transparent;
+    color: inherit;
+    border: 0;
+    border-radius: 3px;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.nuke-notebook-outline-row-title {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nuke-notebook-outline-kind-icon {
+    flex: 0 0 auto;
+    opacity: 0.7;
+}
+
+.nuke-notebook-outline-state-badge {
+    flex: 0 0 auto;
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 6px;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-outline-state-running .nuke-notebook-outline-state-badge {
+    color: var(--theia-button-foreground);
+    background: var(--theia-button-background);
+    border-color: var(--theia-button-background);
+}
+
+.nuke-notebook-outline-state-failed .nuke-notebook-outline-state-badge {
+    color: var(--theia-errorForeground, var(--theia-foreground));
+    border-color: var(--theia-errorForeground, var(--theia-panel-border));
+}
+
+.nuke-notebook-outline-state-queued .nuke-notebook-outline-state-badge,
+.nuke-notebook-outline-state-saved .nuke-notebook-outline-state-badge {
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-outline-empty {
+    margin: 10px;
+    color: var(--theia-descriptionForeground);
+    line-height: 1.5;
+}
+
+.nuke-notebook-outline-section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 8px;
+    padding: 7px 10px;
+    border-top: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+}
+
+.nuke-notebook-outline-section-label {
+    flex: 1 1 140px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-outline-section-reason {
+    flex: 1 1 100%;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0, 11px);
+}

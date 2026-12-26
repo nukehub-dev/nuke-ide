@@ -7,6 +7,9 @@ on:
       - 'applications/docker/**'
       - 'package.json'
       - 'yarn.lock'
+      - 'scripts/plugin-inventory.js'
+      - 'scripts/download-plugins.js'
+      - 'scripts/with-extension-set.js'
       - '.github/workflows/docker.yml'
   pull_request:
     branches: [main, master]
@@ -14,6 +17,9 @@ on:
       - 'applications/docker/**'
       - 'package.json'
       - 'yarn.lock'
+      - 'scripts/plugin-inventory.js'
+      - 'scripts/download-plugins.js'
+      - 'scripts/with-extension-set.js'
       - '.github/workflows/docker.yml'
   schedule:
     # Weekly smoke build (Sundays 06:00 UTC) to catch base-image / open-vsx bitrot.
@@ -33,6 +39,8 @@ jobs:
   build-and-smoke-test:
     name: Build image & smoke test
     runs-on: ubuntu-latest
+    env:
+      IMAGE: nuke-ide:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -44,11 +52,40 @@ jobs:
           df -h /
 
       - name: Build image
-        run: docker build -f applications/docker/Dockerfile -t nuke-ide:latest .
+        run: |
+          docker build \
+            -f applications/docker/Dockerfile \
+            -t "$IMAGE" \
+            .
+
+      - name: Verify plugin runtime contract
+        run: |
+          set -euo pipefail
+          # The baked plugin tree and browser extension set must validate before Theia starts.
+          docker run --rm --entrypoint sh "$IMAGE" -c \
+            'node ../../scripts/plugin-inventory.js check-runtime --dir ../../plugins --extension-set ./lib/extension-set.json'
+
+      - name: Verify deployed plugin inventory
+        run: |
+          docker run --rm --entrypoint node -w /opt/nuke-ide "$IMAGE" -e '
+            const fs = require("fs");
+            const manifest = JSON.parse(fs.readFileSync("plugins/.nuke-plugins.json", "utf8"));
+            if (manifest.schema !== 1) throw new Error("unexpected plugin inventory manifest schema: " + JSON.stringify(manifest));
+            const ids = Array.isArray(manifest.plugins) ? manifest.plugins.map((entry) => (typeof entry === "string" ? entry : entry && typeof entry.id === "string" ? entry.id : null)) : [];
+            if (ids.length === 0 || ids.some((id) => !id)) throw new Error("invalid plugin inventory manifest: " + JSON.stringify(manifest));
+            const dirs = fs.readdirSync("plugins", { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+            const listed = [...ids].sort();
+            if (JSON.stringify(listed) !== JSON.stringify(dirs)) throw new Error("plugin inventory manifest does not match deployed plugin directories: manifest [" + listed.join(", ") + "] vs deployed [" + dirs.join(", ") + "]");
+            if (JSON.stringify(listed) !== JSON.stringify(dirs)) throw new Error("plugin inventory manifest does not match deployed plugin directories: manifest [" + listed.join(", ") + "] vs deployed [" + dirs.join(", ") + "]");
+            for (const id of ["vscode.ipynb", "vscode.python", "vscode.builtin-notebook-renderers", "pkief.material-icon-theme"]) {
+              if (!dirs.includes(id)) throw new Error("plugin inventory is missing required plugin directory: " + id);
+            }
+            console.log("plugin inventory OK: " + dirs.length + " plugin directories");
+          '
 
       - name: Verify Python backend environment
         run: |
-          docker run --rm --entrypoint python nuke-ide:latest -c "
+          docker run --rm --entrypoint python "$IMAGE" -c "
           import numpy, scipy, h5py, matplotlib, pandas, yaml
           import openmc
           import vtk
@@ -71,28 +108,39 @@ jobs:
         # long-lived process accumulates OCC/gmsh memory and gets killed
         # mid-suite.
         run: |
-          docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash nuke-ide:latest -c "
-            pip install -q pytest &&
-            for d in 'extensions/nuke-cad/tests/python/test_[a-e]*.py' \
-                     'extensions/nuke-cad/tests/python/test_[f-j]*.py' \
-                     'extensions/nuke-cad/tests/python/test_[k-l]*.py extensions/nuke-cad/tests/python/test_material_cards.py' \
-                     'extensions/nuke-cad/tests/python/test_mesh_*.py extensions/nuke-cad/tests/python/test_microstructure_service.py' \
-                     'extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python' \
-                     'extensions/nuke-visualizer/tests/python' \
-                     'extensions/openmc-studio/tests/python' \
-                     'extensions/openfoam-studio/tests/python' \
-                     'tests/e2e'; do
-              compgen -G \"\${d%% *}\" > /dev/null || continue
-              echo \"=== pytest chunk: \$d ===\"
-              python -m pytest -q \$d || exit 1
-            done
-          "
+          docker run --rm -i \
+            -w /opt/nuke-ide \
+            --entrypoint /bin/bash \
+            "$IMAGE" -se <<'PYTEST_SUITE'
+          pip install -q pytest
+          python - <<'PY'
+          import importlib.util, sys
+          missing = [name for name in ("jupyter_client", "ipykernel", "nbformat") if importlib.util.find_spec(name) is None]
+          if missing:
+              sys.exit("Docker image is missing notebook dependencies: " + ", ".join(missing))
+          PY
+          for d in 'extensions/nuke-cad/tests/python/test_[a-e]*.py' \
+                   'extensions/nuke-cad/tests/python/test_[f-j]*.py' \
+                   'extensions/nuke-cad/tests/python/test_[k-l]*.py extensions/nuke-cad/tests/python/test_material_cards.py' \
+                   'extensions/nuke-cad/tests/python/test_mesh_*.py' \
+                   'extensions/nuke-cad/tests/python/test_microstructure_service.py' \
+                   'extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python' \
+                   'extensions/nuke-notebook/tests/python extensions/nuke-python/tests/python' \
+                   'extensions/nuke-visualizer/tests/python' \
+                   'extensions/openmc-studio/tests/python' \
+                   'extensions/openfoam-studio/tests/python' \
+                   'tests/e2e'; do
+            compgen -G "${d%% *}" > /dev/null || continue
+            echo "=== pytest chunk: $d ==="
+            python -m pytest -q $d || exit 1
+          done
+          PYTEST_SUITE
 
       - name: Run FESTIM end-to-end suite in image
         # The image carries FESTIM + FEniCSx; the generated model.py must run
-        # for real, not just pass the minimal-profile validators.
+        # for real, not just pass the minimal-dependency validators.
         run: |
-          docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash nuke-ide:latest -c "
+          docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash "$IMAGE" -c "
             pip install -q pytest &&
             NUKE_TEST_PYTHON=\$(command -v python) NUKE_E2E_FESTIM=1 \
               python -m pytest -q extensions/festim-studio/tests/e2e
@@ -105,15 +153,15 @@ jobs:
         # conversion end to end through the server.py CLI. This is what
         # catches upstream vtk/OpenMC releases breaking the visualizer.
         run: |
-          docker run --rm --entrypoint python nuke-ide:latest \
+          docker run --rm --entrypoint python "$IMAGE" \
             /opt/nuke-ide/applications/docker/render_smoke_test.py
 
       - name: Record resolved dependency versions
         # Snapshot the exact resolution of every green build so a later
         # upstream regression can be diffed against the last-good versions.
         run: |
-          docker run --rm --entrypoint conda nuke-ide:latest list -n ide > conda-list.txt
-          docker run --rm --entrypoint pip nuke-ide:latest freeze > pip-freeze.txt
+          docker run --rm --entrypoint conda "$IMAGE" list -n ide > conda-list.txt
+          docker run --rm --entrypoint pip "$IMAGE" freeze > pip-freeze.txt
 
       - name: Upload dependency snapshot
         uses: actions/upload-artifact@v7
@@ -127,8 +175,9 @@ jobs:
       - name: Smoke test the IDE server
         run: |
           set -e
-          docker run -d --name nuke-ide-test -p 3000:3000 nuke-ide:latest
-          trap 'docker rm -f nuke-ide-test || true' EXIT
+          container="nuke-ide-test"
+          docker run -d --name "$container" -p 3000:3000 "$IMAGE"
+          trap 'docker rm -f "$container" || true' EXIT
           up=0
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
@@ -141,15 +190,20 @@ jobs:
           done
           if [ "$up" != "1" ]; then
             echo "IDE did not come up within 300s; container logs:"
-            docker logs nuke-ide-test 2>&1 | tail -50
+            docker logs "$container" 2>&1 | tail -50
             exit 1
           fi
 
+  report-scheduled-failure:
+    name: Report scheduled failure
+    needs: [build-and-smoke-test]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
       - name: Open issue on scheduled failure
         # Weekly runs float the unpinned deps (openmc wheel,
         # base images); a red run means an upstream release broke us. File it
         # so it becomes a work item instead of a silently missed signal.
-        if: failure() && github.event_name == 'schedule'
         uses: actions/github-script@v9
         with:
           script: |
@@ -162,7 +216,7 @@ jobs:
               labels: labels.join(','),
             });
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const body = `The weekly docker build & smoke test failed.\n\nRun: ${runUrl}\n\nCheck the "Smoke test the converter stack" step first — it exercises the headless VTK converter seam against the latest upstream releases. Diff the run's \`dependency-snapshot\` artifact against the last green one to identify the breaking release.`;
+            const body = `The weekly docker build & smoke test failed.\n\nRun: ${runUrl}\n\nCheck the failed job's "Verify deployed plugin inventory" and "Smoke test the converter stack" steps first — the converter step exercises the headless VTK converter seam against the latest upstream releases. Diff the run's \`dependency-snapshot\` artifact against the last green one to identify the breaking release.`;
             const open = existing.find((issue) => issue.title === title);
             if (open) {
               await github.rest.issues.createComment({

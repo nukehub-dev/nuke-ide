@@ -72,6 +72,8 @@ yarn test:python           # pytest for extensions with Python backends
 - `nuke-core/AGENTS.md` — shared services, environment subsystem, and the Nuke Tools sidebar.
 - `nuke-ai/AGENTS.md` — AI runtime integration and the capability tool bridge.
 - `nuke-docs/AGENTS.md` — in-IDE docs widget, docs server, and read-only docs capabilities.
+- `nuke-notebook/AGENTS.md` — native `.ipynb` notebooks, kernel execution, safe output and results workflows.
+- `nuke-python/AGENTS.md` — target-aware Python run, REPL, Ruff, pytest and debugger workflows.
 - `nuke-visualizer/AGENTS.md` — visualization plugin framework and its Python backend.
 - `openmc-studio/AGENTS.md` — OpenMC workspace extension and its Python backend.
 - `nuke-cad/AGENTS.md` — parametric CAD / meshing / FEM extension and its Python backend.

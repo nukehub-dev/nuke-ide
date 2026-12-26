@@ -1,0 +1,1285 @@
+/*
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE. SPDX-License-Identifier: BSD-2-Clause
+ */
+
+/*
+ * Nuke Notebook Workbench document rhythm, code cards, markdown reading
+ * surface and contextual cell actions.
+ *
+ * Every rule is scoped to Workbench-mode notebooks via
+ * `.theia-notebook-main-container.nuke-notebook-workbench-layout` so
+ * Classic mode keeps the stock notebook geometry and appearance untouched.
+ */
+
+@property --nuke-wb-outline-track {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+/*
+ * The main Workbench container owns the named size container for the narrow
+ * card queries. Its width stays stable while inline panes resize, so resizing
+ * a pane or toggling a pane does not invalidate style on every rendered cell.
+ * The outline track variable is non-inherited; the inherited inspector track
+ * (still read by the sibling overlay) is pinned to a constant inside the
+ * viewport so changing a pane width does not invalidate the cell subtree.
+ */
+.theia-notebook-main-container.nuke-notebook-workbench-layout {
+    container-type: inline-size;
+    container-name: nuke-workbench-cell;
+    --theia-notebook-markdown-size: 14px;
+    --nuke-wb-card-border: var(--nuke-workbench-card-border, var(--theia-editorWidget-border, var(--theia-panel-border)));
+    --nuke-wb-card-source: color-mix(
+        in srgb,
+        var(--nuke-workbench-card, var(--theia-editor-background)) 72%,
+        var(--theia-sideBar-background, #f3f4f6) 28%
+    );
+    --nuke-wb-card-radius: 9px;
+    --nuke-wb-card-pad-x: 10px;
+    --nuke-wb-code-gutter: 36px;
+    --nuke-wb-code-gap: 6px;
+    --nuke-wb-code-rail: 88px;
+    --nuke-wb-page-gutter: clamp(14px, 4.5cqw, 44px);
+}
+
+body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
+    --nuke-wb-card-source: color-mix(
+        in srgb,
+        var(--nuke-workbench-card, var(--theia-editor-background)) 72%,
+        var(--theia-editorWidget-background, #252526) 28%
+    );
+}
+
+/* Document frame, centering and rhythm */
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-viewport {
+    --nuke-wb-outline-track: 0px;
+    --nuke-wb-inspector-track: 0px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-list {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 17px 0 78px;
+    overflow-x: hidden;
+    background: var(--nuke-workbench-page, var(--theia-editor-background));
+    color: var(--theia-editor-foreground, var(--theia-foreground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    width: 100%;
+    max-width: 950px;
+    margin: 0 auto;
+    padding: 0;
+    overflow: visible;
+    /* Keep offscreen cells out of style/layout invalidation and scrolling
+     * paint work; the intrinsic size tracks the mixed notebook average until
+     * a cell has been rendered once. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 132px;
+}
+
+/* Focused cells and mounted Monaco editors stay visibly contained so editor
+ * overflow widgets and focus affordances are never clipped or repositioned. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.theia-notebook-cell-has-editor {
+    content-visibility: visible;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .theia-notebook-cell-marker,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-marker {
+    display: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-sidebar {
+    display: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-content {
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    padding-left: var(--nuke-wb-page-gutter);
+    padding-right: var(--nuke-wb-page-gutter);
+}
+
+/* Section headings get a little air from the preceding block while staying
+ * aligned with the shared left edge. The first title keeps list padding only. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content.nuke-notebook-workbench-section-start {
+    margin-top: 13px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-divider {
+    position: relative;
+    z-index: 3;
+    box-sizing: border-box;
+    height: 7px;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    pointer-events: all;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-drop-indicator {
+    height: 2px;
+    margin: 0;
+    background: var(--nuke-workbench-accent, var(--theia-focusBorder));
+}
+
+/* Lightweight hover insertion pills overlay the compact divider without
+ * reserving layout height; stock drop targets and buttons stay intact. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-add-cell-buttons {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    z-index: 7;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-add-cell-button {
+    box-sizing: border-box;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 22px;
+    margin: 0;
+    padding: 0 8px;
+    border: 1px solid var(--nuke-wb-card-border);
+    border-radius: 999px;
+    background: var(--theia-editor-background, var(--nuke-workbench-page));
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 11px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-add-cell-button:hover {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+    color: var(--theia-foreground);
+    border-color: color-mix(in srgb, var(--nuke-wb-card-border) 50%, var(--theia-descriptionForeground) 50%);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-add-cell-button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
+    outline-offset: 1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-add-cell-button-icon::before {
+    font: normal normal normal 13px/1 codicon;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-add-cell-button-text {
+    margin: 0;
+}
+
+/* Markdown reading surface */
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--theia-editor-foreground, var(--theia-foreground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-wrap: break-word;
+    pointer-events: all;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content > * {
+    max-width: 100%;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content > :first-child {
+    margin-top: 0;
+    padding-top: 0;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content > :last-child {
+    margin-bottom: 0;
+    padding-bottom: 0;
+}
+
+/* Keep the selected Markdown cell's action group clear of the first line.
+ * A floated spacer lets only the lines beside the group wrap earlier without
+ * reserving horizontal space or adding vertical padding to every heading. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-content::before {
+    content: '';
+    float: right;
+    width: 96px;
+    height: 32px;
+    pointer-events: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content :is(h1, h2, h3, h4, h5, h6) {
+    color: var(--theia-editor-foreground, var(--theia-foreground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-weight: 650;
+    overflow-wrap: break-word;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h1 {
+    margin: 0 0 9px;
+    font-size: 29px;
+    line-height: 1.23;
+    letter-spacing: -0.6px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h2 {
+    margin: 0 0 2px;
+    font-size: 19px;
+    line-height: 1.25;
+    letter-spacing: -0.2px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h3 {
+    margin: 0 0 4px;
+    font-size: 16.5px;
+    line-height: 1.3;
+    letter-spacing: -0.1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h4 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    line-height: 1.35;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h5,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h6 {
+    margin: 0 0 4px;
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .theia-notebook-markdown-content
+    > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+    margin-top: 18px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content > :is(h1, h2, h3, h4):not(:first-child) {
+    margin-bottom: 6px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content p {
+    margin: 0 0 0.75em;
+    color: var(--theia-editor-foreground, var(--theia-foreground));
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content ul,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content ol {
+    margin: 0 0 0.75em;
+    padding-left: 1.55em;
+    line-height: 1.6;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content li + li {
+    margin-top: 0.25em;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content blockquote {
+    margin: 0.6em 0;
+    padding: 2px 0 2px 12px;
+    border-left: 3px solid var(--nuke-workbench-separator, var(--theia-panel-border));
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content blockquote p {
+    color: inherit;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content a {
+    color: var(--theia-textLink-foreground, var(--nuke-workbench-accent));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content code {
+    font-family: var(--theia-code-font-family, var(--monaco-monospace-font, monospace));
+    font-size: 0.9em;
+    padding: 0.1em 0.3em;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content pre {
+    box-sizing: border-box;
+    max-width: 100%;
+    margin: 0.6em 0;
+    padding: 10px 12px;
+    overflow-x: auto;
+    border: 1px solid var(--nuke-workbench-separator, var(--theia-panel-border));
+    border-radius: 6px;
+    background: var(--theia-textCodeBlock-background, var(--theia-editor-background));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content pre code {
+    padding: 0;
+    background: transparent;
+    font-size: 1em;
+    overflow-wrap: normal;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content table {
+    display: block;
+    max-width: 100%;
+    margin: 0.6em 0;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content th,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content td {
+    padding: 5px 9px;
+    border: 1px solid var(--nuke-workbench-separator, var(--theia-panel-border));
+    text-align: left;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content th {
+    background: var(--nuke-wb-card-source);
+    font-weight: 600;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 4px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content hr {
+    margin: 18px 0;
+    border: 0;
+    border-top: 1px solid var(--nuke-workbench-separator, var(--theia-panel-border));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content .theia-notebook-empty-markdown {
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-style: italic;
+    opacity: 0.8;
+}
+
+/* Rendered markdown has no resting border; selection adds a soft wash and
+ * keyboard focus stays unambiguous. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-content {
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-content:focus-visible {
+    outline: 1px solid var(--nuke-workbench-accent, var(--theia-focusBorder));
+    outline-offset: 5px;
+}
+
+/* Markdown edit mode reuses the stock editor card surface. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-markdown .theia-notebook-cell-content {
+    margin-right: 0;
+    outline: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-editor-container {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--nuke-wb-card-border);
+    border-radius: var(--nuke-wb-card-radius);
+    background: var(--nuke-wb-card-source);
+    overflow: visible;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-editor-container,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-editor-container:focus-within {
+    border-color: var(--nuke-workbench-accent, var(--theia-focusBorder));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--nuke-workbench-accent, var(--theia-focusBorder)) 10%, transparent);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-editor-container .theia-notebook-cell-editor {
+    padding: 9px 12px 7px;
+    width: 100%;
+    min-width: 0;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .theia-notebook-markdown-editor-container
+    .theia-notebook-cell-editor
+    .monaco-editor,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .theia-notebook-markdown-editor-container
+    .theia-notebook-cell-editor
+    .monaco-editor-background,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .theia-notebook-markdown-editor-container
+    .theia-notebook-cell-editor
+    .monaco-editor
+    .margin {
+    background-color: transparent !important;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-editor-container .notebook-cell-status {
+    display: none;
+}
+
+/* Unified code card */
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-editor-container {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    background: transparent;
+    pointer-events: all;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-status {
+    display: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-card {
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--nuke-wb-card-border);
+    border-radius: var(--nuke-wb-card-radius);
+    background: var(--theia-editor-background, var(--nuke-workbench-page));
+    color: var(--theia-editor-foreground, var(--theia-foreground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    pointer-events: all;
+    overflow: visible;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .nuke-notebook-workbench-code-card {
+    border-color: color-mix(in srgb, var(--nuke-wb-card-border) 55%, var(--theia-descriptionForeground) 45%);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .nuke-notebook-workbench-code-card,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-card:focus-within {
+    border-color: var(--nuke-workbench-accent, var(--theia-focusBorder));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--nuke-workbench-accent, var(--theia-focusBorder)) 16%, transparent);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-source {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: var(--nuke-wb-code-gutter) minmax(0, 1fr) var(--nuke-wb-code-rail);
+    align-items: stretch;
+    column-gap: var(--nuke-wb-code-gap);
+    min-width: 0;
+    padding: 8px var(--nuke-wb-card-pad-x) 0 var(--nuke-wb-card-pad-x);
+    border-radius: 8px 8px 0 0;
+    background-color: var(--nuke-wb-card-source);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .nuke-notebook-workbench-code-source,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-code-card:focus-within
+    .nuke-notebook-workbench-code-source {
+    background-image: linear-gradient(
+        var(--nuke-workbench-active-wash, color-mix(in srgb, var(--theia-focusBorder) 12%, transparent)),
+        var(--nuke-workbench-active-wash, color-mix(in srgb, var(--theia-focusBorder) 12%, transparent))
+    );
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-code-card[data-has-outputs='false']
+    .nuke-notebook-workbench-code-source {
+    border-radius: 8px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-gutter {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    align-self: start;
+    gap: 4px;
+    min-width: 0;
+    padding-top: 1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button {
+    box-sizing: border-box;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 29px;
+    height: 29px;
+    min-width: 29px;
+    min-height: 29px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--nuke-wb-card-border);
+    border-radius: 50%;
+    background: var(--theia-editor-background, #fff);
+    color: var(--theia-editor-foreground, var(--theia-foreground));
+    cursor: pointer;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    line-height: 1;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button:hover:not([aria-disabled='true']),
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .theia-notebook-cell.focused
+    .nuke-notebook-workbench-run-button:not([aria-disabled='true']) {
+    border-color: var(--nuke-workbench-accent, var(--theia-button-background));
+    background: var(--nuke-workbench-accent, var(--theia-button-background));
+    color: var(--theia-button-foreground, #fff);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-run-button:is(
+        .nuke-notebook-workbench-run-button-queued,
+        .nuke-notebook-workbench-run-button-executing,
+        .nuke-notebook-workbench-run-button-interrupting
+    ) {
+    border-color: var(--nuke-workbench-accent, var(--theia-button-background));
+    background: var(--nuke-workbench-accent, var(--theia-button-background));
+    color: var(--theia-button-foreground, #fff);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button-success:not(:hover):not(:focus-visible) {
+    color: var(--nuke-workbench-success, var(--theia-charts-green, #388a34));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button-failed:not(:hover):not(:focus-visible) {
+    color: var(--nuke-workbench-error, var(--theia-errorForeground, #e51400));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button:focus-visible {
+    outline: 2px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
+    outline-offset: 2px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-execution-count,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-execution-count.theia-notebook-code-cell-execution-order {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    padding: 0;
+    opacity: 1;
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-family: var(--theia-code-font-family, var(--monaco-monospace-font, monospace));
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-editor {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    width: 100%;
+    min-width: 0;
+    padding: 0 0 10px 0;
+    overflow: visible;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-editor .theia-notebook-cell-editor {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-code-editor
+    .theia-notebook-cell-editor
+    .monaco-editor,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-code-editor
+    .theia-notebook-cell-editor
+    .monaco-editor-background,
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-code-editor
+    .theia-notebook-cell-editor
+    .monaco-editor
+    .margin {
+    background-color: transparent !important;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    align-self: stretch;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding-bottom: 8px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    box-sizing: border-box;
+    min-height: 18px;
+    max-width: 100%;
+    padding-top: 3px;
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta-success {
+    color: var(--nuke-workbench-success, var(--theia-charts-green, #388a34));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta-failed {
+    color: var(--nuke-workbench-error, var(--theia-errorForeground, #e51400));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta-queued,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta-executing {
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    line-height: 1;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-duration {
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-state-label {
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-size: 10.5px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-actions-slot {
+    display: flex;
+    justify-content: flex-end;
+    width: 100%;
+    min-height: 26px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .nuke-notebook-workbench-code-actions-slot,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .nuke-notebook-workbench-code-actions-slot,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:focus-within .nuke-notebook-workbench-code-actions-slot {
+    display: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-actions-trigger {
+    box-sizing: border-box;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font: inherit;
+    cursor: pointer;
+    opacity: 0.65;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .nuke-notebook-workbench-cell-actions-trigger,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-actions-trigger:hover,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-actions-trigger:focus-visible {
+    opacity: 1;
+    color: var(--theia-foreground);
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-actions-trigger:focus-visible {
+    outline: 1px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
+    outline-offset: 1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-status-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 4px;
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 4px var(--nuke-wb-card-pad-x) 4px calc(var(--nuke-wb-card-pad-x) + var(--nuke-wb-code-gutter) + var(--nuke-wb-code-gap));
+    background: var(--nuke-wb-card-source);
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-status-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 0 3px;
+    color: inherit;
+    font-size: 11px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-status-item-command {
+    appearance: none;
+    margin: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-status-item-command:hover {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+    color: var(--theia-foreground);
+}
+
+/* Collapsed outputs: compact in-card reveal row instead of an empty footer. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-collapsed-outputs {
+    box-sizing: border-box;
+    border-top: 1px solid var(--nuke-workbench-separator, var(--theia-panel-border));
+    border-radius: 0 0 8px 8px;
+    background: var(--theia-editor-background, var(--nuke-workbench-page));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-collapsed-output-button {
+    box-sizing: border-box;
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 0;
+    padding: 8px 14px 8px calc(var(--nuke-wb-card-pad-x) + var(--nuke-wb-code-gutter) + var(--nuke-wb-code-gap));
+    border: 0;
+    border-radius: 0 0 8px 8px;
+    background: transparent;
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 12px;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-collapsed-output-button:hover {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+    color: var(--theia-foreground);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-collapsed-output-button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
+    outline-offset: -1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-collapsed-icon {
+    font-size: 13px;
+    line-height: 1;
+}
+
+/* Stock output webview is hidden only inside Workbench mode; Classic keeps it. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-output-webview {
+    display: none;
+}
+
+/* Contextual cell toolbar inside cards and markdown cells */
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-toolbar {
+    position: absolute;
+    z-index: 6;
+    /* Code cells place the contextual group in the reserved right rail below
+     * the duration row so code and horizontal scrolling stay unobstructed. */
+    top: 33px;
+    right: calc(var(--nuke-wb-page-gutter) + var(--nuke-wb-card-pad-x) + 1px);
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    max-width: calc(100% - 2 * var(--nuke-wb-page-gutter));
+    margin: 0;
+    padding: 2px;
+    border: 1px solid var(--nuke-wb-card-border);
+    border-radius: 7px;
+    background: var(--theia-editor-background, var(--nuke-workbench-page));
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--theia-foreground) 9%, transparent);
+    pointer-events: all;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .theia-notebook-cell:not(.theia-notebook-cell-code)
+    .theia-notebook-cell-toolbar {
+    top: 0;
+    right: var(--nuke-wb-page-gutter);
+    padding: 2px;
+    border: 1px solid var(--nuke-wb-card-border);
+    background: var(--theia-editor-background, var(--nuke-workbench-page));
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+}
+
+/* Toolbars only render for the selected cell; if one is ever present while
+ * the cell is not selected/hovered/focused, it is removed from layout and
+ * cannot receive keyboard focus. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .theia-notebook-cell:not(.focused):not(:hover):not(:focus-within)
+    .theia-notebook-cell-toolbar {
+    display: none;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-toolbar > span,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-sidebar-actions > span {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-toolbar-button,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-sidebar-button {
+    box-sizing: border-box;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font: inherit;
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-cell-toolbar-button.nuke-notebook-workbench-cell-button-labeled {
+    width: auto;
+    min-width: 28px;
+    padding: 0 8px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-cell-toolbar-button:hover:not([aria-disabled='true']),
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-cell-sidebar-button:hover:not([aria-disabled='true']) {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+    color: var(--theia-foreground);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-toolbar-button[aria-expanded='true'],
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-sidebar-button[aria-expanded='true'] {
+    background: var(--nuke-workbench-active-wash, color-mix(in srgb, var(--theia-focusBorder) 12%, transparent));
+    color: var(--nuke-workbench-accent, var(--theia-focusBorder));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-toolbar-button:focus-visible,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-sidebar-button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder, var(--nuke-workbench-accent));
+    outline-offset: 1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-toolbar-button[aria-disabled='true'],
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-sidebar-button[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    font-size: 15px;
+    line-height: 1;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-toolbar-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.2;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+/* Sidebar gutter (used only if stock markup is present outside the card). */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-sidebar-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-sidebar-actions {
+    display: flex;
+    flex: 0 0 32px;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    width: 32px;
+    min-width: 32px;
+    padding: 2px 0;
+    pointer-events: all;
+}
+
+/* Local Insert/Cell/More and persistent ellipsis menus */
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-popup {
+    position: fixed;
+    z-index: 10002;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: max-content;
+    min-width: min(210px, calc(100vw - 16px));
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: min(360px, calc(100vh - 16px));
+    margin: 0;
+    padding: 4px;
+    overflow-y: auto;
+    border: 1px solid var(--theia-menu-border, var(--theia-panel-border));
+    border-radius: 6px;
+    background: var(--theia-menu-background, var(--theia-editorWidget-background));
+    color: var(--theia-menu-foreground, var(--theia-foreground));
+    box-shadow: var(--theia-shadow, 0 2px 8px rgba(0, 0, 0, 0.3));
+    pointer-events: all;
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: var(--theia-ui-font-size1, 12px);
+    line-height: 1.2;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item {
+    box-sizing: border-box;
+    appearance: none;
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: var(--theia-ui-font-size1, 12px);
+    line-height: 1.3;
+    text-align: left;
+    white-space: normal;
+    cursor: pointer;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item:hover:not([aria-disabled='true']),
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item:focus-visible {
+    background: var(--theia-menu-selectionBackground, var(--theia-list-hoverBackground));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item:focus-visible {
+    outline: 1px solid var(--theia-focusBorder, var(--theia-contrastBorder));
+    outline-offset: -1px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item[aria-disabled='true']:hover {
+    background: transparent;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item > .nuke-notebook-workbench-cell-icon {
+    margin-top: 2px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    min-width: 0;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item-label {
+    min-width: 0;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item-check {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+    font-size: 12px;
+    line-height: 1;
+    color: var(--nuke-workbench-accent, var(--theia-focusBorder));
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-item-description {
+    min-width: 0;
+    color: var(--nuke-workbench-muted, var(--theia-descriptionForeground));
+    font-size: var(--theia-ui-font-size0, 11px);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+/* Narrow Workbench cards: tighter gutters, compact metadata, wrapped controls */
+
+@container nuke-workbench-cell (max-width: 520px) {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-card {
+        --nuke-wb-card-pad-x: 8px;
+        --nuke-wb-code-gutter: 30px;
+        --nuke-wb-code-gap: 4px;
+        --nuke-wb-code-rail: 42px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-source {
+        padding-top: 8px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-editor {
+        padding-bottom: 8px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-button {
+        width: 27px;
+        height: 27px;
+        min-width: 27px;
+        min-height: 27px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-run-icon {
+        font-size: 14px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta {
+        gap: 3px;
+        min-height: 16px;
+        padding-top: 2px;
+        font-size: 10px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-state-label {
+        display: none;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-actions-slot {
+        min-height: 24px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-actions-trigger {
+        width: 24px;
+        height: 24px;
+        min-width: 24px;
+        min-height: 24px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-toolbar {
+        gap: 1px;
+    }
+
+    /* Narrow code cards collapse the three-button contextual group into the
+     * persistent Cell actions menu in the rail, preserving code width. */
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-code .theia-notebook-cell-toolbar {
+        display: none;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout
+        .theia-notebook-cell-code:is(.focused, :hover, :focus-within)
+        .nuke-notebook-workbench-code-actions-slot {
+        display: flex;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-content::before {
+        width: 88px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout
+        .theia-notebook-cell-toolbar
+        .nuke-notebook-workbench-cell-toolbar-button {
+        width: 24px;
+        height: 24px;
+        min-width: 24px;
+        min-height: 24px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout
+        .theia-notebook-cell:not(.theia-notebook-cell-code)
+        .theia-notebook-cell-toolbar {
+        top: 0;
+        right: 14px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h1 {
+        font-size: 24px;
+        letter-spacing: -0.4px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h2 {
+        font-size: 18px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-content h3 {
+        font-size: 16px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell-content {
+        padding-left: 10px;
+        padding-right: 10px;
+    }
+}
+
+@container nuke-workbench-cell (max-width: 300px) {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-card {
+        --nuke-wb-code-gutter: 28px;
+        --nuke-wb-code-rail: 28px;
+        --nuke-wb-card-pad-x: 6px;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-meta {
+        display: none;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-header {
+        align-items: flex-start;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-title {
+        flex-basis: 100%;
+    }
+
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-actions {
+        margin-left: 0;
+        justify-content: flex-start;
+    }
+}
+
+/* Workbench cell tag pills */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px 12px 6px calc(var(--nuke-wb-code-gutter, 36px) + var(--nuke-wb-code-gap, 6px) + 6px);
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-code-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border: 1px solid var(--theia-badge-background, var(--theia-focusBorder));
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--theia-badge-background, #f37524) 12%, transparent);
+    color: var(--theia-descriptionForeground, var(--theia-foreground));
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell *,
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell *::before,
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell *::after {
+        transition: none !important;
+        animation: none !important;
+    }
+}
