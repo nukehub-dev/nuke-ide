@@ -122,7 +122,8 @@ jobs:
           for d in 'extensions/nuke-cad/tests/python/test_[a-e]*.py' \
                    'extensions/nuke-cad/tests/python/test_[f-j]*.py' \
                    'extensions/nuke-cad/tests/python/test_[k-l]*.py extensions/nuke-cad/tests/python/test_material_cards.py' \
-                   'extensions/nuke-cad/tests/python/test_mesh_*.py extensions/nuke-cad/tests/python/test_microstructure_service.py' \
+                   'extensions/nuke-cad/tests/python/test_mesh_*.py' \
+                   'extensions/nuke-cad/tests/python/test_microstructure_service.py' \
                    'extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python' \
                    'extensions/nuke-notebook/tests/python extensions/nuke-python/tests/python' \
                    'extensions/nuke-visualizer/tests/python' \

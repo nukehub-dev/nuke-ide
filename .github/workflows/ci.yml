@@ -158,6 +158,14 @@ jobs:
           "$CONDA/envs/ide/bin/pip" install -q pytest pytest-cov
 
       - name: Run Python tests with coverage
+        env:
+          # Hosted runners expose unused RDMA devices that OpenMPI's UCX
+          # transport probes, printing errors to stdout (breaking one-JSON
+          # stdout contracts) or aborting during MPI init. Force TCP/ob1 for
+          # these single-process test runs.
+          OMPI_MCA_pml: ob1
+          OMPI_MCA_btl: self,tcp
+          UCX_TLS: tcp
         # Logic-layer coverage is ratcheted (fail_under in .coveragerc);
         # the rendering layer is excluded by design (see .coveragerc).
         # The suite runs in chunks in fresh processes: one long-lived process
@@ -184,7 +192,8 @@ jobs:
           for d in "extensions/nuke-cad/tests/python/test_[a-e]*.py" \
                    "extensions/nuke-cad/tests/python/test_[f-j]*.py" \
                    "extensions/nuke-cad/tests/python/test_[k-l]*.py extensions/nuke-cad/tests/python/test_material_cards.py" \
-                   "extensions/nuke-cad/tests/python/test_mesh_*.py extensions/nuke-cad/tests/python/test_microstructure_service.py" \
+                   "extensions/nuke-cad/tests/python/test_mesh_*.py" \
+                   "extensions/nuke-cad/tests/python/test_microstructure_service.py" \
                    "extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python" \
                    "extensions/nuke-notebook/tests/python extensions/nuke-python/tests/python" \
                    "extensions/nuke-visualizer/tests/python" \

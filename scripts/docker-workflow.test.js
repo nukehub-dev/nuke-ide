@@ -278,11 +278,18 @@ fs.appendFileSync(process.env.FAKE_PIP_LOG, JSON.stringify(process.argv.slice(2)
                     .trim()
                     .split('\n')
                     .map((line) => JSON.parse(line));
-                expect(pytestCalls).toHaveLength(10);
+                expect(pytestCalls).toHaveLength(11);
                 for (const args of pytestCalls) {
                     expect(args.slice(0, 3)).toEqual(['-m', 'pytest', '-q']);
                 }
-                expect(pytestCalls.flat()).toEqual(expect.arrayContaining(['extensions/festim-studio/tests/python', 'tests/e2e']));
+                expect(pytestCalls.flat()).toEqual(
+                    expect.arrayContaining([
+                        'extensions/nuke-cad/tests/python/test_mesh_basic.py',
+                        'extensions/nuke-cad/tests/python/test_microstructure_service.py',
+                        'extensions/festim-studio/tests/python',
+                        'tests/e2e'
+                    ])
+                );
             } finally {
                 fs.rmSync(tempRoot, { recursive: true, force: true });
             }
