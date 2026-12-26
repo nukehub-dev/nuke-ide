@@ -105,7 +105,7 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 - nuke-core: Desktop installations can launch Python tools for notebooks, CAD, FESTIM and OpenFOAM.
 - nuke-essentials: Status bar controls stay reachable in narrow windows and at 200% zoom.
 - nuke-essentials: Theme text, controls and switch states meet contrast targets across all six themes.
-- nuke-essentials: The Welcome startup switch has an accessible name, one toggle per activation, latest rapid choice and failure revert.
+- nuke-essentials: The Welcome switch has an accessible name, saves the latest rapid choice after closing and reverts failed saves.
 - nuke-notebook: New notebooks stay untitled until saved. Save As protects newer edits and detects competing file changes.
 - nuke-notebook: Save As identifies recovery copies when a conflict prevents restoring the original file.
 - nuke-notebook: Saved analysis cells keep their source information when you reopen a notebook in NukeIDE or JupyterLab.

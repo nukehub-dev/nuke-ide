@@ -45,6 +45,10 @@ export interface WelcomeStartupPreferenceSnapshot {
     readonly enabled: boolean;
 }
 
+export interface WelcomeStartupPreferenceView {
+    emit(snapshot: WelcomeStartupPreferenceSnapshot): void;
+}
+
 /** Normalize missing or malformed preference values to the default. */
 export function normalizeWelcomeStartupValue(value: unknown): string {
     return typeof value === 'string' && value ? value : DEFAULT_WELCOME_STARTUP_VALUE;
@@ -56,26 +60,26 @@ export function isWelcomeStartupEnabled(value: string): boolean {
 }
 
 /**
- * Owns the Welcome startup switch state and preference writes. Only one
- * persistence request is in flight at a time; rapid toggles coalesce to the
- * latest choice, ignore stale preference events while writing, and revert the
- * displayed value only when the latest choice fails to persist.
+ * Owns the persisted startup preference independently of any Welcome view.
+ * Only one write is in flight at a time; rapid toggles and newly opened views
+ * supersede older choices, writes continue draining after the view closes,
+ * and the displayed value reverts only when the latest choice fails.
  */
-export class WelcomeStartupPreferenceController {
+class WelcomeStartupPreferenceStore {
     protected currentValue = DEFAULT_WELCOME_STARTUP_VALUE;
     protected confirmedValue = DEFAULT_WELCOME_STARTUP_VALUE;
     protected desiredValue = DEFAULT_WELCOME_STARTUP_VALUE;
     protected ready = false;
     protected pending = false;
-    protected started = false;
-    protected disposed = false;
+    protected initialized = false;
+    protected listening = false;
     protected externalChangeSeen = false;
     protected listener: { dispose(): void } | undefined;
+    protected readonly views = new Set<WelcomeStartupPreferenceView>();
 
     constructor(
         protected readonly preferenceService: WelcomePreferenceService,
-        protected readonly onChange: (snapshot: WelcomeStartupPreferenceSnapshot) => void,
-        protected readonly logError: (message: string, error: unknown) => void = (message, error) => console.error(message, error)
+        protected readonly logError: (message: string, error: unknown) => void
     ) {}
 
     getSnapshot(): WelcomeStartupPreferenceSnapshot {
@@ -86,43 +90,27 @@ export class WelcomeStartupPreferenceController {
         };
     }
 
-    start(): void {
-        if (this.started || this.disposed) {
-            return;
-        }
-        this.started = true;
-        try {
-            this.listener = this.preferenceService.onPreferenceChanged((change) => this.handlePreferenceChanged(change));
-        } catch (error) {
-            this.logError('[WelcomePreferences] Failed to listen for preference changes:', error);
-        }
-        let ready: Promise<unknown>;
-        try {
-            ready = Promise.resolve(this.preferenceService.ready);
-        } catch (error) {
-            ready = Promise.reject(error);
-        }
-        ready.then(
-            () => {
-                if (this.disposed) {
-                    return;
-                }
+    attach(view: WelcomeStartupPreferenceView): void {
+        this.ensureStarted();
+        this.views.add(view);
+        if (!this.listening) {
+            this.ensureListener();
+            if (this.ready && !this.pending) {
                 this.syncFromService();
-                this.ready = true;
-                this.emit();
-            },
-            () => {
-                if (this.disposed) {
-                    return;
-                }
-                this.ready = true;
-                this.emit();
             }
-        );
+        }
+        if (this.ready) {
+            view.emit(this.getSnapshot());
+        }
+    }
+
+    detach(view: WelcomeStartupPreferenceView): void {
+        this.views.delete(view);
+        this.stopListenerIfIdle();
     }
 
     toggle(): void {
-        if (!this.ready || this.disposed) {
+        if (!this.ready) {
             return;
         }
         const nextValue = isWelcomeStartupEnabled(this.currentValue) ? 'none' : 'welcomePage';
@@ -132,21 +120,57 @@ export class WelcomeStartupPreferenceController {
         void this.flush();
     }
 
-    dispose(): void {
-        if (this.disposed) {
+    protected ensureStarted(): void {
+        if (this.initialized) {
             return;
         }
-        this.disposed = true;
+        this.initialized = true;
+        let ready: Promise<unknown>;
+        try {
+            ready = Promise.resolve(this.preferenceService.ready);
+        } catch (error) {
+            ready = Promise.reject(error);
+        }
+        ready.then(
+            () => {
+                this.syncFromService();
+                this.ready = true;
+                this.emit();
+            },
+            () => {
+                this.ready = true;
+                this.emit();
+            }
+        );
+    }
+
+    protected ensureListener(): void {
+        if (this.listening) {
+            return;
+        }
+        try {
+            this.listener = this.preferenceService.onPreferenceChanged((change) => this.handlePreferenceChanged(change));
+            this.listening = true;
+        } catch (error) {
+            this.logError('[WelcomePreferences] Failed to listen for preference changes:', error);
+        }
+    }
+
+    protected stopListenerIfIdle(): void {
+        if (this.views.size > 0 || this.pending) {
+            return;
+        }
         try {
             this.listener?.dispose();
         } catch {
             // Disposal is best-effort.
         }
         this.listener = undefined;
+        this.listening = false;
     }
 
     protected handlePreferenceChanged(change: WelcomePreferenceChange): void {
-        if (this.disposed || change?.preferenceName !== WELCOME_STARTUP_PREFERENCE || !this.ready) {
+        if (change?.preferenceName !== WELCOME_STARTUP_PREFERENCE || !this.ready) {
             return;
         }
         if (this.pending) {
@@ -167,20 +191,19 @@ export class WelcomeStartupPreferenceController {
     }
 
     protected async flush(): Promise<void> {
-        if (this.pending || this.disposed) {
+        if (this.pending) {
             return;
         }
         this.pending = true;
         this.externalChangeSeen = false;
         try {
-            while (!this.disposed && this.desiredValue !== this.confirmedValue) {
+            // Keep draining even when no view is attached: closing Welcome must
+            // not drop a queued latest choice while an earlier write is in flight.
+            while (this.desiredValue !== this.confirmedValue) {
                 const targetValue = this.desiredValue;
                 try {
                     await this.preferenceService.updateValue(WELCOME_STARTUP_PREFERENCE, targetValue);
                 } catch (error) {
-                    if (this.disposed) {
-                        return;
-                    }
                     this.logError('[WelcomePreferences] Failed to update preference:', error);
                     if (this.desiredValue === targetValue) {
                         this.desiredValue = this.confirmedValue;
@@ -189,14 +212,11 @@ export class WelcomeStartupPreferenceController {
                     }
                     continue;
                 }
-                if (this.disposed) {
-                    return;
-                }
                 this.confirmedValue = targetValue;
             }
         } finally {
             this.pending = false;
-            if (!this.disposed && this.externalChangeSeen) {
+            if (this.externalChangeSeen) {
                 const previousValue = this.currentValue;
                 this.syncFromService();
                 if (this.currentValue !== previousValue) {
@@ -204,12 +224,89 @@ export class WelcomeStartupPreferenceController {
                 }
             }
             this.externalChangeSeen = false;
+            this.stopListenerIfIdle();
         }
     }
 
     protected emit(): void {
-        if (!this.disposed) {
-            this.onChange(this.getSnapshot());
+        if (this.views.size === 0) {
+            return;
         }
+        const snapshot = this.getSnapshot();
+        for (const view of [...this.views]) {
+            view.emit(snapshot);
+        }
+    }
+}
+
+const preferenceStores = new WeakMap<object, WelcomeStartupPreferenceStore>();
+
+function storeFor(
+    preferenceService: WelcomePreferenceService,
+    logError: (message: string, error: unknown) => void
+): WelcomeStartupPreferenceStore {
+    let store = preferenceStores.get(preferenceService);
+    if (!store) {
+        store = new WelcomeStartupPreferenceStore(preferenceService, logError);
+        preferenceStores.set(preferenceService, store);
+    }
+    return store;
+}
+
+/**
+ * View-scoped adapter for the shared startup preference store. Disposing the
+ * adapter stops UI updates but lets accepted preference writes finish; a new
+ * view attaches to the same store and can supersede an older queued choice.
+ */
+export class WelcomeStartupPreferenceController implements WelcomeStartupPreferenceView {
+    protected readonly store: WelcomeStartupPreferenceStore;
+    protected readonly storeView: WelcomeStartupPreferenceView;
+    protected lastSnapshot: WelcomeStartupPreferenceSnapshot;
+    protected started = false;
+    protected disposed = false;
+
+    constructor(
+        preferenceService: WelcomePreferenceService,
+        protected readonly onChange: (snapshot: WelcomeStartupPreferenceSnapshot) => void,
+        logError: (message: string, error: unknown) => void = (message, error) => console.error(message, error)
+    ) {
+        this.store = storeFor(preferenceService, logError);
+        this.storeView = { emit: (snapshot) => this.emit(snapshot) };
+        this.lastSnapshot = this.store.getSnapshot();
+    }
+
+    getSnapshot(): WelcomeStartupPreferenceSnapshot {
+        return this.lastSnapshot;
+    }
+
+    start(): void {
+        if (this.started || this.disposed) {
+            return;
+        }
+        this.started = true;
+        this.store.attach(this.storeView);
+    }
+
+    toggle(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.store.toggle();
+    }
+
+    dispose(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.disposed = true;
+        this.store.detach(this.storeView);
+    }
+
+    emit(snapshot: WelcomeStartupPreferenceSnapshot): void {
+        if (this.disposed) {
+            return;
+        }
+        this.lastSnapshot = snapshot;
+        this.onChange(snapshot);
     }
 }

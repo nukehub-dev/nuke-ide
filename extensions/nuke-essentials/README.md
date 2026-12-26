@@ -43,7 +43,7 @@ A welcome panel shown on first launch with:
 - Contributed walkthroughs (for example **Get started with AI**), rendered inline and opened full-view from **Help → Open Walkthrough…**
 - NukeIDE tips and quotes
 - Recent projects
-- An accessible **Show NukeIDE welcome page on startup** switch whose label is tied to the control, toggles once per click/keyboard activation, keeps the latest rapid choice when writes complete and reverts if saving the latest choice fails
+- An accessible **Show NukeIDE welcome page on startup** switch whose label is tied to the control, toggles once per click/keyboard activation, keeps the latest rapid choice even after the Welcome tab closes and reverts if saving the latest choice fails
 
 Re-open it anytime via **Help → Welcome**.
 

@@ -223,21 +223,83 @@ describe('WelcomeStartupPreferenceController', () => {
         expect(harness.controller.getSnapshot()).toMatchObject({ value: 'readme', enabled: false });
     });
 
+    it('persists the latest queued choice after the Welcome view is disposed mid-write', async () => {
+        const harness = setup('welcomePage');
+        await flushMicrotasks();
+
+        harness.controller.toggle();
+        harness.controller.toggle();
+        expect(harness.service.writes.map((write) => write.value)).toEqual(['none']);
+        const emittedBeforeDispose = harness.snapshots.length;
+        harness.controller.dispose();
+
+        harness.service.resolveWrite(0);
+        await flushMicrotasks();
+        expect(harness.service.writes.map((write) => write.value)).toEqual(['none', 'welcomePage']);
+        expect(harness.service.maxActiveWrites).toBe(1);
+
+        harness.service.resolveWrite(1);
+        await flushMicrotasks();
+        expect(harness.service.value).toBe('welcomePage');
+        expect(harness.snapshots).toHaveLength(emittedBeforeDispose);
+        expect(harness.service.listeners.size).toBe(0);
+        expect(harness.errors).toEqual([]);
+    });
+
+    it('lets an immediately reopened Welcome view supersede an earlier queued choice', async () => {
+        const first = setup('welcomePage');
+        await flushMicrotasks();
+
+        first.controller.toggle();
+        first.controller.toggle();
+        expect(first.service.writes.map((write) => write.value)).toEqual(['none']);
+        first.controller.dispose();
+
+        const reopenedSnapshots: WelcomeStartupPreferenceSnapshot[] = [];
+        const reopened = new WelcomeStartupPreferenceController(
+            first.service,
+            (snapshot) => reopenedSnapshots.push(snapshot),
+            () => undefined
+        );
+        reopened.start();
+        expect(reopened.getSnapshot()).toMatchObject({ value: 'welcomePage', ready: true, enabled: true });
+
+        // The newer view chooses off, superseding the older queued on choice.
+        reopened.toggle();
+        expect(reopened.getSnapshot()).toMatchObject({ value: 'none', enabled: false });
+        first.service.resolveWrite(0);
+        await flushMicrotasks();
+
+        expect(first.service.writes.map((write) => write.value)).toEqual(['none']);
+        expect(first.service.value).toBe('none');
+        expect(reopened.getSnapshot()).toMatchObject({ value: 'none', ready: true, enabled: false });
+        expect(reopenedSnapshots.at(-1)).toMatchObject({ value: 'none', ready: true, enabled: false });
+        reopened.dispose();
+        expect(first.service.listeners.size).toBe(0);
+    });
+
     it('disposes its listener and ignores late readiness updates', async () => {
         const ready = deferred<void>();
+        let listenerCount = 0;
         const service: WelcomePreferenceService = {
             ready: ready.promise,
-            value: 'welcomePage',
-            get() {
-                return this.value;
-            },
+            get: () => 'welcomePage',
             updateValue: async () => undefined,
-            onPreferenceChanged: () => ({ dispose: () => undefined })
-        } as WelcomePreferenceService & { value: string };
+            onPreferenceChanged: () => {
+                listenerCount += 1;
+                return {
+                    dispose: () => {
+                        listenerCount -= 1;
+                    }
+                };
+            }
+        };
         const snapshots: WelcomeStartupPreferenceSnapshot[] = [];
         const controller = new WelcomeStartupPreferenceController(service, (snapshot) => snapshots.push(snapshot));
         controller.start();
+        expect(listenerCount).toBe(1);
         controller.dispose();
+        expect(listenerCount).toBe(0);
         ready.resolve();
         await flushMicrotasks();
         expect(snapshots).toEqual([]);
