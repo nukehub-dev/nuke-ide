@@ -38,8 +38,11 @@ import type { URI } from '@theia/core/lib/common/uri';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import type { NotebookViewModel } from '@theia/notebook/lib/browser/view-model/notebook-view-model';
 
+export const NOTEBOOK_EDITOR_WIDGET_ID_PREFIX = 'notebook:';
+
 export interface NotebookEditorWidgetLike {
     readonly id?: string;
+    readonly isDisposed?: boolean;
     readonly model?: NotebookModel;
     readonly ready?: Promise<NotebookModel>;
     readonly viewModel?: NotebookViewModel;
@@ -48,6 +51,11 @@ export interface NotebookEditorWidgetLike {
 
 export interface NotebookModelLookup {
     getNotebookEditorModel(uri: URI): NotebookModel | undefined;
+}
+
+export interface NotebookShellLike {
+    readonly currentWidget?: unknown;
+    getCurrentWidget?(area: 'main'): unknown;
 }
 
 export interface ActiveNotebookContext {
@@ -65,6 +73,15 @@ function isNotebookModelLike(value: unknown): value is NotebookModel {
     return !!candidate.uri && Array.isArray(candidate.cells);
 }
 
+/** True for Theia NotebookEditorWidget ids, including split-instance counters. */
+export function isNotebookEditorWidgetId(widgetId: unknown): widgetId is string {
+    return (
+        typeof widgetId === 'string' &&
+        widgetId.startsWith(NOTEBOOK_EDITOR_WIDGET_ID_PREFIX) &&
+        widgetId.length > NOTEBOOK_EDITOR_WIDGET_ID_PREFIX.length
+    );
+}
+
 /** True when a widget looks like Theia's NotebookEditorWidget. */
 export function isNotebookEditorWidgetLike(widget: unknown): widget is NotebookEditorWidgetLike {
     if (!widget || typeof widget !== 'object') {
@@ -72,7 +89,7 @@ export function isNotebookEditorWidgetLike(widget: unknown): widget is NotebookE
     }
     const candidate = widget as Record<string, unknown>;
     const id = candidate.id;
-    if (typeof id === 'string' && id.startsWith('notebook:')) {
+    if (isNotebookEditorWidgetId(id)) {
         return true;
     }
     const viewModel = candidate.viewModel as { setSelectedCell?: unknown } | undefined;
@@ -95,7 +112,7 @@ export async function resolveNotebookContextFromWidget(
     widget: unknown,
     lookup?: NotebookModelLookup
 ): Promise<ActiveNotebookContext | undefined> {
-    if (!isNotebookEditorWidgetLike(widget)) {
+    if (!isNotebookEditorWidgetLike(widget) || widget.isDisposed === true) {
         return undefined;
     }
     let model = isNotebookModelLike(widget.model) ? widget.model : undefined;
@@ -134,6 +151,45 @@ export async function resolveNotebookContextFromWidget(
         }
     }
     return undefined;
+}
+
+/**
+ * Return the selected main-area notebook widget, or undefined for any other
+ * selected main widget. `ApplicationShell.getCurrentWidget('main')` is
+ * authoritative when keyboard focus is in the sidebar, terminal or a prompt;
+ * legacy/test shells without that lookup fall back to `currentWidget`.
+ * Focused/current-editor caches are never consulted because they can point at
+ * a previously selected notebook after the main area switches elsewhere.
+ */
+export function resolveSelectedNotebookWidget(shell: NotebookShellLike | undefined): NotebookEditorWidgetLike | undefined {
+    if (!shell) {
+        return undefined;
+    }
+    if (typeof shell.getCurrentWidget === 'function') {
+        let mainWidget: unknown;
+        try {
+            mainWidget = shell.getCurrentWidget('main');
+        } catch {
+            return undefined;
+        }
+        if (mainWidget !== undefined) {
+            return isNotebookEditorWidgetLike(mainWidget) && mainWidget.isDisposed !== true ? mainWidget : undefined;
+        }
+    }
+    const current = shell.currentWidget;
+    return isNotebookEditorWidgetLike(current) && current.isDisposed !== true ? current : undefined;
+}
+
+/** Resolve the selected main-area notebook context at command invocation time. */
+export async function resolveSelectedNotebookContext(
+    shell: NotebookShellLike | undefined,
+    lookup?: NotebookModelLookup
+): Promise<ActiveNotebookContext | undefined> {
+    const widget = resolveSelectedNotebookWidget(shell);
+    if (!widget) {
+        return undefined;
+    }
+    return resolveNotebookContextFromWidget(widget, lookup);
 }
 
 /** Return the selected cell handle from a context, when one is selected. */

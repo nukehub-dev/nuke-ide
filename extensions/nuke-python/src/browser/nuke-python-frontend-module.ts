@@ -29,7 +29,7 @@
  * Nuke Python Frontend Module
  *
  * Wires the output channel controller, reverse-RPC event bridge, typed
- * preferences and command/menu/toolbar contributions.
+ * preferences, command/menu/toolbar contributions and Nuke Tools entries.
  */
 
 import { ContainerModule, interfaces } from '@theia/core/shared/inversify';
@@ -37,6 +37,7 @@ import { TabBarToolbarContribution } from '@theia/core/lib/browser/shell/tab-bar
 import { FrontendApplicationContribution, WebSocketConnectionProvider } from '@theia/core/lib/browser';
 import { CommandContribution, MenuContribution } from '@theia/core/lib/common';
 import { TestContribution } from '@theia/test/lib/browser/test-service';
+import { NukeToolsContribution } from 'nuke-core/lib/common/nuke-tools-protocol';
 import {
     NUKE_PYTHON_BACKEND_PATH,
     NukePythonBackendService,
@@ -52,6 +53,7 @@ import { NukePytestTestContribution } from './testing/nuke-pytest-test-contribut
 import { NukePythonLanguageProvider } from './intelligence/nuke-python-language-provider';
 import { NukePythonLanguageServerController } from './intelligence/nuke-python-language-server-controller';
 import { NukePythonLanguageServerState } from './intelligence/nuke-python-language-server-state';
+import { NukePythonToolsContribution } from './tools/nuke-python-tools-contribution';
 
 export default new ContainerModule((bind: interfaces.Bind) => {
     bindNukePythonPreferences(bind);
@@ -97,4 +99,7 @@ export default new ContainerModule((bind: interfaces.Bind) => {
 
     bind(NukePytestTestContribution).toSelf().inSingletonScope();
     bind(TestContribution).toService(NukePytestTestContribution);
+
+    bind(NukePythonToolsContribution).toSelf().inSingletonScope();
+    bind(NukeToolsContribution).toService(NukePythonToolsContribution);
 });

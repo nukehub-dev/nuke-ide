@@ -28,7 +28,14 @@
 import { describe, expect, it } from 'vitest';
 import { URI } from '@theia/core/lib/common/uri';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
-import { getSelectedCellHandle, isNotebookEditorWidgetLike, resolveNotebookContextFromWidget } from './notebook-active-context';
+import {
+    getSelectedCellHandle,
+    isNotebookEditorWidgetId,
+    isNotebookEditorWidgetLike,
+    resolveNotebookContextFromWidget,
+    resolveSelectedNotebookContext,
+    resolveSelectedNotebookWidget
+} from './notebook-active-context';
 
 function createModel(uri: URI, handles: number[] = [1, 2]) {
     return {
@@ -95,5 +102,69 @@ describe('notebook-active-context', () => {
             getResourceUri: () => new URI('file:///workspace/closed.ipynb')
         };
         expect(await resolveNotebookContextFromWidget(widget)).toBeUndefined();
+    });
+
+    it('recognizes NotebookEditorWidget ids including split counters but not labels', () => {
+        expect(isNotebookEditorWidgetId('notebook:file:///workspace/a.ipynb')).toBe(true);
+        expect(isNotebookEditorWidgetId('notebook:file:///workspace/a.ipynb:1700000000000')).toBe(true);
+        expect(isNotebookEditorWidgetId('notebook:')).toBe(false);
+        expect(isNotebookEditorWidgetId('nuke-tools-sidebar')).toBe(false);
+        expect(isNotebookEditorWidgetId('file:///workspace/a.ipynb')).toBe(false);
+    });
+
+    it('resolves the selected main-area notebook when keyboard focus is in the sidebar', async () => {
+        const uri = new URI('file:///workspace/demo.ipynb');
+        const model = createModel(uri);
+        const notebook = { id: 'notebook:file:///workspace/demo.ipynb:2', model, getResourceUri: () => uri };
+        const shell = {
+            currentWidget: { id: 'nuke-tools-sidebar', label: 'Nuke Tools' },
+            getCurrentWidget: (area: string) => (area === 'main' ? notebook : undefined)
+        };
+        expect(resolveSelectedNotebookWidget(shell)).toBe(notebook);
+        const context = await resolveSelectedNotebookContext(shell);
+        expect(context?.model).toBe(model);
+    });
+
+    it('uses only the selected main widget and never a stale focused/current notebook', () => {
+        const uri = new URI('file:///workspace/old.ipynb');
+        const oldNotebook = { id: 'notebook:file:///workspace/old.ipynb', model: createModel(uri), getResourceUri: () => uri };
+        const pythonEditor = { id: 'file:///workspace/script.py', model: undefined };
+        const terminal = { id: 'terminal-1' };
+        const otherNotebook = {
+            id: 'notebook:file:///workspace/other.ipynb',
+            model: createModel(new URI('file:///workspace/other.ipynb')),
+            getResourceUri: () => new URI('file:///workspace/other.ipynb')
+        };
+
+        for (const mainWidget of [pythonEditor, terminal]) {
+            const shell = {
+                currentWidget: oldNotebook,
+                focusedEditor: oldNotebook,
+                getCurrentWidget: (area: string) => (area === 'main' ? mainWidget : undefined)
+            };
+            expect(resolveSelectedNotebookWidget(shell)).toBeUndefined();
+        }
+
+        const shell = {
+            currentWidget: oldNotebook,
+            getCurrentWidget: (area: string) => (area === 'main' ? otherNotebook : undefined)
+        };
+        expect(resolveSelectedNotebookWidget(shell)).toBe(otherNotebook);
+    });
+
+    it('falls back to currentWidget for legacy shells without a main selection and keeps split ids distinct', () => {
+        const uri = new URI('file:///workspace/same-name.ipynb');
+        const first = { id: 'notebook:file:///workspace/a/same-name.ipynb', model: createModel(uri), getResourceUri: () => uri };
+        const second = {
+            id: 'notebook:file:///workspace/b/same-name.ipynb:1700000000000',
+            model: createModel(uri),
+            getResourceUri: () => uri
+        };
+        expect(resolveSelectedNotebookWidget({ currentWidget: first })).toBe(first);
+        expect(resolveSelectedNotebookWidget({ currentWidget: second })).toBe(second);
+        expect(resolveSelectedNotebookWidget({ currentWidget: second, getCurrentWidget: () => undefined })).toBe(second);
+        expect(resolveSelectedNotebookWidget({ currentWidget: { id: 'explorer' } })).toBeUndefined();
+        expect(resolveSelectedNotebookWidget({ currentWidget: { id: 'notebook:disposed', isDisposed: true } })).toBeUndefined();
+        expect(resolveSelectedNotebookWidget(undefined)).toBeUndefined();
     });
 });

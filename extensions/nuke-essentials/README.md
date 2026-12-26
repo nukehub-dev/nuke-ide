@@ -39,6 +39,7 @@ React components available for import by other extensions:
 A welcome panel shown on first launch with:
 
 - Quick links to common actions
+- **New Jupyter Notebook** in **Start** when Nuke Notebook is included, opening one untitled notebook without writing a workspace file
 - Contributed walkthroughs (for example **Get started with AI**), rendered inline and opened full-view from **Help → Open Walkthrough…**
 - NukeIDE tips and quotes
 - Recent projects

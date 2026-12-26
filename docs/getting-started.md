@@ -61,7 +61,7 @@ yarn start:electron
 
 NukeIDE opens and creates standard Jupyter notebooks (`.ipynb`) with the **Jupyter Notebook** editor. Notebooks use the **Notebook Workbench** interface by default, and existing `.ipynb` files open without conversion.
 
-1. Open an existing `.ipynb` file or choose **File → New → New Jupyter Notebook** (also available from the command palette and Nuke Tools). Saving an untitled notebook uses **Save As**.
+1. Open an existing `.ipynb` file or choose **File → New → New Jupyter Notebook** (also available from the command palette, the **Welcome** page's **Start** section when Nuke Notebook is included, and the **Notebook** section of Nuke Tools). Saving an untitled notebook uses **Save As**.
 2. Select a Python environment with **Select Kernel**.
 3. Run a cell or **Run All** to execute cells. Saved outputs remain readable before a kernel starts, and saving stores standard nbformat 4 `.ipynb` files.
 4. To use the stock Theia notebook layout instead, set `"nuke.notebook.interface": "classic"` in user settings or `.nuke-ide/settings.json` and reopen the notebook. Invalid preference values and Workbench render failures fall back safely to Classic.
@@ -74,7 +74,7 @@ See [Notebooks](../extensions/nuke-notebook/docs/user/notebooks.md) for Workbenc
 
 - **Configure Python**: Use the status bar or command palette (`Nuke: Switch Environment`) to select your Python environment.
 - **Run a Health Check**: Press `Ctrl+Shift+P` (or `Cmd+Shift+P`) and type `Nuke: Run Health Check`.
-- **Open Nuke Tools**: Click the tools icon in the left activity bar (or run `Nuke: Focus Tools Sidebar`) to browse and search every NukeIDE command.
+- **Open Nuke Tools**: Click the tools icon in the left activity bar (or run `Nuke: Focus Tools Sidebar`) to browse and search every NukeIDE command. Search **Run Python File**, **Run Selection**, **Ruff**, **pytest** or **Insert Analysis**, and use the **Python** or **Notebook** shortcuts for the selected editor.
 - **Take a walkthrough**: open **Help → NukeAI Walkthrough...** for the NukeAI getting-started guide (the Welcome page lists it too). It walks through enabling AI, choosing a model, and asking a first question.
 - **Explore Extensions**: Open the Explorer sidebar and look for the NukeIDE panels contributed by your installed extensions.
 

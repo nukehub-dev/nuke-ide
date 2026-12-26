@@ -33,3 +33,5 @@
 
 export const NUKE_PYTHON_DEBUG_TYPE = 'nuke-python';
 export const NUKE_PYTHON_DEBUG_LABEL = 'Nuke Python';
+export const NUKE_PYTHON_DEBUG_COMMAND_ID = 'nuke.python.debugFile';
+export const NUKE_PYTHON_DEBUG_COMMAND_LABEL = 'Debug Python File';

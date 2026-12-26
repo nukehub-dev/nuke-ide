@@ -49,6 +49,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import type {
     NukeAnalysisArtifact,
+    NukeAnalysisArtifactSelection,
     NukeAnalysisRecipe,
     NukeAnalysisRecipeCell,
     NukeAnalysisRecipeContribution,
@@ -71,6 +72,7 @@ export const OPENMC_ANALYZE_STATEPOINT_COMMAND_ID = 'nuke.openmc.analyzeStatepoi
 export const OPENMC_VERIFIED_ARTIFACT_OPEN_COMMAND_ID = 'nuke.viz.openVerifiedArtifact';
 /** Nuke Notebook's neutral insertion command; OpenMC Studio never imports nuke-notebook. */
 const NOTEBOOK_INSERT_ANALYSIS_COMMAND = 'nuke.notebook.insertAnalysis';
+const OPENMC_SELECTION_SCHEME_MESSAGE = 'Choose a workspace statepoint file for OpenMC analysis.';
 
 interface ValueQuickPickItem<T> extends QuickPickItem {
     readonly value: T;
@@ -251,6 +253,37 @@ export function openmcArtifactRevision(stat: unknown): string | undefined {
     }
     const safeMtime = typeof mtime === 'number' && Number.isFinite(mtime) && mtime >= 0 ? Math.trunc(mtime) : 0;
     return `${Math.trunc(size)}:${safeMtime}:${typeof etag === 'string' ? etag : ''}`;
+}
+
+async function buildOpenMcStatepointArtifact(selectedUri: URI, fileService: FileService | undefined): Promise<NukeAnalysisArtifact> {
+    if (selectedUri.scheme !== 'file') {
+        throw new Error(OPENMC_SELECTION_SCHEME_MESSAGE);
+    }
+    const normalizedUri = selectedUri.normalizePath();
+    const selectedPath = normalizePathString(normalizedUri.path.toString());
+    if (!isStatepointExtension(selectedPath)) {
+        throw new Error('OpenMC statepoint analysis accepts .h5 or .hdf5 statepoint artifacts only (not .h5m geometry files).');
+    }
+    if (!fileService) {
+        throw new Error('Workspace file access is unavailable; the selected statepoint file cannot be resolved.');
+    }
+    let stat: StatLike;
+    try {
+        stat = (await fileService.resolve(normalizedUri, { resolveMetadata: true })) as unknown as StatLike;
+    } catch {
+        throw new Error('The selected statepoint file could not be found in the workspace.');
+    }
+    if (!stat || stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
+        throw new Error('The selected statepoint must be a regular workspace file.');
+    }
+    const revision = openmcArtifactRevision(stat);
+    return {
+        uri: normalizedUri.toString(),
+        kind: OPENMC_STATEPOINT_ARTIFACT_KIND,
+        displayName: normalizedUri.path.base,
+        ...(typeof stat.size === 'number' && Number.isFinite(stat.size) ? { size: stat.size } : {}),
+        ...(revision ? { revision } : {})
+    };
 }
 
 function pythonString(value: string): string {
@@ -765,8 +798,26 @@ export class OpenMCNotebookRecipeContribution implements NukeAnalysisRecipeContr
                 return path !== undefined ? isStatepointExtension(path) : /\.(?:h5|hdf5)$/i.test(artifact.uri.trim().split(/[?#]/)[0]);
             },
             preview: (request) => this.preview(request),
-            revalidate: (artifact, preview) => this.revalidate(artifact, preview)
+            revalidate: (artifact, preview) => this.revalidate(artifact, preview),
+            resolveArtifact: (selection) => this.resolveArtifact(selection)
         };
+    }
+
+    protected async resolveArtifact(selection: NukeAnalysisArtifactSelection): Promise<NukeAnalysisArtifact> {
+        const raw = typeof selection?.uri === 'string' ? selection.uri.trim() : '';
+        if (!raw || !/^file:/i.test(raw)) {
+            throw new Error(OPENMC_SELECTION_SCHEME_MESSAGE);
+        }
+        let selectedUri: URI;
+        try {
+            selectedUri = new URI(raw);
+        } catch {
+            throw new Error(OPENMC_SELECTION_SCHEME_MESSAGE);
+        }
+        if (selectedUri.scheme !== 'file') {
+            throw new Error(OPENMC_SELECTION_SCHEME_MESSAGE);
+        }
+        return buildOpenMcStatepointArtifact(selectedUri, this.fileService);
     }
 
     async preview(request: NukeAnalysisRecipePreviewRequest): Promise<NukeAnalysisRecipePreview> {
@@ -1021,24 +1072,13 @@ export class OpenMCNotebookCommandContribution implements CommandContribution {
         if (!containingRoot) {
             return this.fail('Choose a statepoint file inside the open workspace so notebook insertion can verify it.');
         }
-        const uri = URI.fromFilePath(chosenPath).normalizePath();
-        let stat: StatLike;
+        const selectedUri = URI.fromFilePath(chosenPath).normalizePath();
+        let artifact: NukeAnalysisArtifact;
         try {
-            stat = (await this.fileService.resolve(uri, { resolveMetadata: true })) as unknown as StatLike;
-        } catch {
-            return this.fail('The selected statepoint file could not be found in the workspace.');
+            artifact = await buildOpenMcStatepointArtifact(selectedUri, this.fileService);
+        } catch (error) {
+            return this.fail(error instanceof Error ? error.message : 'The selected statepoint file could not be resolved for analysis.');
         }
-        if (!stat || stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
-            return this.fail('The selected statepoint must be a regular workspace file.');
-        }
-        const revision = openmcArtifactRevision(stat);
-        const artifact: NukeAnalysisArtifact = {
-            uri: uri.toString(),
-            kind: OPENMC_STATEPOINT_ARTIFACT_KIND,
-            displayName: uri.path.base,
-            ...(typeof stat.size === 'number' ? { size: stat.size } : {}),
-            ...(revision ? { revision } : {})
-        };
         try {
             await this.commands.executeCommand(NOTEBOOK_INSERT_ANALYSIS_COMMAND, {
                 recipeId: OPENMC_STATEPOINT_RECIPE_ID,

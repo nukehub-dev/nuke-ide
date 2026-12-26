@@ -46,7 +46,7 @@ The history status line reports complete or incomplete coverage, bytes read, and
 
 ## Analyze monitor series in a notebook
 
-Run **OpenFOAM: Analyze Run Series in Notebook** (`nuke.openfoam.analyzeRunInNotebook`) from the Command Palette and choose a workspace JSON or CSV monitor artifact (for example an exported history page with `series` and `samples`, or a simple `metadata` plus `series` document). The preview preserves variable, region, units, time unit, and convergence context only when present and labels incomplete coverage explicitly. Inserted standard-library JSON/CSV cells read the file as stored and include an optional plot cell only for verified numeric data; reading a monitor artifact never requires the OpenFOAM toolchain or starts a solver. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+Run **OpenFOAM: Analyze Run Series in Notebook** (`nuke.openfoam.analyzeRunInNotebook`) from the Command Palette and choose a workspace JSON or CSV monitor artifact (for example an exported history page with `series` and `samples`, or a simple `metadata` plus `series` document). The same **OpenFOAM Monitored Series** recipe and validation are available through generic **Insert Analysis** in Nuke Notebook. The preview preserves variable, region, units, time unit, and convergence context only when present and labels incomplete coverage explicitly. Inserted standard-library JSON/CSV cells read the file as stored and include an optional plot cell only for verified numeric data; reading a monitor artifact never requires the OpenFOAM toolchain or starts a solver. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
 
 ## Navigate the Results outline
 

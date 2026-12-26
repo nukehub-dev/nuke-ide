@@ -82,6 +82,7 @@ test.describe('minimal pruned browser bundle', () => {
             launcher = await launchNotebook({
                 pluginsSourceDir: preflight.pluginsSourceDir,
                 repoRoot: preflight.repoRoot,
+                requireNotebookExtension: false,
                 testOutputDir: testInfo.outputPath(),
                 prepareWorkspace: (workspace) => {
                     writeNotebook(workspace, 'minimal-read.ipynb', [
@@ -121,12 +122,23 @@ test.describe('minimal pruned browser bundle', () => {
             await expect(page.locator('.theia-notebook-main-container:visible .theia-notebook-cell')).toHaveCount(1);
             await expect(page.locator('.lm-TabBar-tabLabel', { hasText: /Untitled-notebook-1/ })).toBeVisible({ timeout: 30_000 });
 
-            // Nuke Tools has no dead Notebook section when its extension is pruned.
+            // Nuke Tools has no dead Notebook or Python sections when their
+            // extensions are pruned, and Welcome hides the optional shortcut
+            // while keeping its generic Start actions.
             await runCommand(page, 'Nuke: Focus Tools Sidebar');
             const sidebar = page.locator('#nuke-tools-sidebar');
             await expect(sidebar).toBeVisible({ timeout: 30_000 });
-            await expect(sidebar.locator('.nuke-tools-tile', { hasText: 'Nuke Notebook' })).toHaveCount(0);
+            await expect(sidebar.locator('.nuke-tools-tile', { hasText: 'Notebook' })).toHaveCount(0);
+            await expect(sidebar.locator('.nuke-tools-tile', { hasText: 'Python' })).toHaveCount(0);
             await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'New Jupyter Notebook' })).toHaveCount(0);
+            await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Run Python File' })).toHaveCount(0);
+            await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Insert Analysis' })).toHaveCount(0);
+
+            await runCommand(page, 'Welcome');
+            const start = page.locator('.gs-section-1');
+            await expect(start.locator('.gs-section-header')).toHaveText('Start');
+            await expect(start.locator('.gs-link', { hasText: /^New File/ })).toBeVisible();
+            await expect(start.locator('.gs-link', { hasText: /^New Jupyter Notebook$/ })).toHaveCount(0);
 
             const unexpectedPageErrors = filterMinimalBundlePageErrors(pageErrors);
             expect(unexpectedPageErrors, `console/page errors during minimal bundle run:\n${unexpectedPageErrors.join('\n')}`).toEqual([]);

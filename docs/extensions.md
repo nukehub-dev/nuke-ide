@@ -23,7 +23,8 @@ The foundational extension for Python environment management and shared infrastr
 Optional native scientific notebook extension for standard Jupyter `.ipynb` files.
 
 - Uses the built-in **Jupyter Notebook** editor (`jupyter-notebook`) and existing ipynb serializer; no proprietary format or conversion
-- **New Jupyter Notebook** opens one untitled portable standard notebook with a Python kernelspec hint and no kernel process, without overwriting existing files; saving uses explicit Save As
+- **New Jupyter Notebook** opens one untitled portable standard notebook with a Python kernelspec hint and no kernel process, without overwriting existing files; saving uses explicit Save As. The command is also available from the **Notebook** section of Nuke Tools and from the Welcome page's **Start** section when Nuke Notebook is included
+- **Notebook** Nuke Tools shortcuts cover environment selection, **Insert Analysis** when analysis recipes are registered, and outline navigation for the selected Classic or Workbench notebook; search finds analysis and recipe terms with prerequisite hints when recipes are unavailable
 - Target-aware local Python execution through Core's opaque interpreter targets: **Select Kernel**, workspace suggestion, readiness (`Checking`, `Notebook ready`, `Install notebook support`), explicit targeted install preview, and **Use in Active Notebook**
 - One session per open notebook model with connection-scoped ownership, split-editor sharing, interrupt, confirm-before-restart, shutdown, session list, trust checks and orphan cleanup
 - Standard cell execution, saved output and execution counts through the stock Run All toolbar and cell shortcuts; queued removed/edited cells are skipped, failed cells stop the batch
@@ -44,6 +45,7 @@ Optional native scientific notebook extension for standard Jupyter `.ipynb` file
 Optional target-aware Python development workflows independent of notebooks.
 
 - **Run Python File** and **Run Selection** execute with structured argv and the exact Core interpreter target, honoring configured arguments and streaming output to an output channel without shell quoting
+- The **Python** section of Nuke Tools surfaces run, terminal/REPL, Ruff formatting/linting, pytest and debug actions with search keywords for Ruff, pytest, interpreter and selection; saved-file shortcuts follow the selected Python editor, never a previously focused file, and unavailable rows state their prerequisite
 - Persistent selection REPL in a framed Python runner with target/workspace reuse, stop and restart
 - **Format Python Document** and **Lint Python Document** through Ruff with explicit diff/diagnostics and no forced format-on-save
 - Pytest **Discover Tests** and **Run Tests** plus a **Nuke Python (pytest)** Test Explorer controller with explicit interpreter, project root, controlled event plugin and bounded node IDs/tracebacks

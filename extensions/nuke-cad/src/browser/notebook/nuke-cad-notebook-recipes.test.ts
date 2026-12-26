@@ -46,6 +46,7 @@ import {
     NUKE_CAD_DOCUMENT_ARTIFACT_KIND,
     NUKE_CAD_DOCUMENT_RECIPE_ID,
     NUKE_CAD_DOCUMENT_RECIPE_VERSION,
+    NUKE_CAD_PREVIEW_MAX_BYTES,
     NukeCadNotebookCommandContribution,
     NukeCadNotebookRecipeContribution,
     cadArtifactRevision,
@@ -409,6 +410,113 @@ describe('CAD notebook recipes', () => {
         const [, args] = commands.executeCommand.mock.calls[0] as unknown as [string, Record<string, unknown>];
         expect(args.recipeId).toBe('nuke-cad.document');
         expect((args.artifact as Record<string, unknown>).displayName).toBe('other.nuke-cad');
+    });
+
+    it('resolves the same validated CAD artifact descriptor as the direct command', async () => {
+        const root = makeDir();
+        const docPath = path.join(root, 'bracket.nuke-cad');
+        writeFileSync(docPath, JSON.stringify(validDocument()));
+        const fileService = fakeFileService();
+        const commands = {
+            getCommand: vi.fn((): unknown => ({ id: 'nuke.notebook.insertAnalysis' })),
+            executeCommand: vi.fn(async () => ({ status: 'inserted' }))
+        };
+        const contribution = new NukeCadNotebookCommandContribution();
+        Object.assign(contribution, {
+            commands,
+            messageService: { info: vi.fn(async () => undefined), warn: vi.fn(async () => undefined) },
+            quickPickService: { show: vi.fn() },
+            fileDialogService: { showOpenDialog: vi.fn(async () => URI.fromFilePath(docPath)) },
+            fileService,
+            workspaceService: { tryGetRoots: () => [{ resource: URI.fromFilePath(root) }] },
+            documentStore: { hasDocument: false, dirty: false, uri: undefined }
+        });
+        expect((await contribution.analyzeInNotebook()).ok).toBe(true);
+        const directArtifact = (commands.executeCommand.mock.calls[0] as unknown as [string, { artifact: unknown }])[1].artifact;
+        const { recipe } = registeredRecipe({ fileService });
+        const resolved = await recipe.resolveArtifact!({
+            uri: URI.fromFilePath(docPath).toString(),
+            displayName: 'bracket.nuke-cad'
+        });
+        expect(resolved).toEqual(directArtifact);
+        expect(resolved).toEqual({
+            uri: URI.fromFilePath(docPath).normalizePath().toString(),
+            kind: NUKE_CAD_DOCUMENT_ARTIFACT_KIND,
+            displayName: 'bracket.nuke-cad',
+            size: statSync(docPath).size,
+            revision: expect.any(String)
+        });
+        const lastResolveCall = fileService.resolve.mock.calls[fileService.resolve.mock.calls.length - 1] as unknown as
+            [URI, { resolveMetadata?: boolean }?] | undefined;
+        expect(lastResolveCall?.[0].toString()).toBe(URI.fromFilePath(docPath).normalizePath().toString());
+        expect(lastResolveCall?.[1]).toEqual({ resolveMetadata: true });
+    });
+
+    it('rejects unsupported, missing, symlinked, non-file, oversized and non-file-URI selections in the resolver', async () => {
+        const root = makeDir();
+        const docPath = path.join(root, 'bracket.nuke-cad');
+        writeFileSync(docPath, JSON.stringify(validDocument()));
+        const scriptPath = path.join(root, 'model.py');
+        writeFileSync(scriptPath, 'print(1)');
+        const missingPath = path.join(root, 'missing.nuke-cad');
+        const { recipe } = registeredRecipe();
+        await expect(recipe.resolveArtifact!({ uri: URI.fromFilePath(scriptPath).toString() })).rejects.toThrow('.nuke-cad');
+        await expect(recipe.resolveArtifact!({ uri: URI.fromFilePath(missingPath).toString() })).rejects.toThrow('could not be found');
+        await expect(recipe.resolveArtifact!({ uri: 'http://example.com/bracket.nuke-cad' })).rejects.toThrow('Choose a saved .nuke-cad');
+        await expect(recipe.resolveArtifact!({ uri: 'not a uri' })).rejects.toThrow('Choose a saved .nuke-cad');
+        await expect(recipe.resolveArtifact!({ uri: '' })).rejects.toThrow('Choose a saved .nuke-cad');
+
+        const symlinkService = fakeFileService();
+        symlinkService.resolve.mockImplementation(async (uri: URI) => ({ ...statLike(uri.path.toString()), isSymbolicLink: true }));
+        await expect(
+            registeredRecipe({ fileService: symlinkService }).recipe.resolveArtifact!({ uri: URI.fromFilePath(docPath).toString() })
+        ).rejects.toThrow('regular workspace file');
+
+        const directoryPath = path.join(root, 'folder.nuke-cad');
+        mkdirSync(directoryPath);
+        await expect(registeredRecipe().recipe.resolveArtifact!({ uri: URI.fromFilePath(directoryPath).toString() })).rejects.toThrow(
+            'regular workspace file'
+        );
+
+        const nonFileService = fakeFileService();
+        nonFileService.resolve.mockImplementation(async (uri: URI) => ({
+            ...statLike(uri.path.toString()),
+            isFile: false,
+            isDirectory: false
+        }));
+        await expect(
+            registeredRecipe({ fileService: nonFileService }).recipe.resolveArtifact!({ uri: URI.fromFilePath(docPath).toString() })
+        ).rejects.toThrow('regular workspace file');
+
+        const oversizeService = fakeFileService();
+        oversizeService.resolve.mockImplementation(async (uri: URI) => ({
+            ...statLike(uri.path.toString()),
+            size: NUKE_CAD_PREVIEW_MAX_BYTES + 1
+        }));
+        await expect(
+            registeredRecipe({ fileService: oversizeService }).recipe.resolveArtifact!({ uri: URI.fromFilePath(docPath).toString() })
+        ).rejects.toThrow('preview limit');
+    });
+
+    it('rejects resolver calls without file access and preserves the dirty active document refusal', async () => {
+        const root = makeDir();
+        const docPath = path.join(root, 'bracket.nuke-cad');
+        writeFileSync(docPath, JSON.stringify(validDocument()));
+        const contribution = new NukeCadNotebookRecipeContribution();
+        let recipe: NukeAnalysisRecipe | undefined;
+        contribution.registerAnalysisRecipes({
+            register(value: NukeAnalysisRecipe) {
+                recipe = value;
+            }
+        } as never);
+        await expect(recipe!.resolveArtifact!({ uri: URI.fromFilePath(docPath).toString() })).rejects.toThrow('file access is unavailable');
+
+        const dirty = registeredRecipe({
+            documentStore: { hasDocument: true, dirty: true, uri: URI.fromFilePath(docPath).toString() }
+        }).recipe;
+        await expect(dirty.resolveArtifact!({ uri: URI.fromFilePath(docPath).toString() })).rejects.toThrow(
+            'The active CAD document has unsaved changes. Save it explicitly first so the notebook report reads the saved file snapshot instead of stale contents; nothing was saved or inserted.'
+        );
     });
 
     it('does nothing without Nuke Notebook and rejects outside-workspace or script selections', async () => {

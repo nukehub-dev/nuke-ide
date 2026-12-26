@@ -47,6 +47,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import type {
     NukeAnalysisArtifact,
+    NukeAnalysisArtifactSelection,
     NukeAnalysisRecipe,
     NukeAnalysisRecipeCell,
     NukeAnalysisRecipeContribution,
@@ -1229,6 +1230,45 @@ async function readBoundedMonitor(
     return { text, stat, format: path.toLowerCase().endsWith('.csv') ? 'csv' : 'json' };
 }
 
+/** Validate an explicitly selected local monitor file and build its analysis artifact descriptor. */
+export async function buildOpenFoamMonitorArtifact(selectedUri: URI, fileService: FileService | undefined): Promise<NukeAnalysisArtifact> {
+    if (selectedUri.scheme !== 'file') {
+        throw new Error('Choose a workspace JSON or CSV monitor artifact for OpenFOAM analysis.');
+    }
+    const path = normalizePathString(selectedUri.path.toString());
+    if (!isMonitorExtension(path)) {
+        throw new Error('OpenFOAM monitored-series analysis accepts .json or .csv artifacts only.');
+    }
+    if (!fileService) {
+        throw new Error('Workspace file access is unavailable for this analysis preview.');
+    }
+    let stat: StatLike;
+    try {
+        stat = (await fileService.resolve(selectedUri, { resolveMetadata: true })) as unknown as StatLike;
+    } catch {
+        throw new Error('The selected monitor artifact could not be found in the workspace.');
+    }
+    if (!stat || typeof stat !== 'object') {
+        throw new Error('The selected monitor artifact could not be found in the workspace.');
+    }
+    if (stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
+        throw new Error('The selected monitor artifact must be a regular workspace file.');
+    }
+    if (typeof stat.size === 'number' && stat.size > OPENFOAM_MONITOR_PREVIEW_MAX_BYTES) {
+        throw new Error(
+            `The selected monitor artifact is larger than the ${OPENFOAM_MONITOR_PREVIEW_MAX_BYTES} byte analysis preview limit.`
+        );
+    }
+    const revision = openfoamArtifactRevision(stat);
+    return {
+        uri: selectedUri.normalizePath().toString(),
+        kind: OPENFOAM_MONITOR_ARTIFACT_KIND,
+        displayName: selectedUri.path.base,
+        ...(typeof stat.size === 'number' && Number.isFinite(stat.size) && stat.size >= 0 ? { size: stat.size } : {}),
+        ...(revision ? { revision } : {})
+    };
+}
+
 /** Reviewed recipe contribution for OpenFOAM monitored-series artifacts. */
 @injectable()
 export class OpenFOAMNotebookRecipeContribution implements NukeAnalysisRecipeContribution {
@@ -1254,8 +1294,26 @@ export class OpenFOAMNotebookRecipeContribution implements NukeAnalysisRecipeCon
                 return path !== undefined ? isMonitorExtension(path) : /\.(?:json|csv)$/i.test(artifact.uri.trim().split(/[?#]/)[0]);
             },
             preview: (request) => this.preview(request),
+            resolveArtifact: (selection) => this.resolveArtifact(selection),
             revalidate: (artifact, preview) => this.revalidate(artifact, preview)
         };
+    }
+
+    protected async resolveArtifact(selection: NukeAnalysisArtifactSelection): Promise<NukeAnalysisArtifact> {
+        const rawUri = typeof selection?.uri === 'string' ? selection.uri.trim() : '';
+        if (!rawUri) {
+            throw new Error('Choose a workspace JSON or CSV monitor artifact for OpenFOAM analysis.');
+        }
+        let selectedUri: URI;
+        try {
+            selectedUri = new URI(rawUri);
+        } catch {
+            throw new Error('Choose a workspace JSON or CSV monitor artifact for OpenFOAM analysis.');
+        }
+        if (selectedUri.scheme !== 'file') {
+            throw new Error('Choose a workspace JSON or CSV monitor artifact for OpenFOAM analysis.');
+        }
+        return buildOpenFoamMonitorArtifact(selectedUri, this.fileService);
     }
 
     async preview(request: NukeAnalysisRecipePreviewRequest): Promise<NukeAnalysisRecipePreview> {
@@ -1416,29 +1474,12 @@ export class OpenFOAMNotebookCommandContribution implements CommandContribution 
         if (!containingRoot) {
             return this.fail('Choose a monitor artifact inside the open workspace so notebook insertion can verify it.');
         }
-        let stat: StatLike;
+        let artifact: NukeAnalysisArtifact;
         try {
-            stat = (await this.fileService.resolve(selectedUri, { resolveMetadata: true })) as unknown as StatLike;
-        } catch {
-            return this.fail('The selected monitor artifact could not be found in the workspace.');
+            artifact = await buildOpenFoamMonitorArtifact(selectedUri, this.fileService);
+        } catch (error) {
+            return this.fail(error instanceof Error ? error.message : 'The selected monitor artifact could not be analyzed.');
         }
-        if (!stat || stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
-            return this.fail('The selected monitor artifact must be a regular workspace file.');
-        }
-        if (typeof stat.size === 'number' && stat.size > OPENFOAM_MONITOR_PREVIEW_MAX_BYTES) {
-            return this.fail(
-                `The selected monitor artifact is larger than the ${OPENFOAM_MONITOR_PREVIEW_MAX_BYTES} byte analysis preview limit.`
-            );
-        }
-        const revision = openfoamArtifactRevision(stat);
-        const canonicalUri = selectedUri.normalizePath().toString();
-        const artifact: NukeAnalysisArtifact = {
-            uri: canonicalUri,
-            kind: OPENFOAM_MONITOR_ARTIFACT_KIND,
-            displayName: selectedUri.path.base,
-            ...(typeof stat.size === 'number' ? { size: stat.size } : {}),
-            ...(revision ? { revision } : {})
-        };
         try {
             await this.commands.executeCommand(NOTEBOOK_INSERT_ANALYSIS_COMMAND, {
                 recipeId: OPENFOAM_MONITOR_RECIPE_ID,

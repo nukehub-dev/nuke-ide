@@ -50,6 +50,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import type {
     NukeAnalysisArtifact,
+    NukeAnalysisArtifactSelection,
     NukeAnalysisRecipe,
     NukeAnalysisRecipeCell,
     NukeAnalysisRecipeContribution,
@@ -84,6 +85,9 @@ const MAX_WARNING_LENGTH = 240;
 const MAX_LISTED_PARAMETERS = 200;
 const MAX_LISTED_BODIES = 100;
 const MAX_LISTED_SOLIDS = 50;
+const CAD_SELECTION_SCHEME_MESSAGE = 'Choose a saved .nuke-cad workspace document for analysis.';
+const CAD_DIRTY_ACTIVE_DOCUMENT_MESSAGE =
+    'The active CAD document has unsaved changes. Save it explicitly first so the notebook report reads the saved file snapshot instead of stale contents; nothing was saved or inserted.';
 
 interface ValueQuickPickItem<T> extends QuickPickItem {
     readonly value: T;
@@ -123,6 +127,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function boundWarning(text: string): string {
     const trimmed = text.trim();
     return trimmed.length > MAX_WARNING_LENGTH ? `${trimmed.slice(0, MAX_WARNING_LENGTH - 3)}...` : trimmed;
+}
+
+function boundFailureMessage(message: string): string {
+    return message.length > 240 ? `${message.slice(0, 237)}...` : message;
 }
 
 function normalizePathString(path: string): string {
@@ -269,6 +277,40 @@ export function cadArtifactRevision(stat: unknown): string | undefined {
     }
     const safeMtime = typeof mtime === 'number' && Number.isFinite(mtime) && mtime >= 0 ? Math.trunc(mtime) : 0;
     return `${Math.trunc(size)}:${safeMtime}:${typeof etag === 'string' ? etag : ''}`;
+}
+
+async function buildNukeCadDocumentArtifact(selectedUri: URI, fileService: FileService | undefined): Promise<NukeAnalysisArtifact> {
+    if (selectedUri.scheme !== 'file') {
+        throw new Error(CAD_SELECTION_SCHEME_MESSAGE);
+    }
+    const normalizedUri = selectedUri.normalizePath();
+    const selectedPath = normalizePathString(normalizedUri.path.toString());
+    if (!isNukeCadDocumentPath(selectedPath)) {
+        throw new Error('CAD model analysis accepts saved .nuke-cad documents only; model scripts are not run or analyzed.');
+    }
+    if (!fileService) {
+        throw new Error('Workspace file access is unavailable; the selected .nuke-cad document cannot be resolved.');
+    }
+    let stat: StatLike;
+    try {
+        stat = (await fileService.resolve(normalizedUri, { resolveMetadata: true })) as unknown as StatLike;
+    } catch {
+        throw new Error('The selected .nuke-cad document could not be found in the workspace.');
+    }
+    if (!stat || stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
+        throw new Error('The selected .nuke-cad document must be a regular workspace file.');
+    }
+    if (typeof stat.size === 'number' && stat.size > NUKE_CAD_PREVIEW_MAX_BYTES) {
+        throw new Error(`The selected .nuke-cad document is larger than the ${NUKE_CAD_PREVIEW_MAX_BYTES} byte preview limit.`);
+    }
+    const revision = cadArtifactRevision(stat);
+    return {
+        uri: normalizedUri.toString(),
+        kind: NUKE_CAD_DOCUMENT_ARTIFACT_KIND,
+        displayName: normalizedUri.path.base,
+        ...(typeof stat.size === 'number' && Number.isFinite(stat.size) ? { size: stat.size } : {}),
+        ...(revision ? { revision } : {})
+    };
 }
 
 function pythonString(value: string): string {
@@ -853,8 +895,29 @@ export class NukeCadNotebookRecipeContribution implements NukeAnalysisRecipeCont
                 return path !== undefined ? isNukeCadDocumentPath(path) : /\.nuke-cad$/i.test(artifact.uri.trim().split(/[?#]/)[0]);
             },
             preview: (request) => this.preview(request),
-            revalidate: (artifact, preview) => this.revalidate(artifact, preview)
+            revalidate: (artifact, preview) => this.revalidate(artifact, preview),
+            resolveArtifact: (selection) => this.resolveArtifact(selection)
         };
+    }
+
+    protected async resolveArtifact(selection: NukeAnalysisArtifactSelection): Promise<NukeAnalysisArtifact> {
+        if (this.documentStore?.hasDocument === true && this.documentStore.dirty === true) {
+            throw new Error(boundFailureMessage(CAD_DIRTY_ACTIVE_DOCUMENT_MESSAGE));
+        }
+        const raw = typeof selection?.uri === 'string' ? selection.uri.trim() : '';
+        if (!raw || !/^file:/i.test(raw)) {
+            throw new Error(CAD_SELECTION_SCHEME_MESSAGE);
+        }
+        let selectedUri: URI;
+        try {
+            selectedUri = new URI(raw);
+        } catch {
+            throw new Error(CAD_SELECTION_SCHEME_MESSAGE);
+        }
+        if (selectedUri.scheme !== 'file') {
+            throw new Error(CAD_SELECTION_SCHEME_MESSAGE);
+        }
+        return buildNukeCadDocumentArtifact(selectedUri, this.fileService);
     }
 
     async preview(request: NukeAnalysisRecipePreviewRequest): Promise<NukeAnalysisRecipePreview> {
@@ -1011,9 +1074,7 @@ export class NukeCadNotebookCommandContribution implements CommandContribution {
             return { ok: false, status: 'unavailable', message };
         }
         if (this.documentStore?.hasDocument === true && this.documentStore.dirty === true) {
-            return this.fail(
-                'The active CAD document has unsaved changes. Save it explicitly first so the notebook report reads the saved file snapshot instead of stale contents; nothing was saved or inserted.'
-            );
+            return this.fail(CAD_DIRTY_ACTIVE_DOCUMENT_MESSAGE);
         }
         const roots = this.workspaceRoots();
         if (roots.length === 0) {
@@ -1086,24 +1147,15 @@ export class NukeCadNotebookCommandContribution implements CommandContribution {
         if (!containingRoot) {
             return this.fail('Choose a .nuke-cad document inside the open workspace so notebook insertion can verify it.');
         }
-        const uri = URI.fromFilePath(chosenPath).normalizePath();
-        let stat: StatLike;
+        const selectedUri = URI.fromFilePath(chosenPath).normalizePath();
+        let artifact: NukeAnalysisArtifact;
         try {
-            stat = (await this.fileService.resolve(uri, { resolveMetadata: true })) as unknown as StatLike;
-        } catch {
-            return this.fail('The selected .nuke-cad document could not be found in the workspace.');
+            artifact = await buildNukeCadDocumentArtifact(selectedUri, this.fileService);
+        } catch (error) {
+            return this.fail(
+                error instanceof Error ? error.message : 'The selected .nuke-cad document could not be resolved for analysis.'
+            );
         }
-        if (!stat || stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
-            return this.fail('The selected .nuke-cad document must be a regular workspace file.');
-        }
-        const revision = cadArtifactRevision(stat);
-        const artifact: NukeAnalysisArtifact = {
-            uri: uri.toString(),
-            kind: NUKE_CAD_DOCUMENT_ARTIFACT_KIND,
-            displayName: uri.path.base,
-            ...(typeof stat.size === 'number' ? { size: stat.size } : {}),
-            ...(revision ? { revision } : {})
-        };
         try {
             await this.commands.executeCommand(NOTEBOOK_INSERT_ANALYSIS_COMMAND, {
                 recipeId: NUKE_CAD_DOCUMENT_RECIPE_ID,
@@ -1153,7 +1205,7 @@ export class NukeCadNotebookCommandContribution implements CommandContribution {
     }
 
     protected async fail(message: string): Promise<NukeCadNotebookCommandOutcome> {
-        const bounded = message.length > 240 ? `${message.slice(0, 237)}...` : message;
+        const bounded = boundFailureMessage(message);
         await this.messageService.warn(bounded);
         return { ok: false, status: 'error', message: bounded };
     }

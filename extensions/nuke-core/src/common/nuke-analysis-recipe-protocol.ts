@@ -52,6 +52,81 @@ export interface NukeAnalysisArtifact {
     displayName?: string;
 }
 
+/** Explicitly selected local file offered to a recipe's domain resolver. */
+export interface NukeAnalysisArtifactSelection {
+    /** Canonical `file:` URI of the workspace file chosen by the user. */
+    readonly uri: string;
+    /** Display basename observed from the selected URI. */
+    readonly displayName?: string;
+}
+
+/**
+ * Domain-owned adapter from an explicitly chosen local file to a validated
+ * artifact descriptor. Resolvers may inspect and canonicalize the selected
+ * file, but must keep the same path and must not open dialogs, execute code,
+ * install packages or perform insertion.
+ */
+export type NukeAnalysisArtifactResolver = (
+    selection: NukeAnalysisArtifactSelection
+) => Promise<NukeAnalysisArtifact | undefined> | NukeAnalysisArtifact | undefined;
+
+export type NukeAnalysisArtifactDescriptorResult =
+    { readonly ok: true; readonly artifact: NukeAnalysisArtifact } | { readonly ok: false; readonly reason: string };
+
+/** Validate and normalize a resolver-produced artifact descriptor. */
+export function validateAnalysisArtifactDescriptor(value: unknown): NukeAnalysisArtifactDescriptorResult {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return { ok: false, reason: 'Analysis artifact descriptor must be an object.' };
+    }
+    const raw = value as Record<string, unknown>;
+    const uri = typeof raw.uri === 'string' ? raw.uri.trim() : '';
+    const kind = typeof raw.kind === 'string' ? raw.kind.trim() : '';
+    if (!uri || uri.length > 4_096) {
+        return { ok: false, reason: 'Analysis artifact uri must be a non-empty string.' };
+    }
+    if (!kind || kind.length > 200) {
+        return { ok: false, reason: 'Analysis artifact kind must be a non-empty string.' };
+    }
+    let revision: string | undefined;
+    if (raw.revision !== undefined) {
+        if (typeof raw.revision !== 'string') {
+            return { ok: false, reason: 'Analysis artifact revision must be a string when present.' };
+        }
+        const trimmed = raw.revision.trim();
+        if (!trimmed || trimmed.length > 512) {
+            return { ok: false, reason: 'Analysis artifact revision must be a non-empty bounded string.' };
+        }
+        revision = trimmed;
+    }
+    let size: number | undefined;
+    if (raw.size !== undefined) {
+        if (typeof raw.size !== 'number' || !Number.isFinite(raw.size) || raw.size < 0) {
+            return { ok: false, reason: 'Analysis artifact size must be a non-negative finite number when present.' };
+        }
+        size = raw.size;
+    }
+    let displayName: string | undefined;
+    if (raw.displayName !== undefined) {
+        if (typeof raw.displayName !== 'string') {
+            return { ok: false, reason: 'Analysis artifact displayName must be a string when present.' };
+        }
+        const trimmed = raw.displayName.trim();
+        if (trimmed) {
+            displayName = trimmed.length > 300 ? trimmed.slice(0, 300) : trimmed;
+        }
+    }
+    return {
+        ok: true,
+        artifact: {
+            uri,
+            kind,
+            ...(revision !== undefined ? { revision } : {}),
+            ...(size !== undefined ? { size } : {}),
+            ...(displayName !== undefined ? { displayName } : {})
+        }
+    };
+}
+
 export interface NukeAnalysisRecipeCell {
     kind: 'markdown' | 'code';
     source: string;
@@ -89,6 +164,8 @@ export interface NukeAnalysisRecipe {
     readonly ownerExtension: string;
     canHandle(artifact: NukeAnalysisArtifact): boolean;
     preview(request: NukeAnalysisRecipePreviewRequest): Promise<NukeAnalysisRecipePreview>;
+    /** Optional domain-owned selection adapter for generic file-picker invocations. */
+    resolveArtifact?: NukeAnalysisArtifactResolver;
     /** Optional re-check before insertion; return false when the artifact changed. */
     revalidate?(artifact: NukeAnalysisArtifact, preview: NukeAnalysisRecipePreview): Promise<boolean>;
 }

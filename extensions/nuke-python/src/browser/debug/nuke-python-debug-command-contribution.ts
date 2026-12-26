@@ -37,6 +37,7 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { Command, CommandContribution, CommandRegistry, MenuContribution, MenuModelRegistry } from '@theia/core/lib/common';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { EditorManager, EditorWidget, EDITOR_CONTEXT_MENU } from '@theia/editor/lib/browser';
@@ -53,11 +54,12 @@ import {
     isPythonDocument,
     NUKE_PYTHON_COMMAND_CATEGORY
 } from '../commands/nuke-python-command-model';
-import { NUKE_PYTHON_DEBUG_TYPE } from '../../common/nuke-python-debug';
+import { resolveSelectedMainEditor } from '../nuke-python-editor-target';
+import { NUKE_PYTHON_DEBUG_COMMAND_ID, NUKE_PYTHON_DEBUG_COMMAND_LABEL, NUKE_PYTHON_DEBUG_TYPE } from '../../common/nuke-python-debug';
 
 export const NUKE_PYTHON_DEBUG_COMMAND: Command = {
-    id: 'nuke.python.debugFile',
-    label: 'Debug Python File',
+    id: NUKE_PYTHON_DEBUG_COMMAND_ID,
+    label: NUKE_PYTHON_DEBUG_COMMAND_LABEL,
     category: NUKE_PYTHON_COMMAND_CATEGORY
 };
 
@@ -70,6 +72,9 @@ interface ActivePythonFile {
 export class NukePythonDebugCommandContribution implements CommandContribution, MenuContribution, TabBarToolbarContribution {
     @inject(EditorManager)
     protected readonly editorManager: EditorManager;
+
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
 
     @inject(MessageService)
     protected readonly messageService: MessageService;
@@ -114,7 +119,7 @@ export class NukePythonDebugCommandContribution implements CommandContribution, 
     }
 
     protected getActivePythonFile(): { ok: true; file: ActivePythonFile } | { ok: false; error: string } {
-        const editorWidget = this.editorManager.currentEditor ?? this.editorManager.activeEditor;
+        const editorWidget = resolveSelectedMainEditor(this.shell, this.editorManager) as EditorWidget | undefined;
         if (!editorWidget) {
             return { ok: false, error: 'Open a Python file first.' };
         }

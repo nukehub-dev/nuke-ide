@@ -40,6 +40,7 @@ import type { NukeAnalysisRecipe, NukeAnalysisRecipePreviewRequest } from 'nuke-
 import {
     FESTIM_ANALYZE_RUN_COMMAND,
     FESTIM_ANALYZE_RUN_COMMAND_ID,
+    FESTIM_CSV_PREVIEW_MAX_BYTES,
     FESTIM_OUTPUT_CSV_ARTIFACT_KIND,
     FESTIM_OUTPUT_CSV_RECIPE_ID,
     FESTIM_OUTPUT_CSV_RECIPE_VERSION,
@@ -96,9 +97,9 @@ function makeRecipe(fileService: ReturnType<typeof fakeFileService> = fakeFileSe
     return contribution;
 }
 
-function registeredRecipe(): NukeAnalysisRecipe {
+function registeredRecipe(fileService: ReturnType<typeof fakeFileService> = fakeFileService()): NukeAnalysisRecipe {
     let recipe: NukeAnalysisRecipe | undefined;
-    makeRecipe().registerAnalysisRecipes({
+    makeRecipe(fileService).registerAnalysisRecipes({
         register(value: NukeAnalysisRecipe) {
             recipe = value;
         }
@@ -107,6 +108,24 @@ function registeredRecipe(): NukeAnalysisRecipe {
         throw new Error('recipe was not registered');
     }
     return recipe;
+}
+
+function makeCommand(root: string, selected: URI | undefined, fileService = fakeFileService()) {
+    const commands = {
+        getCommand: vi.fn((): unknown => ({ id: 'nuke.notebook.insertAnalysis' })),
+        executeCommand: vi.fn(async () => ({ status: 'inserted' }))
+    };
+    const messageService = { info: vi.fn(async () => undefined), warn: vi.fn(async () => undefined) };
+    const fileDialogService = { showOpenDialog: vi.fn(async () => selected) };
+    const contribution = new FestimNotebookCommandContribution();
+    Object.assign(contribution, {
+        commands,
+        messageService,
+        fileDialogService,
+        fileService,
+        workspaceService: { tryGetRoots: () => [{ resource: URI.fromFilePath(root) }] }
+    });
+    return { contribution, commands, messageService, fileDialogService };
 }
 
 function makeArtifact(filePath: string, overrides: Partial<{ revision: string; size: number; displayName: string }> = {}) {
@@ -310,6 +329,88 @@ describe('FESTIM notebook recipes', () => {
         const cancelled = await contribution.analyzeRunInNotebook();
         expect(cancelled.status).toBe('cancelled');
         expect(commands.executeCommand).not.toHaveBeenCalled();
+    });
+
+    it('resolves the same validated artifact as the direct command with a normalized file URI', async () => {
+        const root = makeDir();
+        const csvPath = path.join(root, 'run.csv');
+        writeFileSync(csvPath, 'time,value\n0,1\n1,2\n');
+        const selectedUri = new URI(`file://${root}/./run.csv`);
+        const fileService = fakeFileService();
+        const recipe = registeredRecipe(fileService);
+        const resolver = recipe.resolveArtifact;
+        if (!resolver) {
+            throw new Error('recipe did not expose resolveArtifact');
+        }
+        const resolved = await resolver({ uri: selectedUri.toString(), displayName: 'ignored.csv' });
+        expect(resolved).toMatchObject({
+            uri: URI.fromFilePath(csvPath).toString(),
+            kind: FESTIM_OUTPUT_CSV_ARTIFACT_KIND,
+            displayName: 'run.csv',
+            size: statSync(csvPath).size,
+            revision: expect.any(String)
+        });
+        expect(resolved?.uri).not.toBe(selectedUri.toString());
+        const { contribution, commands } = makeCommand(root, selectedUri, fileService);
+        const result = await contribution.analyzeRunInNotebook();
+        expect(result.ok).toBe(true);
+        const [, args] = commands.executeCommand.mock.calls[0] as unknown as [string, Record<string, unknown>];
+        expect(args.artifact).toStrictEqual(resolved);
+    });
+
+    it('resolves only file: CSV selections and rejects invalid suffixes, non-file schemes and missing files', async () => {
+        const root = makeDir();
+        const recipe = registeredRecipe();
+        const resolver = recipe.resolveArtifact;
+        if (!resolver) {
+            throw new Error('recipe did not expose resolveArtifact');
+        }
+        const upper = path.join(root, 'UPPER.CSV');
+        writeFileSync(upper, 'time,value\n0,1\n');
+        expect((await resolver({ uri: URI.fromFilePath(upper).toString() }))?.displayName).toBe('UPPER.CSV');
+        const txt = path.join(root, 'notes.txt');
+        writeFileSync(txt, 'not csv');
+        await expect(resolver({ uri: URI.fromFilePath(txt).toString() })).rejects.toThrow('.csv');
+        await expect(resolver({ uri: 'https://example.com/run.csv' })).rejects.toThrow('workspace CSV');
+        await expect(resolver({ uri: '   ' })).rejects.toThrow('workspace CSV');
+        await expect(resolver({ uri: URI.fromFilePath(path.join(root, 'missing.csv')).toString() })).rejects.toThrow('could not be found');
+    });
+
+    it('rejects symlinked, directory and oversized resolver selections', async () => {
+        const root = makeDir();
+        const csvPath = path.join(root, 'run.csv');
+        writeFileSync(csvPath, 'time,value\n0,1\n');
+        const fileService = fakeFileService();
+        const recipe = registeredRecipe(fileService);
+        const resolver = recipe.resolveArtifact;
+        if (!resolver) {
+            throw new Error('recipe did not expose resolveArtifact');
+        }
+        const baseStat = statLike(csvPath);
+        const uri = URI.fromFilePath(csvPath).toString();
+        fileService.resolve.mockResolvedValueOnce({ ...baseStat, isSymbolicLink: true });
+        await expect(resolver({ uri })).rejects.toThrow('regular workspace file');
+        fileService.resolve.mockResolvedValueOnce({ ...baseStat, isDirectory: true, isFile: false });
+        await expect(resolver({ uri })).rejects.toThrow('regular workspace file');
+        fileService.resolve.mockResolvedValueOnce({ ...baseStat, size: FESTIM_CSV_PREVIEW_MAX_BYTES + 1 });
+        await expect(resolver({ uri })).rejects.toThrow('preview limit');
+    });
+
+    it('rejects resolver selections when workspace file access is unavailable', async () => {
+        const root = makeDir();
+        const csvPath = path.join(root, 'run.csv');
+        writeFileSync(csvPath, 'time,value\n0,1\n');
+        let recipe: NukeAnalysisRecipe | undefined;
+        new FestimNotebookRecipeContribution().registerAnalysisRecipes({
+            register(value: NukeAnalysisRecipe) {
+                recipe = value;
+            }
+        } as never);
+        const resolver = recipe?.resolveArtifact;
+        if (!resolver) {
+            throw new Error('recipe did not expose resolveArtifact');
+        }
+        await expect(resolver({ uri: URI.fromFilePath(csvPath).toString() })).rejects.toThrow('Workspace file access is unavailable');
     });
 
     it('rejects selections outside the workspace, non-CSV files and invalid CSV content', async () => {

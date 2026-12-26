@@ -46,6 +46,9 @@ import { WalkthroughService } from '@theia/getting-started/lib/browser/walkthrou
 import { QuoteService, Quote } from '../../common/quote-protocol';
 import { Logo } from '../../theme/browser/components';
 
+/** Optional nuke-notebook command; the Welcome shortcut is hidden when it is not registered. */
+const NEW_JUPYTER_NOTEBOOK_COMMAND = 'nuke.notebook.newJupyterNotebook';
+
 /** Shown until the backend quote RPC connects, so the Welcome page never starts blank. */
 const DEFAULT_QUOTE: Quote = {
     text: 'Nothing in life is to be feared, it is only to be understood. Now is the time to understand more, so that we may fear less.',
@@ -322,6 +325,21 @@ export class GettingStartedWidget extends ReactWidget {
             </div>
         );
 
+        const newNotebook = this.isNewNotebookAvailable() && (
+            <div className="gs-action-container">
+                <a
+                    role={'button'}
+                    tabIndex={0}
+                    className="gs-link"
+                    onClick={this.doNewJupyterNotebook}
+                    onKeyDown={this.doNewJupyterNotebookEnter}
+                >
+                    <span className={`${codicon('notebook')} gs-link-icon`} aria-hidden="true" />
+                    {nls.localizeByDefault('New Jupyter Notebook')}
+                </a>
+            </div>
+        );
+
         const open = requireSingleOpen && (
             <div className="gs-action-container">
                 <a role={'button'} tabIndex={0} className="gs-link" onClick={this.doOpen} onKeyDown={this.doOpenEnter}>
@@ -365,6 +383,7 @@ export class GettingStartedWidget extends ReactWidget {
                     {nls.localizeByDefault('Start')}
                 </h3>
                 {createFile}
+                {newNotebook}
                 {open}
                 {openFile}
                 {openFolder}
@@ -561,6 +580,27 @@ export class GettingStartedWidget extends ReactWidget {
     protected doCreateFileEnter = (e: React.KeyboardEvent) => {
         if (this.isEnterKey(e)) {
             this.doCreateFile();
+        }
+    };
+
+    protected isNewNotebookAvailable(): boolean {
+        return (
+            this.commandRegistry.getCommand(NEW_JUPYTER_NOTEBOOK_COMMAND) !== undefined &&
+            this.commandRegistry.isEnabled(NEW_JUPYTER_NOTEBOOK_COMMAND)
+        );
+    }
+
+    /**
+     * Trigger the optional New Jupyter Notebook command when its extension is present.
+     */
+    protected doNewJupyterNotebook = () => {
+        if (this.isNewNotebookAvailable()) {
+            void this.commandRegistry.executeCommand(NEW_JUPYTER_NOTEBOOK_COMMAND);
+        }
+    };
+    protected doNewJupyterNotebookEnter = (e: React.KeyboardEvent) => {
+        if (this.isEnterKey(e)) {
+            this.doNewJupyterNotebook();
         }
     };
 

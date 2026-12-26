@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import * as fs from 'fs';
 import { collectErrors, runCommand, waitForWorkbench } from './helpers';
 
 /**
@@ -47,4 +48,38 @@ test('Welcome page renders the Nuke layout without duplicate registrations', asy
 
     expect(duplicateWarnings).toEqual([]);
     expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+});
+
+test('Welcome offers New Jupyter Notebook and opens one untitled notebook without writing workspace files', async ({ page }) => {
+    const errors = collectErrors(page);
+    const workspaceEntries = fs.readdirSync(process.cwd()).sort();
+
+    await page.goto('/');
+    await waitForWorkbench(page);
+    await runCommand(page, 'Welcome');
+
+    const start = page.locator('.gs-section-1');
+    await expect(start.locator('.gs-section-header')).toHaveText('Start');
+    await expect(start.locator('.gs-link', { hasText: /^New File/ })).toBeVisible();
+    await expect(start.locator('.gs-link', { hasText: /^Open$/ })).toBeVisible();
+    await expect(start.locator('.gs-link', { hasText: /^Open Workspace$/ })).toBeVisible();
+    const newNotebook = start.locator('.gs-link', { hasText: /^New Jupyter Notebook$/ });
+    await expect(newNotebook).toHaveCount(1);
+    await expect(newNotebook).toBeVisible();
+
+    await newNotebook.click();
+
+    const notebook = page.locator('.theia-notebook-main-container:visible');
+    await expect(notebook).toHaveCount(1, { timeout: 60_000 });
+    await expect(page.locator('.lm-TabBar-tabLabel', { hasText: /^Untitled-notebook-1\.ipynb$/ })).toBeVisible({
+        timeout: 30_000
+    });
+    await expect(page.locator('.lm-TabBar-tabLabel', { hasText: /^Untitled-notebook-\d+\.ipynb$/ })).toHaveCount(1);
+    await expect(notebook.locator('.theia-notebook-cell')).toHaveCount(1);
+    await expect(notebook.locator('.theia-notebook-output')).toHaveCount(0);
+    await expect(page.locator('.theia-SaveFileDialog')).toHaveCount(0);
+    await expect(page.locator('.quick-input-widget:visible')).toHaveCount(0);
+    expect(fs.readdirSync(process.cwd()).sort()).toEqual(workspaceEntries);
+
+    expect(errors, `console/page errors during Welcome notebook creation:\n${errors.join('\n')}`).toEqual([]);
 });

@@ -27,6 +27,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('@theia/core/lib/browser/shell/application-shell', () => ({ ApplicationShell: class ApplicationShell {} }));
 vi.mock('@theia/core/lib/common/message-service', () => ({ MessageService: class MessageService {} }));
 vi.mock('@theia/core/lib/common/quick-pick-service', () => ({ QuickPickValue: {} }));
 vi.mock('@theia/core/lib/browser/quick-input', () => ({
@@ -179,9 +180,17 @@ function createHarness(options: Partial<HarnessState> = {}) {
         ...options
     };
     const editorWidget = createEditorWidget(state);
+    let selectedMain: unknown = state.hasEditor ? editorWidget : undefined;
     const editorManager = {
         currentEditor: state.hasEditor ? editorWidget : undefined,
-        activeEditor: state.hasEditor ? editorWidget : undefined
+        activeEditor: state.hasEditor ? editorWidget : undefined,
+        all: state.hasEditor ? [editorWidget] : []
+    };
+    const shell = {
+        getCurrentWidget: vi.fn((area: string) => (area === 'main' ? selectedMain : undefined))
+    };
+    const setMainWidget = (widget: unknown): void => {
+        selectedMain = widget;
     };
     const messageService = {
         info: vi.fn(async () => undefined),
@@ -263,6 +272,7 @@ function createHarness(options: Partial<HarnessState> = {}) {
         quickPick,
         quickInput,
         editorManager,
+        shell,
         workspaceService,
         workspaceTrustService,
         fileService,
@@ -311,6 +321,8 @@ function createHarness(options: Partial<HarnessState> = {}) {
         state,
         editorWidget,
         editorManager,
+        shell,
+        setMainWidget,
         messageService,
         quickPick,
         quickInput,
@@ -854,5 +866,119 @@ describe('NukePythonCommandContribution', () => {
         });
         await failed.run('startLanguageServer');
         expect(failed.messageService.error).toHaveBeenCalledWith('Install basedpyright in the selected environment');
+    });
+
+    it('targets the selected main widget and never falls back to a stale current editor', async () => {
+        const harness = createHarness();
+        const staleEditor = createEditorWidget({
+            source: 'stale = True\n',
+            languageId: 'python',
+            version: 1,
+            dirty: false,
+            fileExists: true,
+            filePath: '/workspace/stale.py',
+            selection: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 }, direction: 'ltr' },
+            hasEditor: true
+        });
+        harness.editorManager.currentEditor = staleEditor;
+        harness.editorManager.activeEditor = undefined;
+
+        await harness.run('runFile');
+        expect(harness.frontend.runFile).toHaveBeenCalledTimes(1);
+        expect((harness.frontend.runFile.mock.calls[0] as any[])[0]).toMatchObject({
+            scriptPath: '/workspace/app.py'
+        });
+
+        for (const selected of [
+            { id: 'notebook:file:///workspace/a.ipynb', title: { label: 'a.ipynb' } },
+            { id: 'terminal-1', title: { label: 'Terminal' } },
+            { id: 'custom-widget', title: { label: 'Custom' } }
+        ]) {
+            const blocked = createHarness();
+            blocked.editorManager.currentEditor = staleEditor;
+            blocked.editorManager.activeEditor = staleEditor;
+            blocked.setMainWidget(selected);
+            await blocked.run('runFile');
+            await blocked.run('runSelection');
+            await blocked.run('formatDocument');
+            await blocked.run('lintDocument');
+            expect(blocked.messageService.error).toHaveBeenCalledWith('Open a Python file first.');
+            expect(blocked.frontend.runFile).not.toHaveBeenCalled();
+            expect(blocked.frontend.startRepl).not.toHaveBeenCalled();
+            expect(blocked.frontend.formatSource).not.toHaveBeenCalled();
+            expect(blocked.frontend.lintSource).not.toHaveBeenCalled();
+        }
+
+        const split = createHarness();
+        const second = createEditorWidget({
+            source: 'second = 2\n',
+            languageId: 'python',
+            version: 1,
+            dirty: false,
+            fileExists: true,
+            filePath: '/workspace/second/app.py',
+            selection: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 }, direction: 'ltr' },
+            hasEditor: true
+        });
+        split.editorManager.currentEditor = split.editorWidget;
+        split.editorManager.all = [split.editorWidget, second];
+        split.setMainWidget(second);
+        await split.run('runFile');
+        expect((split.frontend.runFile.mock.calls[0] as any[])[0]).toMatchObject({
+            scriptPath: '/workspace/second/app.py'
+        });
+        await split.run('runSelection');
+        expect(split.frontend.executeRepl).toHaveBeenCalledWith({ replId: 'repl-1', source: 'second' });
+    });
+
+    it('preserves the selected Python editor selection and target while focus is in the sidebar', async () => {
+        const harness = createHarness({ source: 'first\n    selected = 1\nlast' });
+        harness.state.selection = {
+            start: { line: 1, character: 4 },
+            end: { line: 1, character: 12 },
+            direction: 'ltr'
+        };
+        harness.editorManager.activeEditor = undefined;
+        harness.editorManager.currentEditor = undefined;
+
+        await harness.run('runSelection');
+        expect(harness.frontend.startRepl).toHaveBeenCalledWith(
+            expect.objectContaining({
+                targetId: 'target-1',
+                targetRevision: 'rev-1',
+                cwd: '/workspace',
+                workspaceRoot: '/workspace'
+            })
+        );
+        expect(harness.frontend.executeRepl).toHaveBeenCalledWith({ replId: 'repl-1', source: 'selected' });
+
+        await harness.run('runFile');
+        expect((harness.frontend.runFile.mock.calls[0] as any[])[0]).toMatchObject({
+            scriptPath: '/workspace/app.py',
+            targetId: 'target-1',
+            targetRevision: 'rev-1'
+        });
+    });
+
+    it('rejects diff viewers and untitled files where the contract requires a saved file', async () => {
+        const diff = createHarness();
+        diff.editorWidget.editor.uri = new URI('diff:///workspace/app.py');
+        await diff.run('runFile');
+        await diff.run('runSelection');
+        await diff.run('formatDocument');
+        await diff.run('lintDocument');
+        expect(diff.messageService.error).toHaveBeenCalledWith('The active editor is not a Python document.');
+        expect(diff.frontend.runFile).not.toHaveBeenCalled();
+        expect(diff.frontend.startRepl).not.toHaveBeenCalled();
+        expect(diff.frontend.formatSource).not.toHaveBeenCalled();
+        expect(diff.frontend.lintSource).not.toHaveBeenCalled();
+
+        const untitled = createHarness();
+        untitled.editorWidget.editor.uri = new URI('untitled:Untitled-1');
+        await untitled.run('runSelection');
+        expect(untitled.frontend.startRepl).toHaveBeenCalledWith(
+            expect.objectContaining({ cwd: '/workspace', workspaceRoot: '/workspace' })
+        );
+        expect(untitled.frontend.executeRepl).toHaveBeenCalledWith({ replId: 'repl-1', source: 'x=1' });
     });
 });

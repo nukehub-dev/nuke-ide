@@ -12,7 +12,15 @@ Domain extensions contribute reviewed analysis recipes that turn an explicitly s
 | **OpenFOAM: Analyze Run Series in Notebook** | `nuke.openfoam.analyzeRunInNotebook` | `openfoam.monitor-series` | JSON or CSV monitor series       |
 | **Insert Analysis**                          | `nuke.notebook.insertAnalysis`       | any registered recipe     | explicitly chosen workspace file |
 
-All commands are in the Command Palette. Domain commands use an explicit selection or a file dialog inside the open workspace; they never act on a path printed by a kernel, saved output text, or notebook metadata. **Insert Analysis** works without domain context by asking for a recipe and a workspace file, but a domain command passes the exact artifact kind.
+All commands are in the Command Palette; **Insert Analysis** is also listed in the **Notebook** section of Nuke Tools and in the notebook **Active workbench** shortcuts. Domain commands use an explicit selection or a file dialog inside the open workspace; they never act on a path printed by a kernel, saved output text, or notebook metadata. **Insert Analysis** works without domain context by asking for a recipe and a workspace file; the selected recipe validates that file with the same domain rules as the direct command before preview, so supported FESTIM CSV and OpenFOAM monitor files reach the same review from both routes.
+
+## Nuke Tools discovery and shortcuts
+
+In Nuke Tools, **Insert Analysis** lives in the **Notebook** section and can be found by searching for `analysis`, `recipe`, `artifact`, or the supported artifact families: OpenMC statepoint/HDF5, CAD documents, FESTIM result CSV, and OpenFOAM series/monitor files. Pruned builds do not offer domain-specific analysis actions for extensions that are not installed.
+
+The entry stays discoverable but disabled when the build has no registered analysis recipes, with a prerequisite explaining that a recipe-contributing domain extension must be enabled. Availability refreshes when recipe contributions register.
+
+With a notebook editor selected in the main area (Classic or Workbench), the **Active workbench** shortcuts in Nuke Tools show **Choose Notebook Environment**, **Insert Analysis** when recipes are available, and **Toggle Notebook Outline** in that order. The shortcuts target the selected main-area notebook even when keyboard focus is in the Nuke Tools sidebar; a previously focused notebook or a split notebook with the same filename is never substituted. **Insert Analysis** still requires an explicitly selected workspace artifact, previews all cells and prerequisites, and only inserts cells on confirmation. It never runs cells, installs packages, or saves the notebook.
 
 ## What each recipe inserts
 
@@ -23,9 +31,9 @@ All commands are in the Command Palette. Domain commands use an explicit selecti
 
 ## Preview and revalidation
 
-**Insert Analysis** shows the exact workspace file, origin, recipe id/version, target notebook, selected interpreter, expected dependencies, warnings, and the bounded Markdown/code cells before anything changes. Choose **Insert Below Selected Cell**, **New Jupyter Notebook**, or **Cancel**.
+Analysis confirmation opens a bounded **Review analysis** dialog before anything changes. It shows origin, recipe id/version, copyable relative artifact path, workspace root label (distinct labels for multiple roots), current destination, target notebook, selected interpreter or suggested environment, expected dependencies, warnings, cell count, and expandable generated Markdown/code cells. Long paths wrap; cells preserve whitespace and explicitly note preview truncation while insertion uses the complete validated source. The body scrolls between a fixed header and a wrapping action row, initial focus lands on **Cancel**, and focus returns when the dialog closes. Footer actions are **Cancel**, **New Jupyter Notebook**, and **Insert Below Selected Cell**, shown only when permitted. Choosing **New Jupyter Notebook** from an existing notebook regenerates the preview for the untitled destination before confirmation. Escape or **Cancel** leaves the notebook untouched.
 
-Insertion validates that the artifact is a regular workspace file (no symlink or outside path), previews with the recipe, then rechecks the artifact fingerprint, recipe revalidation, and target notebook anchor before applying. If the artifact or notebook changed while the preview was open, insertion is refused as stale and the preview must be opened again. Confirmed insertion adds standard nbformat 4 cells with no outputs in one undoable cell edit, marks the notebook dirty, and adds optional namespaced provenance under `nuke-notebook` that contains relative paths and version metadata rather than absolute machine paths or credentials. Removing the optional provenance leaves the cells and analysis workflow intact.
+Insertion validates that the artifact is a regular workspace file (no symlink or outside path), previews with the recipe, then rechecks the artifact fingerprint, recipe revalidation, and target notebook anchor before applying. If the artifact, recipe, notebook, selection or target changed while review was open, insertion is refused as stale with a warning and the preview must be opened again. Confirmed insertion adds standard nbformat 4 cells with no outputs in one undoable cell edit, marks the notebook dirty, and adds optional namespaced provenance under `nuke-notebook` that contains relative paths and version metadata rather than absolute machine paths or credentials. Removing the optional provenance leaves the cells and analysis workflow intact.
 
 ## Portability and paths
 
@@ -54,6 +62,6 @@ For the OpenMC Statepoint recipe, insertion offers **Open in Visualizer** throug
 
 ## Limitations
 
-- The neutral notebook recipe picker cannot infer every domain artifact kind; use the domain **Analyze … in Notebook** command for explicit selection and kind.
-- The optional notebook NukeAI prompt actions (**Explain Selected Cell**, **Explain Error**, **Suggest Fix**) are declarative actions registered with Core's neutral prompt-action registry and include only the selected cell source or bounded error text. They do not expose execution, install, or automatic edit targets; a suggested fix remains a manual edit, and no notebook toolbar host for these actions is wired in this change.
+- Generic **Insert Analysis** relies on each recipe's validation for the chosen file. Legacy third-party recipes without a resolver are accepted only when their exact recipe id matches the artifact kind; otherwise use their direct domain **Analyze … in Notebook** command.
+- The optional notebook NukeAI prompt actions (**Explain Selected Cell**, **Explain Error**, **Suggest Fix**) are declarative actions registered with Core's neutral prompt-action registry and include only the selected cell source or bounded error text. They do not expose execution, install, or automatic edit targets; a suggested fix remains a manual edit, and no notebook toolbar host is provided for these actions.
 - No generic Visualizer data-summary recipe is registered; supported OpenMC statepoints are analyzed through `openmc.statepoint`, and other viewer formats stay in the visualizer.

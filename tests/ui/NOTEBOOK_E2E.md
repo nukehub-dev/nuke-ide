@@ -1,6 +1,6 @@
 # Opt-in notebook E2E
 
-`tests/ui/notebook-native.spec.ts`, `tests/ui/notebook-native-two-targets.spec.ts`, `tests/ui/notebook-creation-safety.spec.ts`, `tests/ui/notebook-dirty-discard-reopen.spec.ts`, `tests/ui/notebook-save-as-safety.spec.ts`, `tests/ui/notebook-scientific-workflow.spec.ts`, `tests/ui/notebook-python-tools.spec.ts`, `tests/ui/notebook-workbench.spec.ts`, `tests/ui/notebook-workbench-design.spec.ts`, `tests/ui/notebook-workbench-e2e.spec.ts`, `tests/ui/notebook-minimal-bundle.spec.ts` and `tests/ui/notebook-jupyterlab-interop.spec.ts` are opt-in real-browser harnesses for native notebook execution, creation safety, Save As concurrency safety, scientific workflow, Python tools, workbench interface, minimal-bundle and JupyterLab interoperability evidence. Each launches its own disposable browser backend (or JupyterLab server) with a staged built-in plugin directory; they are not part of `yarn test:ui`, and `playwright.config.ts` is unchanged.
+`tests/ui/notebook-native.spec.ts`, `tests/ui/notebook-native-two-targets.spec.ts`, `tests/ui/notebook-creation-safety.spec.ts`, `tests/ui/notebook-dirty-discard-reopen.spec.ts`, `tests/ui/notebook-save-as-safety.spec.ts`, `tests/ui/notebook-scientific-workflow.spec.ts`, `tests/ui/notebook-python-tools.spec.ts`, `tests/ui/notebook-workbench.spec.ts`, `tests/ui/notebook-workbench-design.spec.ts`, `tests/ui/notebook-workbench-e2e.spec.ts`, `tests/ui/notebook-minimal-bundle.spec.ts`, `tests/ui/notebook-tools-discovery.spec.ts` and `tests/ui/notebook-jupyterlab-interop.spec.ts` are opt-in real-browser harnesses for native notebook execution, creation safety, Save As concurrency safety, scientific workflow, Python tools, workbench interface, Nuke Tools discovery, minimal-bundle and JupyterLab interoperability evidence. Each launches its own disposable browser backend (or JupyterLab server) with a staged built-in plugin directory; they are not part of `yarn test:ui`, and `playwright.config.ts` is unchanged.
 
 ## Run
 
@@ -38,6 +38,14 @@ Python tools evidence:
 NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \
   NUKE_NOTEBOOK_E2E=1 npx playwright test -c playwright.notebook.config.ts \
   tests/ui/notebook-python-tools.spec.ts
+```
+
+Nuke Tools discovery and contextual-shortcut evidence:
+
+```bash
+NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \
+  NUKE_NOTEBOOK_E2E=1 npx playwright test -c playwright.notebook.config.ts \
+  tests/ui/notebook-tools-discovery.spec.ts
 ```
 
 Scientific workflow evidence needs a Python target with the notebook runtime packages plus `openmc`, `h5py` and `numpy`:
@@ -128,7 +136,7 @@ Additional checks in `notebook-save-as-safety.spec.ts` (disposable workspaces an
 
 Additional checks in `notebook-scientific-workflow.spec.ts` (disposable workspace containing the committed real OpenMC eigenvalue statepoint fixture):
 
-- Opens the statepoint in Visualizer, runs **OpenMC: Analyze Statepoint in Notebook**, inspects the real preview metadata (run mode, batches, particles, k-effective, expected dependencies), confirms **New Jupyter Notebook**, and verifies the untitled notebook contains the Markdown origin plus three Python cells with no outputs and untouched artifact bytes.
+- Opens the statepoint in Visualizer, runs **OpenMC: Analyze Statepoint in Notebook**, expands every generated cell in the **Review analysis** dialog and inspects the real preview metadata (run mode, batches, particles, k-effective, expected dependencies), confirms **New Jupyter Notebook**, and verifies the untitled notebook contains the Markdown origin plus three Python cells with no outputs and untouched artifact bytes.
 - Saves through Save As, validates with `nbformat`, verifies portable relative paths/no machine paths and saved `nuke-notebook` provenance metadata, selects the real OpenMC target, runs all cells, edits a code cell in Monaco, reruns and saves.
 - Compares live and saved output against an independent `h5py` read of the statepoint, reruns the saved code cells outside NukeIDE with the target interpreter, closes the viewer, then clicks the preview-issued **Open in Visualizer** action and verifies the verified artifact route reopens the statepoint view without changing notebook/artifact bytes.
 - Asserts zero unexpected page/server errors.
@@ -139,6 +147,16 @@ Additional checks in `notebook-python-tools.spec.ts` (Python target with pytest/
 - Opens the Testing activity-bar container, runs **Refresh Tests**, expands **Nuke Python (pytest)** → workspace root → `tests/test_python_tools.py` → `test_alpha`, runs **Run All Tests** and verifies the passing test state in **Test Runs**.
 - Runs **Nuke Python: Debug Python File** on a script, starts a real debugpy stdio session, toggles the Debug Console and verifies streamed script output.
 - Asserts zero unexpected page/server errors (filtering only exact baseline plugin-host deprecation warnings and the upstream Theia TestTreeWidget React key warning).
+
+Additional checks in `notebook-tools-discovery.spec.ts` (disposable workspace, one-target and two-target cases):
+
+- Search Nuke Tools for **Run Python File**, **Run Selection**, **Ruff**, **pytest** and **Insert Analysis**; verify category paths, enabled states and disabled prerequisite reasons. Both Launcher and Compact list layouts are covered in `nuke-tools-sidebar.spec.ts`.
+- With a saved Python file selected, **Active workbench** offers **Run Python File**, **Run Selection** and **Lint Python Document**; invoking them from the focused sidebar runs the selected file/line with the selected Core interpreter (never a stale editor), and same-name split Python files switch targets by widget identity.
+- Pin **Run Python File**, execute it once from **Pinned**, then select a notebook and verify the pinned Python item and search result become disabled instead of executing the previous Python file.
+- A dirty saved Python file's **Save and Run / Run Saved Version / Cancel** prompt cancelled with **Cancel** leaves disk bytes and output unchanged.
+- With a notebook selected, **Active workbench** swaps to **Choose Notebook Environment**, **Insert Analysis** and **Toggle Notebook Outline**; **Insert Analysis** from the focused sidebar targets the selected notebook, opens the bounded **Review analysis** dialog for the committed CAD fixture, and Cancel leaves notebook bytes/cells unchanged. Replacing the artifact on disk while a second review is open and explicitly clicking **Insert Below Selected Cell** is refused with an artifact-changed warning and applies no edit to the previously selected notebook.
+- Two disposable targets: select beta for the notebook, run the Python file through Nuke Tools search with Enter, and verify it prints the alpha Core interpreter (not beta), while returning to the notebook keeps its beta target and Notebook context.
+- Asserts zero page/server errors after filtering only exact baseline plugin-host deprecation noise.
 
 Additional checks in `notebook-workbench.spec.ts` (disposable workspaces; **7 tests**):
 

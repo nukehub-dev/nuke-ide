@@ -90,9 +90,14 @@ export function isNotebookCellUri(uriString: string | undefined): boolean {
     return typeof uriString === 'string' && uriString.trim().toLowerCase().startsWith('vscode-notebook-cell:');
 }
 
-/** True for a standalone Python language document (never notebook cells). */
+/** True when the URI belongs to a diff viewer rather than a standalone document. */
+export function isDiffUri(uriString: string | undefined): boolean {
+    return typeof uriString === 'string' && uriString.trim().toLowerCase().startsWith('diff:');
+}
+
+/** True for a standalone Python language document (never notebook cells or diff viewers). */
 export function isPythonDocument(uriString: string | undefined, languageId: string | undefined): boolean {
-    if (!uriString || isNotebookCellUri(uriString)) {
+    if (!uriString || isNotebookCellUri(uriString) || isDiffUri(uriString)) {
         return false;
     }
     return languageId === PYTHON_LANGUAGE_ID;

@@ -2,10 +2,29 @@
 
 Nuke Python provides Python execution and tooling that follow the interpreter selected in Nuke Core. It does not require Nuke Notebook and keeps Python editing usable when the notebook extension is excluded. Nothing starts Python tooling, probes environments or collects tests merely by opening a file or folder; every action below is explicit.
 
+## Nuke Tools sidebar
+
+When Nuke Python is installed, **Nuke Tools** includes a top-level **Python** section grouped into **Run**, **Quality**, and **Tests**:
+
+- **Run**: **Run Python File**, **Run Selection**, **Open Python Terminal**, **Start Python REPL**, and **Debug Python File**.
+- **Quality**: **Format Python Document** and **Lint Python Document**.
+- **Tests**: **Discover Python Tests** and **Run Python Tests**.
+
+Stop actions remain on their existing Tools → Python, editor, and command palette surfaces. Search terms such as `Run Python File`, `Run Selection`, `Ruff`, `pytest`, `interpreter`, `console`, and `selection` lead to the matching entries. Unavailable rows stay discoverable but dimmed with their prerequisite:
+
+- **Run Python File** and **Debug Python File** require a saved standalone `file:` Python editor; untitled files, notebook cells, and diff viewers are excluded. Execution and debugging keep their existing workspace-trust and selected Core environment checks.
+- **Run Selection**, **Format Python Document**, and **Lint Python Document** require a standalone Python editor; notebook cells and diff viewers are excluded. Run Selection also needs a workspace folder for an untitled file. Selection falls back to the current line, and formatting/linting operate on the active unsaved Python document without saving.
+- **Discover Python Tests** and **Run Python Tests** require an open workspace folder. Discovery and test runs execute project code only when explicitly invoked; browsing Nuke Tools, focusing an editor, or opening a folder never probes environments, collects tests, or starts Python work.
+- **Open Python Terminal** is available without an editor. **Start Python REPL** requires an open workspace folder or a saved Python file.
+
+### Contextual shortcuts
+
+When a standalone Python editor is the selected main-area widget, Nuke Tools shows an active workbench card for the **Python** section with that editor's label and shortcuts in order: **Run Python File**, **Run Selection**, then **Lint Python Document**. Disabled actions are omitted from the workbench card, so an untitled Python file shows only the applicable editor actions. Shortcut identity comes from the selected main widget rather than its label, so split editors with the same file name remain distinct. Notebooks, terminals, diff viewers, notebook cells, and other widgets show no Python context shortcuts, and focusing the Nuke Tools sidebar preserves the selected Python editor, its current selection, and its Core interpreter target.
+
 ## Run a Python file
 
 1. Open a saved Python file (`.py`) and select the environment in **Settings → Nuke Utils** or with **Nuke: Switch Environment**.
-2. Run **Nuke Python: Run Python File** from the command palette, the **Tools → Python** menu, the editor context menu, or the file toolbar. Nuke Python owns the visible editor context menu and toolbar actions whenever it is installed.
+2. Run **Nuke Python: Run Python File** from the command palette, the **Tools → Python** menu, **Nuke Tools → Python**, the editor context menu, or the file toolbar. Nuke Python owns the visible editor context menu and toolbar actions whenever it is installed.
 3. Untitled files must be saved as `.py` files first. If the editor has unsaved changes, choose **Save and Run**, **Run Saved Version** (only when a saved file exists on disk) or **Cancel**. Execution revalidates the selected environment and file after the prompt.
 4. Output streams to the **Nuke Python** output channel. The start line shows the selected interpreter target and working directory. Use **Nuke Python: Stop Python** or **Nuke Python: Stop All Python** to stop owned work; exits are reported with exit code or signal, and a SIGKILL exit notes a possible out-of-memory kill. Stopping kills the owned process group, including child processes of the script.
 
@@ -98,7 +117,7 @@ Supported fields are `program` (required after `${file}` substitution), `args` (
 
 ## Troubleshooting
 
-- **Editor actions missing**: confirm `nuke-python` is included in this build (`NUKE_EXTENSIONS=none` minimal builds exclude it). Nuke Python registers its visible editor actions, palette entries and Tools → Python menu whenever it is installed.
+- **Editor actions missing**: confirm `nuke-python` is included in this build (`NUKE_EXTENSIONS=none` minimal builds exclude it). Nuke Python registers its visible editor actions, palette entries, Tools → Python menu, and Nuke Tools Python section whenever it is installed.
 - **Missing Ruff/Pytest/debugpy/Jedi**: install the optional tool into the selected target environment (`ruff`, `pytest`, `debugpy>=1.8,<2`, `jedi>=0.18,<1`); ensure `ruff` is available on `PATH` or set `NUKE_RUFF_PATH` for Ruff. Completion has a keyword fallback; hover/definition need Jedi, debugging needs debugpy. Nuke Python does not silently install tools. See [Launch configuration](#launch-configuration) for converting existing `launch.json` configurations, and [Compatibility and trust](../../../nuke-notebook/docs/user/compatibility.md#plugin-inventory-and-native-execution) for the plugin inventory and keeping personal Python plugins without conflicts.
 - **Python language server unavailable**: install `basedpyright` in the selected environment so `basedpyright-langserver` sits beside the target interpreter, or set the user-scope `nuke.python.basedPyright.serverPath`. The command fails with a clear message and the notebook/editor stays on the existing Jedi path; workspace-level server paths are ignored.
 - **Debug session fails immediately**: check that `debugpy` is installed in the selected Core environment and that the target still exists/current revision; rebuilds/deletions make the target stale. Choose the environment again and retry.
