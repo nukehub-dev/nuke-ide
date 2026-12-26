@@ -60,6 +60,7 @@ import { NOTEBOOK_COMMANDS } from '../../common/notebook-commands';
 import { WorkbenchLayoutController } from './layout/notebook-workbench-layout-controller';
 import type { WorkbenchInspectorTab, WorkbenchPaneId } from './layout/notebook-workbench-layout-model';
 import { NotebookWorkbenchRegistry } from './notebook-workbench-registry';
+import { NotebookDocumentIdentityTracker, type NotebookModelIdentityLike } from '../notebook-document-identity';
 import { NotebookParameterSweepController } from './inspector/notebook-workbench-parameter-sweep';
 import {
     canOpenNotebookArtifactInVisualizer,
@@ -187,6 +188,7 @@ export class NotebookWorkbenchContext {
     private readonly cellOutputsChangedEmitters = new Map<number, Emitter<void>>();
     private readonly cellSelectionChangedEmitters = new Map<number, Emitter<void>>();
     private readonly cellViewStateChangedEmitters = new Map<number, Emitter<void>>();
+    private readonly documentIdentity = new NotebookDocumentIdentityTracker();
     private codeWrappingEnabled = readPersistedCodeWrapping();
 
     readonly onDidChangeOutputs: Event<void> = this.outputsChangedEmitter.event;
@@ -199,6 +201,8 @@ export class NotebookWorkbenchContext {
         getSessionService: () => this.sessionService,
         isWorkspaceTrusted: () => this.isWorkspaceTrusted(),
         getDocumentKey: () => this.getDocumentKey(),
+        getDocumentRevision: (model) => this.getDocumentRevision(model),
+        getCellSourceVersion: (model, handle) => this.getCellSourceVersion(model, handle),
         listOutputs: (model, options) => this.resultsService.listOutputs(model as never, options),
         pinOutput: (record, overrides) => this.pinOutput(record, overrides)
     });
@@ -321,6 +325,7 @@ export class NotebookWorkbenchContext {
         this.detachModel();
         this.modelRef = model;
         this.editorNodeRef = editorNode;
+        this.documentIdentity.syncModelSources(model as unknown as NotebookModelIdentityLike);
         this.parameterSweep.resetForModelChange();
         this.selected = undefined;
         this.outputsCache = undefined;
@@ -337,6 +342,16 @@ export class NotebookWorkbenchContext {
             this.modelDisposables,
             model.onDidChangeContent((events) => this.handleModelContent(events))
         );
+        if (typeof model.onContentChanged === 'function') {
+            pushDisposable(
+                this.modelDisposables,
+                model.onContentChanged(() => {
+                    if (this.modelRef === model) {
+                        this.documentIdentity.syncModelSources(model as unknown as NotebookModelIdentityLike);
+                    }
+                })
+            );
+        }
         pushDisposable(
             this.modelDisposables,
             model.onDidDispose(() => this.handleModelDisposed(model))
@@ -404,6 +419,10 @@ export class NotebookWorkbenchContext {
         if (!model) {
             return;
         }
+        const contentEvents = events.filter(
+            (event): event is { readonly kind: number; readonly index?: number } => typeof event.kind === 'number'
+        );
+        this.documentIdentity.applyModelContentEvents(model as unknown as NotebookModelIdentityLike, contentEvents);
         let refreshListeners = false;
         let invalidateAll = false;
         const affectedHandles = new Set<number>();
@@ -642,6 +661,14 @@ export class NotebookWorkbenchContext {
         } catch {
             return undefined;
         }
+    }
+
+    getDocumentRevision(model: NotebookModel): number {
+        return this.documentIdentity.getDocumentRevision(model as unknown as NotebookModelIdentityLike);
+    }
+
+    getCellSourceVersion(model: NotebookModel, handle: number): number {
+        return this.documentIdentity.getCellSourceVersion(model as unknown as NotebookModelIdentityLike, handle);
     }
 
     getEditorWidget(): NotebookEditorWidget | undefined {

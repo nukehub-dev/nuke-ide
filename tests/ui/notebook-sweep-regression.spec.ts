@@ -134,6 +134,17 @@ async function replaceCodeCellSource(page: Page, cell: Locator, source: string):
     await page.keyboard.type(source);
 }
 
+async function editThenRestoreCodeCellSource(page: Page, cell: Locator): Promise<void> {
+    const editor = cell.locator('.theia-notebook-cell-editor-container .monaco-editor').first();
+    await expect(editor).toBeVisible({ timeout: 30_000 });
+    const firstLine = editor.locator('.view-line').first();
+    await expect(firstLine).toBeVisible({ timeout: 30_000 });
+    await firstLine.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('#');
+    await page.keyboard.press('Backspace');
+}
+
 async function prepareSweepPage(
     page: Page,
     app: { url: string },
@@ -349,6 +360,73 @@ test('editing a section cell during a real-kernel sweep stops it with a warning 
         expect(pinTitles.join('\n')).not.toContain('[Nuke Notebook]');
         await expect(inspector).not.toContainText('This result was produced');
         const executedPath = path.join(app.workspace, 'sweep-integrity-executed.txt');
+        if (fs.existsSync(executedPath)) {
+            const executedValues = fs.readFileSync(executedPath, 'utf-8').trim().split(/\r?\n/).filter(Boolean);
+            expect(executedValues).not.toContain('30');
+        }
+    } finally {
+        await app?.cleanup();
+    }
+});
+
+test('editing and restoring a section cell source during a real-kernel sweep still stops it with a warning and pins no outputs', async ({
+    page
+}, testInfo) => {
+    test.setTimeout(300_000);
+    let app: NotebookLauncher | undefined;
+    try {
+        const preflight = preflightNotebook();
+        const target = await ensureNotebookPythonTarget();
+        const executableSource =
+            'import pathlib, time\n' +
+            'time.sleep(6)\n' +
+            'pathlib.Path("sweep-restore-executed.txt").open("a", encoding="utf-8").write(str(thickness) + "\\n")\n' +
+            'print("EXECUTED", thickness)\n';
+        app = await launchNotebook({
+            pluginsSourceDir: preflight.pluginsSourceDir,
+            repoRoot: preflight.repoRoot,
+            pythonTargetPath: target.executable,
+            testOutputDir: testInfo.outputPath(),
+            prepareWorkspace: (workspace) => {
+                writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench' });
+                writeSweepNotebook(workspace, 'sweep-restore.ipynb', executableSource);
+            }
+        });
+        const { container, inspector, section } = await prepareSweepPage(page, app, 'sweep-restore.ipynb');
+        await selectKernel(page, container, target);
+
+        const codeCells = container.locator('.theia-notebook-cell:has(.theia-notebook-cell-editor-container)');
+        await expect(codeCells).toHaveCount(2, { timeout: 30_000 });
+        const calcCell = codeCells.nth(1);
+        const calcFirstLine = calcCell
+            .locator('.theia-notebook-cell-editor-container .monaco-editor')
+            .first()
+            .locator('.view-line')
+            .first();
+        await expect(calcFirstLine).toBeVisible({ timeout: 30_000 });
+
+        await section.getByLabel('Sweep parameter').selectOption({ label: 'Thickness' });
+        await section.getByLabel('Sweep values').fill('25, 30');
+        await section.getByRole('button', { name: 'Run sweep' }).click();
+        await confirmFirstRunIfPrompted(page);
+        await expect(section).toContainText('Running sweep 1 of 2', { timeout: 20_000 });
+
+        await editThenRestoreCodeCellSource(page, calcCell);
+        await page.waitForTimeout(250);
+
+        await expect(section).toContainText('The sweep section changed during execution', { timeout: 60_000 });
+        await expect(section).toContainText('outputs were not collected or pinned');
+        await expect(section).not.toContainText('Sweep complete');
+        await expect(section.getByRole('button', { name: 'Stop sweep after current run' })).toHaveCount(0);
+        await expect(section.locator('.nuke-notebook-workbench-parameter-sweep-results li')).toHaveCount(0);
+        const pinsTab = inspector.getByRole('tab', { name: /pins/i });
+        await expect(pinsTab).toContainText('0');
+        await pinsTab.click();
+        const pinTitles = await inspector.locator('.nuke-notebook-workbench-inspector-pin-title').allInnerTexts();
+        expect(pinTitles.join('\n')).not.toContain('Sweep thickness');
+        expect(pinTitles.join('\n')).not.toContain('[Nuke Notebook]');
+        await expect(inspector).not.toContainText('This result was produced');
+        const executedPath = path.join(app.workspace, 'sweep-restore-executed.txt');
         if (fs.existsSync(executedPath)) {
             const executedValues = fs.readFileSync(executedPath, 'utf-8').trim().split(/\r?\n/).filter(Boolean);
             expect(executedValues).not.toContain('30');

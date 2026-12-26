@@ -25,6 +25,7 @@
 // *****************************************************************************
 
 import { describe, expect, it, vi } from 'vitest';
+import { NotebookCellsChangeType } from '@theia/notebook/lib/common';
 
 vi.mock('@theia/core/lib/browser', () => ({
     ApplicationShell: class ApplicationShell {},
@@ -101,6 +102,7 @@ function makeFakeCell(handle: number) {
         handle,
         uri: { toString: () => `file:///notebook.ipynb#cell-${handle}` },
         cellKind: 0,
+        source: `value = ${handle}`,
         outputs: [],
         internalMetadata: {},
         onDidChangeOutputs: outputsEvent.event,
@@ -114,6 +116,7 @@ function makeFakeCell(handle: number) {
 function makeHarness(handles: readonly number[]) {
     const cells = handles.map(makeFakeCell);
     const contentEvent = makeEvent<readonly { kind?: number; index?: number }[]>();
+    const contentChangedEvent = makeEvent<void>();
     const disposeEvent = makeEvent<void>();
     const readOnlyEvent = makeEvent<void>();
     const selectedCellEvent = makeEvent<void>();
@@ -124,6 +127,7 @@ function makeHarness(handles: readonly number[]) {
         cells: cells.map((entry) => entry.cell),
         readOnly: false,
         onDidChangeContent: contentEvent.event,
+        onContentChanged: contentChangedEvent.event,
         onDidDispose: disposeEvent.event,
         onDidChangeReadOnly: readOnlyEvent.event
     };
@@ -184,6 +188,7 @@ function makeHarness(handles: readonly number[]) {
         viewModel,
         cells,
         contentEvent,
+        contentChangedEvent,
         disposeEvent,
         selectedCellEvent,
         resultsChangedEvent,
@@ -317,5 +322,64 @@ describe('NotebookWorkbenchContext handle-scoped events', () => {
         context.setCodeWrapping(true);
         expect(global).toBe(2);
         expect(second).toBe(2);
+    });
+
+    it('tracks monotonic document revisions and cell source versions across edits, restores and structural changes', () => {
+        const harness = makeHarness([1, 2]);
+        const { context, model, cells, contentEvent } = harness;
+        const initialRevision = context.getDocumentRevision(model as never);
+        const initialCellVersion = context.getCellSourceVersion(model as never, 1);
+        const originalSource = cells[0].cell.source;
+
+        cells[0].cell.source = 'value = 99';
+        contentEvent.fire([{ kind: NotebookCellsChangeType.ChangeCellContent, index: 0 }]);
+        const editedRevision = context.getDocumentRevision(model as never);
+        const editedCellVersion = context.getCellSourceVersion(model as never, 1);
+        expect(editedRevision).toBeGreaterThan(initialRevision);
+        expect(editedCellVersion).toBeGreaterThan(initialCellVersion);
+        expect(context.getCellSourceVersion(model as never, 2)).toBe(1);
+
+        cells[0].cell.source = originalSource;
+        contentEvent.fire([{ kind: NotebookCellsChangeType.ChangeCellContent, index: 0 }]);
+        const restoredRevision = context.getDocumentRevision(model as never);
+        const restoredCellVersion = context.getCellSourceVersion(model as never, 1);
+        expect(cells[0].cell.source).toBe(originalSource);
+        expect(restoredRevision).toBeGreaterThan(editedRevision);
+        expect(restoredCellVersion).toBeGreaterThan(editedCellVersion);
+
+        contentEvent.fire([
+            { kind: NotebookCellsChangeType.Output, index: 0 },
+            { kind: NotebookCellsChangeType.OutputItem, index: 0 },
+            { kind: NotebookCellsChangeType.ChangeCellMetadata, index: 0 }
+        ]);
+        expect(context.getDocumentRevision(model as never)).toBe(restoredRevision);
+        expect(context.getCellSourceVersion(model as never, 1)).toBe(restoredCellVersion);
+
+        contentEvent.fire([{ kind: NotebookCellsChangeType.ModelChange }]);
+        const modelChangeRevision = context.getDocumentRevision(model as never);
+        expect(modelChangeRevision).toBeGreaterThan(restoredRevision);
+        contentEvent.fire([{ kind: NotebookCellsChangeType.Move }]);
+        expect(context.getDocumentRevision(model as never)).toBeGreaterThan(modelChangeRevision);
+    });
+
+    it('tracks source edits reported through model onContentChanged even when source is restored', () => {
+        const harness = makeHarness([1]);
+        const { context, model, cells, contentChangedEvent } = harness;
+        const originalSource = cells[0].cell.source;
+        const initialRevision = context.getDocumentRevision(model as never);
+        const initialCellVersion = context.getCellSourceVersion(model as never, 1);
+
+        cells[0].cell.source = 'temporary = 1';
+        contentChangedEvent.fire();
+        const editedRevision = context.getDocumentRevision(model as never);
+        const editedCellVersion = context.getCellSourceVersion(model as never, 1);
+        expect(editedRevision).toBeGreaterThan(initialRevision);
+        expect(editedCellVersion).toBeGreaterThan(initialCellVersion);
+
+        cells[0].cell.source = originalSource;
+        contentChangedEvent.fire();
+        expect(cells[0].cell.source).toBe(originalSource);
+        expect(context.getDocumentRevision(model as never)).toBeGreaterThan(editedRevision);
+        expect(context.getCellSourceVersion(model as never, 1)).toBeGreaterThan(editedCellVersion);
     });
 });

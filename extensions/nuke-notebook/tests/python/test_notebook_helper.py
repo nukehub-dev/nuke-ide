@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 import types
 from collections import deque
 from collections.abc import Callable
@@ -214,14 +215,19 @@ def test_variable_inspection_expression_is_a_fixed_compilable_expression():
     compile(helper.build_variable_detail_expression("x"), "<variable-detail>", "eval")
 
 
-def _evaluate_helper_expression(expression: str, user_ns: dict[str, Any]) -> str:
+def _evaluate_helper_expression(
+    expression: str, user_ns: dict[str, Any], *, merge_user_globals: bool = False
+) -> str:
     shell = types.SimpleNamespace(user_ns=user_ns)
     fake_ipython = types.ModuleType("IPython")
     fake_ipython.get_ipython = lambda: shell  # type: ignore[attr-defined]
     previous = sys.modules.get("IPython")
     sys.modules["IPython"] = fake_ipython
+    eval_globals: dict[str, Any] = {"__builtins__": builtins}
+    if merge_user_globals:
+        eval_globals.update(user_ns)
     try:
-        return repr(eval(expression, {"__builtins__": builtins}))  # noqa: S307
+        return repr(eval(expression, eval_globals))  # noqa: S307
     finally:
         if previous is None:
             sys.modules.pop("IPython", None)
@@ -423,6 +429,312 @@ def test_variable_detail_expression_preserves_dataframe_precision_columns_and_un
     )
     parsed = helper.parse_variable_detail_literal(repr(raw))
     assert parsed["columns"] == ["0", "value"]
+
+
+def test_variable_detail_ignores_notebook_namespace_shadowing_builtins():
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("numpy")
+
+    class HostileBuiltin:
+        def __getattr__(self, name: str) -> Any:
+            raise AssertionError(f"shadowed builtin attribute used: {name}")
+
+        def __call__(self, *args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("shadowed builtin called")
+
+        def __iter__(self) -> Any:
+            raise AssertionError("shadowed builtin iterated")
+
+        def __getitem__(self, key: Any) -> Any:
+            raise AssertionError("shadowed builtin indexed")
+
+        def __len__(self) -> int:
+            raise AssertionError("shadowed builtin length read")
+
+    shadowed_names = (
+        "bool",
+        "bytes",
+        "callable",
+        "chr",
+        "complex",
+        "dict",
+        "enumerate",
+        "filter",
+        "float",
+        "format",
+        "frozenset",
+        "getattr",
+        "hasattr",
+        "int",
+        "isinstance",
+        "issubclass",
+        "iter",
+        "len",
+        "list",
+        "map",
+        "max",
+        "min",
+        "next",
+        "ord",
+        "pow",
+        "range",
+        "repr",
+        "reversed",
+        "round",
+        "set",
+        "slice",
+        "sorted",
+        "str",
+        "sum",
+        "tuple",
+        "type",
+        "zip",
+        "all",
+        "any",
+        "abs",
+        "b",
+        "json",
+        "math",
+        "np",
+        "pd",
+        "shell",
+        "sys",
+    )
+    sentinel = HostileBuiltin()
+    namespace: dict[str, Any] = {
+        "object": int,
+        **dict.fromkeys(shadowed_names, sentinel),
+        "frame": pd.DataFrame(
+            {
+                "floats": [1e-13, 1.25, 2.75],
+                "text": ["a", None, "c"],
+                "flags": [True, False, True],
+                "ints": [9007199254740993, 7, 8],
+            }
+        ),
+        "unsafe_series": pd.Series([9007199254740993, 1], dtype="int64"),
+        "safe_series": pd.Series([9007199254740991, -9007199254740991], dtype="int64"),
+        "float_series": pd.Series([1e-13, 1.25, 2.75]),
+    }
+    unsafe_text = (
+        "Integer values exceed the JavaScript safe integer range; numeric preview disabled."
+    )
+
+    for object_shadow in (int, float):
+        namespace["object"] = object_shadow
+        summary_text = _evaluate_helper_expression(
+            helper.VARIABLE_INSPECTION_EXPRESSION,
+            namespace,
+            merge_user_globals=True,
+        )
+        variables, total, truncated = helper.parse_variable_summary_literal(summary_text)
+        assert total == len(namespace) and truncated is False
+        by_name = {entry["name"]: entry for entry in variables}
+        assert by_name["frame"] == {
+            "name": "frame",
+            "type": "object",
+            "typeName": "DataFrame",
+            "preview": "3 × 4",
+        }
+        assert by_name["float_series"] == {
+            "name": "float_series",
+            "type": "object",
+            "typeName": "Series",
+            "preview": "3 values",
+        }
+
+        frame_detail = helper.parse_variable_detail_literal(
+            _evaluate_helper_expression(
+                helper.build_variable_detail_expression("frame"),
+                namespace,
+                merge_user_globals=True,
+            )
+        )
+        assert frame_detail == {
+            "name": "frame",
+            "kind": "table",
+            "typeName": "DataFrame",
+            "columns": ["floats", "text", "flags", "ints"],
+            "rows": [
+                [1e-13, "a", True, "9007199254740993"],
+                [1.25, None, False, 7],
+                [2.75, "c", True, 8],
+            ],
+            "totalRows": 3,
+            "totalColumns": 4,
+            "truncated": False,
+        }
+
+        unsafe_raw = _evaluate_helper_expression(
+            helper.build_variable_detail_expression("unsafe_series"),
+            namespace,
+            merge_user_globals=True,
+        )
+        unsafe_detail = helper.parse_variable_detail_literal(unsafe_raw)
+        assert unsafe_detail == {
+            "name": "unsafe_series",
+            "typeName": "Series",
+            "kind": "summary",
+            "text": unsafe_text,
+            "shape": [2],
+            "dtype": "int64",
+            "truncated": False,
+        }
+        assert "values" not in unsafe_detail
+        assert "9007199254740993" not in unsafe_raw
+
+        safe_detail = helper.parse_variable_detail_literal(
+            _evaluate_helper_expression(
+                helper.build_variable_detail_expression("safe_series"),
+                namespace,
+                merge_user_globals=True,
+            )
+        )
+        assert safe_detail == {
+            "name": "safe_series",
+            "typeName": "Series",
+            "kind": "array",
+            "shape": [2],
+            "dtype": "int64",
+            "values": [9007199254740991, -9007199254740991],
+            "truncated": False,
+        }
+        float_detail = helper.parse_variable_detail_literal(
+            _evaluate_helper_expression(
+                helper.build_variable_detail_expression("float_series"),
+                namespace,
+                merge_user_globals=True,
+            )
+        )
+        assert float_detail == {
+            "name": "float_series",
+            "typeName": "Series",
+            "kind": "array",
+            "shape": [3],
+            "dtype": "float64",
+            "values": [1e-13, 1.25, 2.75],
+            "truncated": False,
+        }
+
+
+def test_variable_detail_handles_pandas_string_and_extension_dtypes():
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("numpy")
+    namespace = {
+        "frame": pd.DataFrame(
+            {
+                "text": pd.Series(["ok", None, "x"]),
+                "nullable_string": pd.Series(["a", None, "c"], dtype="string"),
+                "nullable_int": pd.Series([1, None, 3], dtype="Int64"),
+                "nullable_float": pd.Series([1.5, None, 3.0], dtype="Float64"),
+                "when": pd.to_datetime(["2026-01-01", "2026-01-02", None]),
+            }
+        ),
+        "int_series": pd.Series([1, None, 3], dtype="Int64"),
+        "float_series": pd.Series([1.5, None, 3.0], dtype="Float64"),
+        "unsafe_series": pd.Series([9007199254740993, 1], dtype="Int64"),
+        "string_series": pd.Series(["a", None], dtype="string"),
+        "datetime_series": pd.Series(pd.to_datetime(["2026-01-01", "2026-01-02"])),
+    }
+
+    def detail_for(name: str) -> dict[str, Any]:
+        return helper.parse_variable_detail_literal(
+            _evaluate_helper_expression(helper.build_variable_detail_expression(name), namespace)
+        )
+
+    frame_detail = detail_for("frame")
+    assert frame_detail["columns"] == [
+        "text",
+        "nullable_string",
+        "nullable_int",
+        "nullable_float",
+        "when",
+    ]
+    assert frame_detail["rows"] == [
+        ["ok", "a", 1, 1.5, "<unsupported>"],
+        [None, "<unsupported>", "<unsupported>", "<unsupported>", "<unsupported>"],
+        ["x", "c", 3, 3.0, "<unsupported>"],
+    ]
+    assert frame_detail["truncated"] is False
+
+    assert detail_for("int_series") == {
+        "name": "int_series",
+        "typeName": "Series",
+        "kind": "array",
+        "shape": [3],
+        "dtype": "Int64",
+        "values": [1, None, 3],
+        "truncated": False,
+    }
+    assert detail_for("float_series") == {
+        "name": "float_series",
+        "typeName": "Series",
+        "kind": "array",
+        "shape": [3],
+        "dtype": "Float64",
+        "values": [1.5, None, 3.0],
+        "truncated": False,
+    }
+    unsafe_raw = _evaluate_helper_expression(
+        helper.build_variable_detail_expression("unsafe_series"), namespace
+    )
+    unsafe_detail = helper.parse_variable_detail_literal(unsafe_raw)
+    assert unsafe_detail == {
+        "name": "unsafe_series",
+        "typeName": "Series",
+        "kind": "summary",
+        "text": "Integer values exceed the JavaScript safe integer range; numeric preview disabled.",
+        "shape": [2],
+        "dtype": "Int64",
+        "truncated": False,
+    }
+    assert "values" not in unsafe_detail
+    assert "9007199254740993" not in unsafe_raw
+    for name in ("string_series", "datetime_series"):
+        summary = detail_for(name)
+        assert summary["kind"] == "summary"
+        assert summary["typeName"] == "Series"
+        assert summary["shape"] == [2]
+        assert summary["text"] == "2 values"
+        assert summary["truncated"] is False
+
+
+def test_variable_detail_bounds_large_dataframe_and_series_allocation():
+    pd = pytest.importorskip("pandas")
+    np = pytest.importorskip("numpy")
+    frame = pd.DataFrame(
+        {f"c{column}": np.arange(100_000, dtype=np.float64) + column for column in range(8)}
+    )
+    series = pd.Series(np.arange(800_000, dtype=np.float64) * 0.25)
+    namespace = {"frame": frame, "series": series}
+    # Full to_numpy(dtype=object) conversions previously peaked near 25 MiB each.
+    limit_bytes = 4 * 1024 * 1024
+    details: dict[str, dict[str, Any]] = {}
+    for name in ("frame", "series"):
+        expression = helper.build_variable_detail_expression(name)
+        tracemalloc.start()
+        try:
+            text = _evaluate_helper_expression(expression, namespace)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < limit_bytes, f"{name} preview allocated {peak} bytes"
+        details[name] = helper.parse_variable_detail_literal(text)
+
+    frame_detail = details["frame"]
+    assert frame_detail["columns"] == [f"c{column}" for column in range(8)]
+    assert frame_detail["totalRows"] == 100_000
+    assert frame_detail["totalColumns"] == 8
+    assert frame_detail["truncated"] is True
+    assert frame_detail["rows"] == [
+        [float(row + column) for column in range(8)] for row in range(12)
+    ]
+    series_detail = details["series"]
+    assert series_detail["typeName"] == "Series"
+    assert series_detail["shape"] == [800_000]
+    assert series_detail["dtype"] == "float64"
+    assert series_detail["truncated"] is True
+    assert series_detail["values"] == [row * 0.25 for row in range(256)]
 
 
 def test_variable_detail_never_deepcopies_dataframe_or_series_attrs():

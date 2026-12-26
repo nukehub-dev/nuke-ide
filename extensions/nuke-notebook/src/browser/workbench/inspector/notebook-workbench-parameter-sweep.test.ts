@@ -4,10 +4,11 @@
 // *****************************************************************************
 
 import { describe, expect, it, vi } from 'vitest';
-import { CellEditType } from '@theia/notebook/lib/common';
+import { CellEditType, NotebookCellsChangeType } from '@theia/notebook/lib/common';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import { NUKE_NOTEBOOK_PARAMETERS_VERSION, computeParameterSourceVersion } from '../../../common/notebook-parameters';
 import { NUKE_NOTEBOOK_METADATA_NAMESPACE } from '../../../common/notebook-file-contract';
+import { NotebookDocumentIdentityTracker, type NotebookModelIdentityLike } from '../../notebook-document-identity';
 import type { NotebookExecutionOutcome } from '../../notebook-session-service';
 import type { NotebookOutputRecord } from '../../results/notebook-results-service';
 import { NotebookParameterSweepController } from './notebook-workbench-parameter-sweep';
@@ -45,6 +46,8 @@ class FakeCellData {
     }
 }
 
+type FakeContentChangeEvent = { readonly kind: number; readonly index?: number };
+
 class ReplacingModel {
     readonly uri = { toString: () => 'file:///workspace/sweep.ipynb' };
     readOnly = false;
@@ -53,6 +56,7 @@ class ReplacingModel {
     nextHandle = 100;
     readonly snapshot: FakeCellData[];
     editCount = 0;
+    private readonly contentListeners = new Set<(events: readonly FakeContentChangeEvent[]) => void>();
 
     constructor(cells: FakeCellData[], metadata: Record<string, unknown>) {
         this.cells = cells;
@@ -60,7 +64,32 @@ class ReplacingModel {
         this.metadata = metadata;
     }
 
+    onDidChangeContent(listener: (events: readonly FakeContentChangeEvent[]) => void): { dispose(): void } {
+        this.contentListeners.add(listener);
+        return {
+            dispose: () => {
+                this.contentListeners.delete(listener);
+            }
+        };
+    }
+
+    emitContentChange(events: readonly FakeContentChangeEvent[]): void {
+        for (const listener of [...this.contentListeners]) {
+            listener(events);
+        }
+    }
+
+    setCellSource(index: number, source: string): void {
+        const cell = this.cells[index];
+        if (!cell) {
+            return;
+        }
+        cell.source = source;
+        this.emitContentChange([{ kind: NotebookCellsChangeType.ChangeCellContent, index }]);
+    }
+
     applyEdits(edits: Array<Record<string, unknown>>, _computeUndoRedo: boolean): void {
+        let changed = false;
         for (const edit of edits) {
             if (edit.editType === CellEditType.Replace) {
                 const index = edit.index as number;
@@ -70,7 +99,11 @@ class ReplacingModel {
                 );
                 this.cells.splice(index, count, ...replacement);
                 this.editCount += 1;
+                changed = true;
             }
+        }
+        if (changed) {
+            this.emitContentChange([{ kind: NotebookCellsChangeType.ModelChange }]);
         }
     }
 }
@@ -205,15 +238,30 @@ function createController(
     const service = {
         executeCellsWithOutcome: vi.fn(async (_uri: unknown, handles: number[]) => execute(handles, model))
     };
+    const documentIdentity = new NotebookDocumentIdentityTracker();
+    const identityModel = model as unknown as NotebookModelIdentityLike;
+    documentIdentity.syncModelSources(identityModel);
+    model.onDidChangeContent((events) => documentIdentity.applyModelContentEvents(identityModel, events));
     const controller = new NotebookParameterSweepController({
         getModel: () => model as unknown as NotebookModel,
         getSessionService: () => service,
         isWorkspaceTrusted: () => options.trusted ?? true,
         getDocumentKey: () => 'doc-key',
+        getDocumentRevision: (currentModel) => documentIdentity.getDocumentRevision(currentModel as unknown as NotebookModelIdentityLike),
+        getCellSourceVersion: (currentModel, handle) =>
+            documentIdentity.getCellSourceVersion(currentModel as unknown as NotebookModelIdentityLike, handle),
         listOutputs: () => outputs,
         pinOutput: pinOutput as never
     });
-    return { controller, execute, pinOutput, pinLabels, service };
+    return {
+        controller,
+        execute,
+        pinOutput,
+        pinLabels,
+        service,
+        getDocumentRevision: () => documentIdentity.getDocumentRevision(identityModel),
+        getCellSourceVersion: (handle: number) => documentIdentity.getCellSourceVersion(identityModel, handle)
+    };
 }
 
 describe('NotebookParameterSweepController', () => {
@@ -238,6 +286,11 @@ describe('NotebookParameterSweepController', () => {
                 const executableHandle = handles[handles.length - 1];
                 outputs.length = 0;
                 outputs.push(outputRecord(executableHandle, `out-${value}`));
+                currentModel.emitContentChange([
+                    { kind: NotebookCellsChangeType.Output, index: 2 },
+                    { kind: NotebookCellsChangeType.OutputItem, index: 2 },
+                    { kind: NotebookCellsChangeType.ChangeCellInternalMetadata, index: 2 }
+                ]);
                 return {
                     ok: true,
                     status: 'ok',
@@ -484,6 +537,51 @@ describe('NotebookParameterSweepController', () => {
         await expectMutationStopsSweep((currentModel) => {
             currentModel.cells[2].source = 'print("EDITED", thickness)';
         });
+    });
+
+    it('stops and pins nothing when a calculation cell source is edited and restored before the first run completes', async () => {
+        const { model } = createFixture();
+        const outputs: NotebookOutputRecord[] = [];
+        let revisionBeforeEdit = 0;
+        let revisionAfterRestore = 0;
+        let sourceVersionBeforeEdit = 0;
+        let sourceVersionAfterRestore = 0;
+        let sourceRestored = false;
+        const { controller, execute, pinOutput, getDocumentRevision, getCellSourceVersion } = createController(model, {
+            outputs,
+            execute: (handles) => {
+                const calcCell = model.cells[2];
+                const originalSource = calcCell.source;
+                revisionBeforeEdit = getDocumentRevision();
+                sourceVersionBeforeEdit = getCellSourceVersion(calcCell.handle);
+                model.setCellSource(2, 'print("TEMPORARY EDIT", thickness)');
+                model.setCellSource(2, originalSource);
+                revisionAfterRestore = getDocumentRevision();
+                sourceVersionAfterRestore = getCellSourceVersion(calcCell.handle);
+                sourceRestored = model.cells[2].source === originalSource;
+                outputs.push(outputRecord(handles[handles.length - 1], 'mutated-output'));
+                return {
+                    ok: true,
+                    status: 'ok',
+                    items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                };
+            }
+        });
+        controller.setParameterKey('param-cell:thickness');
+        controller.setValuesText('25, 30');
+
+        await controller.startSweep('param-cell:thickness');
+
+        expect(sourceRestored).toBe(true);
+        expect(revisionAfterRestore).toBeGreaterThan(revisionBeforeEdit);
+        expect(sourceVersionAfterRestore).toBeGreaterThan(sourceVersionBeforeEdit);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(pinOutput).not.toHaveBeenCalled();
+        expect(controller.state).toMatchObject({ running: false, results: [] });
+        expect(controller.state.feedback).toMatchObject({ warning: true });
+        expect(controller.state.feedback?.text).toContain('The sweep section changed during execution');
+        expect(controller.state.feedback?.text).toContain('outputs were not collected or pinned');
+        expect(controller.state.feedback?.text).not.toContain('Sweep complete');
     });
 
     it('stops and pins nothing when a calculation cell is replaced with a new handle during the first run', async () => {

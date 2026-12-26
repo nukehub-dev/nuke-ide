@@ -2500,14 +2500,14 @@ function validateVariableDetailResult(raw: unknown, expectedName: string): Inspe
         if (
             typeof detail.typeName !== 'string' ||
             !detail.typeName ||
-            detail.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+            unicodeCodePointLength(detail.typeName) > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
             VARIABLE_NAME_CONTROL_PATTERN.test(detail.typeName)
         ) {
             return undefined;
         }
     }
     if (detail.kind === 'value' || detail.kind === 'summary') {
-        if (typeof detail.text !== 'string' || detail.text.length > NOTEBOOK_VARIABLE_LIMITS.maxDetailTextLength) {
+        if (typeof detail.text !== 'string' || unicodeCodePointLength(detail.text) > NOTEBOOK_VARIABLE_LIMITS.maxDetailTextLength) {
             return undefined;
         }
         return {
@@ -2543,7 +2543,7 @@ function validateVariableDetailResult(raw: unknown, expectedName: string): Inspe
             !shapeValid ||
             !valuesValid ||
             !gridValid ||
-            (detail.dtype !== undefined && (typeof detail.dtype !== 'string' || detail.dtype.length > 64))
+            (detail.dtype !== undefined && (typeof detail.dtype !== 'string' || unicodeCodePointLength(detail.dtype) > 64))
         ) {
             return undefined;
         }
@@ -2573,7 +2573,7 @@ function validateVariableDetailResult(raw: unknown, expectedName: string): Inspe
                         (cell) =>
                             cell !== null &&
                             (typeof cell === 'string'
-                                ? cell.length > 200
+                                ? unicodeCodePointLength(cell) > 200
                                 : typeof cell === 'number'
                                   ? !Number.isFinite(cell)
                                   : typeof cell !== 'boolean')
@@ -2591,13 +2591,13 @@ function validateVariableDetailResult(raw: unknown, expectedName: string): Inspe
         const columns: string[] = [];
         for (const column of detail.columns as unknown[]) {
             if (typeof column === 'string') {
-                if (column.length > 120 || VARIABLE_NAME_CONTROL_PATTERN.test(column)) {
+                if (unicodeCodePointLength(column) > 120 || VARIABLE_NAME_CONTROL_PATTERN.test(column)) {
                     return undefined;
                 }
                 columns.push(column);
             } else if (typeof column === 'number' && Number.isInteger(column)) {
                 const converted = String(column);
-                if (converted.length > 120) {
+                if (unicodeCodePointLength(converted) > 120) {
                     return undefined;
                 }
                 columns.push(converted);
@@ -2646,7 +2646,7 @@ function validateVariableInspectResult(
             unicodeCodePointLength(name) > NOTEBOOK_VARIABLE_LIMITS.maxNameLength ||
             VARIABLE_NAME_CONTROL_PATTERN.test(name) ||
             typeof type !== 'string' ||
-            type.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeLength ||
+            unicodeCodePointLength(type) > NOTEBOOK_VARIABLE_LIMITS.maxTypeLength ||
             !VARIABLE_TYPE_SET.has(type)
         ) {
             return undefined;
@@ -2656,7 +2656,7 @@ function validateVariableInspectResult(
             if (
                 typeof entry.typeName !== 'string' ||
                 entry.typeName.length === 0 ||
-                entry.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+                unicodeCodePointLength(entry.typeName) > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
                 VARIABLE_NAME_CONTROL_PATTERN.test(entry.typeName)
             ) {
                 return undefined;
@@ -2666,7 +2666,7 @@ function validateVariableInspectResult(
         if (entry.preview !== undefined) {
             if (
                 typeof entry.preview !== 'string' ||
-                entry.preview.length > NOTEBOOK_VARIABLE_LIMITS.maxPreviewLength ||
+                unicodeCodePointLength(entry.preview) > NOTEBOOK_VARIABLE_LIMITS.maxPreviewLength ||
                 VARIABLE_NAME_CONTROL_PATTERN.test(entry.preview)
             ) {
                 return undefined;

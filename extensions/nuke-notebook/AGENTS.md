@@ -72,10 +72,10 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   numeric/log sliders, dropdowns and checkboxes, preview literal-only undoable edits without running, and make Run Section
   and bounded sweeps explicit actions. Sweep ownership is persistent per-editor context state: require the parameter
   assignment to be the first executable cell in its section, re-resolve live parameter and section handles after every edit,
-  snapshot ordered section cell identities/sources and stop with no pins on mid-run edits/moves/insertions/removals, exclude
-  stale notices, require structured all-ok outcomes, and stop/pin nothing on failed/skipped/cancelled runs or model changes
-  while preserving progress/cancellation across tab switches. Never scan plain notebooks or store mutable values.
-  See `docs/dev/notebook-ux.md`.
+  snapshot ordered section cell identities/sources plus monotonic document/cell source revisions, and stop with no pins on
+  mid-run edits (including edit-then-restore)/moves/insertions/removals, stale notices, failed/skipped/cancelled outcomes or
+  model changes while preserving progress/cancellation across tab switches. Never scan plain notebooks or store mutable
+  values. See `docs/dev/notebook-ux.md`.
 - The stock notebook Select Kernel command is owned by `NotebookKernelCommandOwner` and routed to the unified native
   environment picker; keep readiness, missing packages, location and Workspace/Other sections honest without starting kernels
   on picker open. Lists update from live environment/session/readiness events without duplicate rows. See `docs/dev/notebook-ux.md`.
@@ -96,9 +96,11 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   silent non-history execute request and possible kernel execute hooks; use identity-based type checks, return bounded
   names/coarse types/safe previews, and bound explicit scalar/array/primitive-only table previews preserving float precision,
   integer column labels and supplementary-Unicode names without arbitrary object evaluation/user hooks/methods. Unsupported
-  and custom types use passive `object` labels (never metaclass name/attribute hooks or DataFrame attrs copies); unsafe
-  integer arrays/Series decline numeric preview; scalar/table-text truncation flags propagate and display clearly. Skip
-  unsupported names with truncation, enforce byte limits before parsing and invalidate in-memory snapshots on any
+  and custom types use passive `object` labels (never metaclass name/attribute hooks or DataFrame attrs copies); pandas
+  previews read bounded per-column/value slices before conversion so large datasets stay bounded; captured builtins (`b.*`)
+  resist notebook namespace shadowing; unsafe integer arrays/Series decline numeric preview; scalar/table-text truncation
+  flags propagate and display clearly; content length limits count Unicode code points on both runtimes. Skip unsupported
+  names with truncation, enforce byte limits before parsing and invalidate in-memory snapshots on any
   run/edit/session/target/trust/transport change. See `docs/dev/runtime.md`, `docs/dev/notebook-ux.md`.
 - Workbench runtime status derives only established state (suggested kernel never connected), sanitizes saved error
   summaries, keeps stale warnings view-scoped without mutating notebooks, dedupes announcements, hides healthy

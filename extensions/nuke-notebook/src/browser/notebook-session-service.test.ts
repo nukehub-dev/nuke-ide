@@ -1462,6 +1462,160 @@ describe('NotebookSessionService', () => {
         });
     });
 
+    it('counts Unicode code points for summary typeName and preview limits', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri } = harness;
+        await service.startSessionForNotebook(uri, TARGET_A);
+        const supplementary = '\u{20000}';
+        const typeName = supplementary.repeat(64);
+        const preview = supplementary.repeat(160);
+        expect(typeName.length).toBe(128);
+        expect(preview.length).toBe(320);
+
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: 'text', type: 'str', typeName, preview }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 1,
+            generation: 1
+        });
+        await expect(service.inspectVariables(uri)).resolves.toEqual({ ok: true });
+        expect(service.getVariableSnapshot(uri)?.variables).toEqual([{ name: 'text', type: 'str', typeName, preview }]);
+
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: 'text', type: 'str', typeName: supplementary.repeat(65), preview }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 2,
+            generation: 1
+        });
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+        backend.inspectVariables.mockResolvedValueOnce({
+            schemaVersion: 1,
+            ok: true,
+            variables: [{ name: 'text', type: 'str', typeName, preview: supplementary.repeat(161) }],
+            totalCount: 1,
+            truncated: false,
+            snapshotSequence: 2,
+            generation: 1
+        });
+        await expect(service.inspectVariables(uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+        expect(service.getVariableSnapshot(uri)?.variables).toEqual([{ name: 'text', type: 'str', typeName, preview }]);
+    });
+
+    it('counts Unicode code points for variable detail content limits', async () => {
+        const harness = makeHarness();
+        const { backend, service, uri } = harness;
+        await service.startSessionForNotebook(uri, TARGET_A);
+        const supplementary = '\u{20000}';
+        const inspectDetail = (name: string, detail: Record<string, unknown>) => {
+            backend.inspectVariables.mockResolvedValueOnce({
+                schemaVersion: 1,
+                ok: true,
+                detail,
+                snapshotSequence: 1,
+                generation: 1
+            } as unknown as InspectVariablesResult);
+            return service.inspectVariableDetail(uri, name);
+        };
+
+        const scalar = supplementary.repeat(2100);
+        expect(scalar.length).toBe(4200);
+        await expect(
+            inspectDetail('scalar', { name: 'scalar', typeName: 'str', kind: 'value', text: scalar, truncated: false })
+        ).resolves.toEqual({
+            ok: true,
+            detail: { name: 'scalar', typeName: 'str', kind: 'value', text: scalar, truncated: false }
+        });
+        await expect(
+            inspectDetail('scalar', { name: 'scalar', kind: 'value', text: supplementary.repeat(4001), truncated: true })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+
+        const cell = supplementary.repeat(101);
+        const column = supplementary.repeat(61);
+        expect(cell.length).toBe(202);
+        expect(column.length).toBe(122);
+        await expect(
+            inspectDetail('frame', {
+                name: 'frame',
+                typeName: 'DataFrame',
+                kind: 'table',
+                columns: [column, 7],
+                rows: [[cell, null]],
+                totalRows: 1,
+                totalColumns: 2,
+                truncated: false
+            })
+        ).resolves.toEqual({
+            ok: true,
+            detail: {
+                name: 'frame',
+                typeName: 'DataFrame',
+                kind: 'table',
+                columns: [column, '7'],
+                rows: [[cell, null]],
+                totalRows: 1,
+                totalColumns: 2,
+                truncated: false
+            }
+        });
+        await expect(
+            inspectDetail('frame', {
+                name: 'frame',
+                kind: 'table',
+                columns: ['c'],
+                rows: [[supplementary.repeat(201)]],
+                totalRows: 1,
+                totalColumns: 1
+            })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+        await expect(
+            inspectDetail('frame', {
+                name: 'frame',
+                kind: 'table',
+                columns: [supplementary.repeat(121)],
+                rows: [['x']],
+                totalRows: 1,
+                totalColumns: 1
+            })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+
+        const dtype = supplementary.repeat(64);
+        await expect(
+            inspectDetail('arr', { name: 'arr', typeName: 'ndarray', kind: 'array', shape: [1], dtype, truncated: false })
+        ).resolves.toMatchObject({
+            ok: true,
+            detail: { name: 'arr', typeName: 'ndarray', kind: 'array', shape: [1], dtype, truncated: false }
+        });
+        await expect(
+            inspectDetail('arr', { name: 'arr', kind: 'array', shape: [1], dtype: supplementary.repeat(65), truncated: false })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+
+        const unicodeTypeName = supplementary.repeat(64);
+        await expect(
+            inspectDetail('typed', { name: 'typed', typeName: unicodeTypeName, kind: 'value', text: 'x', truncated: false })
+        ).resolves.toMatchObject({ ok: true, detail: { name: 'typed', typeName: unicodeTypeName, kind: 'value', text: 'x' } });
+        await expect(
+            inspectDetail('typed', {
+                name: 'typed',
+                typeName: supplementary.repeat(65),
+                kind: 'value',
+                text: 'x',
+                truncated: false
+            })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+    });
+
     it('prompts for interactive input during execution and replies with the entered value', async () => {
         const harness = makeHarness();
         const { backend, service, uri, emit, quickInput } = harness;

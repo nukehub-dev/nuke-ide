@@ -188,6 +188,11 @@ def build_variable_inspection_expression() -> str:
 VARIABLE_INSPECTION_EXPRESSION = build_variable_inspection_expression()
 
 
+# Detail expression evaluated through the same fixed silent request. Builtins are
+# read only through captured `b.*` (never bare names that notebook variables can
+# shadow), scalar/array values are bounded before conversion, and pandas previews
+# read bounded position/value slices without container slicing that deep-copies
+# attrs or materializing the full dataset.
 def build_variable_detail_expression(name: str) -> str:
     """Build the fixed, bounded detail expression for one existing variable name."""
     quoted = repr(name)
@@ -298,17 +303,22 @@ def build_variable_detail_expression(name: str) -> str:
         + ")([b.int(x) for x in v.shape], b.str(v.dtype), v.dtype.kind)"
     )
     dataframe_expr = (
-        "json.dumps((lambda columns, shape, cells: "
-        "{'name': name, 'typeName': 'DataFrame', 'kind': 'table', "
-        "'columns': [safe_label(c) for c in columns[:8]], "
-        "'rows': [[safe_cell(x) for x in row] for row in cells], "
+        "(lambda columns, shape: "
+        "(lambda row_count, col_count: "
+        "(lambda cols: json.dumps({"
+        "'name': name, 'typeName': 'DataFrame', 'kind': 'table', "
+        "'columns': [safe_label(c) for c in columns], "
+        "'rows': [[safe_cell(cols[c][r]) for c in b.range(col_count)] "
+        "for r in b.range(row_count)], "
         "'totalRows': shape[0], 'totalColumns': shape[1], "
         "'truncated': shape[0] > 12 or shape[1] > 8 or "
-        "b.any(label_cut(c) for c in columns[:8]) or "
-        "b.any(cell_cut(x) for row in cells for x in row)})"
-        "(b.list(v.columns), [b.int(x) for x in v.shape], "
-        "v.to_numpy(dtype=object)[:12, :8].tolist()), "
-        "ensure_ascii=False, separators=(',', ':'))"
+        "b.any(label_cut(c) for c in columns) or "
+        "b.any(cell_cut(cols[c][r]) for c in b.range(col_count) "
+        "for r in b.range(row_count))}, "
+        "ensure_ascii=False, separators=(',', ':')))"
+        "([v._get_column_array(j)[:row_count].tolist() for j in b.range(col_count)]))"
+        "(b.min(shape[0], 12), b.min(shape[1], 8)))"
+        "(b.list(v.columns[:8]), [b.int(x) for x in v.shape])"
     )
     series_int_expr = (
         "(lambda raw: "
@@ -321,13 +331,13 @@ def build_variable_detail_expression(name: str) -> str:
         "'shape': [b.len(v)], 'dtype': b.str(v.dtype), 'text': '"
         + large_integer_text
         + "'}, ensure_ascii=False, separators=(',', ':'))"
-        ")(v.to_numpy(dtype=object)[:256].tolist())"
+        ")(v._values[:256].tolist())"
     )
     series_float_expr = (
         "(lambda raw: json.dumps({'name': name, 'typeName': 'Series', 'kind': 'array', "
         "'shape': [b.len(v)], 'dtype': b.str(v.dtype), 'values': [safe_num(x) for x in raw], "
         "'truncated': b.len(v) > 256}, ensure_ascii=False, separators=(',', ':'))"
-        ")(v.to_numpy(dtype=object)[:256].tolist())"
+        ")(v._values[:256].tolist())"
     )
     series_summary_expr = (
         "json.dumps({'name': name, 'typeName': 'Series', 'kind': 'summary', 'shape': [b.len(v)], "

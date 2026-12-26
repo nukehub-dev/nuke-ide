@@ -442,13 +442,16 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   literal edit per value, and after every edit the live parameter assignment and section handles are
   re-resolved because Theia replaces edited cells with new handles. Before execution each iteration
   captures the post-edit section's ordered cell snapshot (handles, stable cell ids, sources, kinds,
-  languages and the whole section region) and rechecks it before and after running: any source edit,
-  move, insertion or removal during execution stops the sweep, skips outcome handling/output
-  collection/pinning and never reports complete. Execution uses `executeCellsWithOutcome` (structured
-  `ok`/`failed`/`skipped`/`cancelled` per-cell outcomes from one batch) rather than treating promise
-  resolution as success: any non-ok cell, mismatch or model change stops the sweep, reports the
-  failed/skipped/cancelled outcome and collects/pins nothing for that run; synthetic stale-output
-  notices (stale metadata or notice output IDs/text) are also excluded from sweep pins. Successful
+  languages, the whole section region, monotonic document revision and per-cell source versions from
+  `NotebookDocumentIdentityTracker` fed by model content/content-changed events) and rechecks it
+  before and after running: any source edit (including edit-then-restore), move, insertion or removal
+  during execution stops the sweep, skips outcome handling/output collection/pinning and never reports
+  complete; output/metadata events do not bump those revisions. Execution uses
+  `executeCellsWithOutcome` (structured `ok`/`failed`/`skipped`/`cancelled` per-cell outcomes from one
+  batch) rather than treating promise resolution as success: any non-ok cell, mismatch or model change
+  stops the sweep, reports the failed/skipped/cancelled outcome and collects/pins nothing for that
+  run; synthetic stale-output notices (stale metadata or notice output IDs/text) are also excluded
+  from sweep pins. Successful
   runs optionally pin fresh outputs with `Sweep name = value` labels for existing Pins/Compare
   compatibility guards, report per-run output/pin counts and leave the last applied value in the
   notebook. Apply never starts execution or a sweep.
@@ -466,29 +469,34 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   owner/document/generation/ready/idle state, rejects concurrent inspection or batch dispatch during
   inspection, and validates helper responses (100 rows, 80-Unicode-code-point names counted like
   Python `len` on both runtimes, 24-char coarse types, 64-char type names/160-char previews, 64 KiB,
-  sequence/generation). `python/notebook_helper.py` evaluates one fixed `nuke-variables-v2`
-  `user_expressions` expression through an empty silent execute request (`silent=True`,
-  `store_history=False`) while the runner is idle: it reads the namespace mapping, uses identity-based
-  type checks (`is`, never type tuple membership/equality or `isinstance`) to build bounded previews
-  (scalar text, ndarray shape/dtype, DataFrame/Series dimensions, container item counts) without
-  invoking custom metaclass equality/name/attribute hooks, arbitrary repr/str/attribute/property
-  access or object evaluation, excludes private names and IPython internals, and never emits notebook
-  events or changes execution counts/history. Unsupported/custom types use a passive `object` label
-  for typeName/preview and `<object>` detail summaries; known exact builtins/ndarray/DataFrame/Series
-  keep their labels. Explicit detail requests add a validated `variableName` encoded with
-  `repr(name)` (supplementary Unicode safe, including nonterminal `missing` responses) and a separate
-  fixed `build_variable_detail_expression(name)` evaluation for bounded scalar text (4,000 chars,
-  with `truncated` when shortened), numeric ndarray heatmap/line data (max 32×32 or 256 values),
-  Series data, or explicit primitive-only DataFrame preview serialization (attrs-free
-  `to_numpy(dtype=object)` slices and cell identity checks, preserving full float precision through
-  `json.dumps`, integer columns normalized to strings, max 12×8 cells; no `iloc`/`itertuples` or
-  container attrs deepcopy). Unsafe integers outside JavaScript's safe range (±9007199254740991) in
-  an ndarray or Series preview return an explicit summary that disables numeric preview instead of
-  emitting lossy JSON numbers. Table `truncated` is true when preview dimensions are capped or any
-  cell string is shortened to 200 chars or any column label to 120 chars; unsupported objects/cells
-  never have methods or properties invoked and fall back to passive summary/`<unsupported>` values.
-  The helper parser preserves `truncated` for value/summary/array/table details, and supervisor,
-  service and UI propagate it. This is not a read-only guarantee: because it uses kernel execute requests, registered
+  sequence/generation; all summary/detail content length limits count Unicode code points through
+  `unicodeCodePointLength`, matching Python `len`). `python/notebook_helper.py` evaluates one fixed
+  `nuke-variables-v2` `user_expressions` expression through an empty silent execute request
+  (`silent=True`, `store_history=False`) while the runner is idle: it reads the namespace mapping, uses
+  identity-based type checks (`is`, never type tuple membership/equality or `isinstance`) to build
+  bounded previews (scalar text, ndarray shape/dtype, DataFrame/Series dimensions, container item
+  counts) without invoking custom metaclass equality/name/attribute hooks, arbitrary
+  repr/str/attribute/property access or object evaluation, uses captured builtins through `b.*` (no
+  bare `object`/builtin identifiers, so notebook variables shadowing builtins cannot alter values),
+  excludes private names and IPython internals, and never emits notebook events or changes execution
+  counts/history. Unsupported/custom types use a passive `object` label for typeName/preview and
+  `<object>` detail summaries; known exact builtins/ndarray/DataFrame/Series keep their labels.
+  Explicit detail requests add a validated `variableName` encoded with `repr(name)` (supplementary
+  Unicode safe, including nonterminal `missing` responses) and a separate fixed
+  `build_variable_detail_expression(name)` evaluation for bounded scalar text (4,000 chars, with
+  `truncated` when shortened), numeric ndarray heatmap/line data (max 32×32 or 256 values), Series
+  data, or explicit primitive-only DataFrame preview serialization: labels from `v.columns[:8]`,
+  position-based bounded column slices via `v._get_column_array(j)[:row_count].tolist()` (Series via
+  `v._values[:256].tolist()`), cell identity checks, full float precision through `json.dumps`,
+  integer columns normalized to strings, max 12×8 cells. This bounds allocations to preview slices
+  even for huge datasets and avoids `to_numpy` full conversion, `iloc`/`itertuples` and container attrs
+  deepcopy. Unsafe integers outside JavaScript's safe range (±9007199254740991) in an ndarray or
+  Series preview return an explicit summary that disables numeric preview instead of emitting lossy
+  JSON numbers. Table `truncated` is true when preview dimensions are capped or any cell string is
+  shortened to 200 chars or any column label to 120 chars; unsupported objects/cells never have
+  methods or properties invoked and fall back to passive summary/`<unsupported>` values. The helper
+  parser preserves `truncated` for value/summary/array/table details, and supervisor, service and UI
+  propagate it. This is not a read-only guarantee: because it uses kernel execute requests, registered
   IPython execute hooks such as `post_execute` may run; the Variables tab copy and user docs disclose
   this execution semantics. The 64 KiB summary byte limit is enforced before literal parsing, and
   unsupported names (over 80 chars or control characters) are skipped individually with `truncated`

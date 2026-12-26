@@ -915,6 +915,171 @@ describe('NotebookSessionSupervisor inspectVariables', () => {
         await expect(rejected).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
     });
 
+    it('counts Unicode code points for summary typeName and preview limits', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const session = started.session!;
+        const base = { schemaVersion: 1, session, document: request.document };
+        const supplementary = '\u{20000}';
+        const typeName = supplementary.repeat(64);
+        const preview = supplementary.repeat(160);
+        expect(typeName.length).toBe(128);
+        expect(preview.length).toBe(320);
+        let requestIndex = 0;
+        const inspectSummary = async (variables: Record<string, unknown>[]) => {
+            const promise = harness.supervisor.inspectVariables('owner-1', base);
+            await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === requestIndex + 1);
+            const frame = child.receivedFrames.filter((item) => item.type === 'inspectVariables')[requestIndex];
+            requestIndex += 1;
+            child.send({
+                type: 'result',
+                command: 'inspectVariables',
+                requestId: frame.requestId,
+                schemaVersion: 1,
+                generation: 1,
+                ok: true,
+                variables,
+                totalCount: variables.length,
+                truncated: false,
+                snapshotSequence: requestIndex
+            });
+            return promise;
+        };
+
+        await expect(inspectSummary([{ name: 'text', type: 'str', typeName, preview }])).resolves.toMatchObject({
+            ok: true,
+            variables: [{ name: 'text', type: 'str', typeName, preview }]
+        });
+        await expect(inspectSummary([{ name: 'text', type: 'str', typeName: supplementary.repeat(65), preview }])).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+        await expect(inspectSummary([{ name: 'text', type: 'str', typeName, preview: supplementary.repeat(161) }])).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'unsupported' }
+        });
+    });
+
+    it('counts Unicode code points for variable detail content limits', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { result: started, request, child } = await startReady(harness, events);
+        const session = started.session!;
+        const base = { schemaVersion: 1, session, document: request.document };
+        const supplementary = '\u{20000}';
+        let requestIndex = 0;
+        const inspectDetail = async (variableName: string, detail: Record<string, unknown>) => {
+            const promise = harness.supervisor.inspectVariables('owner-1', { ...base, variableName });
+            await waitFor(() => child.receivedFrames.filter((frame) => frame.type === 'inspectVariables').length === requestIndex + 1);
+            const frame = child.receivedFrames.filter((item) => item.type === 'inspectVariables')[requestIndex];
+            requestIndex += 1;
+            child.send({
+                type: 'result',
+                command: 'inspectVariables',
+                requestId: frame.requestId,
+                schemaVersion: 1,
+                generation: 1,
+                ok: true,
+                detail,
+                snapshotSequence: requestIndex
+            });
+            return promise;
+        };
+
+        const scalar = supplementary.repeat(2100);
+        expect(scalar.length).toBe(4200);
+        await expect(
+            inspectDetail('scalar', { name: 'scalar', typeName: 'str', kind: 'value', text: scalar, truncated: false })
+        ).resolves.toEqual({
+            schemaVersion: 1,
+            ok: true,
+            detail: { name: 'scalar', typeName: 'str', kind: 'value', text: scalar, truncated: false },
+            snapshotSequence: 1,
+            generation: 1
+        });
+        await expect(
+            inspectDetail('scalar', { name: 'scalar', kind: 'value', text: supplementary.repeat(4001), truncated: true })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+
+        const cell = supplementary.repeat(101);
+        const column = supplementary.repeat(61);
+        expect(cell.length).toBe(202);
+        expect(column.length).toBe(122);
+        await expect(
+            inspectDetail('frame', {
+                name: 'frame',
+                typeName: 'DataFrame',
+                kind: 'table',
+                columns: [column, 7],
+                rows: [[cell, null]],
+                totalRows: 1,
+                totalColumns: 2,
+                truncated: false
+            })
+        ).resolves.toEqual({
+            schemaVersion: 1,
+            ok: true,
+            detail: {
+                name: 'frame',
+                typeName: 'DataFrame',
+                kind: 'table',
+                columns: [column, '7'],
+                rows: [[cell, null]],
+                totalRows: 1,
+                totalColumns: 2,
+                truncated: false
+            },
+            snapshotSequence: 3,
+            generation: 1
+        });
+        await expect(
+            inspectDetail('frame', {
+                name: 'frame',
+                kind: 'table',
+                columns: ['c'],
+                rows: [[supplementary.repeat(201)]],
+                totalRows: 1,
+                totalColumns: 1
+            })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+        await expect(
+            inspectDetail('frame', {
+                name: 'frame',
+                kind: 'table',
+                columns: [supplementary.repeat(121)],
+                rows: [['x']],
+                totalRows: 1,
+                totalColumns: 1
+            })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+
+        const dtype = supplementary.repeat(64);
+        await expect(
+            inspectDetail('arr', { name: 'arr', typeName: 'ndarray', kind: 'array', shape: [1], dtype, truncated: false })
+        ).resolves.toMatchObject({
+            ok: true,
+            detail: { name: 'arr', typeName: 'ndarray', kind: 'array', shape: [1], dtype, truncated: false }
+        });
+        await expect(
+            inspectDetail('arr', { name: 'arr', kind: 'array', shape: [1], dtype: supplementary.repeat(65), truncated: false })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+
+        const unicodeTypeName = supplementary.repeat(64);
+        await expect(
+            inspectDetail('typed', { name: 'typed', typeName: unicodeTypeName, kind: 'value', text: 'x', truncated: false })
+        ).resolves.toMatchObject({ ok: true, detail: { name: 'typed', typeName: unicodeTypeName, kind: 'value', text: 'x' } });
+        await expect(
+            inspectDetail('typed', {
+                name: 'typed',
+                typeName: supplementary.repeat(65),
+                kind: 'value',
+                text: 'x',
+                truncated: false
+            })
+        ).resolves.toMatchObject({ ok: false, error: { code: 'unsupported' } });
+    });
+
     it('enforces protocol, ownership, generation, document, idle state and single-flight limits', async () => {
         const harness = createHarness();
         const events: NotebookServerEvent[] = [];

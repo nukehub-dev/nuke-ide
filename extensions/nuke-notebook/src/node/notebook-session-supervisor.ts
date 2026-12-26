@@ -266,7 +266,7 @@ function parseInspectVariablesHelperResult(
             unicodeCodePointLength(name) > NOTEBOOK_VARIABLE_LIMITS.maxNameLength ||
             VARIABLE_NAME_CONTROL_PATTERN.test(name) ||
             typeof type !== 'string' ||
-            type.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeLength ||
+            unicodeCodePointLength(type) > NOTEBOOK_VARIABLE_LIMITS.maxTypeLength ||
             !VARIABLE_TYPE_SET.has(type)
         ) {
             return invalid();
@@ -276,7 +276,7 @@ function parseInspectVariablesHelperResult(
             if (
                 typeof entry.typeName !== 'string' ||
                 entry.typeName.length === 0 ||
-                entry.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+                unicodeCodePointLength(entry.typeName) > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
                 VARIABLE_NAME_CONTROL_PATTERN.test(entry.typeName)
             ) {
                 return invalid();
@@ -286,7 +286,7 @@ function parseInspectVariablesHelperResult(
         if (entry.preview !== undefined) {
             if (
                 typeof entry.preview !== 'string' ||
-                entry.preview.length > NOTEBOOK_VARIABLE_LIMITS.maxPreviewLength ||
+                unicodeCodePointLength(entry.preview) > NOTEBOOK_VARIABLE_LIMITS.maxPreviewLength ||
                 VARIABLE_NAME_CONTROL_PATTERN.test(entry.preview)
             ) {
                 return invalid();
@@ -350,7 +350,7 @@ function parseInspectVariableDetail(raw: unknown): InspectedVariableDetail | und
         if (
             typeof raw.typeName !== 'string' ||
             raw.typeName.length === 0 ||
-            raw.typeName.length > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
+            unicodeCodePointLength(raw.typeName) > NOTEBOOK_VARIABLE_LIMITS.maxTypeNameLength ||
             VARIABLE_NAME_CONTROL_PATTERN.test(raw.typeName)
         ) {
             return undefined;
@@ -358,7 +358,7 @@ function parseInspectVariableDetail(raw: unknown): InspectedVariableDetail | und
         detail.typeName = raw.typeName;
     }
     if (kind === 'value' || kind === 'summary') {
-        if (typeof raw.text !== 'string' || raw.text.length > NOTEBOOK_VARIABLE_LIMITS.maxDetailTextLength) {
+        if (typeof raw.text !== 'string' || unicodeCodePointLength(raw.text) > NOTEBOOK_VARIABLE_LIMITS.maxDetailTextLength) {
             return undefined;
         }
         detail.text = raw.text;
@@ -377,7 +377,7 @@ function parseInspectVariableDetail(raw: unknown): InspectedVariableDetail | und
         }
         detail.shape = raw.shape as number[];
         if (raw.dtype !== undefined) {
-            if (typeof raw.dtype !== 'string' || raw.dtype.length === 0 || raw.dtype.length > 64) {
+            if (typeof raw.dtype !== 'string' || raw.dtype.length === 0 || unicodeCodePointLength(raw.dtype) > 64) {
                 return undefined;
             }
             detail.dtype = raw.dtype;
@@ -421,7 +421,7 @@ function parseInspectVariableDetail(raw: unknown): InspectedVariableDetail | und
                         (cell) =>
                             cell !== null &&
                             (typeof cell === 'string'
-                                ? cell.length > 200
+                                ? unicodeCodePointLength(cell) > 200
                                 : typeof cell === 'number'
                                   ? !Number.isFinite(cell)
                                   : typeof cell !== 'boolean')
@@ -437,13 +437,13 @@ function parseInspectVariableDetail(raw: unknown): InspectedVariableDetail | und
         const columns: string[] = [];
         for (const column of raw.columns) {
             if (typeof column === 'string') {
-                if (column.length > 120 || VARIABLE_NAME_CONTROL_PATTERN.test(column)) {
+                if (unicodeCodePointLength(column) > 120 || VARIABLE_NAME_CONTROL_PATTERN.test(column)) {
                     return undefined;
                 }
                 columns.push(column);
             } else if (typeof column === 'number' && Number.isInteger(column)) {
                 const converted = String(column);
-                if (converted.length > 120) {
+                if (unicodeCodePointLength(converted) > 120) {
                     return undefined;
                 }
                 columns.push(converted);

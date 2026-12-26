@@ -45,7 +45,12 @@ export interface ParameterSweepSessionServiceLike {
     executeCellsWithOutcome(uri: unknown, handles: number[], kernel?: unknown): Promise<NotebookExecutionOutcome>;
 }
 
-export interface ParameterSweepHost {
+export interface SweepRevisionProviders {
+    getDocumentRevision(model: NotebookModel): number;
+    getCellSourceVersion(model: NotebookModel, handle: number): number;
+}
+
+export interface ParameterSweepHost extends SweepRevisionProviders {
     getModel(): NotebookModel | undefined;
     getSessionService(): ParameterSweepSessionServiceLike | undefined;
     isWorkspaceTrusted(): boolean;
@@ -146,6 +151,7 @@ export interface SweepSectionCellSnapshot {
     readonly source: string;
     readonly cellKind: number;
     readonly language?: string;
+    readonly sourceVersion: number;
 }
 
 export interface SweepSectionSnapshot {
@@ -154,6 +160,7 @@ export interface SweepSectionSnapshot {
     readonly headingKey?: string;
     readonly handles: readonly number[];
     readonly cells: readonly SweepSectionCellSnapshot[];
+    readonly documentRevision: number;
 }
 
 const SWEEP_SECTION_CHANGED_MESSAGE =
@@ -170,7 +177,7 @@ export function sweepSectionFirstExecutableIssue(
     return `Sweep requires ${parameter.name} to be the first executable cell in its section. Move ${parameter.name} above the earlier code cells so they do not run with the previous value.`;
 }
 
-function snapshotSectionCell(cell: NotebookCellModel): SweepSectionCellSnapshot {
+function snapshotSectionCell(cell: NotebookCellModel, model: NotebookModel, revisions: SweepRevisionProviders): SweepSectionCellSnapshot {
     const metadata = cell.metadata as Record<string, unknown> | undefined;
     const source = typeof cell.source === 'string' ? cell.source : ((cell as unknown as { text?: string }).text ?? '');
     const cellId = extractParameterCellId({
@@ -185,7 +192,8 @@ function snapshotSectionCell(cell: NotebookCellModel): SweepSectionCellSnapshot 
         ...(cellId ? { cellId } : {}),
         source,
         cellKind: cell.cellKind,
-        ...(cell.language ? { language: cell.language } : {})
+        ...(cell.language ? { language: cell.language } : {}),
+        sourceVersion: revisions.getCellSourceVersion(model, cell.handle)
     };
 }
 
@@ -201,7 +209,8 @@ function sameSectionControls(left: readonly SweepSectionCellSnapshot[], right: r
             a.cellId !== b.cellId ||
             a.source !== b.source ||
             a.cellKind !== b.cellKind ||
-            a.language !== b.language
+            a.language !== b.language ||
+            a.sourceVersion !== b.sourceVersion
         ) {
             return false;
         }
@@ -214,14 +223,16 @@ function sameSectionHandles(left: readonly number[], right: readonly number[]): 
 }
 
 /**
- * Capture the post-edit section's ordered cell identities, sources and whole
- * region (including non-executable cells) so any later edit, move, insertion or
- * removal during execution invalidates the run before outputs are collected.
+ * Capture the post-edit section's ordered cell identities, sources, monotonic
+ * source versions, document revision and whole region (including non-executable
+ * cells) so any later edit, restore, move, insertion or removal during execution
+ * invalidates the run before outputs are collected.
  */
 export function captureSweepSectionSnapshot(
     model: NotebookModel,
     documentKey: string,
     parameterHandle: number,
+    revisions: SweepRevisionProviders,
     section: RunSectionResolution = resolveSectionForModel(model, documentKey, parameterHandle)
 ): SweepSectionSnapshot | undefined {
     if (section.handles.length === 0 || (section.source !== 'section' && section.source !== 'cell')) {
@@ -258,19 +269,25 @@ export function captureSweepSectionSnapshot(
         if (!cell) {
             return undefined;
         }
-        cells.push(snapshotSectionCell(cell));
+        cells.push(snapshotSectionCell(cell, model, revisions));
     }
     return {
         parameterHandle,
         source: section.source,
         ...(section.headingKey ? { headingKey: section.headingKey } : {}),
         handles: [...section.handles],
-        cells
+        cells,
+        documentRevision: revisions.getDocumentRevision(model)
     };
 }
 
 /** Verify a captured section snapshot against the live model; returns a warning message on any change. */
-export function sweepSectionIntegrityIssue(model: NotebookModel, documentKey: string, snapshot: SweepSectionSnapshot): string | undefined {
+export function sweepSectionIntegrityIssue(
+    model: NotebookModel,
+    documentKey: string,
+    snapshot: SweepSectionSnapshot,
+    revisions: SweepRevisionProviders
+): string | undefined {
     const outlineCells = toOutlineCells(navigationCellsForModel(model));
     if (snapshot.source === 'section') {
         if (!snapshot.headingKey) {
@@ -287,7 +304,7 @@ export function sweepSectionIntegrityIssue(model: NotebookModel, documentKey: st
             if (!cell) {
                 return SWEEP_SECTION_CHANGED_MESSAGE;
             }
-            currentCells.push(snapshotSectionCell(cell));
+            currentCells.push(snapshotSectionCell(cell, model, revisions));
         }
         if (!sameSectionControls(snapshot.cells, currentCells)) {
             return SWEEP_SECTION_CHANGED_MESSAGE;
@@ -297,9 +314,17 @@ export function sweepSectionIntegrityIssue(model: NotebookModel, documentKey: st
             return SWEEP_SECTION_CHANGED_MESSAGE;
         }
         const cell = model.cells.find((candidate) => candidate.handle === snapshot.parameterHandle);
-        if (!cell || !sameSectionControls(snapshot.cells, [snapshotSectionCell(cell)])) {
+        if (!cell || !sameSectionControls(snapshot.cells, [snapshotSectionCell(cell, model, revisions)])) {
             return SWEEP_SECTION_CHANGED_MESSAGE;
         }
+    }
+    for (const captured of snapshot.cells) {
+        if (revisions.getCellSourceVersion(model, captured.handle) !== captured.sourceVersion) {
+            return SWEEP_SECTION_CHANGED_MESSAGE;
+        }
+    }
+    if (revisions.getDocumentRevision(model) !== snapshot.documentRevision) {
+        return SWEEP_SECTION_CHANGED_MESSAGE;
     }
     const currentSection = resolveSectionForModel(model, documentKey, snapshot.parameterHandle);
     if (
@@ -616,12 +641,18 @@ export class NotebookParameterSweepController {
                     errorMessage = `${sectionIssue} The sweep stopped before running that value.`;
                     break;
                 }
-                const sectionSnapshot = captureSweepSectionSnapshot(currentModel, documentKey, editedParameter.cellHandle, section);
+                const sectionSnapshot = captureSweepSectionSnapshot(
+                    currentModel,
+                    documentKey,
+                    editedParameter.cellHandle,
+                    this.host,
+                    section
+                );
                 if (!sectionSnapshot) {
                     errorMessage = 'The parameter section could not be verified before running; sweep stopped.';
                     break;
                 }
-                const beforeRunIssue = sweepSectionIntegrityIssue(currentModel, documentKey, sectionSnapshot);
+                const beforeRunIssue = sweepSectionIntegrityIssue(currentModel, documentKey, sectionSnapshot, this.host);
                 if (beforeRunIssue) {
                     errorMessage = beforeRunIssue;
                     break;
@@ -654,7 +685,7 @@ export class NotebookParameterSweepController {
                     errorMessage = `The parameter ${targetName} no longer matches ${executedLiteral} after execution; outputs were not pinned.`;
                     break;
                 }
-                const afterRunIssue = sweepSectionIntegrityIssue(liveModelAfterRun, documentKey, sectionSnapshot);
+                const afterRunIssue = sweepSectionIntegrityIssue(liveModelAfterRun, documentKey, sectionSnapshot, this.host);
                 if (afterRunIssue) {
                     errorMessage = afterRunIssue;
                     break;
