@@ -20,12 +20,13 @@ All files under `extensions/nuke-python/` except generated artifacts (`lib/`, `n
 - Debugging uses the Nuke-owned `nuke-python` launch configuration type, private stdio DAP through `python -m debugpy.adapter` and the backend-resolved target executable; any frontend-supplied `python` path is ignored and overwritten. No public listener, silent attach or dependency on external Python extensions; existing launch.json files are preserved.
 - Test Explorer registers a Nuke pytest `TestController` after layout readiness; refresh, run, cancel and failure mapping are explicit and bounded. Keep test node IDs scoped by workspace and target revision.
 - `src/common/nuke-python-protocol.ts` owns wire DTOs; `src/common/nuke-python-intelligence.ts` owns intelligence DTOs; requirements live in `src/common/packages.json` and mirror Core registry and Docker environment entries.
+- Nuke Tools registers one top-level Python category (Run, Quality, Tests) from existing command ids/labels with synchronous editor/workspace prerequisites; contextual shortcuts resolve the shell-selected main widget and `EditorManager` without stale editor fallback or async probes. See `docs/user/python-tools.md` and `docs/dev/index.md`.
 
 ## Work Guidance
 
 - Follow `extensions/AGENTS.md` for layout, DI, CSS and license headers.
 - Coordinator owns module wiring files, manifests, app registration, CI, changelog and docs indexes.
-- Nuke Python always owns visible Python editor actions when installed: editor context menu/toolbar items, language providers, pytest TestController, language-server commands and debugger actions.
+- Nuke Python always owns visible Python editor actions when installed: editor context menu/toolbar items, Nuke Tools Python entries, language providers, pytest TestController, language-server commands and debugger actions.
 
 ## Verification
 

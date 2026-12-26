@@ -58,12 +58,16 @@ const SECTION_ICONS = new Map([
     ['openfoam studio', 'nuke-domain-icon-openfoam'],
     ['visualizer', codicon('graph')],
     ['environment', codicon('terminal')],
-    ['health & diagnostics', codicon('pulse')]
+    ['health & diagnostics', codicon('pulse')],
+    ['notebook', codicon('notebook')],
+    ['python', codicon('python')]
 ]);
 
-/** Top-level browse order: authoring, viewing, studios, then shared setup. */
+/** Top-level browse order: assistant, authoring, viewing, studios, then shared setup. */
 const SECTION_ORDER = [
     'nukeai',
+    'notebook',
+    'python',
     'cad',
     'visualizer',
     'openmc studio',

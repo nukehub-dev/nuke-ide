@@ -35,12 +35,12 @@ export const redLightTheme = {
         // Brand Colors - Red accent
         focusBorder: '#d32f2f',
         foreground: '#2c3e50',
-        descriptionForeground: '#5a6c7d',
+        descriptionForeground: '#4a5c6d',
         errorForeground: '#d13b3b',
 
         // Button
-        'button.background': '#e53935',
-        'button.hoverBackground': '#d32f2f',
+        'button.background': '#c62828',
+        'button.hoverBackground': '#b71c1c',
         'button.foreground': '#ffffff',
         'button.secondaryBackground': '#f2e2e2',
         'button.secondaryHoverBackground': '#e8d5d5',
@@ -51,8 +51,8 @@ export const redLightTheme = {
         'secondaryButton.hoverBackground': '#e8d5d5',
 
         // Links
-        'textLink.foreground': '#d32f2f',
-        'textLink.activeForeground': '#e53935',
+        'textLink.foreground': '#a31515',
+        'textLink.activeForeground': '#8f1212',
 
         // Activity Bar
         'activityBar.background': '#faeaea',
@@ -107,7 +107,7 @@ export const redLightTheme = {
         'list.inactiveSelectionForeground': '#2c3e50',
         'list.hoverBackground': '#f5e3e3',
         'list.hoverForeground': '#2c3e50',
-        'list.highlightForeground': '#d32f2f',
+        'list.highlightForeground': '#a31515',
         'list.focusBackground': '#f5e3e3',
         'list.focusForeground': '#2c3e50',
         'list.focusOutline': '#d32f2f',
@@ -134,7 +134,7 @@ export const redLightTheme = {
         'dropdown.border': '#eecaca',
 
         // Badge
-        'badge.background': '#d32f2f',
+        'badge.background': '#c62828',
         'badge.foreground': '#ffffff',
 
         // Progress Bar
@@ -193,7 +193,7 @@ export const redLightTheme = {
         'breadcrumbPicker.background': '#faeaea',
 
         // Picker
-        'pickerGroup.foreground': '#d32f2f',
+        'pickerGroup.foreground': '#a31515',
         'pickerGroup.border': '#eecaca',
         'quickInput.background': '#faeaea',
         'quickInput.foreground': '#2c3e50',

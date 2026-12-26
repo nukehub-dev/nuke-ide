@@ -39,6 +39,7 @@ import {
     formatPytestDiscoverySummary,
     formatPytestRunSummary,
     inferEnvironmentRoot,
+    isDiffUri,
     isNotebookCellUri,
     isPythonDocument,
     isTestFilePath,
@@ -99,9 +100,12 @@ describe('nuke-python command model', () => {
         expect(isNotebookCellUri('vscode-notebook-cell:/workspace/a.ipynb#cell')).toBe(true);
         expect(isNotebookCellUri('vscode-notebook-cell:///a')).toBe(true);
         expect(isNotebookCellUri('file:///workspace/a.py')).toBe(false);
+        expect(isDiffUri('diff:///workspace/a.py')).toBe(true);
+        expect(isDiffUri('file:///workspace/a.py')).toBe(false);
         expect(isPythonDocument('file:///workspace/a.py', 'python')).toBe(true);
         expect(isPythonDocument('file:///workspace/a.py', 'plaintext')).toBe(false);
         expect(isPythonDocument('vscode-notebook-cell:/a.ipynb#1', 'python')).toBe(false);
+        expect(isPythonDocument('diff:///workspace/a.py', 'python')).toBe(false);
         expect(isPythonDocument(undefined, 'python')).toBe(false);
     });
 

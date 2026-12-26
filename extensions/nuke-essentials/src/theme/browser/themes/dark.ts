@@ -38,9 +38,9 @@ export const darkTheme = {
         descriptionForeground: '#9ca3af',
         errorForeground: '#f48771',
 
-        // Button - Primary orange, secondary gray
-        'button.background': '#f37524',
-        'button.hoverBackground': '#f5a623',
+        // Button - Primary deep orange (white label contrast), secondary gray
+        'button.background': '#b54700',
+        'button.hoverBackground': '#9f3f00',
         'button.foreground': '#ffffff',
         'button.secondaryBackground': '#4a4a4a',
         'button.secondaryHoverBackground': '#5a5a5a',
@@ -105,7 +105,7 @@ export const darkTheme = {
         'list.inactiveSelectionForeground': '#cccccc',
         'list.hoverBackground': '#2a2d2e',
         'list.hoverForeground': '#cccccc',
-        'list.highlightForeground': '#f37524',
+        'list.highlightForeground': '#f5a623',
         'list.focusBackground': '#2a2d2e',
         'list.focusForeground': '#cccccc',
         'list.focusOutline': '#f37524',
@@ -195,7 +195,7 @@ export const darkTheme = {
         'pickerGroup.border': '#3f3f46',
         'quickInput.background': '#252526',
         'quickInput.foreground': '#cccccc',
-        'quickInputList.focusBackground': '#5a5a5a',
+        'quickInputList.focusBackground': '#37373d',
         'quickInputList.focusForeground': '#ffffff',
 
         // Notifications

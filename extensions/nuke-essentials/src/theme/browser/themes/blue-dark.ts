@@ -37,8 +37,8 @@ export const blueDarkTheme = {
         descriptionForeground: '#9e9e9e',
         errorForeground: '#f48771',
 
-        'button.background': '#4fc3f7',
-        'button.hoverBackground': '#81d4fa',
+        'button.background': '#0277bd',
+        'button.hoverBackground': '#0369a1',
         'button.foreground': '#ffffff',
         'button.secondaryBackground': '#4a4a4a',
         'button.secondaryHoverBackground': '#5a5a5a',
@@ -176,7 +176,7 @@ export const blueDarkTheme = {
         'pickerGroup.border': '#3f3f46',
         'quickInput.background': '#252526',
         'quickInput.foreground': '#cccccc',
-        'quickInputList.focusBackground': '#5a5a5a',
+        'quickInputList.focusBackground': '#37373d',
         'quickInputList.focusForeground': '#ffffff',
 
         'notificationCenter.border': '#333333',

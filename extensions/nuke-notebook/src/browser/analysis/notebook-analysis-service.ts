@@ -54,7 +54,7 @@ import { NotebookService } from '@theia/notebook/lib/browser/service/notebook-se
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { NukeCoreService } from 'nuke-core/lib/browser/services';
-import { NukeAnalysisRecipeRegistry } from 'nuke-core/lib/common/nuke-analysis-recipe-protocol';
+import { NukeAnalysisRecipeRegistry, validateAnalysisArtifactDescriptor } from 'nuke-core/lib/common/nuke-analysis-recipe-protocol';
 import type {
     NukeAnalysisArtifact,
     NukeAnalysisRecipe,
@@ -71,8 +71,15 @@ import { NotebookDocumentIdentityTracker, extractCellId } from '../notebook-docu
 import type { NotebookModelIdentityLike } from '../notebook-document-identity';
 import { NotebookSessionService } from '../notebook-session-service';
 import { NotebookCreationService } from '../ux/notebook-creation-service';
+import { resolveSelectedNotebookWidget } from '../ux/notebook-active-context';
 import { NotebookArtifactService, artifactFingerprintFromStat, artifactFingerprintsEqual } from '../results/notebook-artifact-service';
 import type { ArtifactFingerprint, ArtifactValidationResult } from '../results/notebook-artifact-service';
+import {
+    NotebookAnalysisReviewDialog,
+    buildNotebookAnalysisReviewModel,
+    type NotebookAnalysisReviewChoice,
+    type NotebookAnalysisReviewModel
+} from './notebook-analysis-review-model';
 
 export const ANALYSIS_LIMITS = {
     maxCells: 200,
@@ -147,6 +154,17 @@ export interface AnalysisDocumentAnchor {
     readonly insertIndex: number;
 }
 
+export interface AnalysisTargetSnapshot {
+    readonly id: string;
+    readonly revision: string;
+    readonly displayName: string;
+}
+
+export interface ResolvedAnalysisTarget {
+    readonly target?: AnalysisTargetSnapshot;
+    readonly confirmed: boolean;
+}
+
 export interface AnalysisPreviewSession {
     readonly recipeId: string;
     readonly recipeVersion: string;
@@ -156,7 +174,8 @@ export interface AnalysisPreviewSession {
     readonly absolutePath: string;
     readonly workspaceRoot: string;
     readonly fingerprint: ArtifactFingerprint;
-    readonly targetDisplayName?: string;
+    readonly target?: AnalysisTargetSnapshot;
+    readonly targetConfirmed?: boolean;
     readonly notebookUri?: string;
     readonly anchor?: AnalysisDocumentAnchor;
     readonly preview: ValidatedAnalysisPreview;
@@ -169,6 +188,8 @@ export interface AnalysisFreshnessCurrent {
     readonly fingerprint?: ArtifactFingerprint;
     readonly anchor?: AnalysisDocumentAnchor;
     readonly notebookUri?: string;
+    readonly target?: AnalysisTargetSnapshot;
+    readonly targetConfirmed?: boolean;
 }
 
 export interface AnalysisFreshnessResult {
@@ -293,6 +314,57 @@ function artifactResourceKey(uri: string): string {
         return normalizePathString(trimmed);
     }
     return trimmed;
+}
+
+function analysisTargetSnapshot(target: unknown): AnalysisTargetSnapshot | undefined {
+    if (!target || typeof target !== 'object') {
+        return undefined;
+    }
+    const candidate = target as { id?: unknown; revision?: unknown; displayName?: unknown };
+    const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
+    const revision = typeof candidate.revision === 'string' ? candidate.revision.trim() : '';
+    const displayName = typeof candidate.displayName === 'string' ? candidate.displayName.trim() : '';
+    if (!id || !revision || !displayName) {
+        return undefined;
+    }
+    return { id, revision, displayName };
+}
+
+function analysisTargetsEqual(first: AnalysisTargetSnapshot | undefined, second: AnalysisTargetSnapshot | undefined): boolean {
+    if (!first || !second) {
+        return first === second;
+    }
+    return first.id === second.id && first.revision === second.revision && first.displayName === second.displayName;
+}
+
+function localFilePathKey(uri: string): string | undefined {
+    const trimmed = uri.trim();
+    if (!trimmed) {
+        return undefined;
+    }
+    try {
+        const parsed = new URI(trimmed);
+        if (parsed.scheme !== 'file') {
+            return undefined;
+        }
+        return normalizePathString(parsed.path.toString());
+    } catch {
+        return undefined;
+    }
+}
+
+function singleLineReason(error: unknown, fallback: string): string {
+    let text = '';
+    if (error instanceof Error) {
+        text = error.message;
+    } else if (typeof error === 'string') {
+        text = error;
+    }
+    const normalized = text
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return boundText(normalized || fallback, 240);
 }
 
 function boundedString(value: unknown, maxLength: number): string | undefined {
@@ -712,7 +784,7 @@ export function createAnalysisAnchor(
 
 /** Compare a preview snapshot with current artifact/document state before insertion. */
 export function checkAnalysisSessionFresh(
-    session: Pick<AnalysisPreviewSession, 'fingerprint' | 'anchor' | 'notebookUri'>,
+    session: Pick<AnalysisPreviewSession, 'fingerprint' | 'anchor' | 'notebookUri' | 'target' | 'targetConfirmed'>,
     current: AnalysisFreshnessCurrent
 ): AnalysisFreshnessResult {
     const reasons: string[] = [];
@@ -721,6 +793,11 @@ export function checkAnalysisSessionFresh(
     }
     if (session.notebookUri && current.notebookUri && session.notebookUri !== current.notebookUri) {
         reasons.push('The target notebook changed; preview the analysis again.');
+    }
+    if ((session.targetConfirmed === true) !== (current.targetConfirmed === true)) {
+        reasons.push('The interpreter confirmation changed; preview the analysis again.');
+    } else if (!analysisTargetsEqual(session.target, current.target)) {
+        reasons.push('The interpreter target changed; preview the analysis again.');
     }
     if (session.anchor) {
         const currentAnchor = current.anchor;
@@ -817,6 +894,10 @@ export class NotebookAnalysisService {
     @inject(FileDialogService)
     protected readonly fileDialogService: FileDialogService;
 
+    @inject(NotebookAnalysisReviewDialog)
+    @optional()
+    protected readonly reviewDialog?: NotebookAnalysisReviewDialog;
+
     protected readonly identity = new NotebookDocumentIdentityTracker();
     protected readonly now: () => number;
 
@@ -840,11 +921,11 @@ export class NotebookAnalysisService {
     }
 
     protected activeEditor(): NotebookEditorWidget | undefined {
-        const widget = this.shell?.currentWidget;
-        if (widget instanceof NotebookEditorWidget) {
-            return widget;
+        const widget = resolveSelectedNotebookWidget(this.shell);
+        if (!widget) {
+            return undefined;
         }
-        return undefined;
+        return widget as unknown as NotebookEditorWidget;
     }
 
     protected selectedHandleForEditor(editor: NotebookEditorWidget | undefined): number | undefined {
@@ -859,15 +940,15 @@ export class NotebookAnalysisService {
         }
     }
 
-    protected async resolveTargetDisplayName(
-        editor: NotebookEditorWidget | undefined,
-        model: NotebookModel | undefined
-    ): Promise<string | undefined> {
+    protected async resolveAnalysisTarget(model: NotebookModel | undefined): Promise<ResolvedAnalysisTarget> {
         if (model) {
             try {
                 const state = this.sessionService?.getSessionState?.(model.uri);
-                if (state?.target?.displayName) {
-                    return state.target.displayName;
+                if (state?.targetConfirmed === true) {
+                    const target = analysisTargetSnapshot(state.target);
+                    if (target) {
+                        return { target, confirmed: true };
+                    }
                 }
             } catch {
                 // fall back to Core selected target
@@ -877,14 +958,15 @@ export class NotebookAnalysisService {
             const targets = await this.nukeCore?.listPythonTargets?.({ searchWorkspace: true });
             if (targets?.selectedTargetId) {
                 const selected = targets.targets.find((target) => target.id === targets.selectedTargetId);
-                if (selected?.displayName) {
-                    return selected.displayName;
+                const target = analysisTargetSnapshot(selected);
+                if (target) {
+                    return { target, confirmed: false };
                 }
             }
         } catch {
             // no selected target available
         }
-        return undefined;
+        return { confirmed: false };
     }
 
     protected async chooseRecipeAndArtifact(): Promise<
@@ -923,58 +1005,95 @@ export class NotebookAnalysisService {
         if (!(file instanceof URI) || file.scheme !== 'file') {
             return { ok: false, message: 'Choose a file workspace artifact.' };
         }
-        const kind = this.inferArtifactKind(recipe, file);
-        if (!kind) {
-            return {
-                ok: false,
-                message: `Recipe "${recipe.label}" did not accept this workspace artifact. Open it from its domain extension so the artifact kind is known.`
-            };
+        let normalizedFile = file;
+        try {
+            normalizedFile = file.normalizePath();
+        } catch {
+            // Keep the selected URI when path normalization is unavailable.
         }
-        return {
-            ok: true,
-            recipe,
-            artifact: {
-                uri: file.toString(),
-                kind,
-                displayName: file.path.base
-            }
-        };
+        const selected = await this.resolveArtifactSelection(recipe, normalizedFile);
+        if (!selected.ok) {
+            return selected;
+        }
+        return { ok: true, recipe, artifact: selected.artifact };
+    }
+
+    protected safeCanHandle(recipe: NukeAnalysisRecipe, artifact: NukeAnalysisArtifact): boolean {
+        try {
+            return recipe.canHandle(artifact) === true;
+        } catch {
+            return false;
+        }
     }
 
     /**
-     * The neutral protocol does not expose an artifact-kind catalog. Use
-     * optional recipe metadata when present, then conservative candidate
-     * kinds/the recipe id; domain command callers normally pass explicit args.
+     * Resolve one explicitly chosen local file through the recipe's
+     * domain-owned resolver. The resolver must keep the selected path and
+     * return a valid descriptor accepted by `canHandle`. Legacy recipes
+     * without a resolver retain only exact recipe-id kind compatibility.
      */
-    protected inferArtifactKind(recipe: NukeAnalysisRecipe, file: URI): string | undefined {
-        const candidates: string[] = [];
-        const add = (value: unknown): void => {
-            if (typeof value === 'string' && value.trim() && !candidates.includes(value.trim())) {
-                candidates.push(value.trim());
-            }
-        };
-        const extended = recipe as NukeAnalysisRecipe & { readonly artifactKinds?: unknown; readonly acceptedKinds?: unknown };
-        if (Array.isArray(extended.artifactKinds)) {
-            extended.artifactKinds.forEach(add);
+    protected async resolveArtifactSelection(
+        recipe: NukeAnalysisRecipe,
+        file: URI
+    ): Promise<{ ok: true; artifact: NukeAnalysisArtifact } | { ok: false; message: string }> {
+        const selectionUri = file.toString();
+        const displayName = file.path.base;
+        const selectionPathKey = localFilePathKey(selectionUri);
+        if (selectionPathKey === undefined) {
+            return { ok: false, message: 'Choose a local workspace file.' };
         }
-        if (Array.isArray(extended.acceptedKinds)) {
-            extended.acceptedKinds.forEach(add);
+        if (this.registry.find(recipe.id) !== recipe) {
+            return { ok: false, message: 'The selected analysis recipe is no longer registered. Choose the recipe again.' };
         }
-        add(recipe.id);
-        for (const candidate of ['openmc.statepoint', 'cad.document', 'festim.run', 'openfoam.case', 'workspace.file', 'file']) {
-            add(candidate);
-        }
-        for (const kind of candidates) {
-            const artifact: NukeAnalysisArtifact = { uri: file.toString(), kind, displayName: file.path.base };
+        if (typeof recipe.resolveArtifact === 'function') {
+            let raw: unknown;
             try {
-                if (recipe.canHandle(artifact)) {
-                    return kind;
-                }
-            } catch {
-                // ignore throwing predicates
+                raw = await recipe.resolveArtifact({ uri: selectionUri, displayName });
+            } catch (error) {
+                return {
+                    ok: false,
+                    message: singleLineReason(error, `Recipe "${recipe.label}" did not accept this workspace artifact.`)
+                };
             }
+            if (this.registry.find(recipe.id) !== recipe) {
+                return { ok: false, message: 'The selected analysis recipe was replaced. Choose the recipe again.' };
+            }
+            if (raw === undefined || raw === null) {
+                return { ok: false, message: `Recipe "${recipe.label}" did not accept this workspace artifact.` };
+            }
+            const validated = validateAnalysisArtifactDescriptor(raw);
+            if (!validated.ok) {
+                return {
+                    ok: false,
+                    message: boundText(`Recipe "${recipe.label}" returned an invalid artifact descriptor: ${validated.reason}`, 240)
+                };
+            }
+            const descriptor = validated.artifact;
+            const descriptorPathKey = localFilePathKey(descriptor.uri);
+            if (descriptorPathKey === undefined || descriptorPathKey !== selectionPathKey) {
+                return {
+                    ok: false,
+                    message: `Recipe "${recipe.label}" must keep the selected local workspace file.`
+                };
+            }
+            const artifact: NukeAnalysisArtifact = {
+                ...descriptor,
+                uri: selectionUri,
+                ...(descriptor.displayName === undefined ? { displayName } : {})
+            };
+            if (!this.safeCanHandle(recipe, artifact)) {
+                return { ok: false, message: `Recipe "${recipe.label}" does not support this workspace artifact.` };
+            }
+            return { ok: true, artifact };
         }
-        return undefined;
+        const exactIdArtifact: NukeAnalysisArtifact = { uri: selectionUri, kind: recipe.id, displayName };
+        if (this.safeCanHandle(recipe, exactIdArtifact)) {
+            return { ok: true, artifact: exactIdArtifact };
+        }
+        return {
+            ok: false,
+            message: `Recipe "${recipe.label}" does not provide generic file selection. Open this artifact from its domain extension.`
+        };
     }
 
     protected async resolveInput(input: unknown): Promise<
@@ -1025,7 +1144,7 @@ export class NotebookAnalysisService {
         validated: Extract<AnalysisPreviewValidation, { ok: true }>,
         editor: NotebookEditorWidget | undefined,
         model: NotebookModel | undefined,
-        targetDisplayName: string | undefined,
+        resolvedTarget: ResolvedAnalysisTarget,
         destination: 'insert' | 'new' | undefined
     ): AnalysisPreviewSession {
         const selectedHandle = this.selectedHandleForEditor(editor);
@@ -1042,7 +1161,8 @@ export class NotebookAnalysisService {
             absolutePath: validation.path,
             workspaceRoot: validation.rootPath,
             fingerprint: validation.fingerprint,
-            ...(targetDisplayName ? { targetDisplayName } : {}),
+            ...(resolvedTarget.target ? { target: resolvedTarget.target } : {}),
+            targetConfirmed: resolvedTarget.confirmed,
             ...(model ? { notebookUri: model.uri.toString() } : {}),
             ...(anchor ? { anchor } : {}),
             preview: validated.preview,
@@ -1052,11 +1172,195 @@ export class NotebookAnalysisService {
         };
     }
 
+    protected resolveRootLabel(rootPath: string): string {
+        let roots: ReadonlyArray<{ resource?: URI }> = [];
+        try {
+            roots = this.workspaceService?.tryGetRoots?.() ?? [];
+        } catch {
+            roots = [];
+        }
+        const normalizedRoot = normalizePathString(rootPath);
+        let matched: { resource?: URI } | undefined;
+        let matchedIndex = -1;
+        for (let index = 0; index < roots.length; index += 1) {
+            const resource = roots[index]?.resource;
+            if (!resource) {
+                continue;
+            }
+            let resourcePath = '';
+            try {
+                resourcePath = resource.path?.toString?.() ?? '';
+            } catch {
+                resourcePath = '';
+            }
+            if (resourcePath && normalizePathString(resourcePath) === normalizedRoot) {
+                matched = roots[index];
+                matchedIndex = index;
+                break;
+            }
+        }
+        if (matched?.resource) {
+            try {
+                const uniqueName = this.workspaceService?.getRootName?.(matched.resource);
+                if (typeof uniqueName === 'string' && uniqueName.trim()) {
+                    return uniqueName.trim();
+                }
+            } catch {
+                // fall back to configured or basename label
+            }
+            try {
+                const configuredName = this.workspaceService?.getConfiguredRootName?.(matched.resource);
+                if (typeof configuredName === 'string' && configuredName.trim()) {
+                    return configuredName.trim();
+                }
+            } catch {
+                // fall back to basename label
+            }
+        }
+        const segments = normalizedRoot.split('/').filter(Boolean);
+        const base = segments.length > 0 ? segments[segments.length - 1] : '/';
+        if (roots.length > 1 && matchedIndex >= 0) {
+            return `${base} (root ${matchedIndex + 1} of ${roots.length})`;
+        }
+        return base || 'Workspace';
+    }
+
+    protected resolveNotebookLocation(
+        uri: URI
+    ): { readonly relativePath: string; readonly rootPath: string; readonly rootCount: number } | undefined {
+        if (uri.scheme !== 'file') {
+            return undefined;
+        }
+        const notebookPath = normalizePathString(uri.path.toString());
+        const roots: string[] = [];
+        try {
+            for (const root of this.workspaceService?.tryGetRoots?.() ?? []) {
+                const resource = root?.resource;
+                if (resource?.scheme !== 'file') {
+                    continue;
+                }
+                try {
+                    roots.push(normalizePathString(resource.path.toString()));
+                } catch {
+                    // ignore malformed root resources
+                }
+            }
+        } catch {
+            roots.length = 0;
+        }
+        if (roots.length === 0) {
+            const resource = this.workspaceService?.workspace?.resource;
+            if (resource?.scheme === 'file') {
+                try {
+                    roots.push(normalizePathString(resource.path.toString()));
+                } catch {
+                    // no workspace-relative path available
+                }
+            }
+        }
+        let matchedRoot = '';
+        for (const root of roots) {
+            const contained = root === '/' ? notebookPath.startsWith('/') : notebookPath === root || notebookPath.startsWith(`${root}/`);
+            if (contained && root.length > matchedRoot.length) {
+                matchedRoot = root;
+            }
+        }
+        if (!matchedRoot || notebookPath === matchedRoot) {
+            return undefined;
+        }
+        const relativePath =
+            matchedRoot === '/' ? notebookPath.replace(/^\/+/, '') : notebookPath.slice(matchedRoot.length).replace(/^\/+/, '');
+        return relativePath ? { relativePath, rootPath: matchedRoot, rootCount: roots.length } : undefined;
+    }
+
+    protected resolveTargetNotebookLabel(targetModel: NotebookModel | undefined, creatingNew: boolean): string {
+        if (creatingNew || !targetModel) {
+            return 'New Jupyter Notebook';
+        }
+        try {
+            const uri = targetModel.uri;
+            const location = this.resolveNotebookLocation(uri);
+            if (location) {
+                if (location.rootCount > 1) {
+                    return `${this.resolveRootLabel(location.rootPath)}/${location.relativePath}`;
+                }
+                return location.relativePath;
+            }
+            return uri.path.base || 'Untitled notebook';
+        } catch {
+            return 'Untitled notebook';
+        }
+    }
+
+    protected buildReviewModel(
+        preview: ValidatedAnalysisPreview,
+        validation: ArtifactValidationResult & { ok: true },
+        session: AnalysisPreviewSession,
+        targetModel: NotebookModel | undefined,
+        destination: 'insert' | 'new' | undefined,
+        canInsert: boolean,
+        canNew: boolean,
+        resolvedTarget: ResolvedAnalysisTarget
+    ): NotebookAnalysisReviewModel {
+        const creatingNew = destination === 'new' || !targetModel || !canInsert;
+        const notebookLabel = this.resolveTargetNotebookLabel(targetModel, creatingNew);
+        const selectedCell = canInsert && session.anchor?.selectedHandle !== undefined;
+        const position = session.anchor?.insertIndex;
+        const insertionLabel = canInsert
+            ? selectedCell
+                ? `Insert below the selected cell (${position ?? 0})`
+                : 'Insert at the end of the notebook (no cell selected)'
+            : 'New untitled notebook';
+        const destinationLabel = canInsert
+            ? selectedCell
+                ? `Insert into ${notebookLabel} below cell ${position ?? 0}`
+                : `Insert into ${notebookLabel} at the end`
+            : 'Create a new untitled notebook';
+        return buildNotebookAnalysisReviewModel({
+            preview,
+            relativeArtifactPath: validation.relativePath,
+            rootLabel: this.resolveRootLabel(validation.rootPath),
+            notebookLabel,
+            insertionLabel,
+            destinationLabel,
+            interpreterLabel: creatingNew || !resolvedTarget.confirmed ? 'Suggested environment' : 'Notebook interpreter',
+            interpreter: resolvedTarget.target?.displayName ?? 'Not selected yet',
+            canInsert,
+            canNew,
+            insertLabel: ANALYSIS_CONFIRM_ACTIONS.INSERT,
+            newLabel: ANALYSIS_CONFIRM_ACTIONS.NEW,
+            cancelLabel: ANALYSIS_CONFIRM_ACTIONS.CANCEL
+        });
+    }
+
+    protected async showReview(
+        model: NotebookAnalysisReviewModel,
+        returnFocus?: HTMLElement
+    ): Promise<{ ok: true; choice: NotebookAnalysisReviewChoice } | { ok: false; message: string }> {
+        if (!this.reviewDialog) {
+            return { ok: false, message: 'The analysis review dialog is unavailable in this view.' };
+        }
+        try {
+            const choice = await this.reviewDialog.showReview(model, returnFocus ? { returnFocus } : undefined);
+            if (choice === 'insert' && model.canInsert) {
+                return { ok: true, choice: 'insert' };
+            }
+            if (choice === 'new' && model.canNew) {
+                return { ok: true, choice: 'new' };
+            }
+            return { ok: true, choice: 'cancel' };
+        } catch {
+            return { ok: false, message: 'The analysis review dialog could not be shown.' };
+        }
+    }
+
     /**
      * Preview, confirm and insert a registered analysis recipe. Never runs
      * cells, installs packages or launches simulations.
      */
     async insertAnalysis(input?: unknown): Promise<AnalysisInsertOutcome> {
+        const returnFocus =
+            typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
         const resolved = await this.resolveInput(input);
         if (!resolved.ok) {
             if (resolved.message) {
@@ -1065,6 +1369,7 @@ export class NotebookAnalysisService {
             }
             return { status: 'cancelled', message: 'Analysis insertion cancelled; nothing was changed.' };
         }
+        const recipe = resolved.recipe;
         const validation = await this.artifactService.validateArtifact(resolved.artifact.uri);
         if (!validation.ok) {
             await this.messageService.warn(boundText(validation.message, 240));
@@ -1081,63 +1386,94 @@ export class NotebookAnalysisService {
             await this.messageService.warn(message);
             return { status: 'error', message };
         }
-        const targetDisplayName = await this.resolveTargetDisplayName(editor, model);
-        const previewRequest: NukeAnalysisRecipePreviewRequest = {
-            artifact: canonicalArtifact,
-            workspaceRoot: validation.rootPath,
-            ...(model ? { notebookUri: model.uri.toString() } : {}),
-            ...(targetDisplayName ? { targetDisplayName } : {})
-        };
-        const previewed = await previewAnalysis(resolved.recipe, previewRequest, validation.canonicalUri);
-        if (!previewed.ok) {
-            await this.messageService.warn(boundText(previewed.reason, 240));
-            return { status: 'error', message: boundText(previewed.reason, 240) };
+        let effectiveDestination = resolved.destination;
+        let previewed: Extract<AnalysisPreviewValidation, { ok: true }> | undefined;
+        let session: AnalysisPreviewSession | undefined;
+        let choice: NotebookAnalysisReviewChoice = 'cancel';
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            if (this.registry.find(recipe.id) !== recipe) {
+                const message = 'The analysis recipe is no longer registered. Choose it again.';
+                await this.messageService.warn(message);
+                return { status: 'error', message };
+            }
+            const previewModel = effectiveDestination === 'new' ? undefined : model;
+            if (effectiveDestination === 'insert' && !previewModel) {
+                const message = 'Open a notebook to insert analysis cells.';
+                await this.messageService.warn(message);
+                return { status: 'error', message };
+            }
+            const resolvedTarget = await this.resolveAnalysisTarget(previewModel);
+            const targetDisplayName = resolvedTarget.target?.displayName;
+            const previewRequest: NukeAnalysisRecipePreviewRequest = {
+                artifact: canonicalArtifact,
+                workspaceRoot: validation.rootPath,
+                ...(previewModel ? { notebookUri: previewModel.uri.toString() } : {}),
+                ...(targetDisplayName ? { targetDisplayName } : {})
+            };
+            const currentPreview = await previewAnalysis(recipe, previewRequest, validation.canonicalUri);
+            if (!currentPreview.ok) {
+                await this.messageService.warn(boundText(currentPreview.reason, 240));
+                return { status: 'error', message: boundText(currentPreview.reason, 240) };
+            }
+            if (this.registry.find(recipe.id) !== recipe) {
+                const message = 'The analysis recipe was replaced while preparing the preview. Choose it again.';
+                await this.messageService.warn(message);
+                return { status: 'error', message };
+            }
+            const currentSession = this.buildPreviewSession(
+                recipe,
+                canonicalArtifact,
+                validation,
+                currentPreview,
+                previewModel ? editor : undefined,
+                previewModel,
+                resolvedTarget,
+                effectiveDestination
+            );
+            const canInsert = !!model && effectiveDestination !== 'new';
+            const canNew = effectiveDestination !== 'insert';
+            const reviewModel = this.buildReviewModel(
+                currentPreview.preview,
+                validation,
+                currentSession,
+                model,
+                effectiveDestination,
+                canInsert,
+                canNew,
+                resolvedTarget
+            );
+            const reviewed = await this.showReview(reviewModel, returnFocus);
+            if (!reviewed.ok) {
+                await this.messageService.warn(boundText(reviewed.message, 240));
+                return { status: 'error', message: boundText(reviewed.message, 240) };
+            }
+            if (reviewed.choice === 'cancel') {
+                return { status: 'cancelled', message: 'Analysis preview cancelled; nothing was changed.' };
+            }
+            if (reviewed.choice === 'new' && effectiveDestination !== 'new') {
+                effectiveDestination = 'new';
+                if (model) {
+                    // Generated paths differ for a new untitled notebook; get a fresh preview.
+                    continue;
+                }
+            }
+            previewed = currentPreview;
+            session = currentSession;
+            choice = reviewed.choice;
+            break;
         }
-        const session = this.buildPreviewSession(
-            resolved.recipe,
-            canonicalArtifact,
-            validation,
-            previewed,
-            editor,
-            model,
-            targetDisplayName,
-            resolved.destination
-        );
-        const canInsert = !!model && resolved.destination !== 'new';
-        const canNew = resolved.destination !== 'insert';
-        const actions: string[] = [];
-        if (canInsert) {
-            actions.push(ANALYSIS_CONFIRM_ACTIONS.INSERT);
+        if (!previewed || !session) {
+            const message = 'The analysis preview could not be prepared.';
+            await this.messageService.warn(message);
+            return { status: 'error', message };
         }
-        if (canNew) {
-            actions.push(ANALYSIS_CONFIRM_ACTIONS.NEW);
-        }
-        actions.push(ANALYSIS_CONFIRM_ACTIONS.CANCEL);
-        const insertionLabel = canInsert
-            ? session.anchor?.selectedHandle !== undefined
-                ? `Insert below the selected cell (${session.anchor.selectedHandle + 1})`
-                : 'Insert at the end of the notebook (no cell selected)'
-            : 'New Jupyter Notebook';
-        const previewMessage = formatAnalysisPreviewMessage({
-            preview: previewed.preview,
-            relativeArtifactPath: validation.relativePath,
-            canonicalArtifactUri: validation.canonicalUri,
-            targetNotebookLabel: model ? model.uri.toString() : 'New Jupyter Notebook',
-            insertionLabel,
-            ...(targetDisplayName ? { targetDisplayName } : {}),
-            canInsert
-        });
-        const choice = await this.messageService.info(previewMessage, ...actions);
-        if (!choice || choice === ANALYSIS_CONFIRM_ACTIONS.CANCEL) {
-            return { status: 'cancelled', message: 'Analysis preview cancelled; nothing was changed.' };
-        }
-        if (choice !== ANALYSIS_CONFIRM_ACTIONS.INSERT && choice !== ANALYSIS_CONFIRM_ACTIONS.NEW) {
-            return { status: 'cancelled', message: 'Analysis preview cancelled; nothing was changed.' };
-        }
-        if (choice === ANALYSIS_CONFIRM_ACTIONS.INSERT && !model) {
+        if (choice === 'insert' && !model) {
             const message = 'Open a notebook to insert analysis cells.';
             await this.messageService.warn(message);
             return { status: 'error', message };
+        }
+        if (this.registry.find(recipe.id) !== recipe) {
+            return this.stale('The analysis recipe was replaced while the preview was open. Preview the analysis again.');
         }
 
         const freshValidation = await this.artifactService.validateArtifact(validation.canonicalUri);
@@ -1147,10 +1483,10 @@ export class NotebookAnalysisService {
         if (!artifactFingerprintsEqual(session.fingerprint, freshValidation.fingerprint)) {
             return this.stale('The artifact changed while the preview was open. Preview the analysis again.');
         }
-        if (resolved.recipe.revalidate) {
+        if (recipe.revalidate) {
             let accepted = false;
             try {
-                accepted = await resolved.recipe.revalidate(canonicalArtifact, previewed.protocolPreview);
+                accepted = await recipe.revalidate(canonicalArtifact, previewed.protocolPreview);
             } catch {
                 accepted = false;
             }
@@ -1159,7 +1495,7 @@ export class NotebookAnalysisService {
             }
         }
 
-        if (choice === ANALYSIS_CONFIRM_ACTIONS.INSERT) {
+        if (choice === 'insert') {
             const currentEditor = this.activeEditor();
             const currentModel = currentEditor?.model;
             if (!currentEditor || !currentModel) {
@@ -1171,16 +1507,23 @@ export class NotebookAnalysisService {
                     return this.stale('The notebook was reopened. Preview the analysis again.');
                 }
             }
+            const currentTarget = await this.resolveAnalysisTarget(currentModel);
+            const liveEditor = this.activeEditor();
+            if (!liveEditor || liveEditor.model !== currentModel) {
+                return this.stale('The target notebook changed while the preview was open. Preview the analysis again.');
+            }
             const currentAnchor = createAnalysisAnchor(
                 currentModel as unknown as NotebookModelIdentityLike,
                 this.identity,
                 this.workspaceId(),
-                this.selectedHandleForEditor(currentEditor)
+                this.selectedHandleForEditor(liveEditor)
             );
             const freshness = checkAnalysisSessionFresh(session, {
                 fingerprint: freshValidation.fingerprint,
                 anchor: currentAnchor,
-                notebookUri: currentModel.uri.toString()
+                notebookUri: currentModel.uri.toString(),
+                target: currentTarget.target,
+                targetConfirmed: currentTarget.confirmed
             });
             if (!freshness.fresh) {
                 return this.stale(freshness.reasons[0] ?? 'The notebook changed while the preview was open. Preview the analysis again.');
@@ -1194,7 +1537,7 @@ export class NotebookAnalysisService {
                 preview: previewed.preview,
                 relativeArtifactPath: freshValidation.relativePath,
                 capturedAt: this.now(),
-                ...(targetDisplayName ? { targetDisplayName } : {})
+                ...(currentTarget.target?.displayName ? { targetDisplayName: currentTarget.target.displayName } : {})
             });
             const edits = buildAnalysisInsertionEdits({
                 index: currentAnchor.insertIndex,
@@ -1224,11 +1567,22 @@ export class NotebookAnalysisService {
         }
 
         // New Jupyter Notebook flow.
+        const currentTarget = await this.resolveAnalysisTarget(undefined);
+        const freshness = checkAnalysisSessionFresh(session, {
+            fingerprint: freshValidation.fingerprint,
+            target: currentTarget.target,
+            targetConfirmed: currentTarget.confirmed
+        });
+        if (!freshness.fresh) {
+            return this.stale(
+                freshness.reasons[0] ?? 'The interpreter target changed while the preview was open. Preview the analysis again.'
+            );
+        }
         const newProvenance = buildAnalysisProvenance({
             preview: previewed.preview,
             relativeArtifactPath: freshValidation.relativePath,
             capturedAt: this.now(),
-            ...(targetDisplayName ? { targetDisplayName } : {})
+            ...(currentTarget.target?.displayName ? { targetDisplayName: currentTarget.target.displayName } : {})
         });
         const created = await this.createNewNotebookWithAnalysis(previewed.preview, newProvenance);
         if (created.kind === 'cancelled') {
@@ -1249,8 +1603,9 @@ export class NotebookAnalysisService {
         };
     }
 
-    protected stale(message: string): AnalysisInsertOutcome {
+    protected async stale(message: string): Promise<AnalysisInsertOutcome> {
         const bounded = boundText(message, 240);
+        await this.messageService.warn(bounded);
         return { status: 'stale', message: bounded };
     }
 

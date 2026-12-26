@@ -63,6 +63,9 @@ export function validateAnalysisRecipe(recipe: NukeAnalysisRecipe): string[] {
     if (typeof recipe.preview !== 'function') {
         errors.push('preview must be a function');
     }
+    if (recipe.resolveArtifact !== undefined && typeof recipe.resolveArtifact !== 'function') {
+        errors.push('resolveArtifact must be a function when present');
+    }
     return errors;
 }
 

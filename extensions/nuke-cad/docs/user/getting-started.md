@@ -256,7 +256,7 @@ When the geometry service runs a script build it writes several files beside
 
 ### Analyze a CAD document in a notebook
 
-Run **CAD: Analyze Model in Notebook** (`nuke.cad.analyzeInNotebook`) from the Command Palette. A clean saved active `.nuke-cad` document is offered first (plus **Browse**); a document with unsaved edits is refused so the notebook never reads a stale saved snapshot, and the command never saves or rebuilds the model. The inserted Markdown report summarizes the saved file's units, parameters, bodies, and features, and the editable Python cell reads an explicitly exported dimensions/properties table when present; otherwise it leaves a placeholder path and warning. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+Run **CAD: Analyze Model in Notebook** (`nuke.cad.analyzeInNotebook`) from the Command Palette. The same **CAD Model Report** recipe and saved-document validation are available through generic **Insert Analysis** in Nuke Notebook. A clean saved active `.nuke-cad` document is offered first (plus **Browse**); a document with unsaved edits is refused so the notebook never reads a stale saved snapshot, and the command never saves or rebuilds the model. The inserted Markdown report summarizes the saved file's units, parameters, bodies, and features, and the editable Python cell reads an explicitly exported dimensions/properties table when present; otherwise it leaves a placeholder path and warning. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
 
 ### Mesh for FESTIM
 

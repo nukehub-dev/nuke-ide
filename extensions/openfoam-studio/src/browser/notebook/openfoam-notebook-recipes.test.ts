@@ -41,6 +41,7 @@ import {
     OPENFOAM_ANALYZE_RUN_COMMAND,
     OPENFOAM_ANALYZE_RUN_COMMAND_ID,
     OPENFOAM_MONITOR_ARTIFACT_KIND,
+    OPENFOAM_MONITOR_PREVIEW_MAX_BYTES,
     OPENFOAM_MONITOR_RECIPE_ID,
     OPENFOAM_MONITOR_RECIPE_VERSION,
     OpenFOAMNotebookCommandContribution,
@@ -85,9 +86,9 @@ function makeRecipe(fileService: ReturnType<typeof fakeFileService> = fakeFileSe
     return contribution;
 }
 
-function registeredRecipe(): NukeAnalysisRecipe {
+function registeredRecipe(fileService: ReturnType<typeof fakeFileService> = fakeFileService()): NukeAnalysisRecipe {
     let recipe: NukeAnalysisRecipe | undefined;
-    makeRecipe().registerAnalysisRecipes({
+    makeRecipe(fileService).registerAnalysisRecipes({
         register(value: NukeAnalysisRecipe) {
             recipe = value;
         }
@@ -96,6 +97,24 @@ function registeredRecipe(): NukeAnalysisRecipe {
         throw new Error('recipe was not registered');
     }
     return recipe;
+}
+
+function makeCommand(root: string, selected: URI | undefined, fileService = fakeFileService()) {
+    const commands = {
+        getCommand: vi.fn((): unknown => ({ id: 'nuke.notebook.insertAnalysis' })),
+        executeCommand: vi.fn(async () => ({ status: 'inserted' }))
+    };
+    const messageService = { info: vi.fn(async () => undefined), warn: vi.fn(async () => undefined) };
+    const fileDialogService = { showOpenDialog: vi.fn(async () => selected) };
+    const contribution = new OpenFOAMNotebookCommandContribution();
+    Object.assign(contribution, {
+        commands,
+        messageService,
+        fileDialogService,
+        fileService,
+        workspaceService: { tryGetRoots: () => [{ resource: URI.fromFilePath(root) }] }
+    });
+    return { contribution, commands, messageService, fileDialogService };
 }
 
 function makeArtifact(filePath: string, overrides: Partial<{ revision: string; size: number; kind: string }> = {}) {
@@ -351,6 +370,93 @@ describe('OpenFOAM notebook recipes', () => {
         });
         expect(OPENFOAM_ANALYZE_RUN_COMMAND.id).toBe(OPENFOAM_ANALYZE_RUN_COMMAND_ID);
         expect(OPENFOAM_ANALYZE_RUN_COMMAND.label).toBe('OpenFOAM: Analyze Run Series in Notebook');
+    });
+
+    it('resolves the same validated artifact as the direct command for valid JSON and CSV selections', async () => {
+        const root = makeDir();
+        const cases = [
+            { file: 'monitor.json', content: JSON.stringify({ series: { time: [0, 1], p: [1, 2] } }) },
+            { file: 'monitor.csv', content: 'time,value\n0,1\n1,2\n' }
+        ];
+        for (const entry of cases) {
+            const targetPath = path.join(root, entry.file);
+            writeFileSync(targetPath, entry.content);
+            const selectedUri = new URI(`file://${root}/./${entry.file}`);
+            const fileService = fakeFileService();
+            const recipe = registeredRecipe(fileService);
+            const resolver = recipe.resolveArtifact;
+            if (!resolver) {
+                throw new Error('recipe did not expose resolveArtifact');
+            }
+            const resolved = await resolver({ uri: selectedUri.toString(), displayName: 'ignored.json' });
+            expect(resolved).toMatchObject({
+                uri: URI.fromFilePath(targetPath).toString(),
+                kind: OPENFOAM_MONITOR_ARTIFACT_KIND,
+                displayName: entry.file,
+                size: statSync(targetPath).size,
+                revision: expect.any(String)
+            });
+            expect(resolved?.uri).not.toBe(selectedUri.toString());
+            const { contribution, commands } = makeCommand(root, selectedUri, fileService);
+            expect((await contribution.analyzeRunInNotebook()).ok).toBe(true);
+            const [, args] = commands.executeCommand.mock.calls[0] as unknown as [string, Record<string, unknown>];
+            expect(args.artifact).toStrictEqual(resolved);
+        }
+    });
+
+    it('resolves only file: JSON or CSV selections and rejects invalid suffixes, non-file schemes and missing files', async () => {
+        const root = makeDir();
+        const recipe = registeredRecipe();
+        const resolver = recipe.resolveArtifact;
+        if (!resolver) {
+            throw new Error('recipe did not expose resolveArtifact');
+        }
+        const upper = path.join(root, 'UPPER.JSON');
+        writeFileSync(upper, JSON.stringify({ series: { time: [0, 1], p: [1, 2] } }));
+        expect((await resolver({ uri: URI.fromFilePath(upper).toString() }))?.displayName).toBe('UPPER.JSON');
+        const txt = path.join(root, 'monitor.txt');
+        writeFileSync(txt, 'not a monitor artifact');
+        await expect(resolver({ uri: URI.fromFilePath(txt).toString() })).rejects.toThrow('.json or .csv');
+        await expect(resolver({ uri: 'https://example.com/monitor.json' })).rejects.toThrow('monitor artifact');
+        await expect(resolver({ uri: '   ' })).rejects.toThrow('monitor artifact');
+        await expect(resolver({ uri: URI.fromFilePath(path.join(root, 'missing.json')).toString() })).rejects.toThrow('could not be found');
+    });
+
+    it('rejects symlinked, directory and oversized resolver selections', async () => {
+        const root = makeDir();
+        const jsonPath = path.join(root, 'monitor.json');
+        writeFileSync(jsonPath, JSON.stringify({ series: { time: [0, 1], p: [1, 2] } }));
+        const fileService = fakeFileService();
+        const recipe = registeredRecipe(fileService);
+        const resolver = recipe.resolveArtifact;
+        if (!resolver) {
+            throw new Error('recipe did not expose resolveArtifact');
+        }
+        const baseStat = statLike(jsonPath);
+        const uri = URI.fromFilePath(jsonPath).toString();
+        fileService.resolve.mockResolvedValueOnce({ ...baseStat, isSymbolicLink: true });
+        await expect(resolver({ uri })).rejects.toThrow('regular workspace file');
+        fileService.resolve.mockResolvedValueOnce({ ...baseStat, isDirectory: true, isFile: false });
+        await expect(resolver({ uri })).rejects.toThrow('regular workspace file');
+        fileService.resolve.mockResolvedValueOnce({ ...baseStat, size: OPENFOAM_MONITOR_PREVIEW_MAX_BYTES + 1 });
+        await expect(resolver({ uri })).rejects.toThrow('preview limit');
+    });
+
+    it('rejects resolver selections when workspace file access is unavailable', async () => {
+        const root = makeDir();
+        const jsonPath = path.join(root, 'monitor.json');
+        writeFileSync(jsonPath, JSON.stringify({ series: { time: [0, 1], p: [1, 2] } }));
+        let recipe: NukeAnalysisRecipe | undefined;
+        new OpenFOAMNotebookRecipeContribution().registerAnalysisRecipes({
+            register(value: NukeAnalysisRecipe) {
+                recipe = value;
+            }
+        } as never);
+        const resolver = recipe?.resolveArtifact;
+        if (!resolver) {
+            throw new Error('recipe did not expose resolveArtifact');
+        }
+        await expect(resolver({ uri: URI.fromFilePath(jsonPath).toString() })).rejects.toThrow('Workspace file access is unavailable');
     });
 
     it('does nothing without Nuke Notebook and rejects cancelled, unsupported or outside selections', async () => {

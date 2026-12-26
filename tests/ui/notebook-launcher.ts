@@ -1866,6 +1866,8 @@ export interface NotebookLaunchOptions {
     readonly port?: number;
     readonly extraEnv?: NodeJS.ProcessEnv;
     readonly repoRoot?: string;
+    /** Allow launching a pruned bundle that deliberately excludes nuke-notebook. */
+    readonly requireNotebookExtension?: boolean;
     readonly tempBaseDir?: string;
     /** Copy preserved failure artifacts under this test output directory. */
     readonly testOutputDir?: string;
@@ -1884,7 +1886,8 @@ export async function launchNotebook(options: NotebookLaunchOptions = {}): Promi
     }
     const preflight = preflightNotebook({
         pluginsSourceDir: options.pluginsSourceDir,
-        repoRoot: options.repoRoot
+        repoRoot: options.repoRoot,
+        ...(options.requireNotebookExtension !== undefined ? { requireNotebookExtension: options.requireNotebookExtension } : {})
     });
     const { repoRoot, pluginsSourceDir, bundle } = preflight;
     const layout = createIsolatedLayout({

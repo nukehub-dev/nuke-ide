@@ -116,6 +116,13 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Coordinator owns `nuke-notebook-frontend-module.ts`, `nuke-notebook-backend-module.ts`, manifests, app registration, CI, changelog and docs indexes.
 - Prefer existing Theia notebook services (`NotebookService`, `NotebookKernelService`, `NotebookExecutionStateService`, `NotebookRendererRegistry`) over custom editors or duplicate controllers.
 - Domain handoffs use the neutral `NukeAnalysisRecipeRegistry` from Core; recipes are reviewed templates, insert as one undoable edit and never execute code.
+  Generic Insert Analysis delegates file selection to the recipe's optional `resolveArtifact` (legacy recipes keep exact-id compatibility), validates the descriptor path/kind,
+  rechecks registration/fingerprint/revalidation/anchor/target, resolves the target per destination, and previews a new destination when generated paths would differ.
+- Analysis confirmation uses the bounded accessible `NukeDialog` review flow (relative path/root label, workspace-root-qualified nested target labels, warnings,
+  capped generated cells, fixed header/footer, single settlement, focus return and stale refusal of changed target identity/revision/confirmation);
+  generic notifications are reserved for short statuses. See `docs/dev/results-and-analysis.md`.
+- Nuke Tools contributes the `Notebook` section with stable item ids and registry-gated Insert Analysis; contextual shortcuts follow selected main-area notebook widget ids.
+  Commands and analysis resolve `ApplicationShell.getCurrentWidget('main')`, never stale focused-editor caches. See `docs/dev/notebook-ux.md` and `docs/dev/results-and-analysis.md`.
 
 ## Verification
 

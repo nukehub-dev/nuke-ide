@@ -48,7 +48,6 @@ import { CommonMenus } from '@theia/core/lib/browser/common-menus';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { NotebookOpenHandler } from '@theia/notebook/lib/browser/notebook-open-handler';
 import { NotebookService } from '@theia/notebook/lib/browser/service/notebook-service';
-import { NotebookEditorWidgetService } from '@theia/notebook/lib/browser/service/notebook-editor-widget-service';
 import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/notebook-cell-model';
 import { EnvironmentActionsHelper } from 'nuke-core/lib/browser/services';
 import { NukeCoreCommands } from 'nuke-core/lib/browser/commands/nuke-core-commands';
@@ -84,7 +83,7 @@ import type { InstallPreviewModel } from '../ux/notebook-install-preview';
 import { buildSessionActionItems, buildSessionListModel } from '../ux/notebook-session-list-model';
 import type { SessionActionItem, SessionListEntry } from '../ux/notebook-session-list-model';
 import { NotebookCreationService } from '../ux/notebook-creation-service';
-import { getSelectedCellHandle, resolveNotebookContextFromWidget } from '../ux/notebook-active-context';
+import { getSelectedCellHandle, resolveSelectedNotebookContext } from '../ux/notebook-active-context';
 import type { ActiveNotebookContext } from '../ux/notebook-active-context';
 import {
     buildOutlinePickerRows,
@@ -206,9 +205,6 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     @inject(NotebookService)
     protected readonly notebookService: NotebookService;
 
-    @inject(NotebookEditorWidgetService)
-    protected readonly notebookEditorWidgetService: NotebookEditorWidgetService;
-
     @inject(NotebookOpenHandler)
     protected readonly notebookOpenHandler: NotebookOpenHandler;
 
@@ -316,16 +312,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         if (direct) {
             return direct;
         }
-        const shellWidget = this.shell?.currentWidget;
-        const fromShell = await resolveNotebookContextFromWidget(shellWidget, this.notebookService);
-        if (fromShell) {
-            return fromShell;
-        }
-        const fallback = this.notebookEditorWidgetService?.focusedEditor ?? this.notebookEditorWidgetService?.currentEditor;
-        if (fallback && fallback !== shellWidget) {
-            return resolveNotebookContextFromWidget(fallback, this.notebookService);
-        }
-        return undefined;
+        return resolveSelectedNotebookContext(this.shell, this.notebookService);
     }
 
     protected resolveNotebookArgument(argument: unknown): ActiveNotebookContext | undefined {

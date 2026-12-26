@@ -38,6 +38,7 @@
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { Command, CommandContribution, CommandRegistry, MenuContribution, MenuModelRegistry } from '@theia/core/lib/common';
 import type { URI } from '@theia/core/lib/common/uri';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { OS } from '@theia/core/lib/common/os';
 import { MessageService } from '@theia/core/lib/common/message-service';
@@ -67,6 +68,7 @@ import { NukePythonFrontendService } from '../nuke-python-frontend-service';
 import { NukePythonOutputController } from '../nuke-python-output-controller';
 import { NukePythonPreferences } from '../nuke-python-preferences';
 import { NukePythonLanguageServerController } from '../intelligence/nuke-python-language-server-controller';
+import { describePythonEditor, resolveSelectedMainEditor } from '../nuke-python-editor-target';
 import {
     buildFileRunRequest,
     EDITOR_MENU_WHEN,
@@ -76,7 +78,6 @@ import {
     findContainingRoot,
     formatPytestDiscoverySummary,
     formatPytestRunSummary,
-    isPythonDocument,
     isTestFilePath,
     mapLintDiagnosticsToProblems,
     matchEnvironmentForTarget,
@@ -182,6 +183,9 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
 
     @inject(EditorManager)
     protected readonly editorManager: EditorManager;
+
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
 
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
@@ -413,38 +417,30 @@ export class NukePythonCommandContribution implements CommandContribution, MenuC
     }
 
     protected getActiveEditor(): EditorWidget | undefined {
-        return this.editorManager.currentEditor ?? this.editorManager.activeEditor;
+        return resolveSelectedMainEditor(this.shell, this.editorManager) as EditorWidget | undefined;
     }
 
     protected describeEditor(editorWidget: EditorWidget | undefined): DescribeEditorResult {
-        if (!editorWidget) {
-            return { ok: false, error: 'Open a Python file first.' };
+        const described = describePythonEditor(editorWidget);
+        if (!described.ok) {
+            return { ok: false, error: described.error };
         }
-        const editor = editorWidget.editor;
-        const uri = editor.uri;
-        const uriString = uri.toString();
-        const document = editor.document;
-        const languageId = (document as { languageId?: string }).languageId;
-        if (uriString.toLowerCase().startsWith('vscode-notebook-cell:')) {
-            return { ok: false, error: 'Notebook cells are handled by Nuke Notebook, not Nuke Python.' };
-        }
-        if (!isPythonDocument(uriString, languageId)) {
-            return { ok: false, error: 'The active editor is not a Python document.' };
-        }
-        const info: {
-            editorWidget: EditorWidget;
-            uri: URI;
-            document: EditorWidget['editor']['document'];
-            uriString: string;
-            filePath?: string;
-        } = { editorWidget, uri, document, uriString };
-        if (uri.scheme === 'file') {
+        const target = described.info;
+        let filePath: string | undefined;
+        if (target.scheme === 'file') {
             try {
-                info.filePath = FileUri.fsPath(uri);
+                filePath = FileUri.fsPath(target.uri);
             } catch {
-                info.filePath = undefined;
+                filePath = undefined;
             }
         }
+        const info: ActiveEditorInfo = {
+            editorWidget: target.editorWidget as EditorWidget,
+            uri: target.uri,
+            document: target.document as EditorWidget['editor']['document'],
+            uriString: target.uriString,
+            ...(filePath !== undefined ? { filePath } : {})
+        };
         return { ok: true, info };
     }
 

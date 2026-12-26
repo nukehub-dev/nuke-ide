@@ -82,6 +82,8 @@ import { NotebookResultsViewContribution, NotebookResultsWidget } from './result
 import { NotebookOutlineWidget } from './outline/notebook-outline-widget';
 import { NotebookAnalysisService } from './analysis/notebook-analysis-service';
 import { NotebookAnalysisCommandContribution } from './analysis/notebook-analysis-commands';
+import { NotebookAnalysisReviewDialog } from './analysis/notebook-analysis-review-model';
+import { NotebookAnalysisReviewDialogAdapter } from './analysis/notebook-analysis-review-dialog';
 import { NotebookPromptActionContribution } from './ai/notebook-prompt-actions';
 import { NotebookEnvironmentDeletionParticipant } from './ux/notebook-environment-deletion-participant';
 import { NotebookWorkbenchRegistry } from './workbench/notebook-workbench-registry';
@@ -172,6 +174,9 @@ export default new ContainerModule(
                 createWidget: () => ctx.container.get(NotebookOutlineWidget)
             }))
             .inSingletonScope();
+        bind(NotebookAnalysisReviewDialogAdapter).toSelf().inSingletonScope();
+        bind(NotebookAnalysisReviewDialog).toService(NotebookAnalysisReviewDialogAdapter);
+        bind(FrontendApplicationContribution).toService(NotebookAnalysisReviewDialogAdapter);
         bind(NotebookAnalysisService).toSelf().inSingletonScope();
         bind(NotebookAnalysisCommandContribution).toSelf().inSingletonScope();
         bind(CommandContribution).toService(NotebookAnalysisCommandContribution);

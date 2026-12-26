@@ -91,9 +91,12 @@ function makeRecipe(
     return contribution;
 }
 
-function registeredRecipe(openmcService?: Record<string, unknown>): NukeAnalysisRecipe {
+function registeredRecipeWithFileService(
+    fileService: ReturnType<typeof fakeFileService>,
+    openmcService?: Record<string, unknown>
+): NukeAnalysisRecipe {
     let recipe: NukeAnalysisRecipe | undefined;
-    makeRecipe(fakeFileService(), openmcService).registerAnalysisRecipes({
+    makeRecipe(fileService, openmcService).registerAnalysisRecipes({
         register(value: NukeAnalysisRecipe) {
             recipe = value;
         }
@@ -102,6 +105,10 @@ function registeredRecipe(openmcService?: Record<string, unknown>): NukeAnalysis
         throw new Error('recipe was not registered');
     }
     return recipe;
+}
+
+function registeredRecipe(openmcService?: Record<string, unknown>): NukeAnalysisRecipe {
+    return registeredRecipeWithFileService(fakeFileService(), openmcService);
 }
 
 function makeArtifact(filePath: string, overrides: Partial<{ revision: string; size: number; kind: string }> = {}) {
@@ -402,6 +409,104 @@ describe('OpenMC notebook recipes', () => {
         expect(commands.executeCommand).toHaveBeenCalledWith(
             'nuke.notebook.insertAnalysis',
             expect.objectContaining({ recipeId: 'openmc.statepoint', artifact: expect.objectContaining({ displayName: 'chosen.h5' }) })
+        );
+    });
+
+    it('resolves the same validated statepoint artifact descriptor as the direct command', async () => {
+        const root = makeDir();
+        const statepointPath = path.join(root, 'statepoint.100.h5');
+        writeFileSync(statepointPath, 'synthetic statepoint placeholder');
+        const fileService = fakeFileService();
+        const commands = {
+            getCommand: vi.fn((): unknown => ({ id: 'nuke.notebook.insertAnalysis' })),
+            executeCommand: vi.fn(async () => ({ status: 'inserted' }))
+        };
+        const contribution = new OpenMCNotebookCommandContribution();
+        Object.assign(contribution, {
+            commands,
+            messageService: { info: vi.fn(async () => undefined), warn: vi.fn(async () => undefined) },
+            quickPickService: { show: vi.fn() },
+            fileDialogService: { showOpenDialog: vi.fn(async () => URI.fromFilePath(statepointPath)) },
+            fileService,
+            workspaceService: { tryGetRoots: () => [{ resource: URI.fromFilePath(root) }] },
+            openmcService: { getCurrentStatepoint: () => null }
+        });
+        expect((await contribution.analyzeStatepointInNotebook()).ok).toBe(true);
+        const directArtifact = (commands.executeCommand.mock.calls[0] as unknown as [string, { artifact: unknown }])[1].artifact;
+        const recipe = registeredRecipeWithFileService(fileService);
+        const resolved = await recipe.resolveArtifact!({
+            uri: URI.fromFilePath(statepointPath).toString(),
+            displayName: 'statepoint.100.h5'
+        });
+        expect(resolved).toEqual(directArtifact);
+        expect(resolved).toEqual({
+            uri: URI.fromFilePath(statepointPath).normalizePath().toString(),
+            kind: OPENMC_STATEPOINT_ARTIFACT_KIND,
+            displayName: 'statepoint.100.h5',
+            size: statSync(statepointPath).size,
+            revision: expect.any(String)
+        });
+        const lastResolveCall = fileService.resolve.mock.calls[fileService.resolve.mock.calls.length - 1] as unknown as
+            [URI, { resolveMetadata?: boolean }?] | undefined;
+        expect(lastResolveCall?.[0].toString()).toBe(URI.fromFilePath(statepointPath).normalizePath().toString());
+        expect(lastResolveCall?.[1]).toEqual({ resolveMetadata: true });
+    });
+
+    it('rejects unsupported, geometry, missing, symlinked, non-file, and non-file-URI selections in the resolver', async () => {
+        const root = makeDir();
+        const statepointPath = path.join(root, 'statepoint.1.h5');
+        writeFileSync(statepointPath, 'synthetic statepoint placeholder');
+        const h5m = path.join(root, 'model.h5m');
+        writeFileSync(h5m, 'synthetic geometry');
+        const text = path.join(root, 'notes.txt');
+        writeFileSync(text, 'notes');
+        const missingPath = path.join(root, 'missing.h5');
+        const recipe = registeredRecipe();
+        await expect(recipe.resolveArtifact!({ uri: URI.fromFilePath(h5m).toString() })).rejects.toThrow('.h5m geometry');
+        await expect(recipe.resolveArtifact!({ uri: URI.fromFilePath(text).toString() })).rejects.toThrow('.h5');
+        await expect(recipe.resolveArtifact!({ uri: URI.fromFilePath(missingPath).toString() })).rejects.toThrow('could not be found');
+        await expect(recipe.resolveArtifact!({ uri: 'https://example.com/statepoint.h5' })).rejects.toThrow(
+            'Choose a workspace statepoint'
+        );
+        await expect(recipe.resolveArtifact!({ uri: 'not a uri' })).rejects.toThrow('Choose a workspace statepoint');
+        await expect(recipe.resolveArtifact!({ uri: '' })).rejects.toThrow('Choose a workspace statepoint');
+
+        const symlinkService = fakeFileService();
+        symlinkService.resolve.mockImplementation(async (uri: URI) => ({ ...statLike(uri.path.toString()), isSymbolicLink: true }));
+        await expect(
+            registeredRecipeWithFileService(symlinkService).resolveArtifact!({ uri: URI.fromFilePath(statepointPath).toString() })
+        ).rejects.toThrow('regular workspace file');
+
+        const directoryPath = path.join(root, 'folder.h5');
+        mkdirSync(directoryPath);
+        await expect(recipe.resolveArtifact!({ uri: URI.fromFilePath(directoryPath).toString() })).rejects.toThrow(
+            'regular workspace file'
+        );
+
+        const nonFileService = fakeFileService();
+        nonFileService.resolve.mockImplementation(async (uri: URI) => ({
+            ...statLike(uri.path.toString()),
+            isFile: false,
+            isDirectory: false
+        }));
+        await expect(
+            registeredRecipeWithFileService(nonFileService).resolveArtifact!({ uri: URI.fromFilePath(statepointPath).toString() })
+        ).rejects.toThrow('regular workspace file');
+    });
+
+    it('rejects resolver calls when file access is unavailable', async () => {
+        const root = makeDir();
+        const statepointPath = path.join(root, 'statepoint.1.h5');
+        writeFileSync(statepointPath, 'synthetic statepoint placeholder');
+        const contribution = new OpenMCNotebookRecipeContribution();
+        let recipe: NukeAnalysisRecipe | undefined;
+        contribution.registerAnalysisRecipes({
+            register(value: NukeAnalysisRecipe) {
+                recipe = value;
+            }
+        } as never);
+        await expect(recipe!.resolveArtifact!({ uri: URI.fromFilePath(statepointPath).toString() })).rejects.toThrow(
+            'file access is unavailable'
         );
     });
 

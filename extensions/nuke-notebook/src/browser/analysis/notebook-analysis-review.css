@@ -1,0 +1,382 @@
+/* Notebook analysis review dialog: bounded, scrollable body with fixed header/footer. */
+
+.notebook-analysis-review-host {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+}
+
+.nuke-dialog.notebook-analysis-review-dialog {
+    width: min(720px, 100%);
+    max-width: 100%;
+    max-height: 100%;
+    min-height: 0;
+}
+
+.notebook-analysis-review-dialog .nuke-dialog-header,
+.notebook-analysis-review-dialog .nuke-dialog-footer {
+    flex: 0 0 auto;
+}
+
+.notebook-analysis-review-dialog .nuke-dialog-title {
+    min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-dialog .nuke-dialog-header {
+    min-height: 0;
+}
+
+.notebook-analysis-review-dialog .nuke-dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.notebook-analysis-review-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.notebook-analysis-review-recipe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-recipe > span:first-child {
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.notebook-analysis-review {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.45;
+}
+
+.notebook-analysis-review *,
+.notebook-analysis-review *::before,
+.notebook-analysis-review *::after {
+    box-sizing: border-box;
+}
+
+.notebook-analysis-review-title {
+    margin: 0;
+    font-size: var(--theia-ui-font-size2);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-origin {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-destination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    padding: 7px 9px;
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: 4px;
+    background: var(--theia-inputValidation-infoBackground);
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-destination > span {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.notebook-analysis-review-facts {
+    display: grid;
+    grid-template-columns: minmax(120px, 0.36fr) minmax(0, 1fr);
+    gap: 6px 10px;
+    margin: 0;
+    padding: 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 5px;
+    background: var(--theia-sideBarSectionHeader-background, var(--theia-editor-background));
+}
+
+.notebook-analysis-review-fact {
+    display: contents;
+}
+
+.notebook-analysis-review-fact dt {
+    color: var(--theia-descriptionForeground);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-fact dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-fact code {
+    min-width: 0;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: var(--theia-textCodeBlock-background, var(--theia-list-hoverBackground));
+    font-family: var(--theia-code-font-family, monospace);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+.notebook-analysis-review-dependencies dd {
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 22px;
+    padding: 1px 6px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.notebook-analysis-review-warnings,
+.notebook-analysis-review-cells {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.notebook-analysis-review h4 {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.notebook-analysis-review-warnings ul {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 8px 10px;
+    border-left: 3px solid var(--theia-editorWarning-foreground, var(--theia-warningForeground));
+    border-radius: 4px;
+    background: var(--theia-inputValidation-warningBackground, var(--theia-list-hoverBackground));
+    list-style: none;
+}
+
+.notebook-analysis-review-warnings li {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-warnings li > .codicon {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    color: var(--theia-editorWarning-foreground, var(--theia-warningForeground));
+}
+
+.notebook-analysis-review-cell-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.notebook-analysis-review-cell {
+    min-width: 0;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 5px;
+    background: var(--theia-editor-background);
+}
+
+.notebook-analysis-review-cell > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-height: 30px;
+    padding: 4px 8px;
+    cursor: pointer;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.notebook-analysis-review-cell > summary:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+.notebook-analysis-review-cell-kind {
+    display: inline-flex;
+    align-items: center;
+    min-height: 19px;
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--theia-badge-background, var(--theia-list-hoverBackground));
+    color: var(--theia-badge-foreground, var(--theia-foreground));
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+}
+
+.notebook-analysis-review-cell-truncated {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-style: italic;
+}
+
+.notebook-analysis-review-cell-source {
+    margin: 0;
+    padding: 9px 10px;
+    border-top: 1px solid var(--theia-panel-border);
+    background: var(--theia-textCodeBlock-background, var(--theia-editor-background));
+    color: inherit;
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: var(--theia-code-font-size, inherit);
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.notebook-analysis-review-cell-note {
+    margin: 0;
+    padding: 6px 10px;
+    border-top: 1px solid var(--theia-panel-border);
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.notebook-analysis-review-footnote {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.notebook-analysis-review-dialog .nuke-dialog-footer {
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.notebook-analysis-review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--nuke-space-2, 8px);
+    width: 100%;
+    min-width: 0;
+}
+
+.notebook-analysis-review-actions .theia-button {
+    min-height: 28px;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+}
+
+@media (max-width: 520px) {
+    .notebook-analysis-review-facts {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 3px;
+    }
+
+    .notebook-analysis-review-fact {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+
+    .notebook-analysis-review-actions .theia-button {
+        flex: 1 1 120px;
+    }
+}
+
+@media (max-height: 420px) {
+    .notebook-analysis-review-host .nuke-dialog-backdrop {
+        padding: 6px;
+    }
+
+    .nuke-dialog.notebook-analysis-review-dialog {
+        width: min(720px, 100%);
+    }
+
+    .notebook-analysis-review-dialog .nuke-dialog-header,
+    .notebook-analysis-review-dialog .nuke-dialog-footer {
+        padding: 6px 10px;
+    }
+
+    .notebook-analysis-review-dialog .nuke-dialog-body {
+        padding: 8px 10px;
+    }
+
+    .notebook-analysis-review-dialog .nuke-dialog-footer {
+        gap: 4px;
+    }
+
+    .notebook-analysis-review-actions .theia-button {
+        min-height: 24px;
+        padding: 3px 8px;
+    }
+}
+
+@media (forced-colors: active) {
+    .nuke-dialog.notebook-analysis-review-dialog {
+        border-color: CanvasText;
+    }
+
+    .notebook-analysis-review-destination,
+    .notebook-analysis-review-facts,
+    .notebook-analysis-review-warnings ul,
+    .notebook-analysis-review-cell {
+        border-color: CanvasText;
+    }
+
+    .notebook-analysis-review-cell > summary:focus-visible,
+    .notebook-analysis-review-dialog .nuke-dialog button:focus-visible,
+    .notebook-analysis-review-dialog .nuke-dialog [tabindex]:focus-visible {
+        outline: 2px solid Highlight;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .notebook-analysis-review-dialog,
+    .notebook-analysis-review-dialog * {
+        animation: none !important;
+        transition: none !important;
+    }
+}

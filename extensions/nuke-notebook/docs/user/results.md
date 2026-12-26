@@ -32,11 +32,11 @@ Nuke Notebook keeps the default view focused on code and outputs and makes scien
 
 ## Analysis handoffs
 
-- Domain extensions contribute reviewed analysis recipes. **Insert Analysis** previews a recipe's portable Markdown and Python cells for an explicitly selected workspace artifact before anything changes.
-- The preview shows the exact file, origin, recipe/version, target notebook, interpreter, expected dependencies, warnings and bounded code/Markdown text. Confirm with **Insert Below Selected Cell**, **New Jupyter Notebook** or **Cancel**; cancelling changes nothing.
-- If the artifact, notebook or selected insertion cell changes while the preview is open, insertion is refused as stale and the preview must be generated again. Insertion adds standard cells with no outputs in one undoable edit, marks the notebook dirty and never executes code, installs packages or starts simulations.
+- Domain extensions contribute reviewed analysis recipes. **Insert Analysis** previews a recipe's portable Markdown and Python cells for an explicitly selected workspace artifact in a bounded scrollable **Review analysis** dialog before anything changes.
+- The dialog shows the relative artifact path and workspace root label, origin, recipe/version, current destination, target notebook (workspace-relative path for nested notebooks, qualified by a distinct workspace-root label in multi-root workspaces), confirmed interpreter or **Suggested environment**, expected dependencies, warnings, cell count and expandable bounded Markdown/code cells with explicit preview truncation notes. Confirm with **Insert Below Selected Cell**, **New Jupyter Notebook** or **Cancel**; Escape or Cancel changes nothing. Changing to a new notebook from an existing one refreshes the preview and suggested environment for the untitled destination first.
+- If the artifact, recipe, notebook, selection, destination or interpreter target identity/revision/confirmation changes while review is open, insertion is refused as stale with a warning and the preview must be generated again. Insertion adds standard cells with no outputs in one undoable edit, marks the notebook dirty and never executes code, installs packages or starts simulations.
 - Optional provenance metadata is namespaced, versioned, path-free and removable; removing it leaves the notebook cells and workflow intact. The new-notebook action opens an untitled standard notebook with the inserted cells marked dirty, and leaves saving to the normal **Save As** flow.
-- When invoked without domain context, **Insert Analysis** lets you pick a registered recipe and workspace file; domain extensions normally pass the artifact kind explicitly.
+- When invoked without domain context, **Insert Analysis** lets you pick a registered recipe and workspace file; each recipe validates the selected file with its own domain rules and produces the same artifact details as the direct command.
 
 ## Static previews and Visualizer
 

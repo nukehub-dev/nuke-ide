@@ -88,7 +88,6 @@ export const NOTEBOOK_UX_COMMAND_KEYS: readonly NotebookCommandKey[] = [
 export const NOTEBOOK_RESERVED_RESULT_KEYS: readonly NotebookCommandKey[] = [
     'TOGGLE_RESULTS',
     'SHOW_OUTPUT_IN_RESULTS',
-    'INSERT_ANALYSIS',
     'OPEN_ARTIFACT',
     'PIN_OUTPUT',
     'UNPIN_OUTPUT',

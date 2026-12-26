@@ -21,7 +21,7 @@ Six custom IDE themes with consistent accent colors and nuclear-engineering-insp
 | **Red Dark**   | `nukeide-red-dark`   | Dark  |
 | **Red Light**  | `nukeide-red-light`  | Light |
 
-Switch themes via **Settings → Color Theme**.
+Switch themes via **Settings → Color Theme**. Semantic primary/secondary buttons, links, badges, muted descriptions, sidebar titles, picker highlights and the Welcome switch thumb/track states are validated at accessible contrast across all six palettes; brand accent colors remain separate from interactive fills.
 
 ### 🧩 Shared UI Components
 
@@ -39,9 +39,11 @@ React components available for import by other extensions:
 A welcome panel shown on first launch with:
 
 - Quick links to common actions
+- **New Jupyter Notebook** in **Start** when Nuke Notebook is included, opening one untitled notebook without writing a workspace file
 - Contributed walkthroughs (for example **Get started with AI**), rendered inline and opened full-view from **Help → Open Walkthrough…**
 - NukeIDE tips and quotes
 - Recent projects
+- An accessible **Show NukeIDE welcome page on startup** switch whose label is tied to the control, toggles once per click/keyboard activation, keeps the latest rapid choice even after the Welcome tab closes and reverts if saving the latest choice fails
 
 Re-open it anytime via **Help → Welcome**.
 

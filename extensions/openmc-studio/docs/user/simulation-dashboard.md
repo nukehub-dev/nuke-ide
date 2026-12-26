@@ -507,7 +507,7 @@ Lost-particle restart files (`particle_<batch>_<id>.h5`) are also moved into a `
 
 ### Analyze in Notebook
 
-Run **OpenMC: Analyze Statepoint in Notebook** (`nuke.openmc.analyzeStatepoint`) from the Command Palette. When the viewer has a loaded statepoint, the picker offers that file first (plus **Browse**); otherwise choose an `.h5` or `.hdf5` statepoint inside the workspace. The preview reads real metadata only when the selected file matches the loaded statepoint and otherwise inserts runtime discovery cells; it never assumes eigenvalue mode or normalization, and never starts OpenMC. After confirmation, **Open in Visualizer** uses the verified artifact flow. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+Run **OpenMC: Analyze Statepoint in Notebook** (`nuke.openmc.analyzeStatepoint`) from the Command Palette. The same **OpenMC Statepoint** recipe and validation are available through generic **Insert Analysis** in Nuke Notebook. When the viewer has a loaded statepoint, the picker offers that file first (plus **Browse**); otherwise choose an `.h5` or `.hdf5` statepoint inside the workspace. The preview reads real metadata only when the selected file matches the loaded statepoint and otherwise inserts runtime discovery cells; it never assumes eigenvalue mode or normalization, and never starts OpenMC. After confirmation, **Open in Visualizer** uses the verified artifact flow. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
 
 ### Kinetics (IFP)
 

@@ -26,25 +26,58 @@
 // *****************************************************************************
 
 /**
- * Nuke Notebook entries in the Nuke Tools sidebar.
+ * Notebook entries in the Nuke Tools sidebar.
  *
- * Only the notebook UX commands live here; notebook execution remains on
- * Theia's stock notebook toolbar/palette commands.
+ * Only the notebook UX commands and the registered analysis recipe entry live
+ * here; notebook execution remains on Theia's stock notebook toolbar/palette
+ * commands.
  *
  * @module nuke-notebook/browser/ux
  */
 
-import { injectable } from '@theia/core/shared/inversify';
-import { NukeToolsContribution, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { NukeAnalysisRecipeRegistry } from 'nuke-core/lib/common/nuke-analysis-recipe-protocol';
+import { NukeToolsContribution, NukeToolsRegistry, NukeToolsWorkbench } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NOTEBOOK_COMMANDS } from '../../common/notebook-commands';
+import { isNotebookEditorWidgetId } from './notebook-active-context';
 import { NOTEBOOK_COMMAND_LABELS } from './notebook-command-labels';
+
+const NO_ANALYSIS_RECIPES_REASON =
+    'No analysis recipes are registered in this build. Enable a domain extension that contributes analysis recipes.';
 
 @injectable()
 export class NukeNotebookToolsContribution implements NukeToolsContribution {
+    @inject(NukeAnalysisRecipeRegistry)
+    @optional()
+    protected readonly recipes?: NukeAnalysisRecipeRegistry;
+
+    protected hasAnalysisRecipes(): boolean {
+        try {
+            return (this.recipes?.list()?.length ?? 0) > 0;
+        } catch {
+            return false;
+        }
+    }
+
+    getWorkbenchContext(widget: { id: string; label: string }): NukeToolsWorkbench | undefined {
+        if (!isNotebookEditorWidgetId(widget?.id)) {
+            return undefined;
+        }
+        return {
+            section: 'Notebook',
+            detail: widget.label,
+            commandIds: [
+                NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT,
+                ...(this.hasAnalysisRecipes() ? [NOTEBOOK_COMMANDS.INSERT_ANALYSIS] : []),
+                NOTEBOOK_COMMANDS.TOGGLE_OUTLINE
+            ]
+        };
+    }
+
     registerTools(registry: NukeToolsRegistry): void {
         const visible = (): boolean => true;
-        const category = ['Nuke Notebook'];
-        const sectionOrder = 'c';
+        const category = ['Notebook'];
+        const sectionOrder = 'a';
 
         registry.registerItem({
             id: 'nuke.notebook.newJupyterNotebook',
@@ -54,7 +87,7 @@ export class NukeNotebookToolsContribution implements NukeToolsContribution {
             sectionOrder,
             order: 'a',
             icon: 'new-file',
-            description: 'Create a blank standard .ipynb notebook in the workspace.',
+            description: 'Create an untitled .ipynb notebook without writing a file; save explicitly with Save As.',
             keywords: ['ipynb', 'jupyter', 'create', 'new'],
             visible
         });
@@ -132,9 +165,25 @@ export class NukeNotebookToolsContribution implements NukeToolsContribution {
             sectionOrder,
             order: 'f',
             icon: 'list-tree',
-            description: 'Open the active notebook outline as a keyboard picker.',
+            description: 'Toggle the Workbench outline pane, or open the Classic outline navigation picker.',
             keywords: ['outline', 'headings', 'navigation'],
             visible
+        });
+
+        registry.registerItem({
+            id: 'nuke.notebook.insertAnalysis',
+            label: NOTEBOOK_COMMAND_LABELS.INSERT_ANALYSIS,
+            commandId: NOTEBOOK_COMMANDS.INSERT_ANALYSIS,
+            category,
+            sectionOrder,
+            order: 'g',
+            icon: 'graph',
+            description: 'Preview and insert reviewed analysis cells for a workspace artifact.',
+            keywords: ['analysis', 'recipe', 'artifact', 'statepoint', 'hdf5', 'cad', 'festim', 'csv', 'openfoam', 'series', 'monitor'],
+            visible,
+            enabled: () => this.hasAnalysisRecipes(),
+            disabledReason: NO_ANALYSIS_RECIPES_REASON,
+            ...(this.recipes ? { onDidChangeEnabled: this.recipes.onDidChange } : {})
         });
     }
 }

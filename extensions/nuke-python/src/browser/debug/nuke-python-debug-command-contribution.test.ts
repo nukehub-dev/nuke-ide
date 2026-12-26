@@ -27,6 +27,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('@theia/core/lib/browser/shell/application-shell', () => ({ ApplicationShell: class ApplicationShell {} }));
 vi.mock('@theia/core/lib/common/message-service', () => ({ MessageService: class MessageService {} }));
 vi.mock('@theia/editor/lib/browser', () => ({
     EditorManager: class EditorManager {},
@@ -67,8 +68,16 @@ function createHarness(options: { languageId?: string; dirtyTrust?: boolean } = 
     const messages = { error: vi.fn(async () => undefined) };
     const contribution = new NukePythonDebugCommandContribution();
     const debugStart = vi.fn(async () => undefined);
+    let selectedMain: unknown = editorWidget;
+    const shell = {
+        getCurrentWidget: vi.fn((area: string) => (area === 'main' ? selectedMain : undefined))
+    };
+    const setMainWidget = (widget: unknown): void => {
+        selectedMain = widget;
+    };
     Object.assign(contribution as unknown as Record<string, unknown>, {
-        editorManager: { currentEditor: editorWidget, activeEditor: editorWidget },
+        editorManager: { currentEditor: editorWidget, activeEditor: editorWidget, all: [editorWidget] },
+        shell,
         messageService: messages,
         workspaceService: {
             roots: Promise.resolve([{ resource: { path: { fsPath: () => '/workspace' }, toString: () => 'file:///workspace' } }]),
@@ -81,7 +90,7 @@ function createHarness(options: { languageId?: string; dirtyTrust?: boolean } = 
             resolvePythonTarget: vi.fn(async () => ({ target: TARGET }))
         }
     });
-    return { contribution, debugStart, messages, editorWidget };
+    return { contribution, debugStart, messages, editorWidget, shell, setMainWidget };
 }
 
 describe('NukePythonDebugCommandContribution', () => {
@@ -123,5 +132,17 @@ describe('NukePythonDebugCommandContribution', () => {
         await notebookCell.contribution.debugCurrentFile();
         expect(notebookCell.messages.error).toHaveBeenCalledWith('Debugging notebook cells is not supported by Nuke Python.');
         expect(NUKE_PYTHON_DEBUG_COMMAND.id).toBe('nuke.python.debugFile');
+
+        const stale = createHarness();
+        stale.setMainWidget({ id: 'notebook:file:///workspace/a.ipynb', title: { label: 'a.ipynb' } });
+        await stale.contribution.debugCurrentFile();
+        expect(stale.messages.error).toHaveBeenCalledWith('Open a Python file first.');
+        expect(stale.debugStart).not.toHaveBeenCalled();
+
+        const diff = createHarness();
+        diff.editorWidget.editor.uri = new URI('diff:///workspace/src/app.py');
+        await diff.contribution.debugCurrentFile();
+        expect(diff.messages.error).toHaveBeenCalledWith('The active editor is not a Python document.');
+        expect(diff.debugStart).not.toHaveBeenCalled();
     });
 });

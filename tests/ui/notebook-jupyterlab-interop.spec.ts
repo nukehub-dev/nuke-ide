@@ -1885,16 +1885,13 @@ async function insertCadAnalysisProvenance(page: Page, artifactName: string): Pr
     await expect(accept).toBeEnabled({ timeout: 10_000 });
     await accept.click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });
-    const overlay = page.locator('.theia-notifications-overlay');
-    await expect(overlay).toContainText('Analysis preview', { timeout: 60_000 });
-    const preview = overlay.locator('.theia-notification-toasts .theia-notification-list-item', { hasText: 'Analysis preview' }).last();
-    const expand = preview.locator('.theia-notification-actions li.expand');
-    if (await expand.isVisible().catch(() => false)) {
-        await expand.click();
-    }
-    const insertButton = preview.locator('.theia-notification-buttons button', { hasText: /^Insert/ }).last();
+    const review = page.getByRole('dialog', { name: 'Review analysis' });
+    await expect(review).toBeVisible({ timeout: 60_000 });
+    await expect(review.locator('.notebook-analysis-review-artifact code')).toHaveText(artifactName);
+    const insertButton = review.getByRole('button', { name: 'Insert Below Selected Cell', exact: true });
     await expect(insertButton).toBeVisible({ timeout: 10_000 });
     await insertButton.click();
+    await expect(review).toHaveCount(0, { timeout: 15_000 });
 }
 
 function stripOptionalNukeMetadataFromFile(filePath: string): void {

@@ -25,9 +25,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // *****************************************************************************
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NukeAnalysisRecipeRegistryImpl, validateAnalysisRecipe } from './nuke-analysis-recipe-registry';
-import type { NukeAnalysisRecipe, NukeAnalysisRecipeContribution } from '../../common/nuke-analysis-recipe-protocol';
+import {
+    validateAnalysisArtifactDescriptor,
+    type NukeAnalysisRecipe,
+    type NukeAnalysisRecipeContribution
+} from '../../common/nuke-analysis-recipe-protocol';
 
 const logger = {
     error: () => undefined,
@@ -77,12 +81,14 @@ describe('NukeAnalysisRecipeRegistry', () => {
         expect(registry.find('openmc.statepoint')?.label).toBe('OpenMC Statepoint');
     });
 
-    it('rejects invalid and duplicate recipes without blocking later ones', () => {
+    it('rejects invalid, duplicate-id and duplicate-kind recipes without blocking later ones', () => {
         const registry = new NukeAnalysisRecipeRegistryImpl(
             {
                 getContributions: () => [
                     contribution((r) => {
                         r.register({ ...recipe('bad'), preview: undefined });
+                        r.register({ ...recipe('missing-metadata'), ownerExtension: '   ' });
+                        r.register({ ...recipe('bad-resolver'), resolveArtifact: 'not-a-function' as any });
                         r.register(recipe('one'));
                         r.register(recipe('one'));
                         r.register(recipe('two'));
@@ -94,13 +100,20 @@ describe('NukeAnalysisRecipeRegistry', () => {
         expect(registry.list().map((entry) => entry.id)).toEqual(['one', 'two']);
         expect(validateAnalysisRecipe(recipe('one'))).toEqual([]);
         expect(validateAnalysisRecipe({ ...recipe('one'), id: 'bad id' })).not.toEqual([]);
+        expect(validateAnalysisRecipe({ ...recipe('one'), label: ' ' })).toContain('label must be a non-empty string');
+        expect(validateAnalysisRecipe({ ...recipe('one'), ownerExtension: '' })).toContain('ownerExtension must be a non-empty string');
+        expect(validateAnalysisRecipe({ ...recipe('one'), version: '' })).toContain('version must be a non-empty string');
+        expect(validateAnalysisRecipe({ ...recipe('one'), resolveArtifact: 1 as any })).toContain(
+            'resolveArtifact must be a function when present'
+        );
     });
 
-    it('hides recipes whose canHandle throws', () => {
+    it('keeps valid legacy contributions without a resolver and hides throwing predicates', () => {
         const registry = new NukeAnalysisRecipeRegistryImpl(
             {
                 getContributions: () => [
                     contribution((r) => {
+                        r.register(recipe('legacy', { label: 'Legacy Recipe' }));
                         r.register(
                             recipe('throwing', {
                                 canHandle: () => {
@@ -108,12 +121,78 @@ describe('NukeAnalysisRecipeRegistry', () => {
                                 }
                             })
                         );
-                        r.register(recipe('safe'));
+                        r.register(
+                            recipe('resolved', {
+                                resolveArtifact: async (selection) => ({
+                                    uri: selection.uri,
+                                    kind: 'openmc.statepoint',
+                                    displayName: selection.displayName
+                                })
+                            })
+                        );
                     })
                 ]
             } as any,
             logger
         );
-        expect(registry.findByArtifact({ uri: 'x', kind: 'openmc.statepoint' }).map((entry) => entry.id)).toEqual(['safe']);
+        expect(registry.find('legacy')).toMatchObject({ id: 'legacy', label: 'Legacy Recipe' });
+        expect(registry.find('legacy')?.resolveArtifact).toBeUndefined();
+        expect(registry.find('resolved')?.resolveArtifact).toBeTypeOf('function');
+        expect(registry.findByArtifact({ uri: 'x', kind: 'openmc.statepoint' }).map((entry) => entry.id)).toEqual(['legacy', 'resolved']);
+    });
+
+    it('validates resolver descriptors strictly and reports invalid shapes', () => {
+        expect(validateAnalysisArtifactDescriptor(undefined)).toMatchObject({ ok: false });
+        expect(validateAnalysisArtifactDescriptor(null)).toMatchObject({ ok: false });
+        expect(validateAnalysisArtifactDescriptor([])).toMatchObject({ ok: false });
+        expect(validateAnalysisArtifactDescriptor({ uri: ' ', kind: 'openmc.statepoint' })).toMatchObject({ ok: false });
+        expect(validateAnalysisArtifactDescriptor({ uri: 'file:///workspace/a.h5', kind: '' })).toMatchObject({ ok: false });
+        expect(validateAnalysisArtifactDescriptor({ uri: 'file:///workspace/a.h5', kind: 'openmc.statepoint', revision: 1 })).toMatchObject(
+            { ok: false }
+        );
+        expect(validateAnalysisArtifactDescriptor({ uri: 'file:///workspace/a.h5', kind: 'openmc.statepoint', size: -1 })).toMatchObject({
+            ok: false
+        });
+        expect(
+            validateAnalysisArtifactDescriptor({ uri: 'file:///workspace/a.h5', kind: 'openmc.statepoint', size: Number.NaN })
+        ).toMatchObject({ ok: false });
+        expect(
+            validateAnalysisArtifactDescriptor({
+                uri: 'file:///workspace/a.h5',
+                kind: 'openmc.statepoint',
+                displayName: 42
+            })
+        ).toMatchObject({ ok: false });
+        expect(
+            validateAnalysisArtifactDescriptor({
+                uri: ' file:///workspace/a.h5 ',
+                kind: ' openmc.statepoint ',
+                revision: ' rev-1 ',
+                size: 12,
+                displayName: ' a.h5 '
+            })
+        ).toEqual({
+            ok: true,
+            artifact: {
+                uri: 'file:///workspace/a.h5',
+                kind: 'openmc.statepoint',
+                revision: 'rev-1',
+                size: 12,
+                displayName: 'a.h5'
+            }
+        });
+    });
+
+    it('fires change events until their listener is disposed while a picker is open', () => {
+        const registry = new NukeAnalysisRecipeRegistryImpl({ getContributions: () => [] } as any, logger);
+        const listener = vi.fn();
+        const subscription = registry.onDidChange(listener);
+        registry.register(recipe('first'));
+        expect(listener).toHaveBeenCalledTimes(1);
+        subscription.dispose();
+        registry.register(recipe('second'));
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(registry.find('second')).toBeDefined();
+        expect(registry.find('first')).toBeDefined();
     });
 });

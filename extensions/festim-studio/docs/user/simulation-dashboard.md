@@ -490,7 +490,7 @@ The panel reads each run CSV once per artifact change and tolerates variable col
 
 ### Analyze in Notebook
 
-Run **FESTIM: Analyze Run CSV in Notebook** (`nuke.festim.analyzeRunInNotebook`) from the Command Palette and choose a workspace `.csv` result export. The insertion preview reads a bounded header and sample rows, preserves the verified column names without inventing units, and warns before inserting cells when fewer than two numeric columns are available for the optional plot. The Markdown and Python cells insert as one undoable edit after confirmation and never run FESTIM, install packages, or modify `model.py`. Rerunning the cells reads the file as stored. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
+Run **FESTIM: Analyze Run CSV in Notebook** (`nuke.festim.analyzeRunInNotebook`) from the Command Palette and choose a workspace `.csv` result export. The same **FESTIM Results CSV** recipe and validation are available through generic **Insert Analysis** in Nuke Notebook. The insertion preview reads a bounded header and sample rows, preserves the verified column names without inventing units, and warns before inserting cells when fewer than two numeric columns are available for the optional plot. The Markdown and Python cells insert as one undoable edit after confirmation and never run FESTIM, install packages, or modify `model.py`. Rerunning the cells reads the file as stored. See [Analysis recipes](../../../nuke-notebook/docs/user/analysis-recipes.md).
 
 ### Derived series
 

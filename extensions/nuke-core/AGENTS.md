@@ -22,15 +22,15 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   - `nuke-core-tools-contribution.ts` registers Nuke Core's own Environment and Health & Diagnostics commands.
   - CSS is copied to `lib/` by the `copy-css` build step.
 - Items are grouped by their `category` path. The first element becomes a top-level section. Top-level browsing uses the fixed
-  workflow order NukeAI, CAD, Visualizer, OpenMC Studio, FESTIM Studio, OpenFOAM Studio, Environment, then Health &
-  Diagnostics. Unknown sections follow by `sectionOrder` then label; `categoryOrder` handles nested categories. See
+  workflow order NukeAI, Notebook, Python, CAD, Visualizer, OpenMC Studio, FESTIM Studio, OpenFOAM Studio, Environment, then
+  Health & Diagnostics. Unknown sections follow by `sectionOrder` then label; `categoryOrder` handles nested categories. See
   `docs/dev/tools-sidebar.md` for the canonical order.
 - Items may declare `enabled`, `disabledReason`, and `onDidChangeEnabled` for context-sensitive rows. The sidebar also uses
   command-registry enablement. Contributions provide workbench shortcuts through `getWorkbenchContext`. See `docs/dev/tools-sidebar.md`.
 - Items may declare `visible` to omit rows whose owning extension is not installed; hidden rows are excluded from search too. Use `enabled` when the row should stay discoverable but dimmed.
 - Items may set `iconClass` to a full theme-aware icon class list; it takes precedence over the codicon `icon` name.
-- Nuke Tools uses 16 px section icons, including the flat NukeAI Torus, and dims the official OpenMC, FESTIM, and OpenFOAM marks.
-  See `docs/dev/tools-sidebar.md`.
+- Nuke Tools uses 16 px section icons, including the flat NukeAI Torus and Notebook/Python codicons, and dims the official
+  OpenMC, FESTIM, and OpenFOAM marks. See `docs/dev/tools-sidebar.md`.
 - Commands must already exist in the Theia `CommandRegistry`; the sidebar only invokes them.
 - `src/browser/capabilities/` owns the cross-extension capability contract. Capabilities carry an optional positive
   `version` (default `1`); the registry rejects invalid versions and logs the first duplicate id collision once.
@@ -58,7 +58,7 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
 - `src/common/python-target-protocol.ts` + `src/node/services/python-target-resolver.ts`/`python-target-service.ts` own opaque Python target ids/revisions, backend-only launch descriptors with filtered environments, readiness probes and targeted install planning. Frontend RPC methods are `listPythonTargets`, `resolvePythonTarget`, `probeNotebookReadiness`, `prepareTargetedInstall`; never accept an arbitrary executable path from the frontend or reuse fallback detection for user code.
 - `src/browser/services/environment-picker-model.ts` + `notebook-readiness-picker.ts` own Core's grouped environment pickers and advisory notebook-readiness rows: bounded picker waits, coalesced/cached exact-revision probes, no kernel launches, and no blocking of environment switching. See `docs/dev/service-api.md` and `docs/user/environment-management.md`.
 - `src/browser/services/environment-deletion-registry.ts` owns `NukeEnvironmentDeletionRegistry` and `NukeEnvironmentDeletionParticipant`. Delete flows ask registered consumers for live-work impacts, show the affected work in a **Delete Anyway/Cancel** warning, treat participant errors as unverified impact, and never kill processes. Notebook registers the active-session participant; new consumers register explicitly and remove themselves with the returned disposable.
-- `src/common/nuke-analysis-recipe-protocol.ts` + `src/browser/capabilities/nuke-analysis-recipe-registry.ts` own domain -> notebook analysis recipe contributions. Recipes return reviewed Markdown/code cells and preview metadata only; notebook owns insertion and domains own input selection/exports.
+- `src/common/nuke-analysis-recipe-protocol.ts` + `src/browser/capabilities/nuke-analysis-recipe-registry.ts` own domain -> notebook analysis recipe contributions. Recipes return reviewed Markdown/code cells and preview metadata only, with optional `resolveArtifact(selection)` mapping one explicitly chosen local file to a validated bounded descriptor (`validateAnalysisArtifactDescriptor`); notebook owns preview/review/insertion and domains own input selection/exports.
 - Run environment discovery and package checks asynchronously. Share only pending package probes and bound concurrent imports.
   See `docs/dev/service-api.md`.
 - `EnvironmentService` caches a resolved Python command only for the configuration generation that started detection;

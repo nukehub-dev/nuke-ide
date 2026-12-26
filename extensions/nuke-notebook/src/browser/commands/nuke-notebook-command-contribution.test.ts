@@ -119,7 +119,12 @@ interface FakeNotebook {
     };
 }
 
-function createNotebook(options?: { uri?: string; cells?: Array<Record<string, unknown>>; selectedHandle?: number }): FakeNotebook {
+function createNotebook(options?: {
+    uri?: string;
+    id?: string;
+    cells?: Array<Record<string, unknown>>;
+    selectedHandle?: number;
+}): FakeNotebook {
     const uri = new URI(options?.uri ?? 'file:///workspace/demo.ipynb');
     const cells = (
         options?.cells ?? [{ handle: 1, cellKind: 2, language: 'python', source: 'x = 1', outputs: [], internalMetadata: {} }]
@@ -135,7 +140,7 @@ function createNotebook(options?: { uri?: string; cells?: Array<Record<string, u
         cells,
         getCellByHandle: (handle: number) => cells.find((cell) => cell.handle === handle)
     };
-    const widget = { id: 'notebook:1', model, viewModel, getResourceUri: () => uri };
+    const widget = { id: options?.id ?? 'notebook:1', model, viewModel, getResourceUri: () => uri };
     return { uri, model, widget, viewModel };
 }
 
@@ -189,9 +194,19 @@ function createHarness(active?: FakeNotebook) {
         runCommandInTerminal: vi.fn(async (_options: unknown): Promise<boolean> => true),
         parseCommandString: vi.fn((command: string) => command.split(/\s+/).filter(Boolean))
     };
+    const shell = {
+        currentWidget: active?.widget as unknown,
+        mainWidget: undefined as unknown,
+        getCurrentWidget: function (area: string): unknown {
+            if (area !== 'main') {
+                return undefined;
+            }
+            return this.mainWidget !== undefined ? this.mainWidget : this.currentWidget;
+        }
+    };
     const contribution = new NukeNotebookCommandContribution();
     Object.assign(contribution as unknown as Record<string, unknown>, {
-        shell: { currentWidget: active?.widget },
+        shell,
         session,
         kernelController,
         notebookService: {
@@ -219,6 +234,7 @@ function createHarness(active?: FakeNotebook) {
         contribution,
         handlers,
         run,
+        shell,
         commandRegistry,
         session: session as unknown as Record<string, ReturnType<typeof vi.fn>>,
         kernelController,
@@ -340,6 +356,71 @@ describe('NukeNotebookCommandContribution', () => {
         const message = harness.messageService.error.mock.calls[0][0] as string;
         expect(message).toContain('Could not create a new notebook.');
         expect(message).toContain('serializer unavailable');
+    });
+
+    it('targets the selected main-area notebook while keyboard focus is in the Nuke Tools sidebar', async () => {
+        const notebook = createNotebook();
+        const harness = createHarness(notebook);
+        harness.shell.currentWidget = { id: 'nuke-tools-sidebar', label: 'Nuke Tools' };
+        harness.shell.mainWidget = notebook.widget;
+        harness.session.listTargetsWithReadiness.mockResolvedValueOnce([
+            { target: TARGET_A, selected: true, readiness: ready(TARGET_A) },
+            { target: TARGET_B, selected: false, readiness: ready(TARGET_B) }
+        ]);
+        harness.quickPick.show.mockImplementationOnce(pickTarget(TARGET_B.id) as never);
+        await harness.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(harness.session.selectTargetForNotebook).toHaveBeenCalledWith(notebook.uri, TARGET_B, { confirmSwitch: false });
+        expect(harness.kernelController.selectKernelForNotebook).toHaveBeenCalledWith(harness.kernel, notebook.model, {
+            confirmSwitch: true
+        });
+    });
+
+    it('never falls back to stale focused/current notebook caches when the selected main widget is not that notebook', async () => {
+        const notebook = createNotebook({ id: 'notebook:file:///workspace/demo.ipynb' });
+        const harness = createHarness(notebook);
+        (harness.contribution as unknown as Record<string, unknown>).notebookEditorWidgetService = {
+            focusedEditor: notebook.widget,
+            currentEditor: notebook.widget
+        };
+        for (const mainWidget of [{ id: 'file:///workspace/script.py' }, { id: 'terminal-1' }]) {
+            harness.shell.currentWidget = notebook.widget;
+            harness.shell.mainWidget = mainWidget;
+            await harness.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        }
+        expect(harness.messageService.info).toHaveBeenCalledWith('Open a notebook to choose its Python environment.');
+        expect(harness.session.listTargetsWithReadiness).not.toHaveBeenCalled();
+        expect(harness.session.selectTargetForNotebook).not.toHaveBeenCalled();
+    });
+
+    it('routes same-name split notebooks by selected main widget identity instead of a stale focused editor', async () => {
+        const notebookA = createNotebook({
+            uri: 'file:///workspace/a/result.ipynb',
+            id: 'notebook:file:///workspace/a/result.ipynb'
+        });
+        const notebookB = createNotebook({
+            uri: 'file:///workspace/b/result.ipynb',
+            id: 'notebook:file:///workspace/b/result.ipynb:1700000000000'
+        });
+        const harness = createHarness(notebookA);
+        (harness.contribution as unknown as Record<string, unknown>).notebookEditorWidgetService = {
+            focusedEditor: notebookA.widget,
+            currentEditor: notebookA.widget
+        };
+        harness.shell.currentWidget = { id: 'nuke-tools-sidebar' };
+        harness.shell.mainWidget = notebookB.widget;
+        const listTargets = [
+            { target: TARGET_A, selected: true, readiness: ready(TARGET_A) },
+            { target: TARGET_B, selected: false, readiness: ready(TARGET_B) }
+        ];
+        harness.session.listTargetsWithReadiness.mockResolvedValue(listTargets);
+        harness.quickPick.show.mockImplementation(pickTarget(TARGET_B.id) as never);
+        await harness.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(harness.session.selectTargetForNotebook).toHaveBeenLastCalledWith(notebookB.uri, TARGET_B, { confirmSwitch: false });
+
+        harness.session.selectTargetForNotebook.mockClear();
+        harness.shell.mainWidget = notebookA.widget;
+        await harness.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(harness.session.selectTargetForNotebook).toHaveBeenLastCalledWith(notebookA.uri, TARGET_B, { confirmSwitch: false });
     });
 
     it('shows bounded info messages and performs no session side effects without an active notebook', async () => {

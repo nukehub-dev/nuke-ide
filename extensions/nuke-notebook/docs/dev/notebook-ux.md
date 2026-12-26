@@ -28,9 +28,11 @@ category `Nuke Notebook`:
 | `nuke.notebook.previousError`           | Previous Error              |
 | `nuke.notebook.runSection`              | Run Notebook Section        |
 
-Results/output commands (`TOGGLE_RESULTS`, `INSERT_ANALYSIS`, `OPEN_ARTIFACT`, `PIN_OUTPUT`,
-`UNPIN_OUTPUT`, `COMPARE_OUTPUTS`, `COPY_OUTPUT_TEXT`) are reserved for the results workflow and are
-not registered here, so the results contribution can register them without duplicate command errors.
+Results/output commands (`TOGGLE_RESULTS`, `OPEN_ARTIFACT`, `PIN_OUTPUT`, `UNPIN_OUTPUT`,
+`COMPARE_OUTPUTS`, `COPY_OUTPUT_TEXT`) are reserved for the results workflow and are not registered here, so
+the results contribution can register them without duplicate command errors. `nuke.notebook.insertAnalysis`
+is registered separately by `NotebookAnalysisCommandContribution` (see
+[Results, artifacts and analysis handoffs](results-and-analysis.md#analysis-preview-and-insertion)).
 
 ## Environment picker and readiness
 
@@ -121,11 +123,20 @@ nuke-notebook is present: it replaces the built-in `vscode.ipynb` `ipynb.newUnti
 Programmatic callers of the plugin command still execute the Nuke creation flow, and builds where
 nuke-notebook is pruned keep the stock plugin command unchanged.
 
-`src/browser/ux/notebook-active-context.ts` resolves the active notebook from
-`ApplicationShell.currentWidget` (with `NotebookEditorWidgetService.focusedEditor`/`currentEditor`
-fallback): it reads the widget model, awaits `ready` when needed, and falls back to
-`NotebookService.getNotebookEditorModel(uri)` via the widget resource URI. Commands that need a
-notebook show a bounded info message when none is active.
+`src/browser/ux/notebook-active-context.ts` owns selected-notebook resolution.
+`resolveSelectedNotebookWidget(shell)` reads `ApplicationShell.getCurrentWidget('main')` as the selected
+main-area source (falling back to `shell.currentWidget` only when no main-area widget is reported or the
+shell has no lookup), and `resolveSelectedNotebookContext(shell, lookup)` resolves `{ model, uri, viewModel }` from that
+widget, awaits `ready` when needed, and falls back to `NotebookService.getNotebookEditorModel(uri)` via the
+widget resource URI. It never consults `NotebookEditorWidgetService.focusedEditor`/`currentEditor`, because
+those caches can remain on a previously focused notebook after the main area switches to a Python editor,
+terminal, or another notebook. When keyboard focus is in the Nuke Tools sidebar or another panel, the
+selected main notebook still resolves; a non-notebook main widget resolves to no active notebook. Command
+handlers and `NotebookAnalysisService.activeEditor()` share this helper so toolbar, palette, pinned/search
+invocations, and sidebar shortcuts agree. Commands that need a notebook show a bounded info message when
+none is active. Analysis insertion revalidates the selected main notebook/model, anchor, revision, artifact
+fingerprint, and recipe after the review dialog; switching, closing or replacing the artifact during review returns stale
+without editing, and Cancel changes nothing.
 
 `Use Workspace Environment` selects the workspace/Core-selected target when there is no live session.
 With a live session on a different target it asks for switch confirmation; dismissal or cancel leaves
@@ -158,18 +169,19 @@ the notebook pinned to its live target.
   `activeCellHandles`/`queuedCellHandles` into running, queued, failed, saved and idle states. Saved
   output bundles with explicit notebook error MIME types (`application/vnd.code.notebook.error`,
   `application/vnd.jupyter.error`) count as failed when runtime metadata is absent.
-- `Toggle Notebook Outline` keeps its keyboard-accessible QuickPick picker in Classic mode. Selecting a
-  row selects/focuses the cell through the notebook view model (`setSelectedCell(cell, true)`) and never
-  executes code. Collapse keys live in an in-memory map keyed by document URI and model instance;
-  `Collapse all headings`/`Expand all headings` actions mutate the map.
-- In Workbench mode the command opens the **Notebook Outline** dock (`src/browser/outline/`):
-  `notebook-outline-panel-model.ts` builds nested heading/code rows with stable keys, collapse state,
-  execution badges, current-selection highlight and hierarchy-preserving filtering (match count
-  announced; Escape clears the filter first); `notebook-outline-widget.tsx` tracks the active notebook,
-  disposes model/session/execution subscriptions, jumps without executing, exposes Jump to
-  running/failure, and shows a Run Section footer using `resolveRunSectionHandles` (rechecking
-  surviving handles and calling the session service's explicit execution path; empty sections explain
-  why Run is unavailable). `notebook-outline-constants.ts` keeps widget IDs free of React/CSS imports.
+- `Toggle Notebook Outline` routes by the active editor's captured interface mode. In Classic mode it
+  keeps the keyboard-accessible QuickPick picker: selecting a row selects/focuses the cell through the
+  notebook view model (`setSelectedCell(cell, true)`) and never executes code. Collapse keys live in an
+  in-memory map keyed by document URI and model instance; `Collapse all headings`/`Expand all headings`
+  actions mutate the map.
+- In Workbench mode the command toggles the editor-local embedded **Notebook outline** pane through
+  `NotebookWorkbenchRegistry.toggleOutline(model)` and never materializes the standalone outline dock
+  (`src/browser/outline/`). That standalone widget/model pair builds nested heading/code rows with stable
+  keys, collapse state, execution badges, current-selection highlight and hierarchy-preserving filtering
+  (match count announced; Escape clears the filter first); navigation jumps without executing and shows a
+  Run Section footer using `resolveRunSectionHandles` (rechecking surviving handles and calling the session
+  service's explicit execution path; empty sections explain why Run is unavailable).
+  `notebook-outline-constants.ts` keeps widget IDs free of React/CSS imports.
 - `Jump to Failure`/`Jump to Running` and `Next Error`/`Previous Error` locate cells with
   `findCellWithState` relative to the selected cell and select them without executing.
 - `Run Notebook Section` resolves the selected cell (or first cell), finds the nearest preceding
@@ -188,10 +200,26 @@ the notebook pinned to its live target.
   execution stays on the stock `Shift+Enter`, `Ctrl+Enter`, `Alt+Enter` shortcuts. Classic keeps
   Theia's stock main toolbar; the default Workbench interface replaces only that toolbar (see below).
   This contribution adds no keybindings.
-- `src/browser/ux/nuke-notebook-tools-contribution.ts` contributes a `Nuke Notebook` Nuke Tools
-  section with New Jupyter Notebook, Choose Notebook Environment, Use Workspace Environment, Install
-  Notebook Support, Show Notebook Sessions and Toggle Notebook Outline. All items are visible when the
-  extension is present and use the registered command ids.
+- `src/browser/ux/nuke-notebook-tools-contribution.ts` contributes the `Notebook` Nuke Tools section
+  (`sectionOrder: 'a'`, retaining the separate `Nuke Notebook` command-palette category) with stable item
+  ids: New Jupyter Notebook, Choose Notebook Environment, Open in JupyterLab, Use Workspace Environment,
+  Install Notebook Support, Show Notebook Sessions, Toggle Notebook Outline, and Insert Analysis (order
+  `g`). Existing ids, orders, and pins stay stable. Labels come from `NOTEBOOK_COMMAND_LABELS` and command
+  ids from `NOTEBOOK_COMMANDS`. Copy states that New Jupyter Notebook opens an untitled notebook without
+  writing a file (save explicitly with Save As) and that Toggle Notebook Outline toggles the Workbench
+  outline pane or opens the Classic outline navigation picker.
+- Insert Analysis reuses `NOTEBOOK_COMMANDS.INSERT_ANALYSIS` and
+  `NOTEBOOK_COMMAND_LABELS.INSERT_ANALYSIS` and searches `analysis`, `recipe`, `artifact`, `statepoint`,
+  `hdf5`, `cad`, `festim`, `csv`, `openfoam`, `series`, and `monitor`. Its `enabled` predicate reads Core's
+  `NukeAnalysisRecipeRegistry.list()`; when no recipes are registered, the row stays visible but disabled
+  with an actionable `disabledReason`, and `onDidChangeEnabled` is wired to `registry.onDidChange` so the
+  sidebar refreshes. Pruned builds never add domain-specific actions for absent extensions.
+- `getWorkbenchContext({ id, label })` returns a `Notebook` context (`detail: label`) only for actual
+  `notebook:` widget ids (Classic and Workbench, including split-instance counters), never by label, and
+  returns `undefined` for non-notebook widgets so CAD/OpenMC/FESTIM contributions keep precedence. Command
+  order is `CHOOSE_ENVIRONMENT`, `INSERT_ANALYSIS` only while recipes exist, then `TOGGLE_OUTLINE`; the
+  sidebar additionally enforces registered, visible, and enabled items. The selected main-area widget
+  remains the target while keyboard focus is in the sidebar (see active context above).
 - `Toggle Notebook Results` and the result/output commands remain owned by the results workflow.
 
 ## Workbench interface
@@ -603,12 +631,13 @@ bind(WidgetFactory)
 ```
 
 `NukeNotebookCommandContribution` injects: `ApplicationShell`, `NotebookSessionService`,
-`NotebookKernelController`, `NotebookService`, `NotebookEditorWidgetService`, `NotebookOpenHandler`,
-`CommandRegistry`, `MessageService`, `QuickPickService`, `NotebookCreationService`, `WorkspaceService`
-and `EnvironmentActionsHelper`, plus optional `NukeNotebookPreferences`, `WidgetManager` and
-`NotebookWorkbenchRegistry`. `Toggle Notebook Outline` reads the active editor's captured interface
-mode: Workbench toggles the embedded pane through the registry and never materializes the global
-outline dock; Classic keeps the keyboard QuickPick picker.
+`NotebookKernelController`, `NotebookService`, `NotebookOpenHandler`, `CommandRegistry`, `MessageService`,
+`QuickPickService`, `NotebookCreationService`, `WorkspaceService` and `EnvironmentActionsHelper`, plus
+optional `NukeNotebookPreferences`, `WidgetManager` and `NotebookWorkbenchRegistry`.
+`NukeNotebookToolsContribution` optionally property-injects Core's `NukeAnalysisRecipeRegistry` to gate
+Insert Analysis and its context shortcut (the registry symbol is already bound by Core). `Toggle Notebook
+Outline` reads the active editor's captured interface mode: Workbench toggles the embedded pane through
+the registry and never materializes the global outline dock; Classic keeps the keyboard QuickPick picker.
 
 ## Verification
 

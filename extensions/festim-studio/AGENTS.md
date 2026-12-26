@@ -40,7 +40,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   Save/Save As still prompt. The dashboard (`festim-dashboard-widget.tsx`) owns the dialogs, the inline name+description
   form (`updateMetadata`), the tab-title mirror (`updateTitle`), header Save/Open/New actions, the Results Run panel
   actions (Validate/Run/Stop/Export), the empty-state template gallery, and the dismissible
-  Quick Start guide (inside tab content; Results has its own run guide). See `docs/user/getting-started.md`.
+  Quick Start guide (inside tab content; Results has its own run guide). Empty-state **Browse templates** and
+  **Open project** actions keep explicit accessible names (matching the visible labels) and shared Tooltips when
+  container queries collapse `.festim-action-label` to icon-only; keep their icons decorative and leave header actions
+  distinct. See `docs/user/getting-started.md`.
 - CAD mesh handoff: `nuke.festim.importCadMesh` receives nuke-core's neutral payload and `nuke.festim.importCadMeshFile`
   opens a `.festim-mesh.json`; `src/common/cad-mesh-import.ts` builds the scaffold (MeshFromXDMF, tagged subdomains,
   region links, name-only materials from `regionMaterials`, H, 573 K, zero initial concentration, VTKHDF and TotalVolume

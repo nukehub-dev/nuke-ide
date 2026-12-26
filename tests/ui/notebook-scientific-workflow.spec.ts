@@ -128,35 +128,45 @@ test.describe('scientific notebook workflow', () => {
             await currentStatepointItem.click();
             await expect(page.locator('.quick-input-widget input')).toBeHidden({ timeout: 10_000 });
 
-            const previewNotice = page
-                .locator('.theia-notifications-overlay .theia-notification-list-item', {
-                    hasText: 'Analysis preview: OpenMC statepoint analysis'
-                })
-                .first();
-            await expect(previewNotice).toBeVisible({ timeout: 60_000 });
-            const expandPreview = previewNotice.locator('.theia-notification-actions li.expand');
-            if (await expandPreview.isVisible().catch(() => false)) {
-                await expandPreview.click();
+            const review = page.getByRole('dialog', { name: 'Review analysis' });
+            await expect(review).toBeVisible({ timeout: 60_000 });
+            await expect(review.locator('.notebook-analysis-review-artifact code')).toHaveText(ARTIFACT_RELATIVE_PATH);
+            await expect(review.locator('.notebook-analysis-review-origin')).toContainText('Completed OpenMC statepoint');
+            await expect(review.getByRole('status')).toContainText('Create a new untitled notebook');
+            await expect(review.locator('.notebook-analysis-review-fact').filter({ hasText: 'Target notebook' })).toContainText(
+                'New Jupyter Notebook'
+            );
+            await expect(review.locator('.notebook-analysis-review-fact').filter({ hasText: 'Cells' })).toContainText('4');
+            await expect(review.locator('.notebook-analysis-review-fact').filter({ hasText: 'Expected dependencies' })).toContainText(
+                'openmc, numpy'
+            );
+            await expect(
+                review.locator('.notebook-analysis-review-fact').filter({ hasText: /interpreter|environment/i })
+            ).not.toContainText('Not selected yet');
+            // Expand every generated cell section and verify the complete
+            // bounded preview contents, including long values, without running anything.
+            const summaries = review.locator('.notebook-analysis-review-cell > summary');
+            await expect(summaries).toHaveCount(4);
+            for (let index = 0; index < 4; index += 1) {
+                const details = review.locator('.notebook-analysis-review-cell').nth(index);
+                if (!(await details.getAttribute('open'))) {
+                    await details.locator('summary').click();
+                }
+                await expect(details).toHaveAttribute('open', '');
             }
-            const previewText = normalizeWhitespace(await previewNotice.innerText());
-            expect(previewText).toContain(`File: ${ARTIFACT_RELATIVE_PATH}`);
-            expect(previewText).toContain('Origin: Completed OpenMC statepoint');
+            const previewText = normalizeWhitespace(await review.innerText());
             expect(previewText).toContain('# OpenMC Statepoint Analysis');
-            expect(previewText).toContain(`Run mode: ${expectation.runMode}`);
+            expect(previewText).toContain(`Run mode: \`${expectation.runMode}\``);
             expect(previewText).toContain(`Batches: ${expectation.batches}`);
             expect(previewText).toContain(`Inactive batches: ${expectation.inactiveBatches}`);
             expect(previewText).toContain(`Particles per batch: ${expectation.particles}`);
             expect(previewText).toContain('k-effective:');
-            expect(previewText).toContain('Expected dependencies: openmc, numpy');
-            expect(previewText).toMatch(/Interpreter: (?!Not selected yet)/);
-            expect(previewText).toContain('Target notebook: New Jupyter Notebook');
-            expect(previewText).toContain('Cells: 4');
-            const previewButtons = previewNotice.locator('.theia-notification-buttons button');
-            await expect(previewButtons.filter({ hasText: 'Insert Below Selected Cell' })).toHaveCount(0);
-            const newNotebookButton = previewButtons.filter({ hasText: 'New Jupyter Notebook' });
+            expect(previewText).toContain('openmc, numpy');
+            await expect(review.getByRole('button', { name: 'Insert Below Selected Cell', exact: true })).toHaveCount(0);
+            const newNotebookButton = review.getByRole('button', { name: 'New Jupyter Notebook', exact: true });
             await expect(newNotebookButton).toBeVisible({ timeout: 10_000 });
             await newNotebookButton.click();
-            await expect(previewNotice).toHaveCount(0, { timeout: 10_000 });
+            await expect(review).toHaveCount(0, { timeout: 10_000 });
 
             // 3. Creation opens an untitled standard notebook containing the
             // immutable Markdown origin and three Python cells (no plot cell

@@ -1504,6 +1504,7 @@ export class FestimDashboardWidget extends ReactWidget {
                                     <button
                                         type="button"
                                         className="theia-button primary festim-action-button"
+                                        aria-label="Browse templates"
                                         onClick={() => this.openNewProjectDialog()}
                                     >
                                         <i className="codicon codicon-library" aria-hidden="true" />
@@ -1514,6 +1515,7 @@ export class FestimDashboardWidget extends ReactWidget {
                                     <button
                                         type="button"
                                         className="theia-button secondary festim-action-button"
+                                        aria-label="Open project"
                                         onClick={() => void this.openProject()}
                                     >
                                         <i className="codicon codicon-folder-opened" aria-hidden="true" />

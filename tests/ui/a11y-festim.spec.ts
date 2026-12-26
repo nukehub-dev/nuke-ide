@@ -272,6 +272,107 @@ async function auditTheme(page: Page, theme: 'dark' | 'light'): Promise<void> {
 }
 
 test.describe('festim accessibility', () => {
+    test('empty-state actions keep names, focus and reachability at compact container widths', async ({ page }) => {
+        test.setTimeout(300_000);
+        const errors = collectErrors(page);
+        await prepareTheme(page, 'light');
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'Nuke: Focus Tools Sidebar');
+        await runCommand(page, 'Open Feature Tree');
+        await expect(page.locator('.cad-feature-tree-panel').first()).toBeVisible({ timeout: 30_000 });
+        await runCommand(page, 'FESTIM/View: Open FESTIM Dashboard');
+        const dashboard = page.locator('.festim-widget:visible').first();
+        await expect(dashboard).toBeVisible({ timeout: 30_000 });
+        const landing = dashboard.locator('.nuke-empty-state').filter({ hasText: 'No FESTIM project' });
+        const actions = landing.locator('.nuke-empty-state-actions');
+        const browse = actions.getByRole('button', { name: 'Browse templates', exact: true });
+        const open = actions.getByRole('button', { name: 'Open project', exact: true });
+        await expect(browse).toBeVisible();
+        await expect(open).toBeVisible();
+
+        const initialViewport = page.viewportSize();
+        expect(initialViewport).not.toBeNull();
+        const initialWidth = await dashboard.evaluate((element) => element.getBoundingClientRect().width);
+        const overhead = initialViewport!.width - initialWidth;
+        const setContainerWidth = async (target: number): Promise<number> => {
+            await page.setViewportSize({ width: Math.round(target + overhead), height: 900 });
+            await expect
+                .poll(async () => Math.round(await dashboard.evaluate((element) => element.getBoundingClientRect().width)), {
+                    timeout: 10_000
+                })
+                .toBe(target);
+            return dashboard.evaluate((element) => element.getBoundingClientRect().width);
+        };
+
+        for (const target of [1100, 722, 496, 270]) {
+            const actual = await setContainerWidth(target);
+            expect(Math.abs(actual - target)).toBeLessThanOrEqual(2);
+            const compact = actual <= 560;
+            for (const button of [browse, open]) {
+                await expect(button).toBeVisible();
+                await expect(button).toBeInViewport();
+                const box = await button.boundingBox();
+                expect(box).not.toBeNull();
+                expect(box!.width).toBeGreaterThan(0);
+                expect(box!.height).toBeGreaterThan(0);
+                await expect(button.locator('i.codicon').first()).toHaveAttribute('aria-hidden', 'true');
+                const label = button.locator('.festim-action-label');
+                if (compact) {
+                    await expect(label).toBeHidden();
+                } else {
+                    await expect(label).toBeVisible();
+                }
+            }
+            if (target === 270) {
+                await browse.hover();
+                const tooltip = page.locator('.nuke-tooltip:visible').filter({
+                    hasText: 'Browse the starter templates with editable parameters.'
+                });
+                await expect(tooltip).toBeVisible({ timeout: 10_000 });
+                await page.mouse.move(0, 0);
+                await scan(page, '.festim-widget');
+            }
+        }
+
+        // A live wide-to-narrow transition keeps the focused action named and usable.
+        await setContainerWidth(1100);
+        await open.focus();
+        await expect(open).toBeFocused();
+        const narrowWidth = await setContainerWidth(270);
+        expect(narrowWidth).toBeLessThanOrEqual(560);
+        await expect(open).toBeFocused();
+        await page.keyboard.press('Enter');
+        const fileDialog = page
+            .locator('.dialogOverlay')
+            .filter({ has: page.locator('.theia-FileDialog') })
+            .last();
+        await expect(fileDialog).toBeVisible({ timeout: 30_000 });
+        await page.keyboard.press('Escape');
+        await expect(fileDialog).toBeHidden();
+        await open.focus();
+        await expect(open).toBeFocused();
+
+        await browse.focus();
+        await page.keyboard.press('Enter');
+        const newProject = page.locator('.new-project-dialog');
+        await expect(newProject).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(newProject).toBeHidden();
+        await expect(browse).toBeFocused();
+
+        await page.emulateMedia({ forcedColors: 'active' });
+        await expect(browse).toBeVisible();
+        await expect(open).toBeVisible();
+        await expect(browse).toHaveAccessibleName('Browse templates');
+        await expect(open).toHaveAccessibleName('Open project');
+        await scan(page, '.festim-widget');
+        await page.emulateMedia({ forcedColors: 'none' });
+
+        const severe = errors.filter((error) => !error.includes('l10n') && !error.includes('localization bundles'));
+        expect(severe, `console/page errors during compact FESTIM accessibility check:\n${severe.join('\n')}`).toEqual([]);
+    });
+
     test('dark theme: tabs, dialogs, keyboard journey, and axe serious/critical pass', async ({ page }) => {
         await auditTheme(page, 'dark');
     });

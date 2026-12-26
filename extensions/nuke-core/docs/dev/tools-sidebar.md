@@ -13,13 +13,15 @@ Top-level browsing uses one fixed workflow order:
 | Order | Section              |
 | ----- | -------------------- |
 | 1     | NukeAI               |
-| 2     | CAD                  |
-| 3     | Visualizer           |
-| 4     | OpenMC Studio        |
-| 5     | FESTIM Studio        |
-| 6     | OpenFOAM Studio      |
-| 7     | Environment          |
-| 8     | Health & Diagnostics |
+| 2     | Notebook             |
+| 3     | Python               |
+| 4     | CAD                  |
+| 5     | Visualizer           |
+| 6     | OpenMC Studio        |
+| 7     | FESTIM Studio        |
+| 8     | OpenFOAM Studio      |
+| 9     | Environment          |
+| 10    | Health & Diagnostics |
 
 Unknown top-level sections follow these, ordered by `sectionOrder` and then label. `categoryOrder` orders nested categories; it does not change the top-level workflow.
 
@@ -109,6 +111,8 @@ Implement `getWorkbenchContext(widget)` on the contribution to provide shortcuts
 
 The sidebar follows main-area tab changes and tab-title updates even while keyboard focus is in the sidebar. Use the registered items' `onDidChangeEnabled` events for state changes that affect their availability. The extension owns the shortcut choices and project prerequisites.
 
+Built-in Python and Notebook contexts resolve the selected main widget by identity rather than label. Python offers **Run Python File**, **Run Selection** and **Lint Python Document** only for a selected standalone Python editor and never falls back to a previously focused file when a notebook, terminal, diff viewer or same-name split editor is selected. Notebook matches `notebook:` widget IDs (Classic, Workbench and split counters) and offers **Choose Notebook Environment**, **Insert Analysis** only while analysis recipes are registered, then **Toggle Notebook Outline**. Notebook commands and analysis resolve `ApplicationShell.getCurrentWidget('main')`, so an intentional sidebar, search or pinned invocation targets the selected main-area notebook and preserves stale-checks after asynchronous prompts.
+
 ## Categories and ordering
 
 - The `category` array is a path. The first element becomes the top-level section; deeper elements become nested subcategories.
@@ -133,7 +137,7 @@ Keep each item id stable. Pins use the command id and item id together so differ
 
 ## Icons
 
-Nuke Tools uses 16 px section icons. OpenMC, FESTIM, and OpenFOAM use their official monochrome marks with reduced opacity in the sidebar. NukeAI uses the same flat Torus icon as its agent controls.
+Nuke Tools uses 16 px section icons. OpenMC, FESTIM, and OpenFOAM use their official monochrome marks with reduced opacity in the sidebar. NukeAI uses the same flat Torus icon as its agent controls; Notebook and Python use theme-aware codicons.
 
 Use Theia `codicon` names without the `codicon-` prefix. The sidebar widget expands them with the `codicon()` helper. Examples: `tools`, `play-circle`, `package`, `server-environment`, `graph`, `dashboard`.
 

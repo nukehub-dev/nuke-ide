@@ -46,6 +46,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import type {
     NukeAnalysisArtifact,
+    NukeAnalysisArtifactSelection,
     NukeAnalysisRecipe,
     NukeAnalysisRecipeCell,
     NukeAnalysisRecipeContribution,
@@ -611,6 +612,43 @@ async function readBoundedCsv(
     return { text, stat, uri };
 }
 
+/** Validate an explicitly selected local CSV and build its analysis artifact descriptor. */
+export async function buildFestimCsvArtifact(selectedUri: URI, fileService: FileService | undefined): Promise<NukeAnalysisArtifact> {
+    if (selectedUri.scheme !== 'file') {
+        throw new Error('Choose a workspace CSV file for FESTIM analysis.');
+    }
+    const path = normalizePathString(selectedUri.path.toString());
+    if (!path.toLowerCase().endsWith('.csv')) {
+        throw new Error('FESTIM analysis accepts .csv result artifacts only.');
+    }
+    if (!fileService) {
+        throw new Error('Workspace file access is unavailable for this analysis preview.');
+    }
+    let stat: StatLike;
+    try {
+        stat = (await fileService.resolve(selectedUri, { resolveMetadata: true })) as unknown as StatLike;
+    } catch {
+        throw new Error('The selected CSV file could not be found in the workspace.');
+    }
+    if (!stat || typeof stat !== 'object') {
+        throw new Error('The selected CSV file could not be found in the workspace.');
+    }
+    if (stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
+        throw new Error('The selected CSV must be a regular workspace file.');
+    }
+    if (typeof stat.size === 'number' && stat.size > FESTIM_CSV_PREVIEW_MAX_BYTES) {
+        throw new Error(`The selected CSV is larger than the ${FESTIM_CSV_PREVIEW_MAX_BYTES} byte analysis preview limit.`);
+    }
+    const revision = festimArtifactRevision(stat);
+    return {
+        uri: selectedUri.normalizePath().toString(),
+        kind: FESTIM_OUTPUT_CSV_ARTIFACT_KIND,
+        displayName: selectedUri.path.base,
+        ...(typeof stat.size === 'number' && Number.isFinite(stat.size) && stat.size >= 0 ? { size: stat.size } : {}),
+        ...(revision ? { revision } : {})
+    };
+}
+
 /** Reviewed recipe contribution for FESTIM result CSVs. */
 @injectable()
 export class FestimNotebookRecipeContribution implements NukeAnalysisRecipeContribution {
@@ -630,8 +668,26 @@ export class FestimNotebookRecipeContribution implements NukeAnalysisRecipeContr
             ownerExtension: 'festim-studio',
             canHandle: (artifact) => artifact.kind === FESTIM_OUTPUT_CSV_ARTIFACT_KIND,
             preview: (request) => this.preview(request),
+            resolveArtifact: (selection) => this.resolveArtifact(selection),
             revalidate: (artifact, preview) => this.revalidate(artifact, preview)
         };
+    }
+
+    protected async resolveArtifact(selection: NukeAnalysisArtifactSelection): Promise<NukeAnalysisArtifact> {
+        const rawUri = typeof selection?.uri === 'string' ? selection.uri.trim() : '';
+        if (!rawUri) {
+            throw new Error('Choose a workspace CSV file for FESTIM analysis.');
+        }
+        let selectedUri: URI;
+        try {
+            selectedUri = new URI(rawUri);
+        } catch {
+            throw new Error('Choose a workspace CSV file for FESTIM analysis.');
+        }
+        if (selectedUri.scheme !== 'file') {
+            throw new Error('Choose a workspace CSV file for FESTIM analysis.');
+        }
+        return buildFestimCsvArtifact(selectedUri, this.fileService);
     }
 
     async preview(request: NukeAnalysisRecipePreviewRequest): Promise<NukeAnalysisRecipePreview> {
@@ -808,27 +864,12 @@ export class FestimNotebookCommandContribution implements CommandContribution {
         if (!containingRoot) {
             return this.fail('Choose a CSV file inside the open workspace so notebook insertion can verify it.');
         }
-        let stat: StatLike;
+        let artifact: NukeAnalysisArtifact;
         try {
-            stat = (await this.fileService.resolve(selectedUri, { resolveMetadata: true })) as unknown as StatLike;
-        } catch {
-            return this.fail('The selected CSV file could not be found in the workspace.');
+            artifact = await buildFestimCsvArtifact(selectedUri, this.fileService);
+        } catch (error) {
+            return this.fail(error instanceof Error ? error.message : 'The selected CSV could not be analyzed.');
         }
-        if (!stat || stat.isSymbolicLink === true || stat.isDirectory === true || stat.isFile === false) {
-            return this.fail('The selected CSV must be a regular workspace file.');
-        }
-        const revision = festimArtifactRevision(stat);
-        if (typeof stat.size === 'number' && stat.size > FESTIM_CSV_PREVIEW_MAX_BYTES) {
-            return this.fail(`The selected CSV is larger than the ${FESTIM_CSV_PREVIEW_MAX_BYTES} byte analysis preview limit.`);
-        }
-        const canonicalUri = selectedUri.normalizePath().toString();
-        const artifact: NukeAnalysisArtifact = {
-            uri: canonicalUri,
-            kind: FESTIM_OUTPUT_CSV_ARTIFACT_KIND,
-            displayName: selectedUri.path.base,
-            ...(typeof stat.size === 'number' ? { size: stat.size } : {}),
-            ...(revision ? { revision } : {})
-        };
         try {
             await this.commands.executeCommand(NOTEBOOK_INSERT_ANALYSIS_COMMAND, {
                 recipeId: FESTIM_OUTPUT_CSV_RECIPE_ID,
