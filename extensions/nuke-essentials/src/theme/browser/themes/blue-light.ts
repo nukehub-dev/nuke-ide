@@ -34,11 +34,11 @@ export const blueLightTheme = {
     colors: {
         focusBorder: '#0288d1',
         foreground: '#2c3e50',
-        descriptionForeground: '#5a6c7d',
+        descriptionForeground: '#4a5c6d',
         errorForeground: '#d13b3b',
 
-        'button.background': '#0288d1',
-        'button.hoverBackground': '#039be5',
+        'button.background': '#0369a1',
+        'button.hoverBackground': '#075985',
         'button.foreground': '#ffffff',
         'button.secondaryBackground': '#e4e4e4',
         'button.secondaryHoverBackground': '#d4d4d4',
@@ -48,8 +48,8 @@ export const blueLightTheme = {
         'secondaryButton.foreground': '#2c3e50',
         'secondaryButton.hoverBackground': '#d4d4d4',
 
-        'textLink.foreground': '#0288d1',
-        'textLink.activeForeground': '#039be5',
+        'textLink.foreground': '#075985',
+        'textLink.activeForeground': '#0369a1',
 
         'activityBar.background': '#e2edf6',
         'activityBar.foreground': '#424242',
@@ -98,7 +98,7 @@ export const blueLightTheme = {
         'list.inactiveSelectionForeground': '#2c3e50',
         'list.hoverBackground': '#d9e6f2',
         'list.hoverForeground': '#2c3e50',
-        'list.highlightForeground': '#0288d1',
+        'list.highlightForeground': '#075985',
         'list.focusBackground': '#d9e6f2',
         'list.focusForeground': '#2c3e50',
         'list.focusOutline': '#0288d1',
@@ -122,7 +122,7 @@ export const blueLightTheme = {
         'dropdown.foreground': '#2c3e50',
         'dropdown.border': '#ccd3d9',
 
-        'badge.background': '#0288d1',
+        'badge.background': '#0369a1',
         'badge.foreground': '#ffffff',
 
         'progressBar.background': '#0288d1',
@@ -174,7 +174,7 @@ export const blueLightTheme = {
         'breadcrumb.activeSelectionForeground': '#2c3e50',
         'breadcrumbPicker.background': '#e2edf6',
 
-        'pickerGroup.foreground': '#0288d1',
+        'pickerGroup.foreground': '#075985',
         'pickerGroup.border': '#ccd3d9',
         'quickInput.background': '#e2edf6',
         'quickInput.foreground': '#2c3e50',

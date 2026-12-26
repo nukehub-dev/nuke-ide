@@ -430,6 +430,8 @@ test.describe('Nuke Tools discovery and selected-editor routing', () => {
             const preview = await startAnalysisPreview(page, sidebar);
             await expect(preview.locator('.notebook-analysis-review-artifact code')).toHaveText(CAD_FIXTURE);
             await expect(preview.getByRole('status')).toContainText(`Insert into ${STUDY_NOTEBOOK}`);
+            await expect(preview.locator('.notebook-analysis-review-fact').filter({ hasText: 'Suggested environment' })).toBeVisible();
+            await expect(preview.locator('.notebook-analysis-review-fact').filter({ hasText: 'Notebook interpreter' })).toHaveCount(0);
             const cancelPreview = preview.getByRole('button', { name: 'Cancel', exact: true });
             const insertPreview = preview.getByRole('button', { name: 'Insert Below Selected Cell', exact: true });
             const newPreview = preview.getByRole('button', { name: 'New Jupyter Notebook', exact: true });

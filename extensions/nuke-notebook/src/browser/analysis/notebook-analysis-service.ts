@@ -154,6 +154,17 @@ export interface AnalysisDocumentAnchor {
     readonly insertIndex: number;
 }
 
+export interface AnalysisTargetSnapshot {
+    readonly id: string;
+    readonly revision: string;
+    readonly displayName: string;
+}
+
+export interface ResolvedAnalysisTarget {
+    readonly target?: AnalysisTargetSnapshot;
+    readonly confirmed: boolean;
+}
+
 export interface AnalysisPreviewSession {
     readonly recipeId: string;
     readonly recipeVersion: string;
@@ -163,7 +174,8 @@ export interface AnalysisPreviewSession {
     readonly absolutePath: string;
     readonly workspaceRoot: string;
     readonly fingerprint: ArtifactFingerprint;
-    readonly targetDisplayName?: string;
+    readonly target?: AnalysisTargetSnapshot;
+    readonly targetConfirmed?: boolean;
     readonly notebookUri?: string;
     readonly anchor?: AnalysisDocumentAnchor;
     readonly preview: ValidatedAnalysisPreview;
@@ -176,6 +188,8 @@ export interface AnalysisFreshnessCurrent {
     readonly fingerprint?: ArtifactFingerprint;
     readonly anchor?: AnalysisDocumentAnchor;
     readonly notebookUri?: string;
+    readonly target?: AnalysisTargetSnapshot;
+    readonly targetConfirmed?: boolean;
 }
 
 export interface AnalysisFreshnessResult {
@@ -300,6 +314,27 @@ function artifactResourceKey(uri: string): string {
         return normalizePathString(trimmed);
     }
     return trimmed;
+}
+
+function analysisTargetSnapshot(target: unknown): AnalysisTargetSnapshot | undefined {
+    if (!target || typeof target !== 'object') {
+        return undefined;
+    }
+    const candidate = target as { id?: unknown; revision?: unknown; displayName?: unknown };
+    const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
+    const revision = typeof candidate.revision === 'string' ? candidate.revision.trim() : '';
+    const displayName = typeof candidate.displayName === 'string' ? candidate.displayName.trim() : '';
+    if (!id || !revision || !displayName) {
+        return undefined;
+    }
+    return { id, revision, displayName };
+}
+
+function analysisTargetsEqual(first: AnalysisTargetSnapshot | undefined, second: AnalysisTargetSnapshot | undefined): boolean {
+    if (!first || !second) {
+        return first === second;
+    }
+    return first.id === second.id && first.revision === second.revision && first.displayName === second.displayName;
 }
 
 function localFilePathKey(uri: string): string | undefined {
@@ -749,7 +784,7 @@ export function createAnalysisAnchor(
 
 /** Compare a preview snapshot with current artifact/document state before insertion. */
 export function checkAnalysisSessionFresh(
-    session: Pick<AnalysisPreviewSession, 'fingerprint' | 'anchor' | 'notebookUri'>,
+    session: Pick<AnalysisPreviewSession, 'fingerprint' | 'anchor' | 'notebookUri' | 'target' | 'targetConfirmed'>,
     current: AnalysisFreshnessCurrent
 ): AnalysisFreshnessResult {
     const reasons: string[] = [];
@@ -758,6 +793,11 @@ export function checkAnalysisSessionFresh(
     }
     if (session.notebookUri && current.notebookUri && session.notebookUri !== current.notebookUri) {
         reasons.push('The target notebook changed; preview the analysis again.');
+    }
+    if ((session.targetConfirmed === true) !== (current.targetConfirmed === true)) {
+        reasons.push('The interpreter confirmation changed; preview the analysis again.');
+    } else if (!analysisTargetsEqual(session.target, current.target)) {
+        reasons.push('The interpreter target changed; preview the analysis again.');
     }
     if (session.anchor) {
         const currentAnchor = current.anchor;
@@ -900,15 +940,15 @@ export class NotebookAnalysisService {
         }
     }
 
-    protected async resolveTargetDisplayName(
-        editor: NotebookEditorWidget | undefined,
-        model: NotebookModel | undefined
-    ): Promise<string | undefined> {
+    protected async resolveAnalysisTarget(model: NotebookModel | undefined): Promise<ResolvedAnalysisTarget> {
         if (model) {
             try {
                 const state = this.sessionService?.getSessionState?.(model.uri);
-                if (state?.target?.displayName) {
-                    return state.target.displayName;
+                if (state?.targetConfirmed === true) {
+                    const target = analysisTargetSnapshot(state.target);
+                    if (target) {
+                        return { target, confirmed: true };
+                    }
                 }
             } catch {
                 // fall back to Core selected target
@@ -918,14 +958,15 @@ export class NotebookAnalysisService {
             const targets = await this.nukeCore?.listPythonTargets?.({ searchWorkspace: true });
             if (targets?.selectedTargetId) {
                 const selected = targets.targets.find((target) => target.id === targets.selectedTargetId);
-                if (selected?.displayName) {
-                    return selected.displayName;
+                const target = analysisTargetSnapshot(selected);
+                if (target) {
+                    return { target, confirmed: false };
                 }
             }
         } catch {
             // no selected target available
         }
-        return undefined;
+        return { confirmed: false };
     }
 
     protected async chooseRecipeAndArtifact(): Promise<
@@ -1103,7 +1144,7 @@ export class NotebookAnalysisService {
         validated: Extract<AnalysisPreviewValidation, { ok: true }>,
         editor: NotebookEditorWidget | undefined,
         model: NotebookModel | undefined,
-        targetDisplayName: string | undefined,
+        resolvedTarget: ResolvedAnalysisTarget,
         destination: 'insert' | 'new' | undefined
     ): AnalysisPreviewSession {
         const selectedHandle = this.selectedHandleForEditor(editor);
@@ -1120,7 +1161,8 @@ export class NotebookAnalysisService {
             absolutePath: validation.path,
             workspaceRoot: validation.rootPath,
             fingerprint: validation.fingerprint,
-            ...(targetDisplayName ? { targetDisplayName } : {}),
+            ...(resolvedTarget.target ? { target: resolvedTarget.target } : {}),
+            targetConfirmed: resolvedTarget.confirmed,
             ...(model ? { notebookUri: model.uri.toString() } : {}),
             ...(anchor ? { anchor } : {}),
             preview: validated.preview,
@@ -1183,6 +1225,73 @@ export class NotebookAnalysisService {
         return base || 'Workspace';
     }
 
+    protected resolveNotebookLocation(
+        uri: URI
+    ): { readonly relativePath: string; readonly rootPath: string; readonly rootCount: number } | undefined {
+        if (uri.scheme !== 'file') {
+            return undefined;
+        }
+        const notebookPath = normalizePathString(uri.path.toString());
+        const roots: string[] = [];
+        try {
+            for (const root of this.workspaceService?.tryGetRoots?.() ?? []) {
+                const resource = root?.resource;
+                if (resource?.scheme !== 'file') {
+                    continue;
+                }
+                try {
+                    roots.push(normalizePathString(resource.path.toString()));
+                } catch {
+                    // ignore malformed root resources
+                }
+            }
+        } catch {
+            roots.length = 0;
+        }
+        if (roots.length === 0) {
+            const resource = this.workspaceService?.workspace?.resource;
+            if (resource?.scheme === 'file') {
+                try {
+                    roots.push(normalizePathString(resource.path.toString()));
+                } catch {
+                    // no workspace-relative path available
+                }
+            }
+        }
+        let matchedRoot = '';
+        for (const root of roots) {
+            const contained = root === '/' ? notebookPath.startsWith('/') : notebookPath === root || notebookPath.startsWith(`${root}/`);
+            if (contained && root.length > matchedRoot.length) {
+                matchedRoot = root;
+            }
+        }
+        if (!matchedRoot || notebookPath === matchedRoot) {
+            return undefined;
+        }
+        const relativePath =
+            matchedRoot === '/' ? notebookPath.replace(/^\/+/, '') : notebookPath.slice(matchedRoot.length).replace(/^\/+/, '');
+        return relativePath ? { relativePath, rootPath: matchedRoot, rootCount: roots.length } : undefined;
+    }
+
+    protected resolveTargetNotebookLabel(targetModel: NotebookModel | undefined, creatingNew: boolean): string {
+        if (creatingNew || !targetModel) {
+            return 'New Jupyter Notebook';
+        }
+        try {
+            const uri = targetModel.uri;
+            const location = this.resolveNotebookLocation(uri);
+            if (location) {
+                if (location.rootCount > 1) {
+                    return `${this.resolveRootLabel(location.rootPath)}/${location.relativePath}`;
+                }
+                return location.relativePath;
+            }
+            return uri.path.base || 'Untitled notebook';
+        } catch {
+            return 'Untitled notebook';
+        }
+    }
+
     protected buildReviewModel(
         preview: ValidatedAnalysisPreview,
         validation: ArtifactValidationResult & { ok: true },
@@ -1191,10 +1300,10 @@ export class NotebookAnalysisService {
         destination: 'insert' | 'new' | undefined,
         canInsert: boolean,
         canNew: boolean,
-        targetDisplayName: string | undefined
+        resolvedTarget: ResolvedAnalysisTarget
     ): NotebookAnalysisReviewModel {
         const creatingNew = destination === 'new' || !targetModel || !canInsert;
-        const notebookLabel = creatingNew ? 'New Jupyter Notebook' : targetModel.uri.path.base || 'Untitled notebook';
+        const notebookLabel = this.resolveTargetNotebookLabel(targetModel, creatingNew);
         const selectedCell = canInsert && session.anchor?.selectedHandle !== undefined;
         const position = session.anchor?.insertIndex;
         const insertionLabel = canInsert
@@ -1214,8 +1323,8 @@ export class NotebookAnalysisService {
             notebookLabel,
             insertionLabel,
             destinationLabel,
-            interpreterLabel: creatingNew ? 'Suggested environment' : 'Notebook interpreter',
-            interpreter: targetDisplayName ?? 'Not selected yet',
+            interpreterLabel: creatingNew || !resolvedTarget.confirmed ? 'Suggested environment' : 'Notebook interpreter',
+            interpreter: resolvedTarget.target?.displayName ?? 'Not selected yet',
             canInsert,
             canNew,
             insertLabel: ANALYSIS_CONFIRM_ACTIONS.INSERT,
@@ -1277,7 +1386,6 @@ export class NotebookAnalysisService {
             await this.messageService.warn(message);
             return { status: 'error', message };
         }
-        const targetDisplayName = await this.resolveTargetDisplayName(editor, model);
         let effectiveDestination = resolved.destination;
         let previewed: Extract<AnalysisPreviewValidation, { ok: true }> | undefined;
         let session: AnalysisPreviewSession | undefined;
@@ -1294,6 +1402,8 @@ export class NotebookAnalysisService {
                 await this.messageService.warn(message);
                 return { status: 'error', message };
             }
+            const resolvedTarget = await this.resolveAnalysisTarget(previewModel);
+            const targetDisplayName = resolvedTarget.target?.displayName;
             const previewRequest: NukeAnalysisRecipePreviewRequest = {
                 artifact: canonicalArtifact,
                 workspaceRoot: validation.rootPath,
@@ -1317,7 +1427,7 @@ export class NotebookAnalysisService {
                 currentPreview,
                 previewModel ? editor : undefined,
                 previewModel,
-                targetDisplayName,
+                resolvedTarget,
                 effectiveDestination
             );
             const canInsert = !!model && effectiveDestination !== 'new';
@@ -1330,7 +1440,7 @@ export class NotebookAnalysisService {
                 effectiveDestination,
                 canInsert,
                 canNew,
-                targetDisplayName
+                resolvedTarget
             );
             const reviewed = await this.showReview(reviewModel, returnFocus);
             if (!reviewed.ok) {
@@ -1397,16 +1507,23 @@ export class NotebookAnalysisService {
                     return this.stale('The notebook was reopened. Preview the analysis again.');
                 }
             }
+            const currentTarget = await this.resolveAnalysisTarget(currentModel);
+            const liveEditor = this.activeEditor();
+            if (!liveEditor || liveEditor.model !== currentModel) {
+                return this.stale('The target notebook changed while the preview was open. Preview the analysis again.');
+            }
             const currentAnchor = createAnalysisAnchor(
                 currentModel as unknown as NotebookModelIdentityLike,
                 this.identity,
                 this.workspaceId(),
-                this.selectedHandleForEditor(currentEditor)
+                this.selectedHandleForEditor(liveEditor)
             );
             const freshness = checkAnalysisSessionFresh(session, {
                 fingerprint: freshValidation.fingerprint,
                 anchor: currentAnchor,
-                notebookUri: currentModel.uri.toString()
+                notebookUri: currentModel.uri.toString(),
+                target: currentTarget.target,
+                targetConfirmed: currentTarget.confirmed
             });
             if (!freshness.fresh) {
                 return this.stale(freshness.reasons[0] ?? 'The notebook changed while the preview was open. Preview the analysis again.');
@@ -1420,7 +1537,7 @@ export class NotebookAnalysisService {
                 preview: previewed.preview,
                 relativeArtifactPath: freshValidation.relativePath,
                 capturedAt: this.now(),
-                ...(targetDisplayName ? { targetDisplayName } : {})
+                ...(currentTarget.target?.displayName ? { targetDisplayName: currentTarget.target.displayName } : {})
             });
             const edits = buildAnalysisInsertionEdits({
                 index: currentAnchor.insertIndex,
@@ -1450,11 +1567,22 @@ export class NotebookAnalysisService {
         }
 
         // New Jupyter Notebook flow.
+        const currentTarget = await this.resolveAnalysisTarget(undefined);
+        const freshness = checkAnalysisSessionFresh(session, {
+            fingerprint: freshValidation.fingerprint,
+            target: currentTarget.target,
+            targetConfirmed: currentTarget.confirmed
+        });
+        if (!freshness.fresh) {
+            return this.stale(
+                freshness.reasons[0] ?? 'The interpreter target changed while the preview was open. Preview the analysis again.'
+            );
+        }
         const newProvenance = buildAnalysisProvenance({
             preview: previewed.preview,
             relativeArtifactPath: freshValidation.relativePath,
             capturedAt: this.now(),
-            ...(targetDisplayName ? { targetDisplayName } : {})
+            ...(currentTarget.target?.displayName ? { targetDisplayName: currentTarget.target.displayName } : {})
         });
         const created = await this.createNewNotebookWithAnalysis(previewed.preview, newProvenance);
         if (created.kind === 'cancelled') {

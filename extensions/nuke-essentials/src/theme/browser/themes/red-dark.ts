@@ -38,9 +38,9 @@ export const redDarkTheme = {
         descriptionForeground: '#9ca3af',
         errorForeground: '#f48771',
 
-        // Button - Primary red, secondary gray
-        'button.background': '#e53935',
-        'button.hoverBackground': '#ef5350',
+        // Button - Primary deep red (white label contrast), secondary gray
+        'button.background': '#c62828',
+        'button.hoverBackground': '#b71c1c',
         'button.foreground': '#ffffff',
         'button.secondaryBackground': '#4a4a4a',
         'button.secondaryHoverBackground': '#5a5a5a',
@@ -51,8 +51,8 @@ export const redDarkTheme = {
         'secondaryButton.hoverBackground': '#5a5a5a',
 
         // Links
-        'textLink.foreground': '#e53935',
-        'textLink.activeForeground': '#ef5350',
+        'textLink.foreground': '#ff8a80',
+        'textLink.activeForeground': '#ffb4ab',
 
         // Activity Bar
         'activityBar.background': '#1a1a1a',
@@ -105,7 +105,7 @@ export const redDarkTheme = {
         'list.inactiveSelectionForeground': '#cccccc',
         'list.hoverBackground': '#2a2d2e',
         'list.hoverForeground': '#cccccc',
-        'list.highlightForeground': '#e53935',
+        'list.highlightForeground': '#ff8a80',
         'list.focusBackground': '#2a2d2e',
         'list.focusForeground': '#cccccc',
         'list.focusOutline': '#e53935',
@@ -132,7 +132,7 @@ export const redDarkTheme = {
         'dropdown.border': '#3c3c3c',
 
         // Badge
-        'badge.background': '#e53935',
+        'badge.background': '#c62828',
         'badge.foreground': '#ffffff',
 
         // Progress Bar
@@ -191,11 +191,11 @@ export const redDarkTheme = {
         'breadcrumbPicker.background': '#252526',
 
         // Picker
-        'pickerGroup.foreground': '#e53935',
+        'pickerGroup.foreground': '#ff8a80',
         'pickerGroup.border': '#3f3f46',
         'quickInput.background': '#252526',
         'quickInput.foreground': '#cccccc',
-        'quickInputList.focusBackground': '#5a5a5a',
+        'quickInputList.focusBackground': '#37373d',
         'quickInputList.focusForeground': '#ffffff',
 
         // Notifications

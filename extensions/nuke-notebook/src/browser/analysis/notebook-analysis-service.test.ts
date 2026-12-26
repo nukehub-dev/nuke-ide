@@ -324,7 +324,7 @@ function createHarness(options: { recipe?: any; recipes?: any[]; model?: any; se
         }))
     };
     const sessionService = {
-        getSessionState: vi.fn(() => undefined)
+        getSessionState: vi.fn((): Record<string, unknown> | undefined => undefined)
     };
     const service = new NotebookAnalysisService();
     const internals = service as unknown as Record<string, unknown>;
@@ -648,6 +648,42 @@ describe('analysis preview validation and pure helpers', () => {
                 anchor: { ...anchor, documentKey: 'other::model', modelId: 'other' }
             }).reasons.join(' ')
         ).toContain('document model changed');
+
+        const target = { id: 'conda:nuke', revision: 'r1', displayName: 'nuke' };
+        const targetedSession = { ...session, target, targetConfirmed: true };
+        expect(
+            checkAnalysisSessionFresh(targetedSession, {
+                fingerprint,
+                anchor,
+                notebookUri: 'file:///workspace/demo.ipynb',
+                target: { ...target },
+                targetConfirmed: true
+            }).fresh
+        ).toBe(true);
+        expect(
+            checkAnalysisSessionFresh(targetedSession, {
+                fingerprint,
+                anchor,
+                target: { ...target, id: 'conda:other' },
+                targetConfirmed: true
+            }).reasons.join(' ')
+        ).toContain('interpreter target changed');
+        expect(
+            checkAnalysisSessionFresh(targetedSession, {
+                fingerprint,
+                anchor,
+                target: { ...target, revision: 'r2' },
+                targetConfirmed: true
+            }).reasons.join(' ')
+        ).toContain('interpreter target changed');
+        expect(
+            checkAnalysisSessionFresh(targetedSession, {
+                fingerprint,
+                anchor,
+                target,
+                targetConfirmed: false
+            }).reasons.join(' ')
+        ).toContain('interpreter confirmation changed');
     });
 
     it('bounds the confirmation preview text and includes file, origin, target, interpreter, dependencies and cells', () => {
@@ -706,7 +742,8 @@ describe('NotebookAnalysisService insertion flow', () => {
             schemaVersion: 1,
             recipeId: 'openmc.summary',
             recipeVersion: '1.0.0',
-            artifactPath: 'run/statepoint.h5'
+            artifactPath: 'run/statepoint.h5',
+            targetDisplayName: 'nuke'
         });
         expect(JSON.stringify(edits[1].metadata)).not.toContain('/home/alice');
         // Existing saved output from the first cell is preserved.
@@ -733,7 +770,7 @@ describe('NotebookAnalysisService insertion flow', () => {
             notebookLabel: 'demo.ipynb',
             insertionLabel: 'Insert below the selected cell (2)',
             destinationLabel: 'Insert into demo.ipynb below cell 2',
-            interpreterLabel: 'Notebook interpreter',
+            interpreterLabel: 'Suggested environment',
             interpreter: 'nuke',
             cellCount: 2,
             canInsert: true,
@@ -761,6 +798,218 @@ describe('NotebookAnalysisService insertion flow', () => {
         const summaries = harness.artifactService.getAuthorizationSummaries();
         expect(summaries).toHaveLength(1);
         expect(summaries[0].uri).toBe('file:///workspace/run/statepoint.h5');
+    });
+
+    it('labels the environment as suggested until the notebook target is confirmed', async () => {
+        const unconfirmed = createHarness();
+        unconfirmed.sessionService.getSessionState.mockReturnValue({
+            targetConfirmed: false,
+            target: { id: 'pending', displayName: 'pending-env', revision: 'r1' }
+        });
+        unconfirmed.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await unconfirmed.service.insertAnalysis(EXPLICIT_ARGS);
+        let reviewModel = (unconfirmed.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(reviewModel.interpreterLabel).toBe('Suggested environment');
+        expect(reviewModel.interpreter).toBe('nuke');
+
+        const confirmed = createHarness();
+        confirmed.sessionService.getSessionState.mockReturnValue({
+            targetConfirmed: true,
+            target: { id: 'nb', displayName: 'Notebook env', revision: 'r1' }
+        });
+        confirmed.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await confirmed.service.insertAnalysis(EXPLICIT_ARGS);
+        reviewModel = (confirmed.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(reviewModel.interpreterLabel).toBe('Notebook interpreter');
+        expect(reviewModel.interpreter).toBe('Notebook env');
+        expect((confirmed.recipe.preview.mock.calls as unknown as any[])[0][0].targetDisplayName).toBe('Notebook env');
+
+        const newDestination = createHarness();
+        newDestination.sessionService.getSessionState.mockReturnValue({
+            targetConfirmed: true,
+            target: { id: 'nb', displayName: 'Notebook env', revision: 'r1' }
+        });
+        newDestination.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await newDestination.service.insertAnalysis({ ...EXPLICIT_ARGS, destination: 'new' });
+        reviewModel = (newDestination.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(reviewModel.interpreterLabel).toBe('Suggested environment');
+        expect(reviewModel.interpreter).toBe('nuke');
+        expect((newDestination.recipe.preview.mock.calls as unknown as any[])[0][0].targetDisplayName).toBe('nuke');
+    });
+
+    it('resolves the suggested environment separately when switching from an existing notebook to a new one', async () => {
+        const harness = createHarness();
+        harness.sessionService.getSessionState.mockReturnValue({
+            targetConfirmed: true,
+            target: { id: 'nb', displayName: 'Notebook env', revision: 'r1' }
+        });
+        harness.reviewDialog.showReview.mockResolvedValueOnce('new').mockResolvedValueOnce('cancel');
+        const outcome = await harness.service.insertAnalysis({
+            recipeId: EXPLICIT_ARGS.recipeId,
+            artifact: EXPLICIT_ARGS.artifact
+        });
+        expect(outcome.status).toBe('cancelled');
+        expect(harness.reviewDialog.showReview).toHaveBeenCalledTimes(2);
+        const reviewModels = (harness.reviewDialog.showReview.mock.calls as unknown as any[]).map((call) => call[0]);
+        expect(reviewModels[0]).toMatchObject({
+            notebookLabel: 'demo.ipynb',
+            interpreterLabel: 'Notebook interpreter',
+            interpreter: 'Notebook env'
+        });
+        expect(reviewModels[1]).toMatchObject({
+            notebookLabel: 'New Jupyter Notebook',
+            interpreterLabel: 'Suggested environment',
+            interpreter: 'nuke'
+        });
+        const previewRequests = (harness.recipe.preview.mock.calls as unknown as any[]).map((call) => call[0]);
+        expect(previewRequests[0]).toMatchObject({
+            notebookUri: 'file:///workspace/demo.ipynb',
+            targetDisplayName: 'Notebook env'
+        });
+        expect(previewRequests[1].notebookUri).toBeUndefined();
+        expect(previewRequests[1].targetDisplayName).toBe('nuke');
+    });
+
+    it('refuses stale confirmation when the interpreter target identity, revision or confirmation state changes', async () => {
+        const cases: Array<[string, (state: any) => void, string]> = [
+            [
+                'identity',
+                (state) => {
+                    state.target = { ...state.target, id: 'nb-other' };
+                },
+                'interpreter target changed'
+            ],
+            [
+                'revision',
+                (state) => {
+                    state.target = { ...state.target, revision: 'r2' };
+                },
+                'interpreter target changed'
+            ],
+            [
+                'display name',
+                (state) => {
+                    state.target = { ...state.target, displayName: 'Other notebook env' };
+                },
+                'interpreter target changed'
+            ],
+            [
+                'confirmation',
+                (state) => {
+                    state.targetConfirmed = false;
+                },
+                'interpreter confirmation changed'
+            ]
+        ];
+        for (const [label, mutate, expectedMessage] of cases) {
+            const harness = createHarness();
+            let state: any = {
+                targetConfirmed: true,
+                target: { id: 'nb', displayName: 'Notebook env', revision: 'r1' }
+            };
+            harness.sessionService.getSessionState.mockImplementation(() => state);
+            harness.reviewDialog.showReview.mockImplementationOnce(async () => {
+                mutate(state);
+                return 'insert';
+            });
+            const outcome = await harness.service.insertAnalysis(EXPLICIT_ARGS);
+            expect(outcome.status, label).toBe('stale');
+            expect(outcome.message, label).toContain(expectedMessage);
+            expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining(expectedMessage));
+            expect(harness.model.editCalls).toHaveLength(0);
+            expect(harness.model.dirty).toBe(false);
+            expect(harness.artifactService.getAuthorizationSummaries()).toHaveLength(0);
+        }
+    });
+
+    it('refuses a stale suggested interpreter revision before creating a new notebook', async () => {
+        const harness = createHarness();
+        let revision = 'r1';
+        harness.nukeCore.listPythonTargets.mockImplementation(async () => ({
+            targets: [{ id: 'conda:nuke', kind: 'conda', displayName: 'nuke', revision }],
+            selectedTargetId: 'conda:nuke'
+        }));
+        harness.reviewDialog.showReview.mockImplementationOnce(async () => {
+            revision = 'r2';
+            return 'new';
+        });
+        const outcome = await harness.service.insertAnalysis({ ...EXPLICIT_ARGS, destination: 'new' });
+        expect(outcome.status).toBe('stale');
+        expect(outcome.message).toContain('interpreter target changed');
+        expect(harness.notebookCreationService.createUntitledNotebook).not.toHaveBeenCalled();
+        expect(harness.newModel.editCalls).toHaveLength(0);
+        expect(harness.artifactService.getAuthorizationSummaries()).toHaveLength(0);
+    });
+
+    it('writes provenance from the revalidated confirmed notebook interpreter', async () => {
+        const harness = createHarness();
+        harness.sessionService.getSessionState.mockReturnValue({
+            targetConfirmed: true,
+            target: { id: 'nb', displayName: 'Notebook env', revision: 'r1' }
+        });
+        harness.reviewDialog.showReview.mockResolvedValueOnce('insert');
+        const outcome = await harness.service.insertAnalysis(EXPLICIT_ARGS);
+        expect(outcome.status).toBe('inserted');
+        const edits = harness.model.editCalls[0].edits;
+        const metadataEdit = edits.find((edit: any) => edit.editType === CellEditType.DocumentMetadata);
+        expect(metadataEdit.metadata[NUKE_NOTEBOOK_METADATA_NAMESPACE].provenance.targetDisplayName).toBe('Notebook env');
+    });
+
+    it('shows workspace-relative destination paths for nested notebooks and keeps basenames outside the workspace', async () => {
+        const nested = createHarness({ model: makeModel('file:///workspace/studies/study.ipynb') });
+        nested.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await nested.service.insertAnalysis(EXPLICIT_ARGS);
+        const nestedModel = (nested.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(nestedModel.notebookLabel).toBe('studies/study.ipynb');
+        expect(nestedModel.destinationLabel).toBe('Insert into studies/study.ipynb below cell 2');
+        expect(JSON.stringify(nestedModel)).not.toContain('/workspace');
+
+        const other = createHarness({ model: makeModel('file:///workspace/archive/study.ipynb') });
+        other.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await other.service.insertAnalysis(EXPLICIT_ARGS);
+        const otherModel = (other.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(otherModel.notebookLabel).toBe('archive/study.ipynb');
+        expect(otherModel.destinationLabel).toBe('Insert into archive/study.ipynb below cell 2');
+        expect(otherModel.notebookLabel).not.toBe(nestedModel.notebookLabel);
+
+        const outside = createHarness({ model: makeModel('file:///elsewhere/study.ipynb') });
+        outside.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await outside.service.insertAnalysis(EXPLICIT_ARGS);
+        const outsideModel = (outside.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(outsideModel.notebookLabel).toBe('study.ipynb');
+        expect(outsideModel.destinationLabel).toBe('Insert into study.ipynb below cell 2');
+        expect(JSON.stringify(outsideModel)).not.toContain('/elsewhere');
+    });
+
+    it('qualifies nested destination labels with distinct workspace roots in multi-root workspaces', async () => {
+        const configureRoots = (harness: ReturnType<typeof createHarness>): void => {
+            harness.workspaceService.tryGetRoots = () => [
+                { resource: new URI('file:///workspace') },
+                { resource: new URI('file:///other/root') }
+            ];
+            (harness.workspaceService as any).getRootName = (resource: URI) =>
+                resource.path.toString() === '/workspace' ? 'workspace' : 'other-root';
+        };
+        const first = createHarness({ model: makeModel('file:///workspace/reports/study.ipynb') });
+        configureRoots(first);
+        first.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await first.service.insertAnalysis(EXPLICIT_ARGS);
+        const firstModel = (first.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(firstModel.notebookLabel).toBe('workspace/reports/study.ipynb');
+        expect(firstModel.destinationLabel).toBe('Insert into workspace/reports/study.ipynb below cell 2');
+
+        const second = createHarness({ model: makeModel('file:///other/root/reports/study.ipynb') });
+        configureRoots(second);
+        second.reviewDialog.showReview.mockResolvedValueOnce('cancel');
+        await second.service.insertAnalysis(EXPLICIT_ARGS);
+        const secondModel = (second.reviewDialog.showReview.mock.calls as unknown as any[])[0][0];
+        expect(secondModel.notebookLabel).toBe('other-root/reports/study.ipynb');
+        expect(secondModel.destinationLabel).toBe('Insert into other-root/reports/study.ipynb below cell 2');
+        expect(secondModel.notebookLabel).not.toBe(firstModel.notebookLabel);
+        expect(JSON.stringify(firstModel)).not.toContain('/workspace');
+        expect(JSON.stringify(firstModel)).not.toContain('/other/root');
+        expect(JSON.stringify(secondModel)).not.toContain('/workspace');
+        expect(JSON.stringify(secondModel)).not.toContain('/other/root');
     });
 
     it('cancelling the preview is side-effect free and registers no artifact authorization', async () => {

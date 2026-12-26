@@ -33,6 +33,18 @@ import { blueLightTheme } from './blue-light';
 import { redDarkTheme } from './red-dark';
 import { redLightTheme } from './red-light';
 
+function contrastRatio(foreground: string, background: string): number {
+    const luminance = (color: string): number => {
+        const hex = color.replace('#', '');
+        const channels = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+        const linear = channels.map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    };
+    const first = luminance(foreground);
+    const second = luminance(background);
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
 describe('NukeIDE editor token colors', () => {
     it('provides distinct readable Python token rules for light and dark themes', () => {
         const scopes = new Set(LIGHT_TOKEN_COLORS.flatMap((rule) => rule.scope));
@@ -67,5 +79,59 @@ describe('NukeIDE editor token colors', () => {
             expect(theme.tokenColors.length).toBeGreaterThan(8);
         }
         expect(createTokenColors(LIGHT_TOKEN_PALETTE)).toEqual(LIGHT_TOKEN_COLORS);
+    });
+
+    it('keeps semantic text and interactive color pairs above WCAG AA contrast in all six themes', () => {
+        const themes = [
+            ['Light', lightTheme],
+            ['Blue Light', blueLightTheme],
+            ['Red Light', redLightTheme],
+            ['Dark', darkTheme],
+            ['Blue Dark', blueDarkTheme],
+            ['Red Dark', redDarkTheme]
+        ] as const;
+        for (const [name, theme] of themes) {
+            const colors = theme.colors as Record<string, string>;
+            const pairs: Array<[string, string, string, number]> = [
+                ['button foreground/background', colors['button.foreground'], colors['button.background'], 4.5],
+                ['button foreground/hover', colors['button.foreground'], colors['button.hoverBackground'], 4.5],
+                ['badge foreground/background', colors['badge.foreground'], colors['badge.background'], 4.5],
+                ['secondary button foreground/background', colors['secondaryButton.foreground'], colors['secondaryButton.background'], 4.5],
+                ['secondary button foreground/hover', colors['secondaryButton.foreground'], colors['secondaryButton.hoverBackground'], 4.5],
+                ['sidebar title/sidebar', colors['sideBarTitle.foreground'], colors['sideBar.background'], 4.5],
+                ['picker highlight/input', colors['list.highlightForeground'], colors['quickInput.background'], 4.5],
+                ['picker highlight/focus', colors['list.highlightForeground'], colors['quickInputList.focusBackground'], 4.5],
+                ['picker group/input', colors['pickerGroup.foreground'], colors['quickInput.background'], 4.5],
+                ['welcome switch on thumb/track', colors['button.foreground'], colors['button.background'], 3],
+                ['welcome switch off thumb/track', colors['button.secondaryForeground'], colors['button.secondaryBackground'], 3]
+            ];
+            for (const surface of [
+                'editor.background',
+                'editorWidget.background',
+                'sideBar.background',
+                'panel.background',
+                'quickInput.background'
+            ]) {
+                pairs.push([`link/${surface}`, colors['textLink.foreground'], colors[surface], 4.5]);
+                pairs.push([`active link/${surface}`, colors['textLink.activeForeground'], colors[surface], 4.5]);
+            }
+            for (const surface of [
+                'editor.background',
+                'editorWidget.background',
+                'sideBar.background',
+                'sideBarSectionHeader.background',
+                'statusBar.background',
+                'titleBar.activeBackground',
+                'panel.background',
+                'quickInput.background'
+            ]) {
+                pairs.push([`description/${surface}`, colors.descriptionForeground, colors[surface], 4.5]);
+            }
+            for (const [label, foreground, background, minimum] of pairs) {
+                expect(contrastRatio(foreground, background), `${name} ${label}: ${foreground} on ${background}`).toBeGreaterThanOrEqual(
+                    minimum
+                );
+            }
+        }
     });
 });

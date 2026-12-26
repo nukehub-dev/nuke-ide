@@ -1237,11 +1237,6 @@
     width: 100%;
 }
 
-/*
- * The product orange with white text is below the 4.5:1 contrast threshold.
- * Darken the theme accent for enabled primary actions so white labels stay
- * readable in every theme; secondary buttons keep their own colors.
- */
 .openfoam-dashboard .nuke-ask-ai-menu-group-label,
 .openfoam-dashboard .nuke-ask-ai-menu-item-description,
 .openfoam-dashboard .nuke-ask-ai-menu-item-disabled-reason {
@@ -1249,24 +1244,24 @@
 }
 
 .openfoam-dashboard .theia-button.primary {
-    border-color: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
-    background: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
+    border-color: var(--theia-button-background);
+    background: var(--theia-button-background);
     color: var(--theia-button-foreground);
 }
 
 .openfoam-dashboard .theia-button.primary:hover {
-    border-color: color-mix(in srgb, var(--theia-focusBorder) 60%, #000);
-    background: color-mix(in srgb, var(--theia-focusBorder) 60%, #000);
+    border-color: var(--theia-button-hoverBackground);
+    background: var(--theia-button-hoverBackground);
 }
 
 .openfoam-dashboard .openfoam-new-project-dialog .theia-button.primary {
-    border-color: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
-    background: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
+    border-color: var(--theia-button-background);
+    background: var(--theia-button-background);
     color: var(--theia-button-foreground);
 }
 
 .openfoam-dashboard .openfoam-new-project-dialog .theia-button.primary:hover {
-    background: color-mix(in srgb, var(--theia-focusBorder) 60%, #000);
+    background: var(--theia-button-hoverBackground);
 }
 
 .openfoam-dashboard .openfoam-new-project-grid {

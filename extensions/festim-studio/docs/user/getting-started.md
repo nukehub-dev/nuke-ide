@@ -34,7 +34,7 @@ This guide walks through installing Nuke FESTIM and running your first 1D permea
    - Actions: **Browse templates**, **Open project**, and **Create with AI** when NukeAI is installed
    - Cards: **1D TDS — tungsten with two traps**, **Permeation barrier**, **ARC blanket**, **ARC blanket sector (3D)**, **Simple permeation**, **Heat transfer**, **Pumped interspace**, **Advection-diffusion**, **Microstructure 2D**, **3D layered component**, **3D monoblock**, **First-wall tile benchmark**
 
-Hover and focus hints use shared tooltips; the dashboard scrolls natively, collapses tab labels to icon-only in narrow panels, and wraps the tab row so Results stays reachable.
+Hover and focus hints use shared tooltips; the dashboard scrolls natively, collapses tab labels and action labels to icon-only in narrow panels (keeping **Browse templates** and **Open project** accessible names), and wraps the tab row so Results stays reachable.
 
 ---
 

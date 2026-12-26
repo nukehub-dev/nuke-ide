@@ -35,12 +35,12 @@ export const lightTheme = {
         // Brand Colors - Orange accent
         focusBorder: '#e06010',
         foreground: '#3f3a34',
-        descriptionForeground: '#8a8177',
+        descriptionForeground: '#6b6259',
         errorForeground: '#d13b3b',
 
         // Button
-        'button.background': '#f37524',
-        'button.hoverBackground': '#e06010',
+        'button.background': '#b54700',
+        'button.hoverBackground': '#9f3f00',
         'button.foreground': '#ffffff',
         'button.secondaryBackground': '#ede9e2',
         'button.secondaryHoverBackground': '#e3ded5',
@@ -51,8 +51,8 @@ export const lightTheme = {
         'secondaryButton.hoverBackground': '#e3ded5',
 
         // Links
-        'textLink.foreground': '#e06010',
-        'textLink.activeForeground': '#f37524',
+        'textLink.foreground': '#a84300',
+        'textLink.activeForeground': '#8f3900',
 
         // Activity Bar
         'activityBar.background': '#f2efe9',
@@ -65,7 +65,7 @@ export const lightTheme = {
         // Side Bar
         'sideBar.background': '#f5f2ec',
         'sideBar.foreground': '#4a453f',
-        'sideBarTitle.foreground': '#8a8177',
+        'sideBarTitle.foreground': '#6b6259',
         'sideBar.border': '#e4ded4',
         'sideBarSectionHeader.background': '#ece8e0',
         'sideBarSectionHeader.foreground': '#6f675c',
@@ -107,7 +107,7 @@ export const lightTheme = {
         'list.inactiveSelectionForeground': '#3f3a34',
         'list.hoverBackground': '#ece7dd',
         'list.hoverForeground': '#3f3a34',
-        'list.highlightForeground': '#e06010',
+        'list.highlightForeground': '#a84300',
         'list.focusBackground': '#f3e7d8',
         'list.focusForeground': '#3f3a34',
         'list.focusOutline': '#e06010',
@@ -134,7 +134,7 @@ export const lightTheme = {
         'dropdown.border': '#ddd6ca',
 
         // Badge
-        'badge.background': '#e06010',
+        'badge.background': '#b54700',
         'badge.foreground': '#ffffff',
 
         // Progress Bar
@@ -193,7 +193,7 @@ export const lightTheme = {
         'breadcrumbPicker.background': '#f5f2ec',
 
         // Picker
-        'pickerGroup.foreground': '#e06010',
+        'pickerGroup.foreground': '#a84300',
         'pickerGroup.border': '#e4ded4',
         'quickInput.background': '#f5f2ec',
         'quickInput.foreground': '#3f3a34',

@@ -45,6 +45,7 @@ import { WalkthroughSection } from '@theia/getting-started/lib/browser/walkthrou
 import { WalkthroughService } from '@theia/getting-started/lib/browser/walkthrough-service';
 import { QuoteService, Quote } from '../../common/quote-protocol';
 import { Logo } from '../../theme/browser/components';
+import { WelcomeStartupPreferenceController, type WelcomeStartupPreferenceSnapshot } from './welcome-startup-preference';
 
 /** Optional nuke-notebook command; the Welcome shortcut is hidden when it is not registered. */
 const NEW_JUPYTER_NOTEBOOK_COMMAND = 'nuke.notebook.newJupyterNotebook';
@@ -714,66 +715,59 @@ export interface PreferencesProps {
 }
 
 function WelcomePreferences(props: PreferencesProps): React.JSX.Element {
-    const [startupEditor, setStartupEditor] = React.useState<string>('welcomePage');
-    const [isReady, setIsReady] = React.useState(false);
+    const [snapshot, setSnapshot] = React.useState<WelcomeStartupPreferenceSnapshot>({
+        value: 'welcomePage',
+        ready: false,
+        enabled: false
+    });
+    const controllerRef = React.useRef<WelcomeStartupPreferenceController | undefined>(undefined);
+    const labelId = React.useId();
+    const switchId = React.useId();
 
     React.useEffect(() => {
-        // Wait for preferences to be ready before reading the value
-        props.preferenceService.ready.then(() => {
-            const currentValue = props.preferenceService.get('workbench.startupEditor', 'welcomePage');
-            setStartupEditor(currentValue);
-            setIsReady(true);
-        });
-
-        const prefListener = props.preferenceService.onPreferenceChanged((change: any) => {
-            if (change.preferenceName === 'workbench.startupEditor') {
-                setStartupEditor(change.newValue);
+        const controller = new WelcomeStartupPreferenceController(props.preferenceService, setSnapshot);
+        controllerRef.current = controller;
+        controller.start();
+        return () => {
+            if (controllerRef.current === controller) {
+                controllerRef.current = undefined;
             }
-        });
-        return () => prefListener.dispose();
+            controller.dispose();
+        };
     }, [props.preferenceService]);
 
-    const isEnabled = startupEditor === 'welcomePage' || startupEditor === 'welcomePageInEmptyWorkbench';
+    const handleToggle = React.useCallback(() => {
+        controllerRef.current?.toggle();
+    }, []);
 
-    const handleToggle = () => {
-        const newValue = isEnabled ? 'none' : 'welcomePage';
-        // Update local state immediately for responsive UI
-        setStartupEditor(newValue);
-        // Use updateValue which properly persists to storage
-        props.preferenceService.updateValue('workbench.startupEditor', newValue).catch((err: Error) => {
-            console.error('[WelcomePreferences] Failed to update preference:', err);
-        });
-    };
-
-    if (!isReady) {
-        return (
-            <div className="gs-preference" style={{ opacity: 0.5 }}>
-                <div className="gs-toggle gs-toggle-off" />
-                <span className="gs-preference-label">{nls.localizeByDefault('Show NukeIDE welcome page on startup')}</span>
-            </div>
-        );
-    }
-
+    const { ready: isReady, enabled: isEnabled } = snapshot;
+    const label = nls.localizeByDefault('Show NukeIDE welcome page on startup');
     return (
-        <div className="gs-preference">
-            <div
+        <div className="gs-preference" style={isReady ? undefined : { opacity: 0.5 }}>
+            <button
+                type="button"
+                id={switchId}
                 role="switch"
                 aria-checked={isEnabled}
+                aria-labelledby={labelId}
+                aria-busy={isReady ? undefined : true}
+                disabled={!isReady}
                 onClick={handleToggle}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleToggle();
-                    }
-                }}
-                tabIndex={0}
                 className={`gs-toggle ${isEnabled ? 'gs-toggle-on' : 'gs-toggle-off'}`}
             >
-                <div className={`gs-toggle-thumb ${isEnabled ? 'gs-toggle-thumb-on' : 'gs-toggle-thumb-off'}`} />
-            </div>
-            <span className="gs-preference-label" onClick={handleToggle}>
-                {nls.localizeByDefault('Show NukeIDE welcome page on startup')}
-            </span>
+                <span className={`gs-toggle-thumb ${isEnabled ? 'gs-toggle-thumb-on' : 'gs-toggle-thumb-off'}`} aria-hidden="true" />
+            </button>
+            <label
+                id={labelId}
+                htmlFor={switchId}
+                className="gs-preference-label"
+                onClick={(event) => {
+                    event.preventDefault();
+                    handleToggle();
+                }}
+            >
+                {label}
+            </label>
         </div>
     );
 }

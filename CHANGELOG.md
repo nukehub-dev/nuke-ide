@@ -86,6 +86,7 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 
 ### Fixed
 
+- festim-studio: FESTIM dashboard empty-state actions keep accessible names and tooltips when compact labels are hidden.
 - nuke-ai: Bundled desktop skills load without triggering a misleading large-workspace warning.
 - nuke-cad: Editing a feature preserves existing body names. Rejected features leave no temporary body or undo entry.
 - nuke-cad: Recent models include new templates and examples. A delayed open can no longer replace a newer selection.
@@ -103,6 +104,8 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 - nuke-core: Incomplete plugin downloads leave the existing installation intact. Packaged apps check for missing plugins at startup.
 - nuke-core: Desktop installations can launch Python tools for notebooks, CAD, FESTIM and OpenFOAM.
 - nuke-essentials: Status bar controls stay reachable in narrow windows and at 200% zoom.
+- nuke-essentials: Theme text, controls and switch states meet contrast targets across all six themes.
+- nuke-essentials: The Welcome startup switch has an accessible name, one toggle per activation, latest rapid choice and failure revert.
 - nuke-notebook: New notebooks stay untitled until saved. Save As protects newer edits and detects competing file changes.
 - nuke-notebook: Save As identifies recovery copies when a conflict prevents restoring the original file.
 - nuke-notebook: Saved analysis cells keep their source information when you reopen a notebook in NukeIDE or JupyterLab.
@@ -113,7 +116,8 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 - nuke-notebook: Insert Analysis and notebook shortcuts act on the selected notebook even when Nuke Tools has focus, and stale previews never edit another notebook.
 - nuke-notebook: Insert Analysis resolves each recipe's own validated artifact, so generic FESTIM CSV and OpenFOAM monitor files preview like direct commands.
 - nuke-notebook: Review analysis uses a bounded scrollable dialog with warnings, generated cells and the selected cell's current position instead of an oversized notification.
-- nuke-notebook: Analysis confirmation warns and refuses stale artifacts, recipes, notebooks or destinations, and refreshes the preview when switching to a new notebook.
+- nuke-notebook: Analysis confirmation refuses stale artifacts, recipes, notebooks and interpreter targets; new previews refresh.
+- nuke-notebook: Analysis review resolves Suggested environment per destination and qualifies multi-root nested target paths.
 - nuke-python: Run, selection, Ruff and debug commands stay bound to the selected Python editor instead of a previously focused file.
 - nuke-visualizer: Cross-section options load on demand and the IDE stays responsive while Visualizer scripts run.
 - nuke-visualizer: The thermal scattering picker lists materials from your OpenMC library and flags fallback choices.
