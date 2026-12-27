@@ -438,6 +438,7 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-editor-container .theia-notebook-cell-editor {
+    box-sizing: border-box;
     padding: 9px 12px 7px;
     width: 100%;
     min-width: 0;
@@ -732,10 +733,10 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     min-height: 26px;
 }
 
-.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .nuke-notebook-workbench-code-actions-slot,
-.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:hover .nuke-notebook-workbench-code-actions-slot,
-.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell:focus-within .nuke-notebook-workbench-code-actions-slot {
-    display: none;
+/* Reserve the same height for the compact trigger and the selected toolbar.
+ * Hovering an unselected cell must leave its only menu trigger usable. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .nuke-notebook-workbench-code-actions-slot {
+    visibility: hidden;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-actions-trigger {
@@ -1186,9 +1187,9 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     }
 
     .theia-notebook-main-container.nuke-notebook-workbench-layout
-        .theia-notebook-cell-code:is(.focused, :hover, :focus-within)
+        .theia-notebook-cell-code.focused
         .nuke-notebook-workbench-code-actions-slot {
-        display: flex;
+        visibility: visible;
     }
 
     .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-cell.focused .theia-notebook-markdown-content::before {
@@ -1282,4 +1283,110 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
         transition: none !important;
         animation: none !important;
     }
+}
+
+/* Leave the right end of the formatting row clear for contextual cell actions. */
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-edit {
+    pointer-events: auto;
+    container-type: inline-size;
+    container-name: nuke-markdown;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    padding: 5px 108px 5px 8px;
+    border-bottom: 1px solid var(--nuke-wb-card-border);
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools button {
+    min-width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+    color: var(--theia-foreground);
+    cursor: pointer;
+    font: inherit;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools button:hover,
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools button[aria-pressed='true'] {
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-textLink-foreground);
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools .nuke-md-done {
+    color: var(--theia-textLink-foreground);
+    margin-left: 6px;
+    padding: 0 9px;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-panes {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: start;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-preview {
+    box-sizing: border-box;
+    align-self: stretch;
+    border-left: 1px solid var(--nuke-wb-card-border);
+    padding: 10px 14px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    overflow: auto;
+    max-height: 420px;
+    font-size: 14px;
+    line-height: 1.5;
+    background: var(--theia-editor-background);
+    border-bottom-right-radius: var(--nuke-wb-card-radius);
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-preview :is(p, h1, h2, h3, h4, pre, blockquote):first-child {
+    margin-top: 0;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-preview :is(p, h1, h2, h3, h4, pre, blockquote):last-child {
+    margin-bottom: 0;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-preview img {
+    max-width: 100%;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-preview h1 {
+    font-size: 1.7em;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-preview h2 {
+    font-size: 1.35em;
+}
+@container nuke-markdown (max-width: 590px) {
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-panes {
+        grid-auto-flow: row;
+    }
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-preview {
+        border-left: 0;
+        border-top: 1px solid var(--nuke-wb-card-border);
+    }
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools {
+        padding: 5px 8px;
+    }
+    .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-tools::before {
+        content: '';
+        flex-basis: 100%;
+        height: 26px;
+    }
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-formula {
+    font: 17px/1 serif;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-equation-block {
+    display: block;
+    overflow-x: auto;
+    padding: 2px;
+}
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-md-equation-block .katex-display {
+    margin: 0.5em 0;
+    min-width: max-content;
 }

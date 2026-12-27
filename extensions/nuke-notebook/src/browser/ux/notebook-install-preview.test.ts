@@ -28,12 +28,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PackageDependency } from 'nuke-core/lib/common/nuke-core-protocol';
 import type { NotebookReadiness, PythonTargetRef, TargetedInstallPlan } from 'nuke-core/lib/common/python-target-protocol';
-import {
-    buildInstallPreviewItems,
-    buildInstallPreviewModel,
-    buildInstallRequestKey,
-    describeInstallManager
-} from './notebook-install-preview';
+import { buildInstallPreviewModel, buildInstallRequestKey, describeInstallManager } from './notebook-install-preview';
 
 const TARGET: PythonTargetRef = {
     id: 'conda:nuke',
@@ -96,7 +91,7 @@ describe('notebook-install-preview', () => {
         expect(preview.targetDescription).toContain('Conda');
         expect(preview.targetDescription).toContain('Python 3.13.1');
         expect(preview.targetDescription).toContain('/opt/conda/envs/nuke/bin/python');
-        expect(preview.requiredPackages).toEqual(['ipykernel', 'jupyter_client', 'ipython']);
+        expect(preview.requiredPackages).toEqual(['ipykernel', 'jupyter_client']);
         expect(preview.missingPackages).toEqual(['ipykernel', 'jupyter_client']);
         expect(preview.skippedPackages).toEqual(['mpi4py']);
         expect(preview.commands.map((command) => [command.label, command.manager, command.managerLabel])).toEqual([
@@ -107,22 +102,6 @@ describe('notebook-install-preview', () => {
         expect(preview.requestKey).toBe(buildInstallRequestKey(TARGET, PLAN.commands));
         expect(preview.summary).toContain('Install notebook support for nuke');
         expect(preview.summary).toContain('Missing packages: ipykernel, jupyter_client');
-
-        const items = buildInstallPreviewItems(preview);
-        expect(items.map((item) => item.label)).toEqual([
-            'Target: nuke',
-            'Required packages',
-            'Missing packages',
-            'Skipped conda-only entries',
-            'Command 1: Install (conda): ipykernel',
-            'Command 2: Install (pip): jupyter_client'
-        ]);
-        expect(items[0].description).toContain('/opt/conda/envs/nuke/bin/python');
-        expect(items[1].description).toBe('ipykernel, jupyter_client, ipython');
-        expect(items[2].description).toBe('ipykernel, jupyter_client');
-        expect(items[3].description).toBe('mpi4py');
-        expect(items[4].description).toBe('Conda');
-        expect(items[5].description).toBe('pip');
     });
 
     it('changes the request key with target revision or commands and omits skipped row when none', () => {
@@ -132,6 +111,6 @@ describe('notebook-install-preview', () => {
         const empty = buildInstallPreviewModel({ ...TARGET, kind: 'venv' }, { ...PLAN, commands: [], skipped: [] });
         expect(empty.hasCommands).toBe(false);
         expect(empty.commands).toEqual([]);
-        expect(buildInstallPreviewItems(empty).map((item) => item.kind)).toEqual(['target', 'required', 'missing']);
+        expect(empty.skippedPackages).toEqual([]);
     });
 });

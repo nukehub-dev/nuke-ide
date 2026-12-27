@@ -50,10 +50,16 @@ import type { URI } from '@theia/core/lib/common/uri';
 import { NotebookEditorWidget } from '@theia/notebook/lib/browser/notebook-editor-widget';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { NotebookSessionService } from '../notebook-session-service';
-import { serializeTableCsv } from './notebook-chart-table';
+import { serializeTableCsv, tableColumnKey } from './notebook-chart-table';
 import type { ParsedChart, ParsedTable, TableColumn } from './notebook-chart-table';
 import { NotebookChartPanel, NotebookChartSvg } from './notebook-chart-svg';
 import { NotebookTableView } from './notebook-table-view';
+import { NotebookImageView } from './notebook-image-viewer';
+import { NotebookAnimationView } from './notebook-animation-view';
+import { NotebookMeshView } from './notebook-mesh-view';
+import { NotebookPlotlyHost } from './notebook-plotly-host';
+import { NotebookPassiveWidgetView } from './notebook-passive-widget-view';
+import { NukeNotebookSceneRegistry } from 'nuke-core/lib/common/notebook-scene-protocol';
 import type { PinnedResult } from './notebook-results-pins';
 import type {
     ComparisonOptions,
@@ -63,7 +69,10 @@ import type {
     ResultItemRef,
     ResultOutputProjection
 } from './notebook-results-service';
-import { NotebookResultsService } from './notebook-results-service';
+import { NotebookResultsService, canonicalBundleFromData } from './notebook-results-service';
+import { passiveProjectionKey, selectSafeOutputAlternative } from '../../common/notebook-trust-policy';
+import type { SafeImageOutputProjection, SafeOutputProjection } from '../../common/notebook-trust-policy';
+import type { CanonicalOutputBundle } from './notebook-results-service';
 import type { NotebookResultsTab } from './notebook-results-widget-model';
 import {
     NOTEBOOK_RESULTS_WIDGET_ID,
@@ -73,6 +82,7 @@ import {
     describeOutputKind,
     describeOutputRecord,
     describePinForNotice,
+    mirrorLiveWidgetOutputs,
     formatAxes,
     formatPinnedAt,
     formatPinSource,
@@ -211,11 +221,80 @@ function buildAlignedTable(comparison: ResultComparison): ParsedTable | undefine
     };
 }
 
+function ImageProjectionPreview(props: {
+    readonly projection: SafeImageOutputProjection;
+    readonly identityKey: string;
+    readonly bundle?: CanonicalOutputBundle;
+    readonly workspaceTrusted?: boolean;
+    readonly onNotice: (message: string, kind: 'info' | 'warning') => void;
+}): React.ReactElement {
+    const { projection, identityKey, bundle, workspaceTrusted } = props;
+    const [current, setCurrent] = React.useState<SafeOutputProjection>(projection);
+    const triedRef = React.useRef<Set<string>>(new Set());
+    const revisionKey = `${identityKey}:${passiveProjectionKey(projection)}`;
+    React.useEffect(() => {
+        setCurrent(projection);
+        triedRef.current = new Set();
+    }, [revisionKey]);
+    const handleDecodeError = React.useCallback(() => {
+        triedRef.current.add(passiveProjectionKey(current));
+        if (!bundle) {
+            return;
+        }
+        const next = selectSafeOutputAlternative(
+            { items: bundle.items, metadata: bundle.metadata, outputType: bundle.outputType },
+            { workspaceTrusted: workspaceTrusted === true },
+            triedRef.current
+        );
+        if (next) {
+            setCurrent(next);
+            props.onNotice(
+                next.kind === 'image'
+                    ? 'The first image could not be decoded; showing the next validated image alternative.'
+                    : 'The image could not be decoded; showing its safe alternative instead.',
+                'warning'
+            );
+        }
+    }, [bundle, current, props, workspaceTrusted]);
+    if (current.kind === 'image') {
+        return (
+            <NotebookImageView
+                image={current}
+                identityKey={revisionKey}
+                label={`Notebook output image ${current.width} by ${current.height} pixels`}
+                title="Result image"
+                filenameBase="notebook-result-image"
+                onNotice={props.onNotice}
+                onDecodeError={handleDecodeError}
+            />
+        );
+    }
+    if (current.kind === 'text' || current.kind === 'markdown' || current.kind === 'json') {
+        return (
+            <div className="nuke-notebook-projection-text">
+                <p className="nuke-notebook-status-note" role="status">
+                    The image could not be decoded; showing the safe {current.kind} alternative. The saved output is unchanged.
+                </p>
+                <pre className="nuke-notebook-output-pre">{current.text}</pre>
+            </div>
+        );
+    }
+    return (
+        <p className="nuke-notebook-projection-placeholder" role="note">
+            {current.message}
+        </p>
+    );
+}
+
 function ProjectionPreview(props: {
     readonly projection: ResultOutputProjection;
     readonly identityKey: string;
     readonly viewMode: 'chart' | 'table';
     readonly onViewModeChange: (mode: 'chart' | 'table') => void;
+    readonly bundle?: CanonicalOutputBundle;
+    readonly workspaceTrusted?: boolean;
+    readonly sceneRegistry?: NukeNotebookSceneRegistry;
+    readonly sceneOwnerKey?: string;
     readonly onExportCsv?: (
         rows: readonly Record<string, unknown>[],
         columns: readonly TableColumn[],
@@ -262,18 +341,54 @@ function ProjectionPreview(props: {
             );
         case 'image':
             return (
-                <figure className="nuke-notebook-projection-image">
-                    <img
-                        src={`data:${projection.mime};base64,${projection.data}`}
-                        alt={`Notebook output image ${projection.width} by ${projection.height} pixels`}
-                        width={projection.width}
-                        height={projection.height}
-                    />
-                    <figcaption>
-                        {projection.mime} · {projection.width}×{projection.height} · {projection.byteLength} bytes
-                    </figcaption>
-                </figure>
+                <ImageProjectionPreview
+                    projection={projection}
+                    identityKey={identityKey}
+                    bundle={props.bundle}
+                    workspaceTrusted={props.workspaceTrusted}
+                    onNotice={props.onNotice}
+                />
             );
+        case 'animation':
+            return (
+                <NotebookAnimationView
+                    animation={projection.animation}
+                    identityKey={identityKey}
+                    title="Result animation"
+                    filenameBase="notebook-result-animation"
+                    onNotice={props.onNotice}
+                />
+            );
+        case 'plotly':
+            return (
+                <NotebookPlotlyHost
+                    figure={projection.figure}
+                    identityKey={identityKey}
+                    title={projection.figure.title ?? 'Result figure'}
+                    filenameBase="notebook-result-figure"
+                    fallback={projection.fallback}
+                    height={320}
+                    sceneRegistry={props.sceneRegistry}
+                    sceneOwnerKey={props.sceneOwnerKey}
+                    onShowInResults={undefined}
+                    onNotice={(message, kind) => props.onNotice(message, kind ?? 'info')}
+                />
+            );
+        case 'mesh':
+            return (
+                <NotebookMeshView
+                    mesh={projection.mesh}
+                    identityKey={identityKey}
+                    title={projection.mesh.name ? `${projection.mesh.name} · 3D mesh` : 'Result 3D mesh'}
+                    fallback={projection.fallback}
+                    registry={props.sceneRegistry}
+                    ownerKey={props.sceneOwnerKey ?? 'results'}
+                    filenameBase="notebook-result-mesh"
+                    onNotice={props.onNotice}
+                />
+            );
+        case 'widget':
+            return <NotebookPassiveWidgetView widget={projection.widget} identityKey={identityKey} onShowInResults={undefined} />;
         case 'placeholder':
             return (
                 <p className="nuke-notebook-projection-placeholder" role="note">
@@ -361,6 +476,8 @@ interface NotebookResultsPanelProps {
     readonly compareItems: readonly CompareItemView[];
     readonly comparison?: ResultComparisonRequest;
     readonly workspaceTrusted: boolean;
+    readonly sceneRegistry?: NukeNotebookSceneRegistry;
+    readonly sceneOwnerKey?: string;
     readonly onPinOutput: (output: NotebookOutputRecord) => void;
     readonly onUnpin: (pinId: string) => void;
     readonly onCopyText: (ref: ResultItemRef) => void;
@@ -726,6 +843,10 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                         identityKey={outputIdentityKey(selectedOutput)}
                                         viewMode={viewModeFor(outputIdentityKey(selectedOutput))}
                                         onViewModeChange={(mode) => setViewModeFor(outputIdentityKey(selectedOutput), mode)}
+                                        bundle={selectedOutput.bundle}
+                                        workspaceTrusted={props.workspaceTrusted}
+                                        sceneRegistry={props.sceneRegistry}
+                                        sceneOwnerKey={props.sceneOwnerKey}
                                         onExportCsv={props.onExportCsv}
                                         onNotice={props.onNotice}
                                     />
@@ -853,6 +974,10 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                         identityKey={selectedPinKey}
                                         viewMode={viewModeFor(selectedPinKey)}
                                         onViewModeChange={(mode) => setViewModeFor(selectedPinKey, mode)}
+                                        bundle={canonicalBundleFromData(selectedPin.pin.data, selectedPin.pin.mime)}
+                                        workspaceTrusted={props.workspaceTrusted}
+                                        sceneRegistry={props.sceneRegistry}
+                                        sceneOwnerKey={props.sceneOwnerKey}
                                         onExportCsv={props.onExportCsv}
                                         onNotice={props.onNotice}
                                     />
@@ -921,7 +1046,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     >
                                         <option value="">Choose x column</option>
                                         {baselineItem.projection.table.columns.map((column) => (
-                                            <option key={column.name} value={column.name}>
+                                            <option key={tableColumnKey(column)} value={tableColumnKey(column)}>
                                                 {column.name}
                                             </option>
                                         ))}
@@ -934,7 +1059,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     >
                                         <option value="">Choose y column</option>
                                         {baselineItem.projection.table.columns.map((column) => (
-                                            <option key={column.name} value={column.name}>
+                                            <option key={tableColumnKey(column)} value={tableColumnKey(column)}>
                                                 {column.name}
                                             </option>
                                         ))}
@@ -951,7 +1076,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     >
                                         <option value="">Choose x column</option>
                                         {latestItem.projection.table.columns.map((column) => (
-                                            <option key={column.name} value={column.name}>
+                                            <option key={tableColumnKey(column)} value={tableColumnKey(column)}>
                                                 {column.name}
                                             </option>
                                         ))}
@@ -964,7 +1089,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     >
                                         <option value="">Choose y column</option>
                                         {latestItem.projection.table.columns.map((column) => (
-                                            <option key={column.name} value={column.name}>
+                                            <option key={tableColumnKey(column)} value={tableColumnKey(column)}>
                                                 {column.name}
                                             </option>
                                         ))}
@@ -1087,6 +1212,10 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                                             identityKey={`${key}:${side.label}`}
                                                             viewMode={viewModeFor(key)}
                                                             onViewModeChange={(mode) => setViewModeFor(key, mode)}
+                                                            bundle={side.bundle}
+                                                            workspaceTrusted={props.workspaceTrusted}
+                                                            sceneRegistry={props.sceneRegistry}
+                                                            sceneOwnerKey={props.sceneOwnerKey}
                                                             onExportCsv={props.onExportCsv}
                                                             onNotice={props.onNotice}
                                                         />
@@ -1138,6 +1267,10 @@ export class NotebookResultsWidget extends ReactWidget {
     @optional()
     protected readonly sessionService?: NotebookSessionService;
 
+    @inject(NukeNotebookSceneRegistry)
+    @optional()
+    protected readonly sceneRegistry?: NukeNotebookSceneRegistry;
+
     protected activeModel?: NotebookEditorWidget['model'];
     protected activeEditor?: NotebookEditorWidget;
     protected lastNotebookEditor?: NotebookEditorWidget;
@@ -1164,6 +1297,9 @@ export class NotebookResultsWidget extends ReactWidget {
     protected init(): void {
         this.toDispose.push(this.resultsService.onDidChange(() => this.handleExternalChange()));
         this.toDispose.push(this.resultsService.onDidChangeComparison(() => this.update()));
+        if (this.sessionService?.onDidChangeLiveWidgets) {
+            this.toDispose.push(this.sessionService.onDidChangeLiveWidgets(() => this.update()));
+        }
         this.toDispose.push(
             this.resultsService.onDidRequestOutputFocus((identity) => {
                 this.focusedOutputKey = `output:${identity.documentKey}:${identity.cellHandle}:${identity.outputId}`;
@@ -1584,6 +1720,23 @@ export class NotebookResultsWidget extends ReactWidget {
         return items;
     }
 
+    /**
+     * Results dock is a passive mirror: display current live widget values as
+     * read-only summaries without offering controls or mutating saved outputs.
+     */
+    protected outputsForDisplay(): readonly NotebookOutputRecord[] {
+        const model = this.activeModel;
+        const sessionService = this.sessionService;
+        if (!model || !sessionService || typeof sessionService.getLiveWidgetState !== 'function') {
+            return this.outputs;
+        }
+        const live = sessionService.getLiveWidgetState(model.uri);
+        if (!live.trusted || live.models.length === 0) {
+            return this.outputs;
+        }
+        return mirrorLiveWidgetOutputs(this.outputs, live.models);
+    }
+
     protected render(): React.ReactNode {
         if (!this.workspaceTrusted) {
             // Trust may resolve after the first render; the service still fails rich projections closed.
@@ -1599,11 +1752,13 @@ export class NotebookResultsWidget extends ReactWidget {
             <NotebookResultsPanel
                 {...(activeLabel ? { activeNotebookLabel: activeLabel } : {})}
                 {...(this.focusedOutputKey ? { focusedOutputKey: this.focusedOutputKey, focusToken: this.focusToken } : {})}
-                outputs={this.outputs}
+                outputs={this.outputsForDisplay()}
                 pins={pins}
                 compareItems={compareItems}
                 {...(this.resultsService.getCurrentComparison() ? { comparison: this.resultsService.getCurrentComparison() } : {})}
                 workspaceTrusted={this.workspaceTrusted}
+                sceneRegistry={this.sceneRegistry}
+                sceneOwnerKey={this.resultsService.getActiveDocumentKey() ?? 'results'}
                 onPinOutput={(output) => this.pinOutput(output)}
                 onUnpin={(pinId) => this.unpinOutput(pinId)}
                 onCopyText={(ref) => void this.copyText(ref)}

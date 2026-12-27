@@ -65,20 +65,20 @@ A packaged artifact cannot switch to the removed Microsoft compatibility provide
 
 Execution requires an explicit user gesture in a trusted workspace. Opening a notebook, rendering saved output, importing a saved view or duplicating a cell never executes code automatically. A file's own metadata or a filename cannot grant trust.
 
-Untrusted workspaces allow passive viewing of text and bounded decoded images only: no kernel start, automatic workspace imports, setup, command links, executable HTML/JS or unprompted external loads. Live output is treated as untrusted too. Unknown MIME stays stored unchanged and inert, and a payload that exceeds size, pixel or node bounds falls back to a visible placeholder.
+Untrusted workspaces allow passive viewing of text and bounded decoded PNG/JPEG images only: no kernel start, automatic workspace imports, setup, command links, executable HTML/SVG/JS or unprompted external loads. Markdown images from local workspace files and standalone `attachment:`/data URI images stay inert or display only after validation inside the saved cell/workspace; relative Markdown file reads require a trusted workspace and stay inside the notebook's own workspace root (symlinks, escapes and racing replacements fail closed). Structured rich output (charts, tables, bounded animation, portable mesh data, saved widget summaries) is decoded only in trusted workspaces from bounded closed schemas; untrusted output falls back to passive text/image or an inert placeholder. Live output is treated as untrusted too. Unknown MIME stays stored unchanged and inert, and a payload that exceeds size, pixel or node bounds falls back to a visible placeholder.
 
 ## Unsupported features
 
 Nuke Notebook executes verified local Python targets. The following Jupyter workflows remain outside the native surface; use an external JupyterLab environment on the same standard `.ipynb` files:
 
 - Remote Jupyter servers and remote kernel connections
-- Live interactive Jupyter widgets (saved widget outputs stay preserved and display through a safe passive fallback)
+- Interactive widgets outside the selected native set: only trusted live IntSlider, FloatSlider, Checkbox, Dropdown and Button controls from `@jupyter-widgets/controls` can be enabled explicitly with **Enable live controls**; saved widget state stays preserved and displays as a read-only **Saved widget · disconnected** summary, and other widget classes, containers, custom frontends and graph widgets remain available in JupyterLab
 - Notebook-cell debugging and notebook-cell language-server features (Jedi-backed cell completion, hover and signature help are native; BasedPyright notebook mapping is not)
 - Non-Python kernel execution (notebooks stay readable and editable with metadata preserved, but are never executed as Python)
 - Slide-show presentation commands (standard cell tags themselves are editable in Workbench and filterable in the Outline)
 - Interactive Python windows (use the notebook cell or an external interactive Python/JupyterLab session)
 
-A passive compatibility banner appears when a notebook declares a non-Python kernelspec/cell language or contains saved widget output state. It explains the limitation, preserves every saved output and metadata field, and offers **Open in JupyterLab** for saved local `file:` notebooks by running `jupyter lab <path>` in a terminal. It never modifies the notebook or executes non-Python cells. Local `input()` and `getpass()` in Python cells use an explicit prompt in the IDE; cancelling interrupts the running cell.
+A passive compatibility banner appears when a notebook declares a non-Python kernelspec/cell language or contains saved widget output state. It explains the limitation (supported saved widgets show a disconnected summary; unsupported widget classes and non-Python cells need JupyterLab), preserves every saved output and metadata field, and offers **Open in JupyterLab** for saved local `file:` notebooks by running `jupyter lab <path>` in a terminal. It never modifies the notebook or executes non-Python cells. Local `input()` and `getpass()` in Python cells use an explicit prompt in the IDE; cancelling interrupts the running cell. Live widget controls require a trusted workspace, an explicitly enabled session capability and validated comm traffic from the current session; saved widget IDs never attach to another notebook automatically.
 
 Your notebooks are standard `.ipynb` files with no Nuke-specific suffix or conversion step. To use an unsupported workflow, open the same file in JupyterLab with an environment that has `jupyterlab` installed or available, for example:
 

@@ -143,6 +143,12 @@ test.describe('native notebook target switching', () => {
             });
             assertNoNameError(savedAlpha.cells[2]);
 
+            // Simulate a package update after the kernel list was registered.
+            // Only change the metadata in the fixture's private copy.
+            const betaConfig = path.join(targets.beta.envPath, 'pyvenv.cfg');
+            expect(targets.beta.created && fs.lstatSync(betaConfig).isFile()).toBe(true);
+            fs.appendFileSync(betaConfig, '\n# package update\n');
+
             // Explicitly switch to target beta through the Nuke environment
             // picker, confirm the live-session switch warning, and verify the
             // toolbar and session move to beta.

@@ -1,0 +1,324 @@
+/*
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE. SPDX-License-Identifier: BSD-2-Clause
+ */
+
+/* Host chrome for advanced Plotly figures. */
+
+.nuke-notebook-plotly-host-frame {
+    display: contents;
+}
+
+.nuke-notebook-plotly-host {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--theia-foreground);
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.nuke-notebook-plotly-host *,
+.nuke-notebook-plotly-host *::before,
+.nuke-notebook-plotly-host *::after {
+    box-sizing: border-box;
+}
+
+.nuke-notebook-plotly-host-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.nuke-notebook-plotly-host-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.nuke-notebook-plotly-host-title {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+.nuke-notebook-plotly-host-kind {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.nuke-notebook-plotly-host-actions,
+.nuke-notebook-plotly-playback {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-notebook-plotly-action,
+.nuke-notebook-plotly-button {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 26px;
+    padding: 2px 7px;
+    border: 1px solid var(--theia-panel-border, var(--theia-button-border));
+    border-radius: 4px;
+    background: var(--theia-button-secondaryBackground, var(--theia-button-background));
+    color: var(--theia-button-secondaryForeground, var(--theia-button-foreground));
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-plotly-action {
+    border-color: transparent;
+    background: transparent;
+    color: var(--theia-foreground);
+    padding: 2px 5px;
+}
+
+.nuke-notebook-plotly-action:hover:not(:disabled),
+.nuke-notebook-plotly-button:hover:not(:disabled) {
+    background: var(--theia-button-secondaryHoverBackground, var(--theia-list-hoverBackground));
+}
+
+.nuke-notebook-plotly-action.active,
+.nuke-notebook-plotly-action[aria-pressed='true'] {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-list-activeSelectionBackground, var(--theia-editorWidget-background));
+}
+
+.nuke-notebook-plotly-action:disabled,
+.nuke-notebook-plotly-button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.nuke-notebook-plotly-action-icon {
+    font-size: 13px;
+    line-height: 1;
+}
+
+.nuke-notebook-plotly-action:focus-visible,
+.nuke-notebook-plotly-button:focus-visible,
+.nuke-notebook-plotly-slider:focus-visible,
+.nuke-notebook-plotly-host select:focus-visible,
+.nuke-notebook-plotly-checkbox input:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-plotly-primary {
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+    font-weight: 600;
+}
+
+.nuke-notebook-plotly-host-stage {
+    min-width: 0;
+}
+
+.nuke-notebook-plotly-poster {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-notebook-plotly-poster-summary {
+    padding: 10px 12px;
+    border: 1px dashed var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 6px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-plotly-poster-summary p {
+    margin: 0 0 4px;
+}
+
+.nuke-notebook-plotly-poster-summary ul,
+.nuke-notebook-plotly-summary ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
+.nuke-notebook-plotly-fallback-text {
+    margin: 0;
+    max-height: 260px;
+    padding: 8px 10px;
+    overflow: auto;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 5px;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-plotly-slider {
+    flex: 1 1 140px;
+    min-width: 80px;
+    accent-color: var(--theia-focusBorder);
+}
+
+.nuke-notebook-plotly-inline-field,
+.nuke-notebook-plotly-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-plotly-inline-field select {
+    min-height: 24px;
+    border: 1px solid var(--theia-panel-border, var(--theia-dropdown-border));
+    border-radius: 4px;
+    background: var(--theia-dropdown-background, var(--theia-editorWidget-background));
+    color: var(--theia-dropdown-foreground, var(--theia-foreground));
+    font: inherit;
+}
+
+.nuke-notebook-plotly-status,
+.nuke-notebook-plotly-note {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-plotly-status {
+    color: var(--theia-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.nuke-notebook-plotly-fallback {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 5px;
+}
+
+.nuke-notebook-plotly-fallback p {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-plotly-summary {
+    min-width: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+.nuke-notebook-plotly-summary summary {
+    cursor: pointer;
+    color: var(--theia-foreground);
+    min-height: 22px;
+}
+
+.nuke-notebook-plotly-summary ul {
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-plotly-maximized-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    padding: 16px;
+    background: var(--theia-editor-background);
+}
+
+.nuke-notebook-plotly-host.maximized {
+    width: 100%;
+    height: 100%;
+    max-width: 1400px;
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 8px;
+    background: var(--theia-editor-background);
+}
+
+.nuke-notebook-plotly-host.maximized .nuke-notebook-plotly-host-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+@container (max-width: 520px) {
+    .nuke-notebook-plotly-host-actions .nuke-notebook-plotly-action .nuke-notebook-plotly-action-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+    }
+
+    .nuke-notebook-plotly-inline-field span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+    }
+}
+
+@media (forced-colors: active) {
+    .nuke-notebook-plotly-button,
+    .nuke-notebook-plotly-action.active,
+    .nuke-notebook-plotly-poster-summary,
+    .nuke-notebook-plotly-fallback {
+        border: 1px solid CanvasText;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-notebook-plotly-host * {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}

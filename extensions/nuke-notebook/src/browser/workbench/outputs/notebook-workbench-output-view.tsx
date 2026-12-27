@@ -44,6 +44,17 @@ import type { PinnedResult } from '../../results/notebook-results-pins';
 import type { NotebookOutputRecord } from '../../results/notebook-results-service';
 import { NotebookChartSvg } from '../../results/notebook-chart-svg';
 import { NotebookTableView } from '../../results/notebook-table-view';
+import { NotebookImageView } from '../../results/notebook-image-viewer';
+import { NotebookAnimationView } from '../../results/notebook-animation-view';
+import { NotebookMeshView } from '../../results/notebook-mesh-view';
+import { NotebookPlotlyHost } from '../../results/notebook-plotly-host';
+import { NotebookPassiveWidgetView } from '../../results/notebook-passive-widget-view';
+import { liveWidgetModelIdForRecord, resolveLiveWidgetPlacement, type LiveWidgetPlacement } from '../../results/notebook-live-widget-model';
+import { NotebookLiveWidgetView, type NotebookLiveWidgetSessionAdapter } from '../../results/notebook-live-widget-view';
+import { extractCopyTextFromBundle } from '../../results/notebook-copy-text';
+import { writeClipboardText } from '../../results/notebook-results-widget-model';
+import { passiveProjectionKey, selectSafeOutputAlternative } from '../../../common/notebook-trust-policy';
+import type { SafeImageOutputProjection, SafeOutputProjection } from '../../../common/notebook-trust-policy';
 import {
     chartTablePreviewNote,
     defaultCsvFilename,
@@ -274,6 +285,89 @@ const InlineTable = React.memo(function InlineTable({
     );
 });
 
+interface WorkbenchImageOutputProps {
+    readonly record: NotebookOutputRecord;
+    readonly projection: SafeImageOutputProjection;
+    readonly title: string;
+    readonly pinned: boolean;
+    readonly onPin: () => void;
+    readonly onShowInResults: () => void;
+    readonly onNotice: (message: string, kind?: 'info' | 'warning') => void;
+    readonly onCopyText?: () => void;
+}
+
+/**
+ * Image output card that falls back to the next validated passive candidate
+ * once per candidate when browser decode fails after a valid header.
+ */
+function WorkbenchImageOutput({
+    record,
+    projection,
+    title,
+    pinned,
+    onPin,
+    onShowInResults,
+    onNotice,
+    onCopyText
+}: WorkbenchImageOutputProps): React.ReactElement {
+    const revisionKey = `${outputRenderKey(record)}:${passiveProjectionKey(projection)}`;
+    const [current, setCurrent] = React.useState<SafeOutputProjection>(projection);
+    const triedRef = React.useRef<Set<string>>(new Set());
+    React.useEffect(() => {
+        setCurrent(projection);
+        triedRef.current = new Set();
+    }, [revisionKey]);
+    const handleDecodeError = React.useCallback(() => {
+        triedRef.current.add(passiveProjectionKey(current));
+        const next = selectSafeOutputAlternative(
+            { items: record.bundle.items, metadata: record.bundle.metadata, outputType: record.bundle.outputType },
+            { workspaceTrusted: record.workspaceTrusted },
+            triedRef.current
+        );
+        if (next) {
+            setCurrent(next);
+            onNotice(
+                next.kind === 'image'
+                    ? 'The first image could not be decoded; showing the next validated image alternative.'
+                    : 'The image could not be decoded; showing its safe alternative instead.',
+                'warning'
+            );
+        }
+    }, [current, onNotice, record.bundle, record.workspaceTrusted]);
+
+    if (current.kind === 'image') {
+        return (
+            <NotebookImageView
+                image={current}
+                identityKey={revisionKey}
+                label={`Notebook output image (${current.mime}, ${current.width} by ${current.height} pixels)`}
+                title={title}
+                filenameBase={`notebook-output-${record.cellHandle}-${record.outputId}`}
+                compact
+                pinned={pinned}
+                onPin={onPin}
+                onShowInResults={onShowInResults}
+                onNotice={onNotice}
+                onCopyText={onCopyText}
+                onDecodeError={handleDecodeError}
+            />
+        );
+    }
+    if (current.kind === 'text' || current.kind === 'markdown' || current.kind === 'json') {
+        return (
+            <div className="nuke-notebook-workbench-output-body">
+                <p className="nuke-notebook-workbench-output-note" role="status">
+                    The image could not be decoded; showing the safe {current.kind} alternative. The saved output is unchanged.
+                </p>
+                <pre className={`nuke-notebook-workbench-output-text nuke-notebook-workbench-output-text-${current.kind}`}>
+                    {current.text}
+                </pre>
+            </div>
+        );
+    }
+    return <WorkbenchOutputFallback message={current.message} onShowInResults={onShowInResults} />;
+}
+
 export interface WorkbenchOutputFallbackProps {
     readonly message: string;
     readonly onShowInResults: () => void;
@@ -362,72 +456,269 @@ function WorkbenchOutputItemView({ context, record, outputIndex, outputCount, se
         },
         [record, onNotice]
     );
+    const copyableText = React.useMemo(() => extractCopyTextFromBundle(record.bundle), [record.bundle]);
+    const onCopyText = React.useCallback((): void => {
+        if (!copyableText) {
+            onNotice('This output has no safe plain-text alternative to copy.', 'warning');
+            return;
+        }
+        void writeClipboardText(copyableText.text).then((copied) => {
+            if (copied) {
+                onNotice(
+                    copyableText.truncated
+                        ? `Copied the shortened text alternative (${copyableText.mime}).`
+                        : `Copied the text alternative (${copyableText.mime}).`,
+                    'info'
+                );
+            } else {
+                onNotice('The clipboard is unavailable; the text alternative was not copied.', 'warning');
+            }
+        });
+    }, [copyableText, onNotice]);
     const pinned = Boolean(pinnedPin);
+    const sessionService = context.sessionService;
+    const notebookUri = context.model?.uri;
+    const [, setLiveWidgetsRevision] = React.useReducer((value: number) => value + 1, 0);
+    React.useEffect(() => {
+        if (!sessionService || !notebookUri) {
+            return undefined;
+        }
+        const subscriptions: Array<{ dispose(): void } | undefined> = [
+            sessionService.onDidChangeSessions?.(() => setLiveWidgetsRevision()),
+            sessionService.onDidChangeLiveWidgets?.(() => setLiveWidgetsRevision())
+        ];
+        return () => {
+            for (const subscription of subscriptions) {
+                subscription?.dispose?.();
+            }
+        };
+    }, [sessionService, notebookUri]);
+    const widgetModelId = liveWidgetModelIdForRecord(record);
+    const liveState = sessionService && notebookUri ? sessionService.getLiveWidgetState(notebookUri) : undefined;
+    const sessionState = sessionService && notebookUri ? sessionService.getSessionState(notebookUri) : undefined;
+    const livePlacement: LiveWidgetPlacement | undefined =
+        widgetModelId && notebookUri && sessionService
+            ? resolveLiveWidgetPlacement(
+                  context.getOutputs(),
+                  record,
+                  liveState,
+                  sessionState
+                      ? {
+                            status: sessionState.status,
+                            ...(sessionState.session ? { session: sessionState.session } : {}),
+                            activeCellHandles: sessionState.activeCellHandles,
+                            queuedCellHandles: sessionState.queuedCellHandles
+                        }
+                      : undefined,
+                  widgetModelId,
+                  { allowLiveControl: true, context: 'inline' }
+              )
+            : undefined;
+    const widgetSession = React.useMemo<NotebookLiveWidgetSessionAdapter | undefined>(() => {
+        if (!sessionService) {
+            return undefined;
+        }
+        return {
+            updateLiveWidget: (uri, commId, modelId, intent) => sessionService.updateLiveWidget(uri, commId, modelId, intent),
+            setLiveWidgetsEnabled: (uri, enabled) => sessionService.setLiveWidgetsEnabled(uri, enabled)
+        };
+    }, [sessionService]);
+    const reducedMotion =
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+            ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            : false;
+    const liveWidgetElement =
+        notebookUri && widgetSession && liveState && livePlacement && livePlacement.mode !== 'passive' && livePlacement.widget
+            ? (() => {
+                  const widget = livePlacement.widget;
+                  const enabled = livePlacement.mode === 'live';
+                  const sessionStatus = sessionState?.status ?? liveState.status;
+                  return (
+                      <NotebookLiveWidgetView
+                          notebookUri={notebookUri}
+                          outputIdentity={{
+                              documentKey: record.documentKey,
+                              cellHandle: record.cellHandle,
+                              outputId: record.outputId
+                          }}
+                          modelId={widget.modelId}
+                          widget={widget}
+                          enabled={enabled}
+                          sessionStatus={sessionStatus}
+                          trusted={liveState.trusted}
+                          busyActivity={livePlacement.mode === 'live' ? livePlacement.busy : liveState.busy === true}
+                          reducedMotion={reducedMotion}
+                          allowLiveControl
+                          session={widgetSession}
+                          onNotice={onNotice}
+                          onCopyText={copyableText ? onCopyText : undefined}
+                          onShowInResults={onShowInResults}
+                      />
+                  );
+              })()
+            : undefined;
+    const liveWidgetMirror =
+        notebookUri && widgetSession && liveState && livePlacement?.mode === 'passive' && livePlacement.widget
+            ? (() => {
+                  const widget = livePlacement.widget;
+                  return (
+                      <NotebookLiveWidgetView
+                          notebookUri={notebookUri}
+                          outputIdentity={{
+                              documentKey: record.documentKey,
+                              cellHandle: record.cellHandle,
+                              outputId: record.outputId
+                          }}
+                          modelId={widget.modelId}
+                          widget={widget}
+                          enabled={liveState.enabled}
+                          sessionStatus={sessionState?.status ?? liveState.status}
+                          trusted={liveState.trusted}
+                          reducedMotion={reducedMotion}
+                          allowLiveControl={false}
+                          session={widgetSession}
+                          onNotice={onNotice}
+                          onCopyText={copyableText ? onCopyText : undefined}
+                          onShowInResults={onShowInResults}
+                      />
+                  );
+              })()
+            : undefined;
 
     let body: React.ReactNode;
-    switch (projection.kind) {
-        case 'chart':
-            body = (
-                <InlineChart
-                    record={record}
-                    title={title}
-                    pinned={pinned}
-                    onPin={onPin}
-                    onExportCsv={onExportCsv}
-                    onNotice={onNotice}
-                    onShowInResults={onShowInResults}
-                />
-            );
-            break;
-        case 'table':
-            body = (
-                <InlineTable
-                    record={record}
-                    title={title}
-                    pinned={pinned}
-                    onPin={onPin}
-                    onExportCsv={onExportCsv}
-                    onNotice={onNotice}
-                    onShowInResults={onShowInResults}
-                />
-            );
-            break;
-        case 'text':
-        case 'markdown':
-        case 'json':
-            body = (
-                <div className={`nuke-notebook-workbench-output-body nuke-notebook-workbench-output-body-${projection.kind}`}>
-                    <pre className={`nuke-notebook-workbench-output-text nuke-notebook-workbench-output-text-${projection.kind}`}>
-                        {projection.text}
-                    </pre>
-                    {(projection.displayTruncated || projection.outputLimited) && (
-                        <p className="nuke-notebook-workbench-output-note" role="status">
-                            {projection.outputLimited
-                                ? 'Output was shortened by the execution limit.'
-                                : 'Preview truncated for display; the saved output is unchanged.'}
-                        </p>
-                    )}
-                </div>
-            );
-            break;
-        case 'image':
-            body = (
-                <figure className="nuke-notebook-workbench-output-image">
-                    <img
-                        src={`data:${projection.mime};base64,${projection.data}`}
-                        alt={`Notebook output image (${projection.mime}, ${projection.width} by ${projection.height} pixels)`}
-                        width={projection.width}
-                        height={projection.height}
-                        loading="lazy"
-                        decoding="async"
-                        draggable={false}
+    if (liveWidgetElement) {
+        body = liveWidgetElement;
+    } else if (liveWidgetMirror) {
+        body = liveWidgetMirror;
+    } else {
+        switch (projection.kind) {
+            case 'chart':
+                body = (
+                    <InlineChart
+                        record={record}
+                        title={title}
+                        pinned={pinned}
+                        onPin={onPin}
+                        onExportCsv={onExportCsv}
+                        onNotice={onNotice}
+                        onShowInResults={onShowInResults}
                     />
-                </figure>
-            );
-            break;
-        case 'placeholder':
-            body = <WorkbenchOutputFallback message={projection.message} onShowInResults={onShowInResults} />;
-            break;
+                );
+                break;
+            case 'table':
+                body = (
+                    <InlineTable
+                        record={record}
+                        title={title}
+                        pinned={pinned}
+                        onPin={onPin}
+                        onExportCsv={onExportCsv}
+                        onNotice={onNotice}
+                        onShowInResults={onShowInResults}
+                    />
+                );
+                break;
+            case 'text':
+            case 'markdown':
+            case 'json':
+                body = (
+                    <div className={`nuke-notebook-workbench-output-body nuke-notebook-workbench-output-body-${projection.kind}`}>
+                        <pre className={`nuke-notebook-workbench-output-text nuke-notebook-workbench-output-text-${projection.kind}`}>
+                            {projection.text}
+                        </pre>
+                        {(projection.displayTruncated || projection.outputLimited) && (
+                            <p className="nuke-notebook-workbench-output-note" role="status">
+                                {projection.outputLimited
+                                    ? 'Output was shortened by the execution limit.'
+                                    : 'Preview truncated for display; the saved output is unchanged.'}
+                            </p>
+                        )}
+                    </div>
+                );
+                break;
+            case 'image':
+                body = (
+                    <WorkbenchImageOutput
+                        record={record}
+                        projection={projection}
+                        title={outputCount > 1 ? `Image ${outputIndex + 1}` : 'Image'}
+                        pinned={pinned}
+                        onPin={onPin}
+                        onShowInResults={onShowInResults}
+                        onNotice={onNotice}
+                        onCopyText={copyableText ? onCopyText : undefined}
+                    />
+                );
+                break;
+            case 'animation':
+                body = (
+                    <NotebookAnimationView
+                        animation={projection.animation}
+                        identityKey={outputRenderKey(record)}
+                        title={outputCount > 1 ? `Animation ${outputIndex + 1}` : 'Animation'}
+                        filenameBase={`notebook-output-${record.cellHandle}-${record.outputId}`}
+                        onNotice={onNotice}
+                        onShowInResults={onShowInResults}
+                    />
+                );
+                break;
+            case 'plotly':
+                body = (
+                    <NotebookPlotlyHost
+                        figure={projection.figure}
+                        identityKey={outputRenderKey(record)}
+                        title={outputCount > 1 ? `${title} ${outputIndex + 1}` : title}
+                        filenameBase={`notebook-output-${record.cellHandle}-${record.outputId}`}
+                        fallback={projection.fallback}
+                        pinned={pinned}
+                        compact
+                        height={300}
+                        sceneRegistry={context.sceneRegistry}
+                        sceneOwnerKey={record.documentKey}
+                        onPin={onPin}
+                        onShowInResults={onShowInResults}
+                        onNotice={onNotice}
+                        onCopyText={copyableText ? onCopyText : undefined}
+                    />
+                );
+                break;
+            case 'mesh':
+                body = (
+                    <NotebookMeshView
+                        mesh={projection.mesh}
+                        identityKey={outputRenderKey(record)}
+                        title={
+                            projection.mesh.name
+                                ? outputCount > 1
+                                    ? `${projection.mesh.name} · 3D mesh ${outputIndex + 1}`
+                                    : projection.mesh.name
+                                : outputCount > 1
+                                  ? `3D mesh ${outputIndex + 1}`
+                                  : '3D mesh'
+                        }
+                        fallback={projection.fallback}
+                        registry={context.sceneRegistry}
+                        ownerKey={record.documentKey}
+                        filenameBase={`notebook-output-${record.cellHandle}-${record.outputId}`}
+                        onNotice={onNotice}
+                        onShowInResults={onShowInResults}
+                    />
+                );
+                break;
+            case 'widget':
+                body = (
+                    <NotebookPassiveWidgetView
+                        widget={projection.widget}
+                        identityKey={outputRenderKey(record)}
+                        onShowInResults={onShowInResults}
+                        onCopyText={copyableText ? onCopyText : undefined}
+                    />
+                );
+                break;
+            case 'placeholder':
+                body = <WorkbenchOutputFallback message={projection.message} onShowInResults={onShowInResults} />;
+                break;
+        }
     }
 
     const className = [

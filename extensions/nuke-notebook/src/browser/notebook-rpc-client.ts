@@ -43,6 +43,10 @@ import { NUKE_NOTEBOOK_SCHEMA_VERSION } from '../common/nuke-notebook-protocol';
 import type {
     ExecuteBatchRequest,
     ExecuteBatchResult,
+    GetLiveWidgetsRequest,
+    LiveWidgetIntentRequest,
+    LiveWidgetIntentResult,
+    LiveWidgetsSnapshotResult,
     NukeNotebookBackendServiceInterface,
     NukeNotebookClient,
     NotebookEventEnvelope,
@@ -51,6 +55,7 @@ import type {
     RestartSessionResult,
     SessionActionRequest,
     SessionActionResult,
+    SetLiveWidgetsEnabledRequest,
     StartSessionRequest,
     StartSessionResult
 } from '../common/nuke-notebook-protocol';
@@ -322,6 +327,18 @@ export class NotebookRpcClient implements NukeNotebookClient, Disposable {
 
     async inputReply(request: NotebookInputReplyRequest): Promise<SessionActionResult> {
         return this.requireBackend().inputReply(request);
+    }
+
+    async getLiveWidgets(request: GetLiveWidgetsRequest): Promise<LiveWidgetsSnapshotResult> {
+        return this.requireBackend().getLiveWidgets(request);
+    }
+
+    async setLiveWidgetsEnabled(request: SetLiveWidgetsEnabledRequest): Promise<LiveWidgetsSnapshotResult> {
+        return this.requireBackend().setLiveWidgetsEnabled(request);
+    }
+
+    async updateLiveWidget(request: LiveWidgetIntentRequest): Promise<LiveWidgetIntentResult> {
+        return this.requireBackend().updateLiveWidget(request);
     }
 
     async interrupt(request: SessionActionRequest): Promise<SessionActionResult> {

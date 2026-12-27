@@ -1,0 +1,258 @@
+/*
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE. SPDX-License-Identifier: BSD-2-Clause
+ */
+
+/* Bounded scientific animation player. */
+
+.nuke-notebook-animation-view {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--theia-foreground);
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.nuke-notebook-animation-view *,
+.nuke-notebook-animation-view *::before,
+.nuke-notebook-animation-view *::after {
+    box-sizing: border-box;
+}
+
+.nuke-notebook-animation-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.nuke-notebook-animation-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.nuke-notebook-animation-title {
+    font-weight: 600;
+}
+
+.nuke-notebook-animation-meta {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.nuke-notebook-animation-link {
+    appearance: none;
+    min-height: 24px;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-textLink-foreground, var(--theia-foreground));
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-animation-link:hover {
+    background: var(--theia-list-hoverBackground, var(--theia-editorWidget-background));
+    border-color: var(--theia-panel-border, transparent);
+}
+
+.nuke-notebook-animation-stage {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    padding: 6px;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+}
+
+.nuke-notebook-animation-canvas {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: 3px;
+}
+
+.nuke-notebook-animation-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    min-width: 0;
+}
+
+.nuke-notebook-animation-button {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 26px;
+    padding: 2px 8px;
+    border: 1px solid var(--theia-panel-border, var(--theia-button-border));
+    border-radius: 4px;
+    background: var(--theia-button-secondaryBackground, var(--theia-button-background));
+    color: var(--theia-button-secondaryForeground, var(--theia-button-foreground));
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-animation-button:hover:not(:disabled) {
+    background: var(--theia-button-secondaryHoverBackground, var(--theia-button-hoverBackground));
+}
+
+.nuke-notebook-animation-button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.nuke-notebook-animation-primary {
+    font-weight: 600;
+}
+
+.nuke-notebook-animation-button:focus-visible,
+.nuke-notebook-animation-link:focus-visible,
+.nuke-notebook-animation-slider:focus-visible,
+.nuke-notebook-animation-view select:focus-visible,
+.nuke-notebook-animation-checkbox input:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-animation-icon {
+    font-size: 13px;
+    line-height: 1;
+}
+
+.nuke-notebook-animation-slider {
+    flex: 1 1 140px;
+    min-width: 80px;
+    accent-color: var(--theia-focusBorder);
+}
+
+.nuke-notebook-animation-inline-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-animation-inline-field select {
+    min-height: 24px;
+    border: 1px solid var(--theia-panel-border, var(--theia-dropdown-border));
+    border-radius: 4px;
+    background: var(--theia-dropdown-background, var(--theia-editorWidget-background));
+    color: var(--theia-dropdown-foreground, var(--theia-foreground));
+    font: inherit;
+}
+
+.nuke-notebook-animation-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-animation-status,
+.nuke-notebook-animation-note {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-animation-status {
+    color: var(--theia-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.nuke-notebook-animation-dialog {
+    width: min(1040px, 96vw);
+}
+
+.nuke-notebook-animation-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    width: 100%;
+}
+
+.nuke-notebook-animation-full-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 4px;
+    background: var(--theia-editor-background);
+}
+
+@container (max-width: 420px) {
+    .nuke-notebook-animation-button {
+        padding: 2px 6px;
+    }
+
+    .nuke-notebook-animation-inline-field span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+    }
+}
+
+@media (forced-colors: active) {
+    .nuke-notebook-animation-stage,
+    .nuke-notebook-animation-button,
+    .nuke-notebook-animation-view select {
+        border: 1px solid CanvasText;
+    }
+
+    .nuke-notebook-animation-canvas {
+        forced-color-adjust: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-notebook-animation-view *,
+    .nuke-notebook-animation-dialog * {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}

@@ -251,7 +251,8 @@ describe('Workbench inline outputs', () => {
         const { html } = renderOutputs([categorical, png]);
         expect(html).toContain('aria-label="Plot"');
         expect(html).not.toContain('aria-label="Table"');
-        expect(html).toContain('nuke-notebook-workbench-output-image');
+        expect(html).toContain('nuke-notebook-image-view');
+        expect(html).toContain('Inspect image');
         expect(html).not.toContain('data-output-id="out-png" data-output-kind="chart"');
         expect(html).toContain('data-output-kind="image"');
         expect(html).toContain('alt="Notebook output image (image/png, 12 by 8 pixels)"');

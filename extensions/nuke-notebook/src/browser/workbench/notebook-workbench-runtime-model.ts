@@ -1680,7 +1680,7 @@ function buildSessionErrorPresentation(
             const title = error.code === 'staleTarget' ? 'This environment changed' : 'No compatible Python environment';
             const detail =
                 error.code === 'staleTarget'
-                    ? boundText(`${error.message} Select the environment again.`, 320)
+                    ? 'Choose the updated environment, then run the cell again. Your existing outputs are preserved.'
                     : boundText(error.message, 320);
             return {
                 ...base,

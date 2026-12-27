@@ -44,11 +44,23 @@ import type { CellEditOperation, CellOutputEdit } from '@theia/notebook/lib/brow
 import { NotebookService } from '@theia/notebook/lib/browser/service/notebook-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
-import { classifyOutputMime, selectSafeOutputProjection } from '../../common/notebook-trust-policy';
+import { selectSafeOutputProjection } from '../../common/notebook-trust-policy';
 import type { NotebookOutputTrustBundle, OutputTrustOptions, SafeOutputProjection } from '../../common/notebook-trust-policy';
 import { ERROR_MIME, NOTEBOOK_LIMITS, STDERR_MIME, STDOUT_MIME } from '../../common/nuke-notebook-protocol';
-import { chartToTable, parseDataResourceJson, parsePlotlyJson } from './notebook-chart-table';
-import type { ParsedChart, ParsedTable } from './notebook-chart-table';
+import { chartToTable, findTableColumn, parseDataResourceJson, readTableCell, tableColumnKey } from './notebook-chart-table';
+import type { ParsedChart, ParsedTable, TableColumn } from './notebook-chart-table';
+import { normalizePlotlyFigure, plotlyFigureToSimpleChart } from './notebook-plotly-model';
+import type { NormalizedPlotlyFigure } from './notebook-plotly-model';
+import { projectSavedWidgetReference, WIDGET_VIEW_MIME } from './notebook-passive-widget';
+import type { PassiveWidgetSummary } from './notebook-passive-widget';
+import { parseAnimatedImageBase64 } from './notebook-animation-model';
+import type { ValidatedAnimationImage } from './notebook-animation-model';
+import { NUKE_MESH_MIME, parseNukeMeshJson } from './notebook-mesh-model';
+import type { NormalizedMesh } from './notebook-mesh-model';
+import { extractCopyTextFromBundle } from './notebook-copy-text';
+import type { CopyTextResult } from './notebook-copy-text';
+export { extractCopyTextFromBundle } from './notebook-copy-text';
+export type { CopyTextResult } from './notebook-copy-text';
 import { ResultPinStore, checkSeriesCompatibility, computeRelativeDifference, computeSignedDifference } from './notebook-results-pins';
 import type {
     PinnedResult,
@@ -98,6 +110,82 @@ export interface ResultOutputIdentity {
     runId?: string;
     executionGeneration?: number;
     revision?: number;
+    /** Content/metadata hash; a reused output id with changed bytes is a new identity. */
+    payloadRevision?: string;
+}
+
+/** Cheap stable hash over canonical output bytes and metadata for identity validation. */
+export function outputPayloadRevision(items: readonly CanonicalOutputItem[], metadata?: Record<string, unknown>): string {
+    let first = 2166136261 >>> 0;
+    let second = 2246822519 >>> 0;
+    const mix = (value: number): void => {
+        first ^= value & 0xff;
+        first = Math.imul(first, 16777619) >>> 0;
+        second ^= value & 0xff;
+        second = Math.imul(second, 2654435761) >>> 0;
+    };
+    const mixText = (text: string): void => {
+        for (let index = 0; index < text.length; index += 1) {
+            const code = text.charCodeAt(index);
+            mix(code);
+            mix(code >>> 8);
+        }
+        const lengthText = String(text.length);
+        for (let index = 0; index < lengthText.length; index += 1) {
+            mix(lengthText.charCodeAt(index));
+        }
+    };
+    for (const item of items) {
+        mixText(item.mime);
+        mixText(item.encoding);
+        mixText(String(item.byteLength));
+        mixText(item.data);
+    }
+    if (metadata) {
+        try {
+            mixText(JSON.stringify(metadata));
+        } catch {
+            mixText('unserializable-metadata');
+        }
+    }
+    return `${first.toString(16).padStart(8, '0')}${second.toString(16).padStart(8, '0')}`;
+}
+
+function identityMatchesRecord(
+    record: { readonly identity?: ResultOutputIdentity; readonly cellHandle: number; readonly outputId: string },
+    identity: ResultOutputIdentity
+): boolean {
+    if (!record.identity) {
+        return record.cellHandle === identity.cellHandle && record.outputId === identity.outputId;
+    }
+    if (
+        record.identity.documentKey !== identity.documentKey ||
+        record.identity.cellHandle !== identity.cellHandle ||
+        record.identity.outputId !== identity.outputId
+    ) {
+        return false;
+    }
+    if (
+        identity.payloadRevision !== undefined &&
+        record.identity.payloadRevision !== undefined &&
+        identity.payloadRevision !== record.identity.payloadRevision
+    ) {
+        return false;
+    }
+    if (identity.revision !== undefined && record.identity.revision !== undefined && identity.revision !== record.identity.revision) {
+        return false;
+    }
+    if (identity.runId !== undefined && record.identity.runId !== undefined && identity.runId !== record.identity.runId) {
+        return false;
+    }
+    if (
+        identity.executionGeneration !== undefined &&
+        record.identity.executionGeneration !== undefined &&
+        identity.executionGeneration !== record.identity.executionGeneration
+    ) {
+        return false;
+    }
+    return true;
 }
 
 export interface ChartOutputProjection {
@@ -116,7 +204,56 @@ export interface TableOutputProjection {
     readonly outputLimited: boolean;
 }
 
-export type ResultOutputProjection = ChartOutputProjection | TableOutputProjection | SafeOutputProjection;
+export interface PassiveWidgetOutputProjection {
+    readonly kind: 'widget';
+    readonly mime: typeof WIDGET_VIEW_MIME;
+    readonly widget: PassiveWidgetSummary;
+    readonly displayTruncated: false;
+    readonly outputLimited: boolean;
+    /** Safe text/image alternative retained for fallback when needed. */
+    readonly fallback?: SafeOutputProjection;
+}
+
+export interface AnimationOutputProjection {
+    readonly kind: 'animation';
+    readonly mime: 'image/gif' | 'image/webp';
+    readonly animation: ValidatedAnimationImage;
+    readonly displayTruncated: false;
+    readonly outputLimited: boolean;
+    readonly fallback?: SafeOutputProjection;
+}
+
+export interface PlotlyOutputProjection {
+    readonly kind: 'plotly';
+    readonly mime: string;
+    readonly figure: NormalizedPlotlyFigure;
+    readonly displayTruncated: boolean;
+    readonly outputLimited: boolean;
+    readonly fallback?: SafeOutputProjection;
+}
+
+export interface MeshOutputProjection {
+    readonly kind: 'mesh';
+    readonly mime: typeof NUKE_MESH_MIME;
+    readonly mesh: NormalizedMesh;
+    readonly displayTruncated: false;
+    readonly outputLimited: boolean;
+    readonly fallback?: SafeOutputProjection;
+}
+
+export type ResultOutputProjection =
+    | ChartOutputProjection
+    | TableOutputProjection
+    | PassiveWidgetOutputProjection
+    | AnimationOutputProjection
+    | PlotlyOutputProjection
+    | MeshOutputProjection
+    | SafeOutputProjection;
+
+export interface OutputProjectionContext {
+    /** Notebook-level metadata used only to read saved, disconnected widget state. */
+    readonly notebookMetadata?: unknown;
+}
 
 export interface NotebookOutputRecord {
     readonly identity: ResultOutputIdentity;
@@ -239,13 +376,6 @@ export interface NotebookResultsServiceOptions {
     readonly maxCopyTextBytes?: number;
 }
 
-export interface CopyTextResult {
-    readonly text: string;
-    readonly mime: string;
-    readonly truncated: boolean;
-    readonly byteLength: number;
-}
-
 interface ResultsNotebookServiceLike {
     onDidRemoveNotebookDocument?: Event<unknown>;
 }
@@ -299,6 +429,9 @@ const UTF8_TYPES = new Set([
     'application/json',
     'application/vnd.plotly.v1+json',
     'application/vnd.dataresource+json',
+    'application/vnd.nuke.mesh+json',
+    'application/vnd.jupyter.widget-view+json',
+    'application/vnd.jupyter.widget-state+json',
     'application/vnd.jupyter.stdout',
     'application/vnd.jupyter.stderr',
     'application/vnd.jupyter.error'
@@ -490,34 +623,6 @@ export function canonicalToTrustBundle(bundle: CanonicalOutputBundle): NotebookO
     };
 }
 
-function trimPreviewText(text: string, maxBytes: number): { text: string; truncated: boolean; byteLength: number } {
-    const fullBytes = utf8ByteLength(text);
-    if (fullBytes <= maxBytes) {
-        return { text, truncated: false, byteLength: fullBytes };
-    }
-    const marker = '\n… [text shortened by results viewer]';
-    const budget = Math.max(0, maxBytes - utf8ByteLength(marker));
-    let bytes = 0;
-    let cut = 0;
-    for (let index = 0; index < text.length; index += 1) {
-        const code = text.charCodeAt(index);
-        let width = 1;
-        if (code >= 0xd800 && code <= 0xdbff) {
-            width = 2;
-        } else if (code >= 0x800) {
-            width = 3;
-        } else if (code >= 0x80) {
-            width = 2;
-        }
-        if (bytes + width > budget) {
-            break;
-        }
-        bytes += width;
-        cut = index + (width === 2 ? 2 : 1);
-    }
-    return { text: `${text.slice(0, cut)}${marker}`, truncated: true, byteLength: fullBytes };
-}
-
 function parseJsonItem(
     item: CanonicalOutputItem,
     maxBytes = NOTEBOOK_LIMITS.maxRichItemBytes
@@ -536,48 +641,184 @@ function outputLimitedFromSafe(safe: SafeOutputProjection): boolean {
     return safe.outputLimited;
 }
 
+interface StructuredProjectionSuccess {
+    readonly projection: ResultOutputProjection;
+}
+
+interface StructuredProjectionFailure {
+    readonly mime: string;
+    readonly reason: string;
+}
+
+function boundedProjectionReason(reason: string): string {
+    return reason.length > 240 ? `${reason.slice(0, 237)}...` : reason;
+}
+
+function createStructuredFailurePlaceholder(
+    mime: string,
+    reason: string,
+    outputLimited: boolean,
+    fallback?: SafeOutputProjection
+): ResultOutputProjection {
+    if (fallback && fallback.kind === 'placeholder') {
+        return fallback;
+    }
+    return {
+        kind: 'placeholder',
+        mime,
+        reason: 'invalid',
+        message: `[Output not rendered: ${mime} — ${boundedProjectionReason(reason)}]`,
+        displayTruncated: false,
+        outputLimited
+    };
+}
+
 /**
- * Produce a passive chart/table/text/image/placeholder projection from a
- * canonical MIME bundle. Chart/table parsing is bounded and only runs for a
- * trusted workspace; unknown MIME types stay inert placeholders or fall back
- * to passive text/image items through the trust policy.
+ * Produce a passive structured/text/image/placeholder projection from a
+ * canonical MIME bundle. Specialized scientific decoders are attempted by
+ * explicit capability precedence (charts, tables) only for trusted
+ * workspaces; passive representations (PNG, JPEG, semantic text) are selected
+ * independently of stored MIME order through the trust policy. The input
+ * bundle is never mutated.
  */
-export function projectOutputBundle(bundle: CanonicalOutputBundle, options: OutputTrustOptions): ResultOutputProjection {
+export function projectOutputBundle(
+    bundle: CanonicalOutputBundle,
+    options: OutputTrustOptions,
+    context?: OutputProjectionContext
+): ResultOutputProjection {
     const trustBundle = canonicalToTrustBundle(bundle);
     const safe = selectSafeOutputProjection(trustBundle, options);
+    const outputLimited = outputLimitedFromSafe(safe);
+    const failureByMime: StructuredProjectionFailure[] = [];
     if (options.workspaceTrusted) {
+        // Saved widget output is summarized passively from exact saved state only.
         for (const item of bundle.items) {
-            if (item.mime === RESULTS_PROJECTION_MIME.plotly) {
-                const parsed = parseJsonItem(item);
-                if (parsed.ok) {
-                    const chart = parsePlotlyJson(parsed.value);
-                    if (chart.ok) {
-                        return {
-                            kind: 'chart',
-                            mime: RESULTS_PROJECTION_MIME.plotly,
-                            chart: chart.chart,
-                            displayTruncated: false,
-                            outputLimited: outputLimitedFromSafe(safe)
-                        };
-                    }
-                }
+            if (item.mime !== WIDGET_VIEW_MIME) {
+                continue;
             }
-            if (item.mime === RESULTS_PROJECTION_MIME.dataResource) {
+            const projected = projectSavedWidgetReference(item.data, context?.notebookMetadata, { workspaceTrusted: true });
+            if (projected.ok) {
+                return {
+                    kind: 'widget',
+                    mime: WIDGET_VIEW_MIME,
+                    widget: projected.widget,
+                    displayTruncated: false,
+                    outputLimited,
+                    ...(safe.kind === 'image' || safe.kind === 'text' ? { fallback: safe } : {})
+                };
+            }
+            failureByMime.push({
+                mime: WIDGET_VIEW_MIME,
+                reason:
+                    projected.reason === 'unsupportedModel'
+                        ? 'This saved widget model is not a supported read-only control summary.'
+                        : projected.reason === 'missingState'
+                          ? 'Saved widget state is missing or the model id is not present in this notebook.'
+                          : 'The saved widget reference is malformed.'
+            });
+        }
+        // Bounded animated GIF/WebP sequences are validated before decoding.
+        for (const item of bundle.items) {
+            if (item.mime !== 'image/gif' && item.mime !== 'image/webp') {
+                continue;
+            }
+            if (item.encoding !== 'base64') {
+                failureByMime.push({ mime: item.mime, reason: 'animation data must be base64 encoded' });
+                continue;
+            }
+            const parsed = parseAnimatedImageBase64(item.data, item.mime);
+            if (parsed.ok) {
+                return {
+                    kind: 'animation',
+                    mime: item.mime,
+                    animation: parsed.animation,
+                    displayTruncated: false,
+                    outputLimited,
+                    ...(safe.kind === 'image' || safe.kind === 'text' ? { fallback: safe } : {})
+                };
+            }
+            failureByMime.push({ mime: item.mime, reason: parsed.reason });
+        }
+        // Phase 2 mesh geometry is validated as pure data before any provider mount.
+        for (const item of bundle.items) {
+            if (item.mime !== NUKE_MESH_MIME) {
+                continue;
+            }
+            const parsed = parseJsonItem(item);
+            if (!parsed.ok) {
+                failureByMime.push({ mime: NUKE_MESH_MIME, reason: 'mesh output could not be decoded within the bounds' });
+                continue;
+            }
+            const mesh = parseNukeMeshJson(parsed.value);
+            if (mesh.ok) {
+                return {
+                    kind: 'mesh',
+                    mime: NUKE_MESH_MIME,
+                    mesh: mesh.mesh,
+                    displayTruncated: false,
+                    outputLimited,
+                    ...(safe.kind === 'image' || safe.kind === 'text' ? { fallback: safe } : {})
+                };
+            }
+            failureByMime.push({ mime: NUKE_MESH_MIME, reason: mesh.reason });
+        }
+        // Deterministic capability precedence across alternatives of one display result.
+        const orderedMimes = [RESULTS_PROJECTION_MIME.plotly, RESULTS_PROJECTION_MIME.dataResource];
+        for (const mime of orderedMimes) {
+            for (const item of bundle.items) {
+                if (item.mime !== mime) {
+                    continue;
+                }
                 const parsed = parseJsonItem(item);
-                if (parsed.ok) {
+                if (!parsed.ok) {
+                    failureByMime.push({ mime, reason: 'structured output could not be decoded within the bounds' });
+                    continue;
+                }
+                if (mime === RESULTS_PROJECTION_MIME.plotly) {
+                    const normalized = normalizePlotlyFigure(parsed.value);
+                    if (normalized.ok) {
+                        const simple = plotlyFigureToSimpleChart(normalized.figure);
+                        if (simple) {
+                            return {
+                                kind: 'chart',
+                                mime,
+                                chart: simple,
+                                displayTruncated: false,
+                                outputLimited
+                            } satisfies StructuredProjectionSuccess['projection'];
+                        }
+                        return {
+                            kind: 'plotly',
+                            mime,
+                            figure: normalized.figure,
+                            displayTruncated: normalized.figure.shortened,
+                            outputLimited,
+                            ...(safe.kind === 'image' || safe.kind === 'text' ? { fallback: safe } : {})
+                        } satisfies StructuredProjectionSuccess['projection'];
+                    }
+                    failureByMime.push({ mime, reason: normalized.reason });
+                } else if (mime === RESULTS_PROJECTION_MIME.dataResource) {
                     const table = parseDataResourceJson(parsed.value);
                     if (table.ok) {
                         return {
                             kind: 'table',
-                            mime: RESULTS_PROJECTION_MIME.dataResource,
+                            mime,
                             table: table.table,
                             displayTruncated: false,
-                            outputLimited: outputLimitedFromSafe(safe)
-                        };
+                            outputLimited
+                        } satisfies StructuredProjectionSuccess['projection'];
                     }
+                    failureByMime.push({ mime, reason: table.reason });
                 }
             }
         }
+    }
+    if (safe.kind !== 'placeholder') {
+        return safe;
+    }
+    const failure = failureByMime[0];
+    if (failure) {
+        return createStructuredFailurePlaceholder(failure.mime, failure.reason, outputLimited, safe);
     }
     return safe;
 }
@@ -891,26 +1132,28 @@ function seriesFromChart(
 function tableMappingFromOptions(
     table: ParsedTable,
     options: SeriesExtractionOptions | undefined
-): { ok: true; xColumn: string; yColumn: string } | { ok: false; reason: string } {
-    const names = new Set(table.columns.map((column) => column.name));
-    const xColumn = options?.xColumn;
-    const yColumn = options?.yColumn;
-    if (!xColumn || !yColumn) {
+): { ok: true; xColumn: TableColumn; yColumn: TableColumn } | { ok: false; reason: string } {
+    const xColumn = findTableColumn(table.columns, options?.xColumn);
+    const yColumn = findTableColumn(table.columns, options?.yColumn);
+    if (!options?.xColumn || !options?.yColumn) {
         return { ok: false, reason: 'Table comparison requires an explicit x and y column mapping.' };
     }
-    if (!names.has(xColumn) || !names.has(yColumn)) {
+    if (!xColumn || !yColumn) {
         return { ok: false, reason: 'The selected x or y column does not exist in the table.' };
     }
-    if (xColumn === yColumn) {
+    if (tableColumnKey(xColumn) === tableColumnKey(yColumn)) {
         return { ok: false, reason: 'The x and y columns must differ.' };
+    }
+    if (xColumn.precisionLimited || yColumn.precisionLimited) {
+        return { ok: false, reason: 'Selected columns contain rounded or unavailable numeric values and cannot be compared.' };
     }
     return { ok: true, xColumn, yColumn };
 }
 
-function tableColumnValues(table: ParsedTable, column: string): Array<number | null> | undefined {
+function tableColumnValues(table: ParsedTable, column: TableColumn): Array<number | null> | undefined {
     const values: Array<number | null> = [];
     for (const row of table.rows) {
-        const value = row[column];
+        const value = readTableCell(row, column);
         if (value === null || value === undefined) {
             values.push(null);
             continue;
@@ -941,7 +1184,9 @@ function seriesFromTable(
     if (!xValues || !yValues) {
         return { ok: false, reason: 'The selected table columns must contain numeric or null values.' };
     }
-    const yTitle = parseTitleHints(mapping.yColumn);
+    const xLabel = mapping.xColumn.name;
+    const yLabel = mapping.yColumn.name;
+    const yTitle = parseTitleHints(yLabel);
     const baseHints: {
         field?: string;
         axes?: { x?: string; y?: string };
@@ -969,8 +1214,8 @@ function seriesFromTable(
         Object.assign(baseHints, metadataHints);
     }
     baseHints.axes = {
-        x: mapping.xColumn,
-        y: mapping.yColumn
+        x: xLabel,
+        y: yLabel
     };
     if (!baseHints.units && yTitle.units) {
         baseHints.units = yTitle.units;
@@ -1010,54 +1255,6 @@ export function extractSeriesFromProjection(
     return { ok: false, reason: `Output projection is ${projection.kind}; no numeric series is available.` };
 }
 
-/** Extract copyable safe text from a canonical bundle (text/plain preview or stream MIME). */
-export function extractCopyTextFromBundle(
-    bundle: CanonicalOutputBundle,
-    maxBytes = RESULTS_LIMITS.maxCopyTextBytes
-): CopyTextResult | undefined {
-    const ordered = [...bundle.items].sort((left, right) => {
-        const rank = (mime: string): number => {
-            if (mime === 'text/plain') {
-                return 0;
-            }
-            if (
-                mime === STDOUT_MIME ||
-                mime === STDOUT_MIME.replace('application/vnd.code.notebook.', 'application/vnd.jupyter.') ||
-                mime === 'application/vnd.jupyter.stdout'
-            ) {
-                return 1;
-            }
-            if (mime === STDERR_MIME || mime === 'application/vnd.jupyter.stderr') {
-                return 2;
-            }
-            if (mime === ERROR_MIME || mime === 'application/vnd.jupyter.error') {
-                return 3;
-            }
-            return 99;
-        };
-        return rank(left.mime) - rank(right.mime);
-    });
-    const item = ordered.find((candidate) => {
-        const classification = classifyOutputMime(candidate.mime);
-        return (
-            classification.kind === 'text' ||
-            candidate.mime === STDOUT_MIME ||
-            candidate.mime === STDERR_MIME ||
-            candidate.mime === ERROR_MIME
-        );
-    });
-    if (!item || item.encoding !== 'utf8') {
-        return undefined;
-    }
-    const preview = trimPreviewText(item.data, maxBytes);
-    return {
-        text: preview.text,
-        mime: item.mime,
-        truncated: preview.truncated,
-        byteLength: preview.byteLength
-    };
-}
-
 export function extractCopyTextFromProjection(projection: ResultOutputProjection): string | undefined {
     switch (projection.kind) {
         case 'text':
@@ -1071,6 +1268,14 @@ export function extractCopyTextFromProjection(projection: ResultOutputProjection
         case 'chart':
             return projection.chart.title ?? undefined;
         case 'table':
+            return undefined;
+        case 'widget':
+            return undefined;
+        case 'animation':
+            return undefined;
+        case 'plotly':
+            return undefined;
+        case 'mesh':
             return undefined;
     }
 }
@@ -1281,7 +1486,7 @@ export class NotebookResultsService implements Disposable {
                 const rawMetadata = rawOutput.metadata ?? data?.metadata;
                 const clonedMetadata = rawMetadata ? cloneJson(rawMetadata) : undefined;
                 const bundle = canonicalizeOutputBundle(rawItems as readonly OutputItemLike[], clonedMetadata);
-                const projection = projectOutputBundle(bundle, { workspaceTrusted });
+                const projection = projectOutputBundle(bundle, { workspaceTrusted }, { notebookMetadata: model.metadata });
                 const identity: ResultOutputIdentity = {
                     documentKey,
                     cellHandle: cell.handle,
@@ -1289,7 +1494,8 @@ export class NotebookResultsService implements Disposable {
                     outputId,
                     ...(runId ? { runId } : {}),
                     ...(executionCount !== undefined ? { executionGeneration: executionCount } : {}),
-                    revision: this.identity.getDocumentRevision(identityModel)
+                    revision: this.identity.getDocumentRevision(identityModel),
+                    payloadRevision: outputPayloadRevision(bundle.items, bundle.metadata)
                 };
                 const mimeTypes = bundle.items.map((item) => item.mime);
                 const primaryMime = mimeTypes[0] ?? projection.mime ?? 'unknown';
@@ -1373,9 +1579,7 @@ export class NotebookResultsService implements Disposable {
         if (!records) {
             return undefined;
         }
-        const record = records.find(
-            (candidate) => candidate.cellHandle === identity.cellHandle && candidate.outputId === identity.outputId
-        );
+        const record = records.find((candidate) => identityMatchesRecord(candidate, identity));
         return record?.projection;
     }
 
@@ -1385,7 +1589,7 @@ export class NotebookResultsService implements Disposable {
         if (!records) {
             return false;
         }
-        return records.some((candidate) => candidate.cellHandle === identity.cellHandle && candidate.outputId === identity.outputId);
+        return records.some((candidate) => identityMatchesRecord(candidate, identity));
     }
 
     /**
@@ -1396,8 +1600,8 @@ export class NotebookResultsService implements Disposable {
         if (this.disposed || !this.isIdentityCurrent(identity)) {
             return false;
         }
-        const record = (this.outputsByDocument.get(identity.documentKey) ?? []).find(
-            (candidate) => candidate.cellHandle === identity.cellHandle && candidate.outputId === identity.outputId
+        const record = (this.outputsByDocument.get(identity.documentKey) ?? []).find((candidate) =>
+            identityMatchesRecord(candidate, identity)
         );
         if (!record) {
             return false;
@@ -1492,9 +1696,7 @@ export class NotebookResultsService implements Disposable {
     /** Pin a listed output only when its identity is still current. */
     pinOutputByIdentity(identity: ResultOutputIdentity, overrides: PinOutputOverrides = {}): PinResult {
         const records = this.outputsByDocument.get(identity.documentKey) ?? [];
-        const record = records.find(
-            (candidate) => candidate.cellHandle === identity.cellHandle && candidate.outputId === identity.outputId
-        );
+        const record = records.find((candidate) => identityMatchesRecord(candidate, identity));
         if (!record) {
             return {
                 ok: false,
@@ -1780,6 +1982,10 @@ export class NotebookResultsService implements Disposable {
     /** Ask the trust service for the latest workspace trust state. */
     async refreshWorkspaceTrust(): Promise<boolean> {
         const trusted = await this.refreshTrust();
+        // Never serve cached trusted projections after trust changes; callers re-list
+        // outputs with the new trust state before using identities again.
+        this.outputsByDocument.clear();
+        this.activeDocumentKey = undefined;
         this.emitChanged();
         return trusted;
     }

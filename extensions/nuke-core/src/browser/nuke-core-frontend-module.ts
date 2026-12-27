@@ -92,6 +92,8 @@ import { NukeToolchainContribution, NukeToolchainRegistry } from '../common/tool
 import { NukeToolchainRegistryImpl } from './services/toolchain-registry';
 import { NukeAnalysisRecipeContribution, NukeAnalysisRecipeRegistry } from '../common/nuke-analysis-recipe-protocol';
 import { NukeAnalysisRecipeRegistryImpl } from './capabilities/nuke-analysis-recipe-registry';
+import { NukeNotebookSceneContribution, NukeNotebookSceneRegistry } from '../common/notebook-scene-protocol';
+import { NukeNotebookSceneRegistryImpl } from './services/notebook-scene-registry';
 import { bindNukeCorePreferences } from './nuke-core-preferences';
 import { NukeCoreMenuContribution } from './nuke-core-menus';
 import { NukePreferenceLayoutProvider } from './nuke-core-preference-layout';
@@ -161,6 +163,10 @@ export default new ContainerModule(
         // Neutral analysis recipes (domains contribute, notebook inserts)
         bindContributionProvider(bind, NukeAnalysisRecipeContribution);
         bind(NukeAnalysisRecipeRegistry).to(NukeAnalysisRecipeRegistryImpl).inSingletonScope();
+
+        // Optional inline notebook 3D scene providers (zero providers in a bare build)
+        bindContributionProvider(bind, NukeNotebookSceneContribution);
+        bind(NukeNotebookSceneRegistry).to(NukeNotebookSceneRegistryImpl).inSingletonScope();
 
         // Backend service proxy
         bind<NukeCoreBackendServiceInterface>(NukeCoreBackendService)

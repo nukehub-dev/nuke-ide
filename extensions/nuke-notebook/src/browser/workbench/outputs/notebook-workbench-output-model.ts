@@ -43,7 +43,8 @@ import type { NotebookOutputRecord, PinOutputOverrides, ResultOutputProjection }
 import { describeOutputForNotice } from '../../results/notebook-results-widget-model';
 import { WORKBENCH_CELL_COMMANDS } from '../notebook-workbench-cell-model';
 
-export type WorkbenchOutputKind = 'chart' | 'table' | 'text' | 'markdown' | 'json' | 'image' | 'placeholder';
+export type WorkbenchOutputKind =
+    'chart' | 'table' | 'text' | 'markdown' | 'json' | 'image' | 'animation' | 'plotly' | 'mesh' | 'widget' | 'placeholder';
 
 export type WorkbenchOutputTextTone = 'plain' | 'stderr' | 'error';
 
@@ -68,6 +69,14 @@ export function outputKindForProjection(projection: ResultOutputProjection): Wor
             return 'json';
         case 'image':
             return 'image';
+        case 'animation':
+            return 'animation';
+        case 'plotly':
+            return 'plotly';
+        case 'mesh':
+            return 'mesh';
+        case 'widget':
+            return 'widget';
         case 'placeholder':
             return 'placeholder';
     }
@@ -143,7 +152,9 @@ export function outputSelectionKey(record: NotebookOutputRecord): string {
 export function outputRenderKey(record: NotebookOutputRecord): string {
     const run = record.identity.runId ?? '';
     const generation = record.identity.executionGeneration ?? '';
-    return `${record.outputId}:${run}:${generation}`;
+    const base = `${record.outputId}:${run}:${generation}`;
+    const payload = record.identity.payloadRevision;
+    return payload ? `${base}:${payload}` : base;
 }
 
 export function isOutputSelected(selected: WorkbenchSelectedOutputLike | undefined, record: NotebookOutputRecord): boolean {

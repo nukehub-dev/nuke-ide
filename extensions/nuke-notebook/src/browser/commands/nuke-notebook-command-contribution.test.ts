@@ -161,8 +161,9 @@ function createHarness(active?: FakeNotebook) {
         ),
         getTargetReadiness: vi.fn(async (target: PythonTargetRef) => ready(target)),
         invalidateTargetReadiness: vi.fn(),
+        resolveInstallTarget: vi.fn(async () => TARGET_A),
         prepareInstall: vi.fn(async (target: PythonTargetRef) => installPlan(target)),
-        selectTargetForNotebook: vi.fn(async () => ({ ok: true })),
+        selectTargetForNotebook: vi.fn(async (_uri: URI, _target: PythonTargetRef, _options: unknown) => ({ ok: true })),
         interruptNotebook: vi.fn(async () => ({ ok: true })),
         restartNotebook: vi.fn(async () => ({ ok: true, generation: 2 })),
         shutdownNotebook: vi.fn(async () => ({ ok: true })),
@@ -170,12 +171,16 @@ function createHarness(active?: FakeNotebook) {
         getSessionState: vi.fn((): Record<string, unknown> | undefined => undefined),
         executeCellsFromKernel: vi.fn(async () => undefined)
     };
-    const kernel = { id: 'kernel-a', targetId: TARGET_A.id, label: 'alpha' };
+    const kernelFor = (target: PythonTargetRef) => ({ id: target.id, targetId: target.id, targetRevision: target.revision, target });
+    const kernel = kernelFor(TARGET_B);
     const kernelController = {
         refreshKernels: vi.fn(async () => undefined),
-        getKernelForTarget: vi.fn((targetId: string) => (targetId === TARGET_A.id || targetId === TARGET_B.id ? kernel : undefined)),
-        selectKernelForNotebook: vi.fn(async () => ({ ok: true }))
+        getKernelForTarget: vi.fn((id: string) => (id === TARGET_A.id ? kernelFor(TARGET_A) : id === TARGET_B.id ? kernel : undefined)),
+        selectKernelForNotebook: vi.fn(async (k: typeof kernel, model: FakeNotebook['model'], options: unknown) =>
+            session.selectTargetForNotebook(model.uri, k.target, options)
+        )
     };
+    const confirmInstall = vi.fn(async () => false);
     const notebookOpenHandler = { open: vi.fn(async (_uri: URI, _options?: unknown) => undefined) };
     const messageService = {
         info: vi.fn(async (_message: string, ..._actions: string[]) => undefined),
@@ -191,6 +196,7 @@ function createHarness(active?: FakeNotebook) {
     const workspaceRoot = { resource: new URI('file:///workspace') };
     const workspaceService = { tryGetRoots: vi.fn(() => [workspaceRoot]) };
     const envActions = {
+        runInstallerInTerminal: vi.fn(async (_options: unknown): Promise<boolean> => true),
         runCommandInTerminal: vi.fn(async (_options: unknown): Promise<boolean> => true),
         parseCommandString: vi.fn((command: string) => command.split(/\s+/).filter(Boolean))
     };
@@ -206,11 +212,19 @@ function createHarness(active?: FakeNotebook) {
     };
     const contribution = new NukeNotebookCommandContribution();
     Object.assign(contribution as unknown as Record<string, unknown>, {
+        confirmNotebookSupportInstall: confirmInstall,
         shell,
         session,
         kernelController,
         notebookService: {
-            getNotebookEditorModel: vi.fn((uri: URI) => (active && active.uri.toString() === uri.toString() ? active.model : undefined))
+            getNotebookEditorModel: vi.fn((uri: URI) => {
+                const selected = (shell.mainWidget as FakeNotebook['widget'] | undefined)?.model as FakeNotebook['model'] | undefined;
+                return selected?.uri.toString() === uri.toString()
+                    ? selected
+                    : active?.uri.toString() === uri.toString()
+                      ? active.model
+                      : undefined;
+            })
         },
         notebookEditorWidgetService: { focusedEditor: undefined, currentEditor: undefined },
         notebookOpenHandler,
@@ -233,6 +247,7 @@ function createHarness(active?: FakeNotebook) {
     return {
         contribution,
         handlers,
+        confirmInstall,
         run,
         shell,
         commandRegistry,
@@ -371,7 +386,7 @@ describe('NukeNotebookCommandContribution', () => {
         await harness.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
         expect(harness.session.selectTargetForNotebook).toHaveBeenCalledWith(notebook.uri, TARGET_B, { confirmSwitch: false });
         expect(harness.kernelController.selectKernelForNotebook).toHaveBeenCalledWith(harness.kernel, notebook.model, {
-            confirmSwitch: true
+            confirmSwitch: false
         });
     });
 
@@ -483,7 +498,7 @@ describe('NukeNotebookCommandContribution', () => {
             });
             expect(harness.kernelController.getKernelForTarget).toHaveBeenCalledWith(TARGET_B.id);
             expect(harness.kernelController.selectKernelForNotebook).toHaveBeenCalledWith(harness.kernel, notebook.model, {
-                confirmSwitch: true
+                confirmSwitch: false
             });
         });
 
@@ -553,7 +568,7 @@ describe('NukeNotebookCommandContribution', () => {
                 confirmSwitch: true
             });
             expect(harness.messageService.warn).toHaveBeenCalledWith('Switching notebook environments requires confirmation.');
-            expect(harness.kernelController.selectKernelForNotebook).not.toHaveBeenCalled();
+            expect(harness.kernelController.selectKernelForNotebook).toHaveBeenCalledOnce();
 
             harness.quickPick.show
                 .mockImplementationOnce(pickTarget(TARGET_B.id) as never)
@@ -591,19 +606,15 @@ describe('NukeNotebookCommandContribution', () => {
             harness.session.getTargetReadiness.mockResolvedValueOnce(ready(TARGET_A));
             harness.quickPick.show
                 .mockImplementationOnce(pickTarget(TARGET_A.id) as never)
-                .mockImplementationOnce(pickValue('install') as never)
-                .mockImplementationOnce(pickValue('install', 'Install notebook support') as never);
+                .mockImplementationOnce(pickValue('install') as never);
+            harness.confirmInstall.mockResolvedValueOnce(true);
             await harness.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
 
             const notReadyOptions = harness.quickPick.show.mock.calls[1][0] as unknown as Array<{ label: string }>;
             expect(notReadyOptions[0].label).toBe('Install notebook support');
-            const previewItems = harness.quickPick.show.mock.calls[2][0] as unknown as Array<{
-                label: string;
-                description?: string;
-            }>;
-            expect(previewItems.some((item) => item.label === 'Missing packages' && item.description === 'ipykernel')).toBe(true);
+            expect(harness.confirmInstall).toHaveBeenCalledWith(expect.objectContaining({ missingPackages: ['ipykernel'] }));
             expect(harness.envActions.parseCommandString).toHaveBeenCalledWith('/opt/envs/alpha/bin/python -m pip install ipykernel');
-            expect(harness.envActions.runCommandInTerminal).toHaveBeenCalledWith({
+            expect(harness.envActions.runInstallerInTerminal).toHaveBeenCalledWith({
                 title: 'Install (pip): ipykernel',
                 cwd: '/workspace',
                 args: ['/opt/envs/alpha/bin/python', '-m', 'pip', 'install', 'ipykernel']
@@ -638,7 +649,102 @@ describe('NukeNotebookCommandContribution', () => {
         });
     });
 
+    it('allows another selection while an installer failure notification is still open', async () => {
+        const h = createHarness(createNotebook());
+        h.session.listTargetsWithReadiness.mockResolvedValueOnce([
+            { target: TARGET_A, selected: true, readiness: ready(TARGET_A, 'needsInstall', 'Missing packages: ipykernel.') }
+        ]);
+        h.quickPick.show
+            .mockImplementationOnce(pickTarget(TARGET_A.id) as never)
+            .mockImplementationOnce(pickValue('install') as never)
+            .mockResolvedValueOnce(undefined);
+        h.confirmInstall.mockResolvedValueOnce(true);
+        h.envActions.runInstallerInTerminal.mockResolvedValueOnce(false);
+        h.messageService.error.mockReturnValueOnce(new Promise<never>(() => {}));
+        await h.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(h.messageService.error).toHaveBeenCalledWith(expect.stringContaining('installation failed'));
+        await h.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(h.quickPick.show).toHaveBeenCalledTimes(3);
+    });
+
+    it('joins an in-flight selection when execution requests a kernel for the same model', async () => {
+        const h = createHarness(createNotebook());
+        let release!: () => void;
+        const block = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        h.quickPick.show.mockImplementationOnce(pickTarget(TARGET_A.id) as never);
+        h.kernelController.selectKernelForNotebook.mockImplementationOnce(async () => {
+            await block;
+            return { ok: true };
+        });
+        const choice = h.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        await vi.waitFor(() => expect(h.kernelController.selectKernelForNotebook).toHaveBeenCalledOnce());
+        const execution = h.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(h.quickPick.show).toHaveBeenCalledOnce();
+        release();
+        await Promise.all([choice, execution]);
+        await h.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(h.quickPick.show).toHaveBeenCalledTimes(2);
+    });
+
+    it('refreshes a cached kernel with the same id before binding the selected revision', async () => {
+        const h = createHarness(createNotebook());
+        const old = { ...h.kernel, targetId: TARGET_A.id, targetRevision: 'old' };
+        h.kernelController.getKernelForTarget.mockReturnValueOnce(old);
+        h.quickPick.show.mockImplementationOnce(pickTarget(TARGET_A.id) as never);
+        await h.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(h.kernelController.refreshKernels).toHaveBeenCalledOnce();
+        expect(h.session.selectTargetForNotebook).toHaveBeenCalledOnce();
+        expect(h.session.selectTargetForNotebook).toHaveBeenCalledWith(expect.anything(), TARGET_A, { confirmSwitch: false });
+    });
+
+    it('refuses a stale registration if refreshing cannot find the selected revision', async () => {
+        const h = createHarness(createNotebook());
+        h.kernelController.getKernelForTarget.mockReturnValue({ ...h.kernel, targetId: TARGET_A.id, targetRevision: 'old' });
+        h.quickPick.show.mockImplementationOnce(pickTarget(TARGET_A.id) as never);
+        await h.run(NOTEBOOK_COMMANDS.CHOOSE_ENVIRONMENT);
+        expect(h.session.selectTargetForNotebook).not.toHaveBeenCalled();
+        expect(h.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('changed during selection'));
+    });
+
+    it('rejects an environment replaced during package review', async () => {
+        const h = createHarness(createNotebook());
+        h.confirmInstall.mockResolvedValueOnce(true);
+        h.session.resolveInstallTarget.mockResolvedValueOnce({ ...TARGET_A, revision: 'changed' });
+        await h.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
+        expect(h.envActions.runInstallerInTerminal).not.toHaveBeenCalled();
+    });
+    it('asks for selection again after installation changes the conda revision', async () => {
+        const h = createHarness(createNotebook());
+        h.confirmInstall.mockResolvedValueOnce(true);
+        h.session.resolveInstallTarget.mockResolvedValueOnce(TARGET_A).mockResolvedValueOnce({ ...TARGET_A, revision: 'changed' });
+        await h.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
+        expect(h.envActions.runInstallerInTerminal).toHaveBeenCalledOnce();
+        expect(h.session.selectTargetForNotebook).not.toHaveBeenCalled();
+        expect(h.quickPick.show).toHaveBeenCalledOnce();
+    });
+
+    it('requires an updated selection on stale startup but supports recovery after transport loss', async () => {
+        const h = createHarness(createNotebook());
+        h.session.getSessionState.mockReturnValue({ target: TARGET_A, targetConfirmed: true, error: { code: 'staleTarget' } });
+        await h.run(NOTEBOOK_COMMANDS.RESTART);
+        expect(h.quickPick.show).not.toHaveBeenCalled();
+        expect(h.messageService.info).toHaveBeenCalledWith(expect.stringContaining('updated environment'));
+        h.session.getSessionState.mockReturnValue({ target: TARGET_A, targetConfirmed: true, error: { code: 'transportLost' } });
+        h.quickPick.show.mockImplementationOnce(pickLabel('Restart Notebook Kernel') as never);
+        await h.run(NOTEBOOK_COMMANDS.RESTART);
+        expect(h.session.restartNotebook).toHaveBeenCalledOnce();
+    });
     describe('install support', () => {
+        it('reports an already ready environment without asking for installation', async () => {
+            const h = createHarness(createNotebook());
+            h.session.prepareInstall.mockResolvedValueOnce({ ...installPlan(TARGET_A), commands: [], missingPackages: [] });
+            await h.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
+            expect(h.messageService.info).toHaveBeenCalledWith(expect.stringContaining('already installed'));
+            expect(h.confirmInstall).not.toHaveBeenCalled();
+        });
         it('cancels without running terminals or re-probing', async () => {
             const notebook = createNotebook();
             const harness = createHarness(notebook);
@@ -646,7 +752,7 @@ describe('NukeNotebookCommandContribution', () => {
             harness.session.prepareInstall.mockResolvedValueOnce(installPlan(TARGET_A));
             harness.quickPick.show.mockImplementationOnce(pickLabel('Cancel') as never);
             await harness.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
-            expect(harness.envActions.runCommandInTerminal).not.toHaveBeenCalled();
+            expect(harness.envActions.runInstallerInTerminal).not.toHaveBeenCalled();
             expect(harness.session.getTargetReadiness).not.toHaveBeenCalled();
             expect(harness.session.invalidateTargetReadiness).not.toHaveBeenCalled();
         });
@@ -657,7 +763,7 @@ describe('NukeNotebookCommandContribution', () => {
             harness.session.prepareInstall.mockResolvedValueOnce({ ...installPlan(TARGET_A), commands: [] });
             await harness.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
             expect(harness.quickPick.show).not.toHaveBeenCalled();
-            expect(harness.envActions.runCommandInTerminal).not.toHaveBeenCalled();
+            expect(harness.envActions.runInstallerInTerminal).not.toHaveBeenCalled();
             const message = harness.messageService.error.mock.calls[0][0] as string;
             expect(message).toContain('No install commands');
             expect(message).toContain('remains editable');
@@ -668,17 +774,17 @@ describe('NukeNotebookCommandContribution', () => {
             harness.session.getSessionState.mockReturnValue({ target: TARGET_A });
             harness.session.prepareInstall.mockResolvedValue(installPlan(TARGET_A));
             harness.session.getTargetReadiness.mockResolvedValue(ready(TARGET_A));
-            harness.quickPick.show.mockImplementation(pickValue('install', 'Install notebook support') as never);
+            harness.confirmInstall.mockResolvedValue(true);
             let release!: (value: boolean) => void;
             const terminal = new Promise<boolean>((resolve) => {
                 release = resolve;
             });
-            harness.envActions.runCommandInTerminal.mockReturnValueOnce(terminal);
+            harness.envActions.runInstallerInTerminal.mockReturnValueOnce(terminal);
 
             const first = harness.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
-            await vi.waitFor(() => expect(harness.envActions.runCommandInTerminal).toHaveBeenCalledTimes(1));
+            await vi.waitFor(() => expect(harness.envActions.runInstallerInTerminal).toHaveBeenCalledTimes(1));
             await harness.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
-            expect(harness.envActions.runCommandInTerminal).toHaveBeenCalledTimes(1);
+            expect(harness.envActions.runInstallerInTerminal).toHaveBeenCalledTimes(1);
             expect(harness.messageService.info).toHaveBeenCalledWith('Notebook support installation is already running for alpha.');
             release(true);
             await first;
@@ -693,8 +799,8 @@ describe('NukeNotebookCommandContribution', () => {
             harness.session.getSessionState.mockReturnValue({ target: TARGET_A });
             harness.session.prepareInstall.mockResolvedValueOnce(installPlan(TARGET_A));
             harness.session.getTargetReadiness.mockResolvedValueOnce(ready(TARGET_A, 'needsInstall', 'Missing packages: ipykernel.'));
-            harness.quickPick.show.mockImplementationOnce(pickLabel('Install notebook support') as never);
-            harness.envActions.runCommandInTerminal.mockResolvedValueOnce(false);
+            harness.confirmInstall.mockResolvedValueOnce(true);
+            harness.envActions.runInstallerInTerminal.mockResolvedValueOnce(false);
             await harness.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
             expect(harness.session.getTargetReadiness).toHaveBeenCalledWith(TARGET_A, { force: true });
             expect(harness.session.invalidateTargetReadiness).toHaveBeenCalledWith(TARGET_A);
@@ -709,9 +815,9 @@ describe('NukeNotebookCommandContribution', () => {
             harness.session.getSessionState.mockReturnValue({ target: TARGET_A });
             harness.session.prepareInstall.mockResolvedValueOnce(installPlan(TARGET_A));
             harness.session.getTargetReadiness.mockResolvedValueOnce(ready(TARGET_A, 'unavailable', 'gone'));
-            harness.quickPick.show.mockImplementationOnce(pickLabel('Install notebook support') as never);
+            harness.confirmInstall.mockResolvedValueOnce(true);
             await harness.run(NOTEBOOK_COMMANDS.INSTALL_SUPPORT);
-            expect(harness.envActions.runCommandInTerminal).toHaveBeenCalledTimes(1);
+            expect(harness.envActions.runInstallerInTerminal).toHaveBeenCalledTimes(1);
             expect(harness.messageService.warn.mock.calls[0][0]).toContain('still reports: Unavailable — gone');
         });
     });

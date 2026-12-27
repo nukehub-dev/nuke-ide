@@ -1289,6 +1289,60 @@ test.describe('notebook workbench interface', () => {
         }
     });
 
+    test('untitled notebook runs immediately after kernel selection without a second picker', async ({ page }, testInfo) => {
+        test.setTimeout(150_000);
+        let launcher: NotebookLauncher | undefined;
+        let target: NotebookPythonTarget | undefined;
+        let completed = false;
+        let skipped = false;
+        const pageErrors = collectErrors(page);
+
+        try {
+            const preflight = preflightNotebook();
+            const pythonTarget = await ensureNotebookPythonTarget();
+            target = pythonTarget;
+            const app = await launchNotebook({
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                pythonTargetPath: pythonTarget.executable,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench' });
+                }
+            });
+            launcher = app;
+
+            await page.setViewportSize({ width: 1470, height: 910 });
+            await page.goto(app.url);
+            await waitForWorkbench(page, 120_000);
+            await invokeNotebookCommand(page, 'New Jupyter Notebook');
+            const root = visibleNotebookContainer(page);
+            await expect(root.locator('.theia-notebook-cell')).toHaveCount(1);
+            await root.locator('.theia-notebook-cell-editor .monaco-editor').first().click();
+            await page.keyboard.insertText('import sys\nprint("Notebook ran", sys.version_info.major)');
+            // Do not wait for the toolbar label. Registration can still be in flight.
+            await chooseTargetThroughWorkbenchKernel(page, root, pythonTarget);
+            await root.getByRole('button', { name: 'Run All', exact: true }).click();
+            await confirmFirstRunIfPrompted(page);
+            await expect(page.locator('.quick-input-widget input')).toBeHidden({ timeout: 2500 });
+            await expect.poll(() => renderedNotebookOutputText(page), { timeout: 30000 }).toContain('Notebook ran 3');
+            expect(fs.readdirSync(app.workspace).filter((file) => file.endsWith('.ipynb'))).toEqual([]);
+            const clean = assertCleanWorkbenchErrors(pageErrors, [app]);
+            annotateBaselineNoise(testInfo, clean);
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            const failed = !completed && !skipped;
+            await finalizeWorkbenchResources(testInfo, pageErrors, [launcher], [target], failed);
+        }
+    });
+
     test('workbench Select Kernel and Run All execute through the real native target and save nbformat output', async ({
         page
     }, testInfo) => {

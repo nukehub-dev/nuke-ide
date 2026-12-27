@@ -285,6 +285,29 @@ class FakeBackend implements NukeNotebookBackendServiceInterface, BackendEvents 
         truncated: false,
         snapshotSequence: 1
     }));
+    readonly getLiveWidgets = vi.fn(async () => ({
+        schemaVersion: 1 as const,
+        ok: true,
+        generation: 1,
+        supported: true,
+        enabled: false,
+        models: []
+    }));
+    readonly setLiveWidgetsEnabled = vi.fn(async (request: { generation: number; enabled: boolean }) => ({
+        schemaVersion: 1 as const,
+        ok: true,
+        generation: request.generation,
+        supported: true,
+        enabled: request.enabled,
+        models: []
+    }));
+    readonly updateLiveWidget = vi.fn(async (request: { generation: number; sequence: number }) => ({
+        schemaVersion: 1 as const,
+        ok: false,
+        generation: request.generation,
+        sequence: request.sequence,
+        applied: false
+    }));
     readonly interrupt = vi.fn(async (_request: SessionActionRequest): Promise<{ ok: boolean; error?: NotebookError }> => ({ ok: true }));
     readonly restart = vi.fn(async (_request: SessionActionRequest) => ({ ok: true, generation: 2 }));
     readonly shutdown = vi.fn(async (_request: SessionActionRequest) => ({ ok: true }));
@@ -563,6 +586,23 @@ describe('NotebookSessionService', () => {
         expect(backend.startSession).toHaveBeenCalledTimes(1);
         expect(backend.executeBatch).toHaveBeenCalledTimes(2);
         expect(executionStateCompleted(harness, uri, 2)).toBe(true);
+    });
+
+    it('keeps failed environment starts out of saved cell output and clears failure on reselection', async () => {
+        const { service, uri, backend, executionState } = makeHarness();
+        backend.startSession.mockResolvedValueOnce({
+            ok: false,
+            error: { code: 'staleTarget', message: 'changed', retryable: false, terminal: false }
+        });
+        const execution = executionState.execution(uri, 1);
+        await service.executeCellsFromKernel(uri, [1], { id: 'kernel-a', target: TARGET_A });
+        expect(execution.completed?.lastRunSuccess).toBe(false);
+        expect(noticeTexts(execution)).toEqual([]);
+        expect(service.getSessionState(uri)?.error?.code).toBe('staleTarget');
+        await service.selectTargetForNotebook(uri, { ...TARGET_A, revision: 'updated' });
+        expect(service.getSessionState(uri)?.status).toBe('stopped');
+        expect(service.getSessionState(uri)?.error).toBeUndefined();
+        expect(backend.executeBatch).not.toHaveBeenCalled();
     });
 
     it('denies execution in an untrusted workspace without spawning a session', async () => {

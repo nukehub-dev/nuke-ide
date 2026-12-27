@@ -49,6 +49,12 @@ vi.mock('@theia/notebook/lib/browser/view/notebook-main-toolbar', () => ({
 vi.mock('@theia/notebook/lib/browser/view/notebook-cell-toolbar-factory', () => ({
     NotebookCellToolbarFactory: class NotebookCellToolbarFactory {}
 }));
+vi.mock('@theia/notebook/lib/browser/view/notebook-markdown-cell-view', () => ({ NotebookMarkdownCellRenderer: class {} }));
+vi.mock('../workbench/cells/notebook-workbench-markdown-renderer', () => ({
+    WorkbenchMarkdownRenderer: class {},
+    SafeClassicMarkdownCellRenderer: class {}
+}));
+vi.mock('./notebook-workbench-editor-widget', () => ({ WorkbenchEditorWidget: class {} }));
 vi.mock('@theia/notebook/lib/browser/view/notebook-code-cell-view', () => ({
     NotebookCodeCellRenderer: class NotebookCodeCellRenderer {}
 }));

@@ -41,8 +41,12 @@ import { randomUUID } from 'crypto';
 import {
     ExecuteBatchRequest,
     ExecuteBatchResult,
+    GetLiveWidgetsRequest,
     InspectVariablesRequest,
     InspectVariablesResult,
+    LiveWidgetIntentRequest,
+    LiveWidgetIntentResult,
+    LiveWidgetsSnapshotResult,
     NotebookInputReplyRequest,
     NukeNotebookBackendServiceInterface,
     NukeNotebookClient,
@@ -56,6 +60,7 @@ import {
     RestartSessionResult,
     SessionActionRequest,
     SessionActionResult,
+    SetLiveWidgetsEnabledRequest,
     StartSessionRequest,
     StartSessionResult,
     NotebookRuntimeInfo
@@ -170,6 +175,18 @@ export class NotebookConnectionService implements NukeNotebookBackendServiceInte
 
     async inspectVariables(request: InspectVariablesRequest): Promise<InspectVariablesResult> {
         return this.supervisor.inspectVariables(this.ownerId, request);
+    }
+
+    async getLiveWidgets(request: GetLiveWidgetsRequest): Promise<LiveWidgetsSnapshotResult> {
+        return this.supervisor.getLiveWidgets(this.ownerId, request);
+    }
+
+    async setLiveWidgetsEnabled(request: SetLiveWidgetsEnabledRequest): Promise<LiveWidgetsSnapshotResult> {
+        return this.supervisor.setLiveWidgetsEnabled(this.ownerId, request);
+    }
+
+    async updateLiveWidget(request: LiveWidgetIntentRequest): Promise<LiveWidgetIntentResult> {
+        return this.supervisor.updateLiveWidget(this.ownerId, request);
     }
 
     async interrupt(request: SessionActionRequest): Promise<SessionActionResult> {

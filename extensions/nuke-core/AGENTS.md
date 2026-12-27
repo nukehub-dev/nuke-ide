@@ -32,6 +32,10 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
 - Nuke Tools uses 16 px section icons, including the flat NukeAI Torus and Notebook/Python codicons, and dims the official
   OpenMC, FESTIM, and OpenFOAM marks. See `docs/dev/tools-sidebar.md`.
 - Commands must already exist in the Theia `CommandRegistry`; the sidebar only invokes them.
+- `src/common/notebook-scene-protocol.ts` and `src/browser/services/notebook-scene-registry.ts` own the optional inline notebook 3D
+  scene provider contract. `NukeNotebookSceneRegistry` collects `NukeNotebookSceneContribution` registrations (zero providers in a
+  bare build), validates provider id/version/mount, and enforces active-scene budgets (2 per editor, 4 application-wide) via slots;
+  providers receive validated mesh/scalar data only and own Three.js scene disposal. No Notebook contract grants file/session access.
 - `src/browser/capabilities/` owns the cross-extension capability contract. Capabilities carry an optional positive
   `version` (default `1`); the registry rejects invalid versions and logs the first duplicate id collision once.
   `NukeCapabilityContext` carries legacy active paths plus bounded UI fields (`activeExtension`, `activeDocument`,
@@ -56,6 +60,8 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   optional `warnings`, advisory `quality`/`qualityReportPath`, and `regionMaterials`/`surfaceRoles` (emitted tag name → CAD
   annotation). nuke-cad writes it, FESTIM receives it; neither imports the other.
 - `src/common/python-target-protocol.ts` + `src/node/services/python-target-resolver.ts`/`python-target-service.ts` own opaque Python target ids/revisions, backend-only launch descriptors with filtered environments, readiness probes and targeted install planning. Frontend RPC methods are `listPythonTargets`, `resolvePythonTarget`, `probeNotebookReadiness`, `prepareTargetedInstall`; never accept an arbitrary executable path from the frontend or reuse fallback detection for user code.
+- Explicit package installs bind Conda/Mamba to the target prefix, uv to the selected Python path and pip to that
+  interpreter. Preserve paths with spaces and distinct venv symlinks. See `docs/dev/service-api.md`.
 - `src/browser/services/environment-picker-model.ts` + `notebook-readiness-picker.ts` own Core's grouped environment pickers and advisory notebook-readiness rows: bounded picker waits, coalesced/cached exact-revision probes, no kernel launches, and no blocking of environment switching. See `docs/dev/service-api.md` and `docs/user/environment-management.md`.
 - `src/browser/services/environment-deletion-registry.ts` owns `NukeEnvironmentDeletionRegistry` and `NukeEnvironmentDeletionParticipant`. Delete flows ask registered consumers for live-work impacts, show the affected work in a **Delete Anyway/Cancel** warning, treat participant errors as unverified impact, and never kill processes. Notebook registers the active-session participant; new consumers register explicitly and remove themselves with the returned disposable.
 - `src/common/nuke-analysis-recipe-protocol.ts` + `src/browser/capabilities/nuke-analysis-recipe-registry.ts` own domain -> notebook analysis recipe contributions. Recipes return reviewed Markdown/code cells and preview metadata only, with optional `resolveArtifact(selection)` mapping one explicitly chosen local file to a validated bounded descriptor (`validateAnalysisArtifactDescriptor`); notebook owns preview/review/insertion and domains own input selection/exports.

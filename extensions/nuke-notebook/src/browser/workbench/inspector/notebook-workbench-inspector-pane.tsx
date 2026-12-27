@@ -57,6 +57,8 @@ import {
     variableCountLabel
 } from './notebook-workbench-variables-model';
 import { WorkbenchVariableDetail } from './notebook-workbench-variable-detail';
+import { NotebookTableView } from '../../results/notebook-table-view';
+import { canInspectVariableAsTable, inspectedVariableDetailToTable } from '../../results/notebook-dataframe-inspector';
 import type { InspectedVariableDetail } from '../../../common/nuke-notebook-protocol';
 import type { PinResult } from '../../results/notebook-results-pins';
 import type { PinnedResult } from '../../results/notebook-results-pins';
@@ -176,6 +178,7 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
     const [variableDetailName, setVariableDetailName] = React.useState<string | undefined>(undefined);
     const [variableDetailPending, setVariableDetailPending] = React.useState(false);
     const [variableDetailFeedback, setVariableDetailFeedback] = React.useState<string | undefined>(undefined);
+    const [variableTableOpen, setVariableTableOpen] = React.useState(false);
     const [now, setNow] = React.useState(() => Date.now());
 
     const tabListRef = React.useRef<HTMLDivElement>(null);
@@ -469,6 +472,7 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
                         }
                       : {}),
                   session: sessionStateRaw.session,
+                  targetConfirmed: sessionStateRaw.targetConfirmed,
                   error: sessionStateRaw.error,
                   startedAt: sessionStateRaw.startedAt,
                   activeCellHandles: [...active],
@@ -1208,6 +1212,7 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
                 }
                 if (result.ok && result.detail) {
                     setVariableDetail(result.detail);
+                    setVariableTableOpen(false);
                 } else {
                     setVariableDetail(undefined);
                     setVariableDetailFeedback(result.error?.message ?? `Could not inspect ${name}. Refresh the snapshot.`);
@@ -1369,6 +1374,53 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
                                             detail={variableDetail}
                                         />
                                     )}
+                                    {variableDetail &&
+                                        !variableDetailPending &&
+                                        canInspectVariableAsTable(variableDetail) &&
+                                        (() => {
+                                            const projected = inspectedVariableDetailToTable(variableDetail, {
+                                                inspectedAt: snapshot.inspectedAt,
+                                                stale: snapshot.stale,
+                                                ...(snapshot.staleReason ? { staleReason: snapshot.staleReason } : {}),
+                                                snapshotSequence: snapshot.snapshotSequence,
+                                                ...(snapshot.targetDisplayName ? { targetDisplayName: snapshot.targetDisplayName } : {}),
+                                                generation: snapshot.generation
+                                            });
+                                            return (
+                                                <div className="nuke-notebook-workbench-inspector-variable-table-action">
+                                                    <button
+                                                        type="button"
+                                                        className="nuke-notebook-workbench-inspector-action"
+                                                        aria-expanded={variableTableOpen}
+                                                        onClick={() => setVariableTableOpen((open) => !open)}
+                                                    >
+                                                        {variableTableOpen ? 'Hide table' : 'Inspect as table'}
+                                                    </button>
+                                                    {variableTableOpen &&
+                                                        (projected.ok ? (
+                                                            <div className="nuke-notebook-workbench-inspector-variable-grid">
+                                                                <NotebookTableView
+                                                                    table={projected.table}
+                                                                    identityKey={`${variableDetail.name}:${snapshot.snapshotSequence}`}
+                                                                    caption={`Live snapshot of ${variableDetail.name}`}
+                                                                    compact
+                                                                    onReturnToCell={() => context.focusNotebook?.()}
+                                                                    onOpenInResults={() => {
+                                                                        void context.commandRegistry.executeCommand(
+                                                                            'nuke.notebook.toggleResults'
+                                                                        );
+                                                                    }}
+                                                                    onNotice={(message) => setVariableFeedback(message)}
+                                                                />
+                                                            </div>
+                                                        ) : (
+                                                            <p className="nuke-notebook-workbench-inspector-note" role="note">
+                                                                {projected.reason}
+                                                            </p>
+                                                        ))}
+                                                </div>
+                                            );
+                                        })()}
                                 </div>
                             )}
                             <p className="nuke-notebook-workbench-inspector-note">
@@ -1643,6 +1695,14 @@ function resultKindIcon(projection: ResultOutputProjection): string {
             return 'codicon-table';
         case 'image':
             return 'codicon-file-media';
+        case 'animation':
+            return 'codicon-play-circle';
+        case 'plotly':
+            return projection.figure.is3d ? 'codicon-globe' : 'codicon-graph-line';
+        case 'mesh':
+            return 'codicon-globe';
+        case 'widget':
+            return 'codicon-debug-disconnect';
         case 'json':
             return 'codicon-json';
         case 'placeholder':

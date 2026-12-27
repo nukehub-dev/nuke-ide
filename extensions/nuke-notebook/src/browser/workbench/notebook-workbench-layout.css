@@ -249,3 +249,10 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
     --nuke-workbench-pane-background: color-mix(in srgb, var(--theia-sideBar-background, #1e1e1e) 92%, var(--theia-editor-background) 8%);
     --nuke-workbench-active-wash: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
 }
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-scroll-container.nuke-notebook-native-scroll {
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+}

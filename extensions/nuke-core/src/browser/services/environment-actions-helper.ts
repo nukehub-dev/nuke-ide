@@ -42,6 +42,7 @@ import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import URI from '@theia/core/lib/common/uri';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
+import { TerminalWatcher } from '@theia/terminal/lib/common/terminal-watcher';
 import { TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { NukeCoreService } from './nuke-core-service';
 import { formatEnvironmentDeletionInquiry, NukeEnvironmentDeletionRegistry } from './environment-deletion-registry';
@@ -71,6 +72,9 @@ import { NukeEnvironment, PackageDependency } from '../../common/nuke-core-proto
 export class EnvironmentActionsHelper {
     @inject(TerminalService)
     protected readonly terminalService: TerminalService;
+
+    @inject(TerminalWatcher)
+    protected readonly terminalWatcher: TerminalWatcher;
 
     @inject(QuickPickService)
     protected readonly quickPick: QuickPickService;
@@ -328,6 +332,62 @@ export class EnvironmentActionsHelper {
         }
         // No exit status recorded (user likely closed terminal manually) — assume OK
         return true;
+    }
+
+    /** Run the approved installer as the terminal process so its exit triggers a readiness check.
+     * An interactive shell stays open after executeCommand and never reports the installer's exit.
+     */
+    async runInstallerInTerminal(options: { title: string; cwd: string; args: string[] }): Promise<boolean> {
+        const [executable, ...args] = options.args;
+        if (!executable) return false;
+        const terminal = await this.terminalService.newTerminal({
+            title: options.title,
+            cwd: options.cwd,
+            shellPath: executable,
+            shellArgs: args,
+            isTransient: true
+        });
+        // The backend can report an exit before start() has returned the terminal id.
+        const earlyExits = new Map<number, boolean>();
+        let id: number | undefined;
+        let settle!: (success: boolean) => void;
+        const completion = new Promise<boolean>((resolve) => {
+            settle = resolve;
+        });
+        const finish = (terminalId: number, success: boolean) => {
+            if (id === undefined) earlyExits.set(terminalId, success);
+            else if (id === terminalId) settle(success);
+        };
+        const exit = this.terminalWatcher.onTerminalExit((event) => finish(event.terminalId, event.code === 0));
+        const error = this.terminalWatcher.onTerminalError((event) => finish(event.terminalId, false));
+        const closed = terminal.onTerminalDidClose(() => settle(terminal.exitStatus?.code === 0));
+        try {
+            id = await terminal.start();
+            const early = earlyExits.get(id);
+            if (early !== undefined) return early;
+            // A cached install can exit during xterm's first layout. Avoid flashing
+            // a terminal or attaching its viewport to an already disposed process.
+            const reveal = setTimeout(() => {
+                if (!terminal.isDisposed && !terminal.exitStatus) {
+                    void this.terminalService.open(terminal, { mode: 'reveal' }).catch(() => {
+                        if (!terminal.isDisposed) terminal.dispose();
+                        settle(false);
+                    });
+                }
+            }, 400);
+            try {
+                return await completion;
+            } finally {
+                clearTimeout(reveal);
+            }
+        } catch (cause) {
+            terminal.dispose();
+            throw cause;
+        } finally {
+            exit.dispose();
+            error.dispose();
+            closed.dispose();
+        }
     }
 
     /**

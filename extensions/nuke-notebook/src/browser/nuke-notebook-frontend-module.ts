@@ -87,6 +87,7 @@ import { NotebookAnalysisReviewDialogAdapter } from './analysis/notebook-analysi
 import { NotebookPromptActionContribution } from './ai/notebook-prompt-actions';
 import { NotebookEnvironmentDeletionParticipant } from './ux/notebook-environment-deletion-participant';
 import { NotebookWorkbenchRegistry } from './workbench/notebook-workbench-registry';
+import { NotebookMarkdownImageService } from './workbench/cells/notebook-markdown-image-service';
 
 export default new ContainerModule(
     (bind: interfaces.Bind, unbind: interfaces.Unbind, isBound: interfaces.IsBound, rebind: interfaces.Rebind) => {
@@ -104,6 +105,7 @@ export default new ContainerModule(
         bind(NotebookSessionService).toSelf().inSingletonScope();
         bind(NotebookKernelController).toSelf().inSingletonScope();
         bind(NotebookWorkbenchRegistry).toSelf().inSingletonScope();
+        bind(NotebookMarkdownImageService).toSelf().inSingletonScope();
 
         // Use the guarded save path only for standard notebook models.
         rebind(NotebookModelFactory).toFactory((ctx) => (props: NotebookModelProps) => {

@@ -36,6 +36,9 @@ is registered separately by `NotebookAnalysisCommandContribution` (see
 
 ## Environment picker and readiness
 
+A pending kernel selection belongs to one model. If Run requests the same picker during
+registration, await that selection and recheck the active model before running.
+
 `src/browser/ux/notebook-environment-picker-model.ts` is the pure picker model:
 
 - Rows are deduplicated by opaque target id and ordered: workspace/Core-selected target, previous
@@ -56,44 +59,44 @@ is registered separately by `NotebookAnalysisCommandContribution` (see
 native notebook execution route. There is no compatibility provider fallback; when the native runtime
 is not ready, the commands explain the readiness error and the notebook remains editable.
 
-`Choose Notebook Environment` resolves the active notebook first. Selecting a `ready` target calls
-`NotebookSessionService.selectTargetForNotebook(uri, target, { confirmSwitch: liveSessionExists })`.
-When a live session exists and the target differs, a confirmation picker explicitly warns that
-variables will be lost; dismissal keeps the old target. A rejected service result is shown with its
-bounded `NotebookError.message` and does not change the binding.
+`Choose Notebook Environment` resolves the selected notebook and asks before switching a live
+session. Dismissal keeps the old binding. Before binding a ready selection, match both id and
+revision against `NotebookKernelController.getKernelForTarget`. Refresh stale registrations and
+reject a remaining mismatch or a replaced model. Bind once through `selectKernelForNotebook`,
+which delegates to `NotebookSessionService.selectTargetForNotebook` before selecting Theia's kernel.
 
-Non-ready targets explain the target path and reason, then offer `Choose another environment` and
-`Cancel`. `needsInstall` additionally offers `Install notebook support`; `unsupported` and
-`unavailable` do not. Nothing is switched or started on cancellation. When a `needsInstall` install
-finishes and the target reports `ready`, the picker continues selecting that target (including live
-switch confirmation).
-
-After a successful selection, the contribution synchronizes Theia's kernel binding through
-`NotebookKernelController.refreshKernels()`/`getKernelForTarget()` and
-`selectKernelForNotebook(kernel, model, { confirmSwitch: true })` when a kernel is registered. The
-controller's public option is `confirmSwitch`, not an `explicit` flag.
+Non-ready targets offer **Choose another environment** and **Cancel**. Only `needsInstall`
+offers **Install notebook support**. A successful probe of the original revision resumes the
+selection flow, including live switch confirmation. Changed revisions require a fresh choice.
 
 ## Install notebook support
 
 `src/browser/ux/notebook-install-preview.ts` formats the confirmation preview and request key. The
-preview names the exact target path, required packages, missing packages, skipped conda-only entries,
+preview shows the target, its path for duplicate names, required and missing packages, skipped conda-only entries,
 and each ordered command with its package manager derived from the Core command label (`conda`/`mamba`
 or `pip`/`uv`) with command-shape fallback.
 
 `Install Notebook Support` uses the live notebook target when present, otherwise the workspace-selected
 target. It calls `NotebookSessionService.prepareInstall(target)` and requires explicit confirmation of
-the preview. A plan error or empty command list shows a bounded error and keeps the notebook editable.
-Commands run sequentially in live terminals through `EnvironmentActionsHelper.runCommandInTerminal`,
+the preview. `notebook-install-dialog.tsx` uses a shared `NukeDialog` with initial focus on Cancel,
+read-only package details and expandable commands. Show a single list when all required packages
+are missing. Only **Install in terminal** authorizes execution. Never wait for a status notification
+to be dismissed before binding a ready kernel or letting the user retry.
+Resolve the target again after confirmation and refuse an unavailable or changed revision. If there
+are no commands, report already-installed support only after a fresh ready probe with no missing or
+skipped packages. Otherwise report the bounded plan error.
+Commands run sequentially in live terminals through `EnvironmentActionsHelper.runInstallerInTerminal`,
 with arguments parsed by `EnvironmentActionsHelper.parseCommandString` (no shell concatenation).
 Concurrent installs with the same `target id + revision + commands` request key are suppressed until
-the first finishes. After terminal completion or failure (and never on confirmation cancel), the exact
+the first finishes. After a successful command that changes the target revision, invalidate cached
+readiness and reopen selection. Otherwise after terminal completion or failure, the exact
 target is re-probed with `getTargetReadiness(target, { force: true })`, its cached readiness is
 invalidated with `invalidateTargetReadiness(target)`, and the result is reported. There is no fallback
 to another environment, automatic retry loop, or auto-upgrade.
 
-`EnvironmentActionsHelper.runCommandInTerminal` returns `false` on a non-zero exit code and `true`
-when no exit status is recorded (including a user-closed terminal); notifications therefore report
-"failed or was cancelled" and point to the terminal.
+The approved installer runs directly as the transient terminal process. Observe that terminal's
+exit, including a fast exit during startup, and release listeners on completion or cancellation.
+Only exit code zero indicates success. The subsequent readiness probe verifies package availability.
 
 ## New notebook and active context
 
@@ -235,8 +238,8 @@ the stock toolbar for that editor.
 
 `nuke-notebook-frontend-module.ts` rebinds Theia's `NotebookEditorWidgetContainerFactory` and mirrors
 the installed factory: for `jupyter-notebook` editors in Workbench mode it binds
-`NotebookWorkbenchContext` and rebinds `NotebookMainToolbarRenderer`, `NotebookCellToolbarFactory`
-and `NotebookCodeCellRenderer` inside the per-editor child container before resolving
+`NotebookWorkbenchContext` and rebinds `NotebookMainToolbarRenderer`, `NotebookCellToolbarFactory`,
+`NotebookCodeCellRenderer`, `NotebookMarkdownCellRenderer` and the editor widget inside the per-editor child container before resolving
 `NotebookEditorWidget` once, and registers the editor in the singleton `NotebookWorkbenchRegistry`
 for command routing (`Toggle Notebook Outline`, inspector tab opening). Every other notebook type and
 Classic resolve the stock widget untouched, so widget identity, the model/serializer, Save As,
@@ -357,9 +360,38 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
 - `workbench/outputs/` renders inline projection views: genuine chart titles plus Plot/Table/Pin
   controls, bounded local SVG charts (existing chart viewport/sampling/keyboard sample inspection),
   chart-to-table switching through `chartToTable` with honest preview/row counts, host table view,
-  passive text/stream/error/image/JSON rendering, collapsed-output affordance and inert placeholder
-  with **Show in Results** for unsupported/untrusted MIME. View-only actions never mutate the notebook;
-  trust changes re-project outputs; Plot/Table toggles never rerun code.
+  passive text/stream/error/JSON rendering, collapsed-output affordance and inert placeholder
+  with **Show in Results** for unsupported/untrusted MIME. Inline images use the shared
+  `NotebookImageView` card and inspection dialog; advanced Plotly figures use `NotebookPlotlyHost`
+  (explicit Interact for 3D/frames, explicit Wheel zoom toggle for 2D, host toolbar, focus-trapped
+  full view with focus return, frame playback, poster fallback, WebGL slot release on failure); GIF/WebP
+  animation uses `NotebookAnimationView` (paused poster, explicit Play, bounded decoder/cache,
+  reduced-motion/hidden pause); portable meshes use `NotebookMeshView` (fallback + explicit
+  activation, optional Visualizer provider, scene budgets); saved widgets use
+  `NotebookPassiveWidgetView`; live widget controls appear only in the active originating cell after
+  explicit **Enable live controls** with passive mirrors elsewhere (Results mirrors current values
+  read-only) and never create hidden kernel executions. Widths at 720/520/320 px, 200% zoom, theme tokens, forced colors and reduced motion
+  follow the shared responsive rules without hover height shifts or a second notebook scroller.
+  View-only actions never mutate the notebook; trust changes re-project outputs; Plot/Table toggles
+  never rerun code.
+- `editor/notebook-workbench-editor-widget.tsx` replaces the Theia 1.78 PerfectScrollbar wrapper
+  with a native scrolling element. Forward scroll events to the viewport service and preserve
+  the original cell list. Delegate add-cell and find hints to the shared tooltip within this editor.
+- `workbench/cells/notebook-workbench-markdown-renderer.tsx` keeps Theia's rendered view and
+  find behavior. During editing, formatting applies one Monaco edit with undo stops. The optional
+  debounced, inert preview disables trusted HTML and disposes previous renders and subscriptions;
+  container width determines side-by-side or stacked layout. Read mode and live preview share
+  `NotebookMarkdownImageCellRuntime`, which neutralizes image Markdown before DOM and mounts
+  validated `NotebookImageView` cards (attachments, bounded data URIs, trusted workspace-relative
+  files) or inert alt/Retry fallbacks. The **Image** toolbar button (beside **Link**) opens the
+  accessible review dialog; focused editor paste/drop use the same embed review path, and one
+  grouped Replace edit preserves source/metadata Undo. See
+  [Files, saving and trust](files-and-trust.md#markdown-image-trust-and-editing).
+- `workbench/cells/notebook-markdown-math.ts` protects inline and display equations from Markdown
+  parsing, skips fenced and inline code, then typesets only text nodes with local KaTeX and MathML.
+  Both views use `trust: false`, bounded expansion and sizing, and literal fallback on parse errors.
+  Limit scanning to 65,536 UTF-16 units per cell, 48 formulas and 2,048 units per formula.
+  The notebook model, serializer and code output MIME handlers stay unchanged.
 - `notebook-workbench-cell-toolbar-factory.tsx` keeps stock menu fidelity, real accessible buttons,
   shared Tooltip, roving focus, local accessible menus, compact overflow and stock menu
   visibility/args/contributions. The contextual action group lives in the reserved card rail below
@@ -369,7 +401,8 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   output-collapse/Show in Results keep their safe grouped undoable edits and disabled reasons.
   Menus portal into the editor container so they paint above the embedded panes. The persistent
   trigger and both local menus reuse `notebook-workbench-cell-model.ts` pure menu/layout/edit helpers
-  and tests.
+  and tests. Reserve the trigger height during hover and selection. Omit empty stock More submenus
+  and label populated ones **Extension actions**.
 - `notebook-workbench-cells.css` and the Workbench output CSS are scoped under
   `.theia-notebook-main-container.nuke-notebook-workbench-layout` (set synchronously by the shell) so
   Classic is unaffected without expensive `:has()` ancestor selectors on every cell rule. They own

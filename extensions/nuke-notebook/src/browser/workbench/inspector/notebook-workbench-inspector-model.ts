@@ -37,6 +37,7 @@
  * @module nuke-notebook/browser/workbench/inspector
  */
 
+import { restartDisabledReason } from '../../ux/notebook-restart';
 import type { ParsedChart } from '../../results/notebook-chart-table';
 import type { PinnedResult } from '../../results/notebook-results-pins';
 import type { NotebookOutputRecord, ResultItemRef, ResultOutputProjection } from '../../results/notebook-results-service';
@@ -263,6 +264,14 @@ export function describeProjectionKindShort(projection: ResultOutputProjection):
             return 'JSON';
         case 'image':
             return 'Image';
+        case 'animation':
+            return 'Animation';
+        case 'plotly':
+            return projection.figure.is3d ? '3D figure' : 'Figure';
+        case 'mesh':
+            return '3D mesh';
+        case 'widget':
+            return 'Saved widget';
         case 'placeholder':
             return 'Output';
     }
@@ -287,6 +296,14 @@ export function describeOutputKind(projection: ResultOutputProjection): string {
             return 'JSON';
         case 'image':
             return `Image · ${projection.width}×${projection.height}`;
+        case 'animation':
+            return `Animation · ${projection.animation.frameCount} frames`;
+        case 'plotly':
+            return `${projection.figure.is3d ? '3D figure' : projection.figure.hasFrames ? 'Animated figure' : 'Figure'} · ${projection.figure.traceCount} traces`;
+        case 'mesh':
+            return `3D mesh · ${projection.mesh.vertexCount} vertices`;
+        case 'widget':
+            return `Saved widget · disconnected (${projection.widget.modelName})`;
         case 'placeholder':
             return `Placeholder · ${projection.reason}`;
     }
@@ -432,6 +449,50 @@ export function summarizeProjection(projection: ResultOutputProjection): Project
                 detail: `${projection.width}×${projection.height} px · ${projection.mime}`,
                 compactLabel: `${projection.width}×${projection.height} image`
             };
+        case 'animation': {
+            const detail = `${projection.animation.frameCount} frames · ${projection.animation.width}×${projection.animation.height} px · ${(projection.animation.totalDurationMs / 1000).toFixed(3)} s · opens paused`;
+            return {
+                kind: 'text',
+                title,
+                preview: detail,
+                truncated: false,
+                detail: 'Saved bounded animation',
+                compactLabel: `${projection.animation.frameCount}-frame animation`
+            };
+        }
+        case 'plotly': {
+            const detail = `${projection.figure.is3d ? '3D' : projection.figure.hasFrames ? `${projection.figure.frameCount}-frame` : '2D'} Plotly figure · ${projection.figure.traceCount} traces · ${projection.figure.summaryLines.slice(0, 2).join(' · ')}`;
+            return {
+                kind: 'text',
+                title,
+                preview: detail,
+                truncated: false,
+                detail: projection.figure.is3d || projection.figure.hasFrames ? 'Explicit activation required' : 'Local Plotly view',
+                compactLabel: `${projection.figure.traceCount}-trace ${projection.figure.is3d ? '3D figure' : 'figure'}`
+            };
+        }
+        case 'mesh': {
+            const detail = `${projection.mesh.vertexCount} vertices · ${projection.mesh.triangleCount} triangles · ${projection.mesh.fields.length} fields · activation required`;
+            return {
+                kind: 'text',
+                title,
+                preview: detail,
+                truncated: false,
+                detail: 'Portable inline mesh data',
+                compactLabel: `${projection.mesh.vertexCount} vertices · ${projection.mesh.triangleCount} triangles`
+            };
+        }
+        case 'widget': {
+            const detail = `${projection.widget.modelName} · saved state only (disconnected)`;
+            return {
+                kind: 'text',
+                title,
+                preview: detail,
+                truncated: false,
+                detail: 'Saved widget · disconnected',
+                compactLabel: `Saved widget · ${projection.widget.modelName}`
+            };
+        }
         case 'placeholder':
             return {
                 kind: 'placeholder',
@@ -652,6 +713,7 @@ export function describeOutputOrigin(record: Pick<NotebookOutputRecord, 'cellLab
 export type KernelStatusTone = 'idle' | 'running' | 'starting' | 'failed' | 'disconnected' | 'none';
 
 export interface InspectorSessionStateLike {
+    readonly targetConfirmed?: boolean;
     readonly status?: string;
     readonly target?: {
         readonly displayName?: string;
@@ -842,7 +904,7 @@ export function buildKernelLifecycleActions(input: {
         kernel.statusTone === 'starting' ||
         kernel.statusTone === 'running' ||
         (kernel.statusTone === 'idle' && kernel.live);
-    const canRestart = commandAvailable(INSPECTOR_COMMANDS.restart) && (hasLiveSession || kernel.hasTarget);
+    const canRestart = commandAvailable(INSPECTOR_COMMANDS.restart) && !restartDisabledReason(sessionState);
     const canShutdown = commandAvailable(INSPECTOR_COMMANDS.shutdown) && hasLiveSession;
     const canInterrupt =
         commandAvailable(INSPECTOR_COMMANDS.interrupt) && (kernel.statusTone === 'running' || kernel.activeCellHandles.length > 0);
@@ -851,7 +913,7 @@ export function buildKernelLifecycleActions(input: {
         ? 'Restart is unavailable in this build.'
         : canRestart
           ? undefined
-          : 'No kernel session to restart.';
+          : restartDisabledReason(sessionState);
     const shutdownReason = !commandAvailable(INSPECTOR_COMMANDS.shutdown)
         ? 'Shutdown is unavailable in this build.'
         : canShutdown

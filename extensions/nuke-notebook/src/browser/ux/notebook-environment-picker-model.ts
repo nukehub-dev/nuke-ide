@@ -343,13 +343,13 @@ function createRow(
     if (flags.isCurrent) {
         detailParts.push('Current notebook environment');
     }
-    if (flags.isPrevious) {
+    if (flags.isPrevious && !flags.isCurrent) {
         detailParts.push('Previous notebook choice');
     }
-    if (readinessDetail) {
+    if (readinessDetail && !readinessText.includes(readinessDetail)) {
         detailParts.push(readinessDetail);
     }
-    if (missingPackages) {
+    if (missingPackages && !readinessDetail?.includes(`Missing packages: ${missingPackages}`)) {
         detailParts.push(`Missing packages: ${missingPackages}`);
     }
     return {
