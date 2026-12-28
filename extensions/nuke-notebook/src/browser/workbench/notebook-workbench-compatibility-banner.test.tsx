@@ -74,7 +74,7 @@ describe('notebook compatibility guidance', () => {
         const guidance = detectNotebookCompatibilityGuidance(WIDGET_NOTEBOOK);
         expect(guidance[0]).toMatchObject({
             kind: 'interactive-widgets',
-            detail: expect.stringContaining('safe text fallback')
+            detail: expect.stringContaining('disconnected summary')
         });
         expect(render(WIDGET_NOTEBOOK)).toContain('Open in JupyterLab');
         const untitled = { ...WIDGET_NOTEBOOK, uri: { toString: () => 'untitled:/Untitled-notebook-1.ipynb' } };

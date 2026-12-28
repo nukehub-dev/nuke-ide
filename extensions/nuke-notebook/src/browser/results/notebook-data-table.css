@@ -1,0 +1,250 @@
+/* Data table view additions: dock sticky header, sticky index, source/scope,
+ * focused-cell detail, explicit export scopes and preview-plot controls. */
+
+.nuke-notebook-table-view {
+    container-type: inline-size;
+}
+
+.nuke-notebook-table-view:not(.compact) .nuke-notebook-table-scroll {
+    max-height: min(60vh, 480px);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.nuke-notebook-table-view .nuke-notebook-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.nuke-notebook-table-view .nuke-notebook-table {
+    width: max-content;
+    min-width: 100%;
+    max-width: none;
+}
+
+.nuke-notebook-table-view .nuke-notebook-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.nuke-notebook-table-view .nuke-notebook-table .nuke-notebook-table-index {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--theia-editor-background, var(--theia-background));
+    box-shadow: 1px 0 0 var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+}
+
+.nuke-notebook-table-view .nuke-notebook-table thead th.nuke-notebook-table-index {
+    z-index: 3;
+    background: var(--theia-sideBarSectionHeader-background, var(--theia-editorWidget-background));
+}
+
+.nuke-notebook-table-view .nuke-notebook-table-cell {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.nuke-notebook-table-view .nuke-notebook-table-cell.unavailable {
+    color: var(--theia-editorWarning-foreground, var(--theia-descriptionForeground));
+    font-style: italic;
+}
+
+.nuke-notebook-table-view .nuke-notebook-table-sort:disabled {
+    cursor: not-allowed;
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-table-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin: 0;
+    color: var(--theia-foreground);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-table-source-badge {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 999px;
+    padding: 0 6px;
+    background: var(--theia-sideBar-background, transparent);
+    color: var(--theia-descriptionForeground);
+    font-size: 0.82em;
+    line-height: 1.5;
+    white-space: normal;
+}
+
+.nuke-notebook-table-source-badge.live {
+    border-color: var(--theia-focusBorder, var(--theia-charts-blue, #3794ff));
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-table-snapshot-time {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.85em;
+}
+
+.nuke-notebook-table-stale {
+    margin: 0;
+    color: var(--theia-editorWarning-foreground, var(--theia-descriptionForeground));
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-table-range {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.88em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-table-warnings {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--theia-editorWarning-foreground, var(--theia-descriptionForeground));
+    font-size: 0.88em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-table-export-scope,
+.nuke-notebook-table-plot label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.88em;
+    white-space: nowrap;
+}
+
+.nuke-notebook-table-export-scope select,
+.nuke-notebook-table-plot select {
+    box-sizing: border-box;
+    max-width: 180px;
+    min-width: 0;
+    border: 1px solid var(--theia-input-border, var(--theia-panel-border));
+    border-radius: 3px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    padding: 2px 4px;
+    font: inherit;
+}
+
+.nuke-notebook-table-export-scope select:focus-visible,
+.nuke-notebook-table-plot select:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.nuke-notebook-table-plot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+    background: var(--theia-sideBar-background, transparent);
+}
+
+.nuke-notebook-table-plot-label {
+    color: var(--theia-foreground);
+    font-size: 0.88em;
+    font-weight: 600;
+}
+
+.nuke-notebook-table-plot-note {
+    color: var(--theia-descriptionForeground);
+    font-size: 0.82em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-table-focus {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--theia-panel-border, var(--theia-sideBarSectionHeader-border));
+    border-radius: 4px;
+    background: var(--theia-sideBar-background, transparent);
+    color: var(--theia-foreground);
+    font-size: 0.88em;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.nuke-notebook-table-focus-label {
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-table-focus-value {
+    font-family: var(--theia-code-font-family, monospace);
+}
+
+.nuke-notebook-table-focus-empty {
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-notebook-table-view .nuke-notebook-link-button {
+    min-width: 0;
+    white-space: normal;
+}
+
+@container (max-width: 420px) {
+    .nuke-notebook-table-view .nuke-notebook-table-toolbar {
+        align-items: stretch;
+    }
+
+    .nuke-notebook-table-view .nuke-notebook-table-search {
+        flex-basis: 100%;
+    }
+
+    .nuke-notebook-table-view .nuke-notebook-table-actions {
+        width: 100%;
+    }
+
+    .nuke-notebook-table-view .nuke-notebook-table-export-scope,
+    .nuke-notebook-table-view .nuke-notebook-table-plot label {
+        flex: 1 1 100%;
+        white-space: normal;
+    }
+
+    .nuke-notebook-table-view .nuke-notebook-table-export-scope select,
+    .nuke-notebook-table-view .nuke-notebook-table-plot select {
+        flex: 1 1 auto;
+        max-width: 100%;
+    }
+}
+
+@media (forced-colors: active) {
+    .nuke-notebook-table-view .nuke-notebook-table .nuke-notebook-table-index,
+    .nuke-notebook-table-view .nuke-notebook-table thead th,
+    .nuke-notebook-table-view .nuke-notebook-table-cell.selected {
+        forced-color-adjust: none;
+        background: Canvas;
+        color: CanvasText;
+    }
+
+    .nuke-notebook-table-view .nuke-notebook-table-cell.selected {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-notebook-table-view,
+    .nuke-notebook-table-view * {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+    }
+}

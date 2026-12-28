@@ -48,6 +48,29 @@ function createFakeBackend() {
             truncated: false,
             snapshotSequence: 1
         })),
+        getLiveWidgets: vi.fn(async () => ({
+            schemaVersion: 1 as const,
+            ok: true,
+            generation: 1,
+            supported: true,
+            enabled: false,
+            models: []
+        })),
+        setLiveWidgetsEnabled: vi.fn(async () => ({
+            schemaVersion: 1 as const,
+            ok: true,
+            generation: 1,
+            supported: true,
+            enabled: false,
+            models: []
+        })),
+        updateLiveWidget: vi.fn(async () => ({
+            schemaVersion: 1 as const,
+            ok: false,
+            generation: 1,
+            sequence: 0,
+            applied: false
+        })),
         interrupt: vi.fn(async (_request: SessionActionRequest) => ({ ok: true })),
         restart: vi.fn(async (_request: SessionActionRequest) => ({ ok: true, generation: 2 })),
         shutdown: vi.fn(async (_request: SessionActionRequest) => ({ ok: true })),

@@ -800,6 +800,16 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
             let enabled = true;
             let toggled: boolean | undefined;
             if (CompoundMenuNode.is(menuNode)) {
+                if (menuNode.id === 'more') {
+                    // Theia always registers this group, even when its linked submenu has no actions.
+                    const hasAction = (group: CompoundMenuNode, path: string[]): boolean =>
+                        group.children.some((child) => {
+                            const childPath = [...path, child.id];
+                            if (!child.isVisible(childPath, cellContext, context, ...args)) return false;
+                            return CompoundMenuNode.is(child) ? hasAction(child, childPath) : CommandMenu.is(child);
+                        });
+                    if (!hasAction(menuNode, itemPath)) continue;
+                }
                 kind = 'submenu';
             } else if (CommandMenu.is(menuNode)) {
                 kind = 'command';
@@ -812,7 +822,7 @@ export class WorkbenchNotebookCellToolbarFactory extends NotebookCellToolbarFact
             entries.push(
                 mapStockCellMenuEntry({
                     id: menuNode.id,
-                    label: menuNode.label,
+                    label: kind === 'submenu' && menuNode.id === 'more' ? 'Extension actions' : menuNode.label,
                     icon: menuNode.icon,
                     kind,
                     menuPath: itemPath,

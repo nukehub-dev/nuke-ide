@@ -1,0 +1,198 @@
+/*
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE. SPDX-License-Identifier: BSD-2-Clause
+ */
+
+/* Saved widget summaries: visibly disconnected, all controls disabled. */
+
+.nuke-notebook-saved-widget {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 8px 10px;
+    border: 1px dashed var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--theia-editorWidget-background, var(--theia-editor-background)) 70%, transparent);
+    color: var(--theia-foreground);
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.nuke-notebook-saved-widget *,
+.nuke-notebook-saved-widget *::before,
+.nuke-notebook-saved-widget *::after {
+    box-sizing: border-box;
+}
+
+.nuke-notebook-saved-widget-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.nuke-notebook-saved-widget-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 999px;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.nuke-notebook-saved-widget-model {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.nuke-notebook-saved-widget-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+}
+
+.nuke-notebook-saved-widget-link {
+    appearance: none;
+    min-height: 24px;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-textLink-foreground, var(--theia-foreground));
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-saved-widget-link:hover {
+    background: var(--theia-list-hoverBackground, var(--theia-editorWidget-background));
+    border-color: var(--theia-panel-border, transparent);
+}
+
+.nuke-notebook-saved-widget-link:focus-visible,
+.nuke-notebook-saved-widget input:focus-visible,
+.nuke-notebook-saved-widget select:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-saved-widget-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+}
+
+.nuke-notebook-saved-widget-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-saved-widget-label input[type='range'],
+.nuke-notebook-saved-widget-label select {
+    max-width: min(280px, 100%);
+    min-width: 0;
+    opacity: 0.72;
+}
+
+.nuke-notebook-saved-widget-checkbox {
+    gap: 6px;
+}
+
+.nuke-notebook-saved-widget-value {
+    min-width: 32px;
+    padding: 1px 6px;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 4px;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.nuke-notebook-saved-widget-button {
+    appearance: none;
+    min-height: 26px;
+    padding: 3px 10px;
+    border: 1px solid var(--theia-panel-border, var(--theia-button-border));
+    border-radius: 4px;
+    background: var(--theia-button-secondaryBackground, var(--theia-button-background));
+    color: var(--theia-button-secondaryForeground, var(--theia-button-foreground));
+    font: inherit;
+    opacity: 0.7;
+    cursor: not-allowed;
+}
+
+.nuke-notebook-saved-widget-summary,
+.nuke-notebook-saved-widget-meta {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+@container (max-width: 420px) {
+    .nuke-notebook-saved-widget-actions {
+        margin-left: 0;
+    }
+
+    .nuke-notebook-saved-widget-model {
+        display: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .nuke-notebook-saved-widget,
+    .nuke-notebook-saved-widget-badge,
+    .nuke-notebook-saved-widget-value,
+    .nuke-notebook-saved-widget-button {
+        border: 1px solid CanvasText;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-notebook-saved-widget * {
+        animation: none !important;
+        transition: none !important;
+    }
+}

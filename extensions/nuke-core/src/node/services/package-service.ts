@@ -61,7 +61,14 @@ import { UvResolver } from './environment/utils/uv-resolver';
 import { getPythonInfo } from './environment/utils/python-info';
 import { EnvironmentService } from './environment/environment-service';
 import { CondaProvider } from './environment/providers/conda-provider';
+import { inferEnvironmentRoot } from './python-target-resolver';
 import { buildDependencyInstallPlan } from './dependency-install-planner';
+
+// The frontend terminal argument parser groups double-quoted paths, including spaces.
+function quoteInstallPath(value: string): string {
+    if (/["\r\n]/.test(value)) throw new Error('The selected Python path cannot be represented in an install command.');
+    return `"${value}"`;
+}
 
 @injectable()
 export class PackageService {
@@ -84,14 +91,14 @@ export class PackageService {
      * @returns A promise resolving to an object with:
      *   - `command`: The fully-formed shell command string ready to execute
      *   - `cwd`: The working directory in which the command should run
-     * @throws Never throws; missing inputs fall back to sensible defaults
+     * @throws When the target path cannot be safely represented in the terminal command
      * @see {@link CondaResolver.getBestCommand}
      * @see {@link UvResolver.findUvExe}
      * @see {@link CondaProvider.findEnvPath}
      */
     async prepareInstallPackagesCommand(options: PackageInstallOptions): Promise<{ command: string; cwd: string }> {
         const {
-            packages,
+            packages: specs,
             pythonPath: explicitPythonPath,
             useConda = false,
             extraArgs = [],
@@ -100,6 +107,9 @@ export class PackageService {
             extraIndexUrl
         } = options;
 
+        // Keep version constraints together if the reviewed command is copied to a shell.
+        // The direct terminal runner strips these grouping quotes before launching.
+        const packages = specs.map((spec) => (/[<>]/.test(spec) && !spec.includes('"') ? `"${spec}"` : spec));
         let targetPython = explicitPythonPath;
 
         // If no explicit python path given, try to resolve the configured environment first
@@ -140,7 +150,14 @@ export class PackageService {
             if (best) {
                 const config = this.environmentService.getConfig();
                 let prefixArg: string[];
-                if (config.condaEnv) {
+                if (explicitPythonPath) {
+                    // Preserve the launch path. Resolving symlinks can select the base interpreter.
+                    const prefix = inferEnvironmentRoot(explicitPythonPath);
+                    if (!prefix || !path.isAbsolute(prefix)) {
+                        throw new Error('An absolute environment path is required for targeted Conda installation.');
+                    }
+                    prefixArg = ['--prefix', quoteInstallPath(prefix)];
+                } else if (config.condaEnv) {
                     // Resolve the actual env path so --prefix works across install locations
                     const condaProvider = new CondaProvider();
                     const envPath = await condaProvider.findEnvPath(config.condaEnv);
@@ -160,13 +177,14 @@ export class PackageService {
         // Try uv pip
         const uv = await this.uvResolver.findUvExe();
         if (uv) {
-            const args = ['pip', 'install', ...packages, ...indexArgs, ...extraArgs];
+            const targetArgs = explicitPythonPath ? ['--python', quoteInstallPath(explicitPythonPath)] : [];
+            const args = ['pip', 'install', ...targetArgs, ...packages, ...indexArgs, ...extraArgs];
             return { command: `"${uv}" ${args.join(' ')}`, cwd };
         }
 
         // Fall back to regular pip
         const args = ['-m', 'pip', 'install', ...packages, ...indexArgs, ...extraArgs];
-        return { command: `"${targetPython}" ${args.join(' ')}`, cwd };
+        return { command: `${quoteInstallPath(targetPython)} ${args.join(' ')}`, cwd };
     }
 
     /**
@@ -182,7 +200,7 @@ export class PackageService {
      * @param defs - The {@link PackageDependency} entries to install (typically the missing ones)
      * @param pythonPath - Optional explicit target Python (defaults to configured env → configured path → auto-detected)
      * @returns A promise resolving to the ordered list of commands to execute (conda batch first, then pip groups)
-     * @throws Never throws; missing inputs fall back to sensible defaults
+     * @throws When the target path cannot be safely represented in the terminal command
      * @see {@link buildDependencyInstallPlan}
      * @see {@link prepareInstallPackagesCommand}
      */

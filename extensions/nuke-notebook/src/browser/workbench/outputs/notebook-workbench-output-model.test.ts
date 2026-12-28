@@ -281,12 +281,12 @@ describe('workbench output model', () => {
         const tableProjection = inlineTableForRecord(
             makeRecord({ kind: 'chart', mime: 'application/vnd.plotly.v1+json', chart, displayTruncated: false, outputLimited: false })
         );
-        expect(tableProjection?.previewRows).toBe(202);
+        expect(tableProjection?.previewRows).toBe(200);
         expect(tableProjection?.totalRows).toBe(202);
-        expect(tableProjection?.truncated).toBe(false);
+        expect(tableProjection?.truncated).toBe(true);
         if (tableProjection) {
             expect(chartTablePreviewNote(tableProjection)).toBe(
-                'Chart-to-table preview rows: 202 of 202 rows shown. Search and sort cover these preview rows.'
+                'Chart-to-table preview rows: showing the first 200 of 202 rows. Search and sort cover the preview rows shown only.'
             );
         }
         expect(chartTablePreviewNote(table)).toBe(

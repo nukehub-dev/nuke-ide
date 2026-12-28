@@ -53,6 +53,7 @@ import { NotebookViewModel } from '@theia/notebook/lib/browser/view-model/notebo
 import { NotebookSessionService } from '../notebook-session-service';
 import { NotebookResultsService } from '../results/notebook-results-service';
 import { NotebookArtifactService } from '../results/notebook-artifact-service';
+import { NukeNotebookSceneRegistry } from 'nuke-core/lib/common/notebook-scene-protocol';
 import type { NotebookOutputRecord, PinOutputOverrides, ResultItemRef } from '../results/notebook-results-service';
 import type { PinResult } from '../results/notebook-results-pins';
 import { NOTEBOOK_RESULTS_WIDGET_ID } from '../results/notebook-results-widget-model';
@@ -136,6 +137,10 @@ export class NotebookWorkbenchContext {
     @inject(NotebookArtifactService)
     @optional()
     readonly artifactService?: NotebookArtifactService;
+
+    @inject(NukeNotebookSceneRegistry)
+    @optional()
+    readonly sceneRegistry?: NukeNotebookSceneRegistry;
 
     @inject(NotebookExecutionStateService)
     @optional()

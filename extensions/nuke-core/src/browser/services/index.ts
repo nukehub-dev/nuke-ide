@@ -43,3 +43,4 @@ export * from './environment-deletion-registry';
 export * from './environment-picker-model';
 export * from './notebook-readiness-picker';
 export * from './toolchain-registry';
+export * from './notebook-scene-registry';

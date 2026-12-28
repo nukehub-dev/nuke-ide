@@ -38,6 +38,7 @@
  * @module nuke-notebook/browser/workbench
  */
 
+import { restartDisabledReason } from '../ux/notebook-restart';
 /** Command ids for the stock Theia notebook toolbar commands. */
 export interface StockToolbarCommandIds {
     readonly selectKernel: string;
@@ -588,6 +589,7 @@ export interface KernelTargetLike {
 }
 
 export interface KernelSessionStateLike {
+    readonly targetConfirmed?: boolean;
     readonly notebookUri?: string;
     readonly status?: string;
     readonly target?: KernelTargetLike;
@@ -1082,8 +1084,14 @@ function makeCommandAction(input: WorkbenchToolbarBuildInput, spec: CommandActio
     }
     const args = spec.args ?? [];
     const enabledArgs = spec.enabledArgs ?? args;
-    const enabled = evaluateCommandEnabled(input.commandRegistry, spec.commandId, enabledArgs);
-    const disabledReason = enabled ? undefined : commandDisabledReason(input.readOnly === true);
+    const lifecycleReason =
+        spec.category === 'restart'
+            ? restartDisabledReason(input.sessionState)
+            : spec.category === 'shutdown' && !input.sessionState?.session
+              ? 'No running kernel to shut down.'
+              : undefined;
+    const enabled = !lifecycleReason && evaluateCommandEnabled(input.commandRegistry, spec.commandId, enabledArgs);
+    const disabledReason = enabled ? undefined : (lifecycleReason ?? commandDisabledReason(input.readOnly === true));
     return {
         key: spec.key,
         commandId: spec.commandId,

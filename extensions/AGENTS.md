@@ -31,6 +31,7 @@ All files under `extensions/` except generated artifacts (`*/lib/`, `*/node_modu
 - `nuke-core` owns the `BackendApplicationServer` override (`src/node/static-frontend-server.ts`) that serves the built frontend with `Cache-Control: no-store` on HTML so redeploys propagate despite Theia's un-hashed bundle filenames (JS/CSS keep ETag revalidation — 304s, not full re-downloads); keep it the only such binding in the app.
 - `nukelab-integration` owns the idle-activity contract with NukeLab: `NukeLabActivityContribution` POSTs `/api/nukelab/activity` (via `Endpoint`) every 60s only after recent deliberate input, so the container auth sidecar sees real IDE usage; an untouched IDE tab must not keep the server alive. It also owns session renewal: `NukeLabSessionRenewalContribution` wraps `window.fetch` and, on a same-origin 401, silently re-mints NukeLab's 5-minute server access cookie (`POST /api/servers/:id/access-token`, NukeLab JWT from localStorage) and retries the request once — without it, Theia REST calls (file downloads/uploads) hang once the gateway-minted cookie expires mid-session.
 - Extension docs live in `<extension>/docs/` (`README.md` landing page, `user/`, `dev/`) and are read in-IDE by `extensions/nuke-docs`; see `docs/AGENTS.md`.
+- Shared notebook 3D previews use Core's optional `NukeNotebookSceneRegistry`/`NotebookSceneProvider` contract (`nuke-core/src/common/notebook-scene-protocol.ts`): zero providers in a bare build, at most two active scenes per editor and four application-wide, providers receive validated mesh/scalar data only and own disposal; Notebook never imports Visualizer internals.
 
 ## Work Guidance
 
@@ -47,6 +48,8 @@ All files under `extensions/` except generated artifacts (`*/lib/`, `*/node_modu
 - Feature definition of done includes extension docs: command/menu/control, package, and screenshot changes update the owning `docs/user/` or `docs/dev/` pages in the same change and pass `docs/AGENTS.md` verification.
 - Follow the existing Theia style: 4-space indent, single quotes, no trailing commas (enforced by prettier, config at repo root).
 - Keep widgets and services small and composable; register everything through the module files, not ad-hoc singletons.
+- For framework-owned controls with delegated hover/focus events, use `useTooltip().showForElement(anchor)`
+  from `nuke-essentials`. Scope handling to owned controls and preserve accessible labels.
 - Sidebar `ReactWidget`s opt out of PerfectScrollbar (`this.scrollOptions = undefined` in the constructor — Theia enables it by default) and scroll natively via their own CSS; otherwise the `ps__thumb` overlay sits on top of panel content.
 - License header: new source files carry the BSD-2-Clause header used by existing files.
 - Tracked extension code, tests, and docs never cite `.research/`, Wave/phase IDs, feature IDs, briefs, or

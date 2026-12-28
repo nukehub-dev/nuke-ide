@@ -91,7 +91,7 @@ function normalizeTargetPath(input: string): string {
     return resolved;
 }
 
-function inferEnvironmentRoot(executablePath: string): string | undefined {
+export function inferEnvironmentRoot(executablePath: string): string | undefined {
     if (!executablePath) {
         return undefined;
     }

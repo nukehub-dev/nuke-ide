@@ -53,6 +53,9 @@ import { NotebookMainToolbarRenderer } from '@theia/notebook/lib/browser/view/no
 import { NotebookCellToolbarFactory } from '@theia/notebook/lib/browser/view/notebook-cell-toolbar-factory';
 import { NOTEBOOK_VIEW_TYPE } from '../../common/nuke-notebook-protocol';
 import type { NotebookInterfaceMode } from '../notebook-workbench-preferences';
+import { NotebookMarkdownCellRenderer } from '@theia/notebook/lib/browser/view/notebook-markdown-cell-view';
+import { SafeClassicMarkdownCellRenderer, WorkbenchMarkdownRenderer } from '../workbench/cells/notebook-workbench-markdown-renderer';
+import { WorkbenchEditorWidget } from './notebook-workbench-editor-widget';
 import { NotebookCodeCellRenderer } from '@theia/notebook/lib/browser/view/notebook-code-cell-view';
 import { WorkbenchNotebookMainToolbarRenderer } from '../workbench/notebook-workbench-toolbar';
 import { WorkbenchNotebookCellToolbarFactory } from '../workbench/notebook-workbench-cell-toolbar-factory';
@@ -73,7 +76,12 @@ export function configureNotebookEditorContainer(
     if (props.notebookType === NOTEBOOK_VIEW_TYPE && mode === 'workbench') {
         child.rebind(NotebookMainToolbarRenderer).to(WorkbenchNotebookMainToolbarRenderer).inSingletonScope();
         child.rebind(NotebookCellToolbarFactory).to(WorkbenchNotebookCellToolbarFactory).inSingletonScope();
+        child.rebind(NotebookEditorWidget).to(WorkbenchEditorWidget).inSingletonScope();
+        child.rebind(NotebookMarkdownCellRenderer).to(WorkbenchMarkdownRenderer).inSingletonScope();
         child.rebind(NotebookCodeCellRenderer).to(WorkbenchNotebookCodeCellRenderer).inSingletonScope();
+    } else if (props.notebookType === NOTEBOOK_VIEW_TYPE) {
+        // Classic keeps the stock layout but neutralizes raw HTML identically.
+        child.rebind(NotebookMarkdownCellRenderer).to(SafeClassicMarkdownCellRenderer).inSingletonScope();
     }
 }
 

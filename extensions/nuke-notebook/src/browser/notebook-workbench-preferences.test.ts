@@ -39,6 +39,12 @@ vi.mock('./workbench/notebook-workbench-context', () => ({
 vi.mock('./workbench/cells/notebook-workbench-code-cell-renderer', () => ({
     WorkbenchNotebookCodeCellRenderer: class WorkbenchNotebookCodeCellRenderer {}
 }));
+vi.mock('@theia/notebook/lib/browser/view/notebook-markdown-cell-view', () => ({ NotebookMarkdownCellRenderer: class {} }));
+vi.mock('./workbench/cells/notebook-workbench-markdown-renderer', () => ({
+    WorkbenchMarkdownRenderer: class {},
+    SafeClassicMarkdownCellRenderer: class {}
+}));
+vi.mock('./editor/notebook-workbench-editor-widget', () => ({ WorkbenchEditorWidget: class {} }));
 vi.mock('@theia/notebook/lib/browser/view/notebook-code-cell-view', () => ({
     NotebookCodeCellRenderer: Symbol('NotebookCodeCellRenderer')
 }));
@@ -116,16 +122,17 @@ describe('notebook editor container interface selection', () => {
     it('rebinds the Workbench renderers for standard notebooks in workbench mode', () => {
         const container = fakeContainer();
         configureNotebookEditorContainer(container as never, { notebookType: NOTEBOOK_VIEW_TYPE }, 'workbench');
-        expect(container.bound.size).toBe(3);
+        expect(container.bound.size).toBe(5);
         expect(container.bound.get(NotebookMainToolbarRenderer)?.target).toBe(WorkbenchNotebookMainToolbarRenderer);
         expect(container.bound.get(NotebookCellToolbarFactory)?.target).toBe(WorkbenchNotebookCellToolbarFactory);
         expect(container.bound.get(NotebookCodeCellRenderer)?.target).toBe(WorkbenchNotebookCodeCellRenderer);
     });
 
-    it('keeps the stock container untouched in classic mode and for other notebook types', () => {
+    it('keeps Classic layout stock except raw-HTML-safe Markdown rendering and leaves other notebook types untouched', () => {
         const classic = fakeContainer();
         configureNotebookEditorContainer(classic as never, { notebookType: NOTEBOOK_VIEW_TYPE }, 'classic');
-        expect(classic.rebind).not.toHaveBeenCalled();
+        expect(classic.rebind).toHaveBeenCalledTimes(1);
+        expect(classic.bound.size).toBe(1);
 
         const otherType = fakeContainer();
         configureNotebookEditorContainer(otherType as never, { notebookType: 'text' }, 'workbench');

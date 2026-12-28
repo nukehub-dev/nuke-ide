@@ -67,13 +67,6 @@ export interface InstallPreviewModel {
     readonly hasCommands: boolean;
 }
 
-export interface InstallPreviewItem {
-    readonly kind: 'target' | 'required' | 'missing' | 'skipped' | 'command';
-    readonly label: string;
-    readonly description?: string;
-    readonly detail?: string;
-}
-
 /** Derive manager from the structured Core command label first, then command shape. */
 export function describeInstallManager(command: Pick<DependencyInstallCommand, 'label' | 'command'>): InstallManager {
     const label = typeof command?.label === 'string' ? command.label.toLowerCase() : '';
@@ -143,7 +136,7 @@ export function buildInstallPreviewModel(
     const provider = formatTargetProvider(target.kind);
     const targetPath = target.displayPath?.trim() || undefined;
     const targetDescription = [targetLabel, provider, version, targetPath].filter((part): part is string => !!part).join(' · ');
-    const requiredPackages = uniqueNames(getNotebookRuntimePackages());
+    const requiredPackages = uniqueNames(getNotebookRuntimePackages().filter((pkg) => pkg.required !== false));
     const missingPackages = uniqueNames(
         plan.missingPackages && plan.missingPackages.length > 0 ? plan.missingPackages : readiness?.missingPackages
     );
@@ -180,42 +173,4 @@ export function buildInstallPreviewModel(
         summary: summaryLines.join('\n'),
         hasCommands: commands.length > 0
     };
-}
-
-/** Build the read-only preview rows shown above Install/Cancel confirmation actions. */
-export function buildInstallPreviewItems(preview: InstallPreviewModel): InstallPreviewItem[] {
-    const items: InstallPreviewItem[] = [
-        {
-            kind: 'target',
-            label: `Target: ${preview.targetLabel}`,
-            description: preview.targetDescription,
-            ...(preview.targetPath ? { detail: preview.targetPath } : {})
-        },
-        {
-            kind: 'required',
-            label: 'Required packages',
-            description: preview.requiredPackages.join(', ') || 'None'
-        },
-        {
-            kind: 'missing',
-            label: 'Missing packages',
-            description: preview.missingPackages.join(', ') || 'None'
-        }
-    ];
-    if (preview.skippedPackages.length > 0) {
-        items.push({
-            kind: 'skipped',
-            label: 'Skipped conda-only entries',
-            description: preview.skippedPackages.join(', ')
-        });
-    }
-    preview.commands.forEach((command, index) => {
-        items.push({
-            kind: 'command',
-            label: `Command ${index + 1}: ${command.label}`,
-            description: command.managerLabel,
-            ...(command.cwd ? { detail: command.cwd } : {})
-        });
-    });
-    return items;
 }

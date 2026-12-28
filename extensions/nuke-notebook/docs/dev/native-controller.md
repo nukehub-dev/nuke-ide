@@ -145,6 +145,9 @@ the active cell ends interrupted and pending work follows normal stop-on-error s
   invalidates the target's cache entry and prepares targeted install commands for
   `getNotebookRuntimePackages()`. `invalidateTargetReadiness()` and `invalidateReadinessCache()` are
   available after manual environment changes.
+- A missing, stale or unprepared environment fails the run without appending setup messages to cells.
+  Reselecting the target clears the failed startup status. Offer Restart for a live session or for
+  explicit recovery of a confirmed target after kernel or transport loss.
 - `restartNotebook(uri, confirmed)` and `selectTargetForNotebook` reject without explicit confirmation.
   Restart cancels active/queued work, updates the session generation and resets the kernel process;
   shutdown cancels work, returns the target to stopped and clears the session. `listSessions()` returns

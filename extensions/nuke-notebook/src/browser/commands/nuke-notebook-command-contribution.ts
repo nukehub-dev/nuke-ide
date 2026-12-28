@@ -78,7 +78,8 @@ import type {
     PickerInstance,
     PickerReadinessState
 } from '../ux/notebook-environment-picker-model';
-import { buildInstallPreviewItems, buildInstallPreviewModel } from '../ux/notebook-install-preview';
+import { buildInstallPreviewModel } from '../ux/notebook-install-preview';
+import { restartDisabledReason } from '../ux/notebook-restart';
 import type { InstallPreviewModel } from '../ux/notebook-install-preview';
 import { buildSessionActionItems, buildSessionListModel } from '../ux/notebook-session-list-model';
 import type { SessionActionItem, SessionListEntry } from '../ux/notebook-session-list-model';
@@ -113,7 +114,7 @@ type EnvironmentPickValue =
 
 type EnvironmentQuickPickItem = QuickPickItem & { readonly value: EnvironmentPickValue };
 
-type InstallSupportOutcome = 'ready' | 'failed' | 'cancelled' | 'busy';
+type InstallSupportOutcome = 'reselect' | 'ready' | 'failed' | 'cancelled' | 'busy';
 
 type SessionQuickPickItem = QuickPickItem & {
     readonly value:
@@ -436,6 +437,9 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     // Environment picker
     // -------------------------------------------------------------------------
 
+    // Theia resolves a kernel again when Run is pressed before the picker has finished binding.
+    private readonly pendingChoices = new WeakMap<ActiveNotebookContext['model'], Promise<void>>();
+
     protected async chooseEnvironment(argument?: unknown): Promise<void> {
         if (await this.blockIfNativeDisabled()) {
             return;
@@ -444,6 +448,20 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         if (!context) {
             return;
         }
+        const pending = this.pendingChoices.get(context.model);
+        if (pending) return pending;
+        const choice = this.chooseForModel(context);
+        this.pendingChoices.set(context.model, choice);
+        try {
+            await choice;
+        } finally {
+            this.pendingChoices.delete(context.model);
+        }
+    }
+
+    // MessageService resolves on dismissal. Informational notices must not hold the
+    // selection open, delay binding after install or swallow an immediate retry.
+    private async chooseForModel(context: ActiveNotebookContext): Promise<void> {
         let refresh = false;
         for (;;) {
             let rows: NotebookTargetReadinessRow[];
@@ -451,7 +469,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
                 rows = await this.session.listTargetsWithReadiness({ refresh });
             } catch (error) {
                 const failure = commandErrorFrom(error);
-                await this.messageService.error(failure.message);
+                void this.messageService.error(failure.message);
                 return;
             }
             refresh = false;
@@ -483,13 +501,13 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
             if (selected.kind === 'create') {
                 const createCommand = this.commandRegistry?.getCommand?.(NukeCoreCommands.CREATE_ENVIRONMENT.id);
                 if (!createCommand) {
-                    await this.messageService.warn('Create Environment is not available in this build.');
+                    void this.messageService.warn('Create Environment is not available in this build.');
                     return;
                 }
                 try {
                     await this.commandRegistry.executeCommand(NukeCoreCommands.CREATE_ENVIRONMENT.id);
                 } catch (error) {
-                    await this.reportFailure('The Create Environment flow failed.', error);
+                    void this.reportFailure('The Create Environment flow failed.', error);
                     return;
                 }
                 refresh = true;
@@ -502,7 +520,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
                 try {
                     readiness = await this.session.getTargetReadiness(target);
                 } catch (error) {
-                    await this.reportFailure('Could not check notebook support for the selected environment.', error);
+                    void this.reportFailure('Could not check notebook support for the selected environment.', error);
                     return;
                 }
             }
@@ -514,6 +532,10 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
                 }
                 if (action === 'install') {
                     const outcome = await this.installNotebookSupport(target, context, readiness);
+                    if (outcome === 'reselect') {
+                        refresh = true;
+                        continue;
+                    }
                     if (outcome === 'ready') {
                         await this.selectNotebookTarget(context, target);
                     }
@@ -579,9 +601,10 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     ): Promise<'install' | 'choose-another' | 'cancel'> {
         const path = target.displayPath ? ` (${target.displayPath})` : '';
         const reason = readiness?.message ? ` ${boundedNotebookText(readiness.message, 160)}` : '';
-        await this.messageService.warn(
-            boundedNotebookText(`${row.label}${path}: ${formatPickerReadinessText(state, readiness)}.${reason}`, 360)
-        );
+        if (state !== 'needsInstall')
+            void this.messageService.warn(
+                boundedNotebookText(`${row.label}${path}: ${formatPickerReadinessText(state, readiness)}.${reason}`, 360)
+            );
         type NotReadyItem = QuickPickItem & { readonly value: 'install' | 'choose-another' | 'cancel' };
         const items: NotReadyItem[] = [];
         if (state === 'needsInstall') {
@@ -643,45 +666,35 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
                 return false;
             }
         }
-        let result: { ok: boolean; error?: NotebookError };
         try {
-            result = await this.session.selectTargetForNotebook(context.uri, target, { confirmSwitch: liveSession });
-        } catch (error) {
-            const failure = commandErrorFrom(error);
-            await this.messageService.warn(boundedNotebookText(failure.message, 360));
-            return false;
-        }
-        if (!result?.ok) {
-            const message = result?.error?.message ?? 'The notebook environment could not be changed.';
-            await this.messageService.warn(boundedNotebookText(message, 360));
-            return false;
-        }
-        this.previousTargetsByUri.set(context.uri.toString(), target.id);
-        await this.syncKernelSelection(context, target);
-        return true;
-    }
-
-    protected async syncKernelSelection(context: ActiveNotebookContext, target: PythonTargetRef): Promise<void> {
-        const controller = this.kernelController;
-        if (!controller) {
-            return;
-        }
-        try {
-            let kernel = typeof controller.getKernelForTarget === 'function' ? controller.getKernelForTarget(target.id) : undefined;
-            if (!kernel && typeof controller.refreshKernels === 'function') {
+            // Conda updates keep the logical target id, but replace the kernel revision.
+            // Bind through the controller once so a cached kernel cannot undo the picker choice.
+            const controller = this.kernelController;
+            let kernel = controller.getKernelForTarget(target.id);
+            if (!kernel || kernel.targetRevision !== target.revision) {
                 await controller.refreshKernels();
-                kernel = typeof controller.getKernelForTarget === 'function' ? controller.getKernelForTarget(target.id) : undefined;
+                kernel = controller.getKernelForTarget(target.id);
             }
-            if (!kernel || typeof controller.selectKernelForNotebook !== 'function') {
-                return;
+            if (!kernel || kernel.targetId !== target.id || kernel.targetRevision !== target.revision) {
+                void this.messageService.warn('The environment changed during selection. Choose the environment again.');
+                return false;
             }
-            const result = await controller.selectKernelForNotebook(kernel, context.model, { confirmSwitch: true });
-            if (result && result.ok === false) {
-                const message = result.error?.message ?? 'The notebook kernel selection could not be synchronized.';
-                await this.messageService.warn(boundedNotebookText(message, 360));
+            if (this.notebookService.getNotebookEditorModel(context.uri) !== context.model) {
+                void this.messageService.warn('The notebook was closed or replaced. Choose an environment in the open notebook.');
+                return false;
             }
+            const result = await controller.selectKernelForNotebook(kernel, context.model, { confirmSwitch: liveSession });
+            if (!result.ok) {
+                void this.messageService.warn(
+                    boundedNotebookText(result.error?.message ?? 'The notebook environment could not be changed.', 360)
+                );
+                return false;
+            }
+            this.previousTargetsByUri.set(context.uri.toString(), target.id);
+            return true;
         } catch (error) {
-            await this.messageService.warn(boundedFailureMessage('The notebook kernel selection could not be synchronized.', error));
+            void this.messageService.warn(boundedFailureMessage('The notebook environment could not be selected.', error));
+            return false;
         }
     }
 
@@ -745,7 +758,9 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         }
         const state = this.safeSessionState(context.uri);
         if (state?.target) {
-            await this.installNotebookSupport(state.target, context);
+            if ((await this.installNotebookSupport(state.target, context)) === 'reselect') {
+                await this.chooseEnvironment(context.model);
+            }
             return;
         }
         let rows: NotebookTargetReadinessRow[];
@@ -760,7 +775,9 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
             await this.messageService.warn('No Python environment is available. Configure or create an environment first.');
             return;
         }
-        await this.installNotebookSupport(row.target, context, row.readiness);
+        if ((await this.installNotebookSupport(row.target, context, row.readiness)) === 'reselect') {
+            await this.chooseEnvironment(context.model);
+        }
     }
 
     protected async installNotebookSupport(
@@ -772,17 +789,17 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         try {
             plan = await this.session.prepareInstall(target);
         } catch (error) {
-            await this.reportFailure('Unable to prepare notebook support installation.', error);
+            void this.reportFailure('Unable to prepare notebook support installation.', error);
             return 'failed';
         }
         if (!plan || plan.targetId !== target.id || plan.revision !== target.revision) {
-            await this.messageService.error(
+            void this.messageService.error(
                 'The Python environment changed while preparing notebook support. Choose the environment again.'
             );
             return 'failed';
         }
         if (plan.error) {
-            await this.messageService.error(boundedNotebookText(`Unable to prepare notebook support installation: ${plan.error}`, 360));
+            void this.messageService.error(boundedNotebookText(`Unable to prepare notebook support installation: ${plan.error}`, 360));
             return 'failed';
         }
         const commands = Array.isArray(plan.commands) ? plan.commands : [];
@@ -790,8 +807,15 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
             const skipped = (plan.skipped ?? [])
                 .map((entry) => (typeof entry?.name === 'string' ? entry.name : ''))
                 .filter((name) => name.length > 0);
+            if (!skipped.length && plan.missingPackages?.length === 0) {
+                const checked = await this.session.getTargetReadiness(target, { force: true }).catch(() => undefined);
+                if (checked?.state === 'ready') {
+                    void this.messageService.info(`Notebook support is already installed in ${target.displayName || target.id}.`);
+                    return 'ready';
+                }
+            }
             const suffix = skipped.length > 0 ? ` Skipped conda-only entries: ${skipped.join(', ')}.` : '';
-            await this.messageService.error(
+            void this.messageService.error(
                 boundedNotebookText(
                     `No install commands are available for ${target.displayName || target.id}.${suffix} The notebook remains editable.`,
                     360
@@ -802,7 +826,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         const normalizedPlan: TargetedInstallPlan = { ...plan, commands };
         const preview = buildInstallPreviewModel(target, normalizedPlan, readiness);
         if (this.pendingInstalls.has(preview.requestKey)) {
-            await this.messageService.info(`Notebook support installation is already running for ${preview.targetLabel}.`);
+            void this.messageService.info(`Notebook support installation is already running for ${preview.targetLabel}.`);
             return 'busy';
         }
         const confirmed = await this.confirmNotebookSupportInstall(preview);
@@ -810,12 +834,17 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
             return 'cancelled';
         }
         if (this.pendingInstalls.has(preview.requestKey)) {
-            await this.messageService.info(`Notebook support installation is already running for ${preview.targetLabel}.`);
+            void this.messageService.info(`Notebook support installation is already running for ${preview.targetLabel}.`);
             return 'busy';
         }
         this.pendingInstalls.add(preview.requestKey);
         let succeeded = true;
         try {
+            const live = await this.session.resolveInstallTarget(target.id);
+            if (!live || live.revision !== target.revision) {
+                void this.messageService.warn('The environment changed during review. Choose it again before installing.');
+                return 'failed';
+            }
             for (const command of preview.commands) {
                 const args = this.parseInstallArgs(command.command);
                 if (args.length === 0) {
@@ -824,7 +853,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
                 }
                 let ok = false;
                 try {
-                    ok = await this.envActions.runCommandInTerminal({
+                    ok = await this.envActions.runInstallerInTerminal({
                         title: command.label,
                         cwd: command.cwd || this.defaultWorkingDirectory(),
                         args
@@ -846,6 +875,12 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         }
         let fresh: NotebookReadiness | undefined;
         try {
+            const current = await this.session.resolveInstallTarget(target.id);
+            if (current && current.revision !== target.revision && succeeded) {
+                this.session.invalidateTargetReadiness(target);
+                void this.messageService.info('Installation finished. Select the updated environment to confirm its new version.');
+                return 'reselect';
+            }
             fresh = await this.session.getTargetReadiness(target, { force: true });
         } catch {
             fresh = undefined;
@@ -858,19 +893,16 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         const freshState = resolvePickerReadinessState(target, fresh);
         if (!succeeded) {
             const detail = fresh ? ` Current readiness: ${formatPickerReadinessText(freshState, fresh)}.` : '';
-            await this.messageService.error(
-                boundedNotebookText(
-                    `Notebook support installation failed or was cancelled for ${preview.targetLabel}.${detail} Check the terminal for details.`,
-                    420
-                )
+            void this.messageService.error(
+                boundedNotebookText(`Notebook support installation failed or was cancelled for ${preview.targetLabel}.${detail}`, 420)
             );
             return 'failed';
         }
         if (freshState === 'ready') {
-            await this.messageService.info(boundedNotebookText(`Notebook support is ready in ${preview.targetLabel}.`, 360));
+            void this.messageService.info(boundedNotebookText(`Notebook support is ready in ${preview.targetLabel}.`, 360));
             return 'ready';
         }
-        await this.messageService.warn(
+        void this.messageService.warn(
             boundedNotebookText(
                 `Notebook support installation finished, but ${preview.targetLabel} still reports: ${formatPickerReadinessText(freshState, fresh)}.`,
                 420
@@ -880,27 +912,8 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
     }
 
     protected async confirmNotebookSupportInstall(preview: InstallPreviewModel): Promise<boolean> {
-        type ConfirmItem = QuickPickItem & { readonly value?: 'install' | 'cancel' };
-        const items: Array<ConfirmItem | QuickPickSeparator> = [];
-        for (const item of buildInstallPreviewItems(preview)) {
-            items.push({
-                label: item.label,
-                ...(item.description ? { description: item.description } : {}),
-                ...(item.detail ? { detail: item.detail } : {})
-            });
-        }
-        items.push({ type: 'separator', label: 'Confirm installation' });
-        items.push({
-            label: 'Install notebook support',
-            description: `Run ${preview.commands.length} command(s) in a terminal for ${preview.targetLabel}.`,
-            detail: 'Only this environment is modified. The notebook remains editable.',
-            value: 'install'
-        });
-        items.push({ label: 'Cancel', description: 'Do not install anything.', value: 'cancel' });
-        const selected = await this.quickPick.show(items, {
-            placeholder: 'Review and confirm notebook support installation'
-        });
-        return !!selected && 'value' in selected && selected.value === 'install';
+        const { reviewNotebookInstall } = await import('../ux/notebook-install-dialog');
+        return reviewNotebookInstall(preview);
     }
 
     protected parseInstallArgs(command: string): string[] {
@@ -949,7 +962,7 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
         const target = workspaceRow.target;
         const state = this.safeSessionState(context.uri);
         const sameTarget = !!state?.target && state.target.id === target.id && state.target.revision === target.revision;
-        if (sameTarget) {
+        if (sameTarget && !state?.error) {
             await this.messageService.info(`This notebook already uses ${target.displayName || target.id}.`);
             return;
         }
@@ -979,8 +992,9 @@ export class NukeNotebookCommandContribution implements CommandContribution, Men
             return;
         }
         const state = this.safeSessionState(context.uri);
-        if (state && !state.session) {
-            await this.messageService.info('This notebook has no running kernel session to restart.');
+        const reason = restartDisabledReason(state);
+        if (reason) {
+            await this.messageService.info(reason);
             return;
         }
         type RestartItem = QuickPickItem & { readonly value: 'restart' | 'cancel' };

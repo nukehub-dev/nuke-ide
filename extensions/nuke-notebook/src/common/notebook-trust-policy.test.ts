@@ -295,6 +295,117 @@ describe('safe output projection', () => {
         });
     });
 
+    it('selects passive projections by representation priority regardless of stored MIME order', () => {
+        const png = { mime: 'image/png', data: ONE_PIXEL_PNG_BASE64, encoding: 'base64' as const };
+        const jpeg = { mime: 'image/jpeg', data: makeMinimalJpeg(12, 8), encoding: 'base64' as const };
+        const text = textItem('figure 1');
+        const html = textItem('<script>alert(1)</script>', 'text/html');
+        const svg = textItem('<svg onload="alert(1)"></svg>', 'image/svg+xml');
+        const script = textItem('alert(1)', 'application/javascript');
+        const widget = {
+            mime: 'application/vnd.jupyter.widget-view+json',
+            data: JSON.stringify({ version_major: 2, version_minor: 0, model_id: 'model-id' }),
+            encoding: 'utf8' as const
+        };
+        for (const options of [TRUSTED, UNTRUSTED]) {
+            for (const items of [
+                [text, png],
+                [png, text],
+                [html, text, png, svg],
+                [widget, png, script],
+                [text, jpeg]
+            ]) {
+                const projection = selectSafeOutputProjection(bundleOf(...items), options);
+                expect(projection).toMatchObject({ kind: 'image' });
+            }
+            expect(selectSafeOutputProjection(bundleOf(text, jpeg), options)).toMatchObject({ kind: 'image', mime: 'image/jpeg' });
+            expect(selectSafeOutputProjection(bundleOf(jpeg, text), options)).toMatchObject({ kind: 'image', mime: 'image/jpeg' });
+            expect(selectSafeOutputProjection(bundleOf(html, text, svg, script), options)).toMatchObject({
+                kind: 'text',
+                text: 'figure 1'
+            });
+            expect(selectSafeOutputProjection(bundleOf(widget, text), options)).toMatchObject({ kind: 'text', text: 'figure 1' });
+            expect(selectSafeOutputProjection(bundleOf(png, jpeg, text), options)).toMatchObject({ kind: 'image', mime: 'image/png' });
+            expect(selectSafeOutputProjection(bundleOf(jpeg, png, text), options)).toMatchObject({ kind: 'image', mime: 'image/png' });
+        }
+        expect(selectSafeOutputProjection(bundleOf(html, svg, script), TRUSTED)).toMatchObject({
+            kind: 'placeholder',
+            reason: 'unsafeMime'
+        });
+    });
+
+    it('falls through malformed first candidates once without losing later valid alternatives', () => {
+        const malformedPng = { mime: 'image/png', data: '%%%not-base64%%%', encoding: 'base64' as const };
+        const badHeaderPng = { mime: 'image/png', data: Buffer.from('not a png').toString('base64'), encoding: 'base64' as const };
+        const goodPng = { mime: 'image/png', data: ONE_PIXEL_PNG_BASE64, encoding: 'base64' as const };
+        const goodJpeg = { mime: 'image/jpeg', data: makeMinimalJpeg(9, 7), encoding: 'base64' as const };
+        const text = textItem('fallback text');
+        for (const options of [TRUSTED, UNTRUSTED]) {
+            expect(selectSafeOutputProjection(bundleOf(malformedPng, goodJpeg, text), options)).toMatchObject({
+                kind: 'image',
+                mime: 'image/jpeg'
+            });
+            expect(selectSafeOutputProjection(bundleOf(badHeaderPng, goodPng, text), options)).toMatchObject({
+                kind: 'image',
+                mime: 'image/png'
+            });
+            expect(selectSafeOutputProjection(bundleOf(malformedPng, badHeaderPng, goodJpeg, text), options)).toMatchObject({
+                kind: 'image',
+                mime: 'image/jpeg'
+            });
+            expect(selectSafeOutputProjection(bundleOf(malformedPng, badHeaderPng, text), options)).toMatchObject({
+                kind: 'text',
+                text: 'fallback text'
+            });
+            expect(selectSafeOutputProjection(bundleOf(malformedPng, badHeaderPng), options)).toMatchObject({
+                kind: 'placeholder',
+                reason: 'invalid'
+            });
+        }
+        // Duplicate MIME types: the first valid duplicate wins, empty/invalid entries are skipped.
+        const duplicateFirstBad = selectSafeOutputProjection(bundleOf(badHeaderPng, goodPng), TRUSTED);
+        expect(duplicateFirstBad).toMatchObject({ kind: 'image', mime: 'image/png', data: ONE_PIXEL_PNG_BASE64 });
+        const emptyMime = { mime: '', data: 'x', encoding: 'utf8' as const };
+        expect(selectSafeOutputProjection(bundleOf(emptyMime, text), TRUSTED)).toMatchObject({ kind: 'text', text: 'fallback text' });
+    });
+
+    it('keeps display truncation and execution limits separate for the selected representation', () => {
+        const png = { mime: 'image/png', data: ONE_PIXEL_PNG_BASE64, encoding: 'base64' as const };
+        const text = textItem('long text');
+        const limitedImage = selectSafeOutputProjection(bundleOf(text, { ...png, metadata: { outputLimited: true } }), TRUSTED);
+        expect(limitedImage).toMatchObject({ kind: 'image', outputLimited: true, displayTruncated: false });
+        const limitedTextOnly = selectSafeOutputProjection(bundleOf({ ...text, metadata: { outputLimited: true } }), TRUSTED);
+        expect(limitedTextOnly).toMatchObject({ kind: 'text', outputLimited: true, displayTruncated: false });
+        const longText = textItem('a'.repeat(NOTEBOOK_OUTPUT_TRUST_LIMITS.maxTextPreviewBytes + 10));
+        expect(selectSafeOutputProjection(bundleOf(longText), TRUSTED)).toMatchObject({
+            kind: 'text',
+            displayTruncated: true,
+            outputLimited: false
+        });
+        expect(selectSafeOutputProjection(bundleOf(longText, png), TRUSTED)).toMatchObject({
+            kind: 'image',
+            displayTruncated: false,
+            outputLimited: false
+        });
+    });
+
+    it('never mutates deeply frozen input metadata or bytes during projection', () => {
+        const png = { mime: 'image/png', data: ONE_PIXEL_PNG_BASE64, encoding: 'base64' as const };
+        const items: NotebookOutputTrustBundle['items'] = [
+            Object.freeze({ ...textItem('frozen'), metadata: Object.freeze({ outputLimited: false, nested: Object.freeze({ a: 1 }) }) }),
+            Object.freeze({ ...png, metadata: Object.freeze({ outputLimited: false }) })
+        ];
+        const bundle: NotebookOutputTrustBundle = Object.freeze({
+            items: Object.freeze(items),
+            metadata: Object.freeze({ outputType: 'display_data', outputLimited: false })
+        });
+        const snapshot = JSON.stringify(bundle);
+        for (const options of [TRUSTED, UNTRUSTED]) {
+            expect(selectSafeOutputProjection(bundle, options)).toMatchObject({ kind: 'image', mime: 'image/png' });
+        }
+        expect(JSON.stringify(bundle)).toBe(snapshot);
+    });
+
     it('rejects malformed base64 and malformed image headers and falls back when available', () => {
         const malformedBase64 = { mime: 'image/png', data: '%%%not-base64%%%', encoding: 'base64' as const };
         expect(selectSafeOutputProjection(bundleOf(malformedBase64), UNTRUSTED)).toMatchObject({

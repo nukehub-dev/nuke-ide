@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { NotebookHarnessPrerequisiteError, launchNotebook, preflightNotebook, type NotebookLauncher } from './notebook-launcher';
@@ -8,6 +9,7 @@ import {
     annotateBaselineNoise,
     captureEvidenceScreenshot,
     finalizeWorkbenchResources,
+    invokeNotebookCommand,
     recordWorkbenchEvidence,
     visibleNotebookContainer,
     workbenchToolbarIn,
@@ -593,6 +595,215 @@ test.describe('notebook workbench integrated redesign', () => {
         } finally {
             const failed = !completed && !skipped;
             await finalizeWorkbenchResources(testInfo, pageErrors, [launcher], [], failed);
+        }
+    });
+
+    test('install review cancels safely and checks the approved interpreter after the installer exits', async ({ page }, testInfo) => {
+        test.setTimeout(150_000);
+        const python = process.env.NUKE_NOTEBOOK_TEST_PYTHON;
+        test.skip(!python, 'Set NUKE_NOTEBOOK_TEST_PYTHON to create an empty disposable venv.');
+        const errors = collectErrors(page);
+        let launcher: NotebookLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        try {
+            const preflight = preflightNotebook();
+            const tools = testInfo.outputPath('test tools');
+            const marker = path.join(tools, 'uv-args');
+            const uv = path.join(tools, 'uv');
+            if (process.platform !== 'win32') {
+                fs.mkdirSync(tools, { recursive: true });
+                // Record the actual terminal argv, simulate failure then success, and never contact a registry.
+                fs.writeFileSync(
+                    uv,
+                    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.8.0"; exit 0; fi\nif [ -f "$0-args" ]; then exit 0; fi\nprintf "%s\\n" "$@" > "$0-args"\nsleep 2\nexit 1\n',
+                    { mode: 0o755 }
+                );
+            }
+            const app = await launchNotebook({
+                extraEnv: { PATH: tools + path.delimiter + process.env.PATH },
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                backendCwd: 'workspace',
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeWorkbenchSixCellNotebook(workspace);
+                    execFileSync(python!, ['-m', 'venv', '--without-pip', path.join(workspace, '.venv')], { timeout: 30_000 });
+                }
+            });
+            launcher = app;
+            await preparePage(page, app, 'transmission.ipynb');
+            await invokeNotebookCommand(page, 'Choose Notebook Environment');
+            const rows = page.locator('.quick-input-widget .monaco-list-row');
+            await rows.filter({ hasText: '.venv' }).first().click({ timeout: 40_000 });
+            await rows.filter({ hasText: 'Install notebook support' }).first().click({ timeout: 30_000 });
+            const dialog = page.getByRole('dialog', { name: 'Install notebook support' });
+            await expect(dialog).toBeVisible();
+            await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+            await expect(dialog.getByRole('button', { name: 'Install in terminal' })).toBeEnabled();
+            await expect(dialog.locator('dl')).toContainText('ipykernel');
+            await expect(dialog.locator('dl')).not.toContainText('Required packages');
+            await dialog.locator('summary').click();
+            await expect(dialog.locator('pre').first()).toContainText('ipykernel');
+            await expect(dialog.locator('pre').first()).toContainText(path.join(app.workspace, '.venv'));
+            await expect(dialog.locator('dl')).not.toContainText('ipython');
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-install-review');
+            await page.keyboard.press('Escape');
+            await expect(dialog).toHaveCount(0);
+            await expect(page.locator('.xterm')).toHaveCount(0);
+            if (process.platform !== 'win32') {
+                expect(fs.existsSync(marker)).toBe(false);
+                const approveFixtureInstaller = async () => {
+                    await invokeNotebookCommand(page, 'Choose Notebook Environment');
+                    await rows.filter({ hasText: '.venv' }).first().click({ timeout: 40_000 });
+                    await rows.filter({ hasText: 'Install notebook support' }).first().click({ timeout: 30_000 });
+                    await dialog.locator('summary').click();
+                    // Never confirm a real installer, even if discovery unexpectedly used a different executable.
+                    await expect(dialog.locator('pre')).toHaveCount(1);
+                    expect((await dialog.locator('pre').innerText()).startsWith(`"${uv}" pip install `)).toBe(true);
+                    await dialog.getByRole('button', { name: 'Install in terminal' }).click();
+                };
+                await approveFixtureInstaller();
+                await expect.poll(() => fs.existsSync(marker)).toBe(true);
+                await expect(page.locator('.xterm:visible').first()).toBeVisible();
+                const args = fs.readFileSync(marker, 'utf8').trim().split('\n');
+                expect(args.slice(0, 4)).toEqual(['pip', 'install', '--python', path.join(app.workspace, '.venv', 'bin', 'python')]);
+                await expect(page.getByText(/Notebook support installation failed or was cancelled/).first()).toBeVisible({
+                    timeout: 20_000
+                });
+                // An immediate zero exit must not flash a disposed terminal or confirm missing packages.
+                await approveFixtureInstaller();
+                await expect(page.getByText(/Notebook support installation finished, but/).first()).toBeVisible({ timeout: 20_000 });
+            }
+            annotateBaselineNoise(testInfo, assertCleanWorkbenchErrors(errors, [app]));
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeWorkbenchResources(testInfo, errors, [launcher], [], !completed && !skipped);
+        }
+    });
+
+    test('Markdown formatting previews source edits, native scrolling and cell actions keep their geometry', async ({ page }, testInfo) => {
+        test.setTimeout(150_000);
+        let launcher: NotebookLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const errors = collectErrors(page);
+        try {
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeWorkbenchSixCellNotebook(workspace);
+                }
+            });
+            launcher = app;
+            const root = await preparePage(page, app, 'transmission.ipynb');
+            await expect(root.locator('.nuke-notebook-native-scroll')).toBeVisible();
+            await expect(root.locator('.ps__thumb-y')).toHaveCount(0);
+            const card = root.locator('.nuke-notebook-workbench-code-card').first();
+            await expect(card.locator('.monaco-editor')).toBeVisible();
+            const height = () => card.evaluate((el) => el.getBoundingClientRect().height);
+            const before = await height();
+            await card.hover();
+            await expect(card.getByRole('button', { name: 'Cell actions', exact: true })).toBeVisible();
+            expect(await height()).toBe(before);
+            await card.locator('.theia-notebook-cell-editor-container').click();
+            expect(await height()).toBe(before);
+            const more = root.locator('.theia-notebook-cell-toolbar').getByRole('button', { name: 'More', exact: true });
+            await more.click();
+            const menu = page.locator('.nuke-notebook-workbench-cell-menu-popup:visible');
+            await expect(menu).toBeVisible();
+            await expect(menu.getByRole('menuitem', { name: 'More', exact: true })).toHaveCount(0);
+            await page.keyboard.press('Escape');
+
+            const cell = root.locator('.theia-notebook-cell-markdown').nth(1);
+            await cell.locator('h2').dblclick();
+            const panel = cell.locator('.nuke-md-edit');
+            await expect(panel.locator('.nuke-md-preview h2')).toHaveText('Load the model');
+            await expect(panel.locator('button[title]')).toHaveCount(0);
+            const bold = panel.getByRole('button', { name: 'Bold', exact: true });
+            await bold.hover();
+            await expect(page.getByRole('tooltip', { name: 'Bold' })).toBeVisible();
+            await panel.locator('.monaco-editor').click();
+            await page.keyboard.press('ControlOrMeta+a');
+            await page.keyboard.type('Study data');
+            await page.keyboard.press('ControlOrMeta+a');
+            await bold.click();
+            await expect(panel.locator('.nuke-md-preview strong')).toHaveText('Study data');
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-markdown-side-by-side');
+            await page.keyboard.press('ControlOrMeta+z');
+            await expect(panel.locator('.nuke-md-preview strong')).toHaveCount(0);
+            await expect(panel.locator('.nuke-md-preview')).toHaveText('Study data');
+            await page.keyboard.press('ControlOrMeta+a');
+            await page.keyboard.insertText('E=mc^2');
+            await page.keyboard.press('ControlOrMeta+a');
+            await panel.getByRole('button', { name: 'Equation', exact: true }).click();
+            await expect(panel.locator('.nuke-md-preview math annotation')).toHaveText('E=mc^2');
+            const mathSource = [
+                'Energy $E=mc^2$',
+                '',
+                '$$',
+                '\\frac{I}{I_0} = e^{-\\mu x}',
+                '$$',
+                '',
+                'Code: `$a_b$`',
+                '',
+                'Invalid: $\\unknownMacro$'
+            ].join('\n');
+            await page.keyboard.press('ControlOrMeta+a');
+            await page.keyboard.insertText(mathSource);
+            await expect(panel.locator('.nuke-md-preview math')).toHaveCount(2);
+            await expect(panel.locator('.nuke-md-preview .katex-display mfrac')).toHaveCount(1);
+            await expect(panel.locator('.nuke-md-preview code')).toHaveText('$a_b$');
+            await expect(panel.locator('.nuke-md-preview')).toContainText('$\\unknownMacro$');
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-equations');
+            await panel.getByRole('button', { name: 'Markdown preview' }).click();
+            await expect(panel.locator('.nuke-md-preview')).toHaveCount(0);
+            await panel.getByRole('button', { name: 'Markdown preview' }).click();
+            await page.setViewportSize({ width: 520, height: 800 });
+            await expect
+                .poll(() =>
+                    panel.evaluate((el) => {
+                        const a = el.querySelector('.theia-notebook-cell-editor')!.getBoundingClientRect();
+                        const b = el.querySelector('.nuke-md-preview')!.getBoundingClientRect();
+                        return b.top >= a.bottom - 1 && el.scrollWidth <= el.clientWidth + 1;
+                    })
+                )
+                .toBe(true);
+            await panel.getByRole('button', { name: 'Done', exact: true }).click();
+            const reading = cell.locator('.theia-notebook-markdown-content');
+            await expect(reading.locator('math')).toHaveCount(2);
+            await expect(reading.locator('math mfrac')).toHaveCount(1);
+            await expect(reading.locator('code')).toHaveText('$a_b$');
+            await page.keyboard.press('ControlOrMeta+s');
+            await expect
+                .poll(() => {
+                    const { source } = JSON.parse(fs.readFileSync(path.join(app.workspace, 'transmission.ipynb'), 'utf8')).cells[1];
+                    return Array.isArray(source) ? source.join('') : source;
+                })
+                .toBe(mathSource);
+            annotateBaselineNoise(testInfo, assertCleanWorkbenchErrors(errors, [app]));
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeWorkbenchResources(testInfo, errors, [launcher], [], !completed && !skipped);
         }
     });
 

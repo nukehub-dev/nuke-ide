@@ -158,8 +158,8 @@ export function detectNotebookCompatibilityGuidance(model: CompatibilityGuidance
             kind: 'interactive-widgets',
             title: 'Interactive widgets need JupyterLab',
             detail:
-                'Saved widget output is preserved and shown through a safe text fallback. Open the same .ipynb file in ' +
-                'JupyterLab with ipywidgets installed to interact with live widgets.'
+                'Saved widget output is preserved and shown as a disconnected summary when supported, or a safe text/image fallback. ' +
+                'Selected live controls can be opted into in a trusted session; open the same .ipynb file in JupyterLab with ipywidgets installed to interact with unsupported widgets.'
         });
     }
     return guidance;

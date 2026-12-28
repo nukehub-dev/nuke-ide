@@ -46,6 +46,7 @@ import argparse
 import ast
 import asyncio
 import base64
+import copy
 import importlib.metadata
 import importlib.util
 import json
@@ -58,6 +59,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -104,6 +106,309 @@ VARIABLE_DETAIL_MAX_ARRAY_SIDE = 32
 VARIABLE_DETAIL_MAX_SERIES_VALUES = 256
 VARIABLE_DETAIL_MAX_TABLE_ROWS = 12
 VARIABLE_DETAIL_MAX_TABLE_COLUMNS = 8
+
+# Mirrors NOTEBOOK_WIDGET_LIMITS / protocol in nuke-notebook-protocol.ts.
+WIDGET_PROTOCOL_VERSION = 1
+WIDGET_MAX_MODELS = 32
+WIDGET_MAX_MESSAGE_BYTES = 64 * 1024
+WIDGET_MAX_RETAINED_STATE_BYTES = 512 * 1024
+WIDGET_MAX_CHOICES = 128
+WIDGET_MAX_UPDATES_PER_SECOND = 10
+WIDGET_MAX_DESCRIPTION = 200
+WIDGET_MAX_OPTION_LABEL = 120
+WIDGET_MAX_STRING = 512
+WIDGET_SAFE_INTEGER = 2**53 - 1
+WIDGET_ALLOWED_MODULE = "@jupyter-widgets/controls"
+WIDGET_ALLOWED_MODELS = frozenset(
+    {
+        "IntSliderModel",
+        "FloatSliderModel",
+        "CheckboxModel",
+        "DropdownModel",
+        "ButtonModel",
+    }
+)
+_WIDGET_CONTROL_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _widget_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _widget_safe_int(value: Any) -> bool:
+    return (
+        isinstance(value, int) and not isinstance(value, bool) and abs(value) <= WIDGET_SAFE_INTEGER
+    )
+
+
+def _widget_text(value: Any, max_length: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(_WIDGET_CONTROL_PATTERN.sub(" ", value).split())
+    if len(cleaned) > max_length:
+        cleaned = cleaned[:max_length]
+    return cleaned
+
+
+def _widget_bounded_string(value: Any, max_length: int) -> str | None:
+    if not isinstance(value, str) or not value or len(value) > max_length:
+        return None
+    if _WIDGET_CONTROL_PATTERN.search(value):
+        return None
+    return value
+
+
+def _widget_json_bytes(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def _widget_apply_traits(record: dict[str, Any], state: dict[str, Any]) -> bool:
+    """Apply an allowlisted trait subset to a widget record; return whether it changed."""
+    changed = False
+    if "description" in state:
+        description = _widget_text(state.get("description"), WIDGET_MAX_DESCRIPTION)
+        if description is not None and description != record.get("description"):
+            record["description"] = description
+            changed = True
+    if "disabled" in state and isinstance(state.get("disabled"), bool):
+        if state["disabled"] != record.get("disabled"):
+            record["disabled"] = state["disabled"]
+            changed = True
+    kind = record["kind"]
+    if kind == "slider":
+        updates: dict[str, Any] = {}
+        for key in ("value", "min", "max", "step"):
+            if key in state:
+                candidate = state[key]
+                if record["numericKind"] == "integer":
+                    if not _widget_safe_int(candidate):
+                        return False
+                    updates[key] = candidate
+                else:
+                    if not _widget_number(candidate):
+                        return False
+                    updates[key] = float(candidate)
+        if updates:
+            candidate_record = {**record, **updates}
+            if candidate_record["min"] > candidate_record["max"] or candidate_record["step"] <= 0:
+                return False
+            if (
+                candidate_record["value"] < candidate_record["min"]
+                or candidate_record["value"] > candidate_record["max"]
+            ):
+                return False
+            for key, value in updates.items():
+                if record.get(key) != value:
+                    record[key] = value
+                    changed = True
+    elif kind == "checkbox":
+        if "value" in state:
+            if not isinstance(state["value"], bool):
+                return False
+            if record["value"] != state["value"]:
+                record["value"] = state["value"]
+                changed = True
+    elif kind == "dropdown":
+        labels = record.get("_labels")
+        if "_options_labels" in state:
+            raw_labels = state["_options_labels"]
+            if (
+                not isinstance(raw_labels, list)
+                or not raw_labels
+                or len(raw_labels) > WIDGET_MAX_CHOICES
+            ):
+                return False
+            candidate_labels: list[str] = []
+            for label in raw_labels:
+                if isinstance(label, (int, float)) and not isinstance(label, bool):
+                    if not _widget_number(label):
+                        return False
+                    label = str(label)
+                text = _widget_text(label, WIDGET_MAX_OPTION_LABEL)
+                if text is None or not text:
+                    return False
+                candidate_labels.append(text)
+            if candidate_labels != labels:
+                record["_labels"] = candidate_labels
+                record["options"] = [
+                    {"label": label, "value": index} for index, label in enumerate(candidate_labels)
+                ]
+                changed = True
+                labels = candidate_labels
+        if "index" in state:
+            index = state["index"]
+            if not _widget_safe_int(index) or index < 0 or index >= len(labels or []):
+                return False
+            if record.get("value") != index or record.get("selectedIndex") != index:
+                record["value"] = index
+                record["selectedIndex"] = index
+                changed = True
+        current_index = record.get("selectedIndex")
+        if (
+            not _widget_safe_int(current_index)
+            or current_index < 0
+            or current_index >= len(labels or [])
+        ):
+            return False
+    return changed
+
+
+def build_live_widget_record(
+    comm_id: str,
+    *,
+    data: Any,
+    origin: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Build one bounded live widget record from a comm_open payload."""
+    if not isinstance(data, dict):
+        return None
+    state = data.get("state")
+    if not isinstance(state, dict):
+        return None
+    if data.get("buffer_paths") not in (None, []):
+        return None
+    module = state.get("_model_module")
+    model_name = state.get("_model_name")
+    version = state.get("_model_module_version")
+    if module != WIDGET_ALLOWED_MODULE or model_name not in WIDGET_ALLOWED_MODELS:
+        return None
+    if not isinstance(version, str) or not re.fullmatch(
+        r"2\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", version
+    ):
+        return None
+    if not _widget_bounded_string(comm_id, WIDGET_MAX_STRING):
+        return None
+    description = _widget_text(state.get("description", ""), WIDGET_MAX_DESCRIPTION)
+    if description is None:
+        return None
+    disabled = state.get("disabled") is True
+    base: dict[str, Any] = {
+        "commId": comm_id,
+        "modelId": comm_id,
+        "module": WIDGET_ALLOWED_MODULE,
+        "modelName": model_name,
+        "moduleVersion": version[:40],
+        "description": description,
+        "disabled": disabled,
+        "revision": 1,
+        "origin": {"runId": origin["runId"], "cellHandle": origin["cellHandle"]},
+    }
+    if model_name in ("IntSliderModel", "FloatSliderModel"):
+        numeric_kind = "integer" if model_name == "IntSliderModel" else "float"
+        values: dict[str, Any] = {}
+        for key in ("value", "min", "max", "step"):
+            raw = state.get(key)
+            if numeric_kind == "integer":
+                if not _widget_safe_int(raw):
+                    return None
+                values[key] = raw
+            else:
+                if not _widget_number(raw):
+                    return None
+                values[key] = float(raw)
+        if values["min"] > values["max"] or values["step"] <= 0:
+            return None
+        if values["value"] < values["min"] or values["value"] > values["max"]:
+            return None
+        return {
+            **base,
+            "kind": "slider",
+            "numericKind": numeric_kind,
+            **values,
+        }
+    if model_name == "CheckboxModel":
+        value = state.get("value")
+        if not isinstance(value, bool):
+            return None
+        return {**base, "kind": "checkbox", "value": value}
+    if model_name == "DropdownModel":
+        labels_raw = state.get("_options_labels")
+        if (
+            not isinstance(labels_raw, list)
+            or not labels_raw
+            or len(labels_raw) > WIDGET_MAX_CHOICES
+        ):
+            return None
+        labels: list[str] = []
+        for label in labels_raw:
+            if isinstance(label, (int, float)) and not isinstance(label, bool):
+                if not _widget_number(label):
+                    return None
+                label = str(label)
+            text = _widget_text(label, WIDGET_MAX_OPTION_LABEL)
+            if text is None or not text:
+                return None
+            labels.append(text)
+        index = state.get("index")
+        if not _widget_safe_int(index) or index < 0 or index >= len(labels):
+            return None
+        return {
+            **base,
+            "kind": "dropdown",
+            "_labels": labels,
+            "options": [{"label": label, "value": i} for i, label in enumerate(labels)],
+            "value": index,
+            "selectedIndex": index,
+        }
+    if model_name == "ButtonModel":
+        return {**base, "kind": "button"}
+    return None
+
+
+def public_live_widget_state(record: dict[str, Any]) -> dict[str, Any]:
+    """Serialize one internal widget record with only protocol fields."""
+    public = {key: value for key, value in record.items() if not key.startswith("_")}
+    return public
+
+
+def validate_live_widget_intent(
+    record: dict[str, Any], intent: Any
+) -> tuple[bool, dict[str, Any] | None, str | None]:
+    """Validate one browser widget intent and translate it to a Jupyter comm_msg data payload."""
+    if not isinstance(intent, dict) or not isinstance(intent.get("kind"), str):
+        return False, None, "Widget change intent is malformed."
+    kind = record.get("kind")
+    if kind == "slider":
+        if intent.get("kind") != "set-number" or not _widget_number(intent.get("value")):
+            return False, None, "Slider accepts only a finite numeric value."
+        value = intent["value"]
+        if record["numericKind"] == "integer":
+            if not _widget_safe_int(value):
+                return False, None, "Integer slider value must be a safe integer."
+        else:
+            value = float(value)
+        if value < record["min"] or value > record["max"]:
+            return False, None, "Slider value is outside the current bounds."
+        step = record["step"]
+        if step > 0:
+            steps = (value - record["min"]) / step
+            tolerance = 0.0 if record["numericKind"] == "integer" else 1e-6
+            if abs(steps - round(steps)) > tolerance:
+                return False, None, "Slider value does not match the step grid."
+        return True, {"method": "update", "state": {"value": value}, "buffer_paths": []}, None
+    if kind == "checkbox":
+        if intent.get("kind") != "set-boolean" or not isinstance(intent.get("value"), bool):
+            return False, None, "Checkbox accepts only a boolean value."
+        return (
+            True,
+            {"method": "update", "state": {"value": intent["value"]}, "buffer_paths": []},
+            None,
+        )
+    if kind == "dropdown":
+        index = intent.get("index")
+        if (
+            intent.get("kind") != "select-option"
+            or not _widget_safe_int(index)
+            or index < 0
+            or index >= len(record["options"])
+        ):
+            return False, None, "Dropdown selection index is invalid."
+        return True, {"method": "update", "state": {"index": index}, "buffer_paths": []}, None
+    if kind == "button":
+        if intent.get("kind") != "click":
+            return False, None, "Button accepts only an explicit click intent."
+        return True, {"method": "custom", "content": {"event": "click"}, "buffer_paths": []}, None
+    return False, None, "Unsupported widget model."
 
 
 # Fixed expression evaluated through Jupyter's user_expressions channel with an
@@ -1313,6 +1618,13 @@ class KernelRunner:
         self._shutdown_done = False
         self._flush_task: asyncio.Task[Any] | None = None
         self.pending_input: tuple[str, asyncio.Future[str | None]] | None = None
+        self._execution_queue: asyncio.Queue[tuple[str, dict[str, Any]]] | None = None
+        self._active_execution: dict[str, Any] | None = None
+        self._router_task: asyncio.Task[Any] | None = None
+        self._widgets: dict[str, dict[str, Any]] = {}
+        self._widget_rate: list[float] = []
+        self._widget_pending_msg_ids: set[str] = set()
+        self._widget_activity_busy = False
 
     def emit_event(self, event: dict[str, Any], generation: int | None = None) -> None:
         payload = dict(event)
@@ -1396,6 +1708,7 @@ class KernelRunner:
 
     def _start_readers(self) -> None:
         self._readers_stop = False
+        self._msg_queue = asyncio.Queue()
 
         async def _read(channel: str, getter: Callable[..., Any]) -> None:
             while not self._readers_stop:
@@ -1417,9 +1730,231 @@ class KernelRunner:
             asyncio.create_task(_read("shell", self.kc.get_shell_msg)),
             asyncio.create_task(_read("stdin", self.kc.get_stdin_msg)),
         ]
+        self._router_task = asyncio.create_task(self._route_messages())
+
+    async def _route_messages(self) -> None:
+        """Single dispatcher for incoming kernel messages across active and idle states."""
+        while not self._readers_stop:
+            try:
+                channel, msg = await self._msg_queue.get()
+            except asyncio.CancelledError:
+                raise
+            if self._readers_stop:
+                break
+            try:
+                if channel == "iopub" and isinstance(msg, dict):
+                    msg_type = msg.get("msg_type")
+                    if msg_type == "status":
+                        self._handle_widget_status(msg)
+                    elif msg_type in ("comm_open", "comm_msg", "comm_close"):
+                        self._handle_widget_comm(msg)
+                queue = self._execution_queue
+                if queue is not None:
+                    queue.put_nowait((channel, msg))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Malformed or hostile comm traffic must never break kernel routing.
+                _log("dropped malformed kernel message in message router")
+
+    def _emit_widget_activity(self, busy: bool) -> None:
+        if self._widget_activity_busy == busy:
+            return
+        self._widget_activity_busy = busy
+        self.emit_event({"type": "widgetActivity", "busy": busy})
+
+    def _handle_widget_status(self, msg: dict[str, Any]) -> None:
+        if msg.get("msg_type") != "status":
+            return
+        content = msg.get("content")
+        if not isinstance(content, dict):
+            return
+        parent = msg.get("parent_header")
+        parent_id = parent.get("msg_id") if isinstance(parent, dict) else None
+        if not isinstance(parent_id, str) or parent_id not in self._widget_pending_msg_ids:
+            return
+        state = content.get("execution_state")
+        if state == "busy":
+            self._emit_widget_activity(True)
+        elif state == "idle":
+            self._widget_pending_msg_ids.discard(parent_id)
+            if not self._widget_pending_msg_ids:
+                # Always notify completion even if the kernel skipped a busy
+                # status; the backend marks the widget busy when sending.
+                self._widget_activity_busy = False
+                self.emit_event({"type": "widgetActivity", "busy": False})
+
+    def _handle_widget_comm(self, msg: dict[str, Any]) -> None:
+        msg_type = msg.get("msg_type")
+        content = msg.get("content")
+        if not isinstance(content, dict):
+            return
+        if msg_type == "comm_open":
+            if content.get("target_name") != "jupyter.widget":
+                return
+            active = self._active_execution
+            parent_id = (msg.get("parent_header") or {}).get("msg_id")
+            if not isinstance(active, dict) or parent_id != active.get("msg_id"):
+                return
+            buffers = msg.get("buffers")
+            if buffers:
+                return
+            comm_id = content.get("comm_id")
+            if not isinstance(comm_id, str) or comm_id in self._widgets:
+                return
+            if len(self._widgets) >= WIDGET_MAX_MODELS:
+                return
+            record = build_live_widget_record(
+                comm_id,
+                data=content.get("data"),
+                origin={"runId": active["runId"], "cellHandle": active["cellHandle"]},
+            )
+            if record is None:
+                return
+            retained = sum(
+                _widget_json_bytes(public_live_widget_state(item))
+                for item in self._widgets.values()
+            ) + _widget_json_bytes(public_live_widget_state(record))
+            if retained > WIDGET_MAX_RETAINED_STATE_BYTES:
+                return
+            frame = {
+                "type": "widgetEvent",
+                "action": "state",
+                "model": public_live_widget_state(record),
+            }
+            if _widget_json_bytes(frame) > WIDGET_MAX_MESSAGE_BYTES:
+                return
+            self._widgets[comm_id] = record
+            self.emit_event(frame)
+        elif msg_type == "comm_msg":
+            if msg.get("buffers"):
+                return
+            comm_id = content.get("comm_id")
+            if not isinstance(comm_id, str):
+                return
+            record = self._widgets.get(comm_id)
+            if record is None:
+                return
+            data = content.get("data")
+            if not isinstance(data, dict) or data.get("buffer_paths") not in (None, []):
+                return
+            if data.get("method") not in ("update", "echo_update"):
+                return
+            state = data.get("state")
+            if not isinstance(state, dict):
+                return
+            candidate = copy.deepcopy(record)
+            if not _widget_apply_traits(candidate, state):
+                return
+            candidate["revision"] = record["revision"] + 1
+            retained = sum(
+                _widget_json_bytes(public_live_widget_state(item))
+                for key, item in self._widgets.items()
+                if key != comm_id
+            ) + _widget_json_bytes(public_live_widget_state(candidate))
+            if retained > WIDGET_MAX_RETAINED_STATE_BYTES:
+                return
+            frame = {
+                "type": "widgetEvent",
+                "action": "state",
+                "model": public_live_widget_state(candidate),
+            }
+            if _widget_json_bytes(frame) > WIDGET_MAX_MESSAGE_BYTES:
+                return
+            self._widgets[comm_id] = candidate
+            self.emit_event(frame)
+        elif msg_type == "comm_close":
+            comm_id = content.get("comm_id")
+            if not isinstance(comm_id, str):
+                return
+            record = self._widgets.pop(comm_id, None)
+            if record is not None:
+                self.emit_event(
+                    {
+                        "type": "widgetEvent",
+                        "action": "closed",
+                        "commId": comm_id,
+                        "modelId": record.get("modelId", comm_id),
+                    }
+                )
+
+    async def send_widget_update(
+        self, generation: Any, comm_id: Any, model_id: Any, intent: Any
+    ) -> tuple[bool, dict[str, Any] | None]:
+        if self.shutting_down or self.restarting or self.kernel_exited:
+            return False, _notebook_error("kernelExited", "Notebook kernel is not running.")
+        if not await self.kernel_alive():
+            return False, _notebook_error("kernelExited", "Notebook kernel is not running.")
+        if generation != self.current_generation:
+            return False, _notebook_error("staleDocument", "Notebook kernel generation changed.")
+        if (
+            self._execution_queue is not None
+            or self.active_cell is not None
+            or self.pending_input is not None
+        ):
+            return False, _notebook_error(
+                "busy", "Live widget controls are paused while the kernel is busy.", retryable=True
+            )
+        if not isinstance(comm_id, str) or not isinstance(model_id, str) or self.kc is None:
+            return False, _notebook_error("unsupported", "Live widget update is invalid.")
+        record = self._widgets.get(comm_id)
+        if record is None or record.get("modelId") != model_id:
+            return False, _notebook_error(
+                "staleDocument", "This widget is no longer live in the current kernel session."
+            )
+        now = time.monotonic()
+        self._widget_rate = [stamp for stamp in self._widget_rate if now - stamp < 1.0]
+        if len(self._widget_rate) >= WIDGET_MAX_UPDATES_PER_SECOND:
+            return False, _notebook_error(
+                "busy", "Too many live widget updates; wait a moment and try again.", retryable=True
+            )
+        ok, data, reason = validate_live_widget_intent(record, intent)
+        if not ok or data is None:
+            return False, _notebook_error(
+                "unsupported", reason or "Widget change intent is invalid."
+            )
+        if self._widget_pending_msg_ids:
+            return False, _notebook_error(
+                "busy",
+                "A live widget callback is still running; wait for it to finish.",
+                retryable=True,
+            )
+        msg_id: str | None = None
+        try:
+            message = self.kc.session.msg("comm_msg", {"comm_id": comm_id, "data": data})
+            header = message.get("header") if isinstance(message, dict) else None
+            raw_msg_id = header.get("msg_id") if isinstance(header, dict) else None
+            if not isinstance(raw_msg_id, str) or not raw_msg_id:
+                return False, _notebook_error(
+                    "transportLost", "Live widget update could not be sent.", retryable=True
+                )
+            msg_id = raw_msg_id
+            self._widget_pending_msg_ids.add(msg_id)
+            self.kc.shell_channel.send(message)
+        except Exception:
+            if msg_id is not None:
+                self._widget_pending_msg_ids.discard(msg_id)
+            return False, _notebook_error(
+                "transportLost", "Live widget update could not be sent.", retryable=True
+            )
+        self._widget_rate.append(now)
+        return True, None
+
+    def _clear_widgets(self) -> None:
+        self._widgets.clear()
+        self._widget_rate.clear()
+        self._widget_pending_msg_ids.clear()
+        self._widget_activity_busy = False
+        self._active_execution = None
+        self._execution_queue = None
 
     async def _stop_readers_and_channels(self) -> None:
         self._readers_stop = True
+        router = self._router_task
+        self._router_task = None
+        if router is not None:
+            router.cancel()
+            await asyncio.gather(router, return_exceptions=True)
         tasks = self._reader_tasks
         self._reader_tasks = []
         for task in tasks:
@@ -1803,6 +2338,9 @@ class KernelRunner:
         def emit(event: dict[str, Any]) -> None:
             self.emit_event(event, generation)
 
+        execution_queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
+        self._execution_queue = execution_queue
+        self._active_execution = None
         try:
             msg_id = self.kc.execute(
                 source,
@@ -1811,7 +2349,15 @@ class KernelRunner:
                 allow_stdin=True,
                 stop_on_error=False,
             )
+            self._active_execution = {
+                "runId": run_id,
+                "cellHandle": handle,
+                "msg_id": msg_id,
+            }
         except Exception:
+            if self._execution_queue is execution_queue:
+                self._execution_queue = None
+            self._active_execution = None
             error = _notebook_error(
                 "transportLost", "Notebook kernel is unavailable.", retryable=True, terminal=True
             )
@@ -1828,7 +2374,7 @@ class KernelRunner:
         try:
             while not (idle_seen and reply is not None):
                 try:
-                    channel, msg = await asyncio.wait_for(self._msg_queue.get(), timeout=0.2)
+                    channel, msg = await asyncio.wait_for(execution_queue.get(), timeout=0.2)
                 except TimeoutError:
                     if self.kernel_exited or not await self.kernel_alive():
                         self.kernel_exited = True
@@ -1971,6 +2517,13 @@ class KernelRunner:
                 except Exception:
                     pass
             self._flush_task = None
+            if self._execution_queue is execution_queue:
+                self._execution_queue = None
+            if (
+                self._active_execution is not None
+                and self._active_execution.get("msg_id") == msg_id
+            ):
+                self._active_execution = None
 
         state.finish()
         if failure_reason == "kernelExited":
@@ -2143,10 +2696,46 @@ class KernelRunner:
             pass
         return False
 
+    def _widget_callback_pending(self) -> bool:
+        return bool(self._widget_pending_msg_ids) or self._widget_activity_busy
+
     async def _evaluate_user_expression(self, expression: str) -> str:
         if self.run_task is not None and not self.run_task.done():
             raise InspectVariablesError(
                 "busy", "Notebook kernel is busy.", retryable=True, terminal=False
+            )
+        if self._execution_queue is not None or self.active_cell is not None:
+            raise InspectVariablesError(
+                "busy", "Notebook kernel is busy.", retryable=True, terminal=False
+            )
+        if self._widget_callback_pending():
+            raise InspectVariablesError(
+                "busy",
+                "A live widget callback is still running; wait for it to finish.",
+                retryable=True,
+                terminal=False,
+            )
+        queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
+        self._execution_queue = queue
+        try:
+            return await self._evaluate_user_expression_inner(expression, queue)
+        finally:
+            if self._execution_queue is queue:
+                self._execution_queue = None
+
+    async def _evaluate_user_expression_inner(
+        self, expression: str, queue: asyncio.Queue[tuple[str, dict[str, Any]]]
+    ) -> str:
+        if self.run_task is not None and not self.run_task.done():
+            raise InspectVariablesError(
+                "busy", "Notebook kernel is busy.", retryable=True, terminal=False
+            )
+        if self._widget_callback_pending():
+            raise InspectVariablesError(
+                "busy",
+                "A live widget callback is still running; wait for it to finish.",
+                retryable=True,
+                terminal=False,
             )
         if self.kc is None:
             raise InspectVariablesError(
@@ -2181,9 +2770,7 @@ class KernelRunner:
                     terminal=False,
                 )
             try:
-                channel, msg = await asyncio.wait_for(
-                    self._msg_queue.get(), timeout=min(0.1, remaining)
-                )
+                channel, msg = await asyncio.wait_for(queue.get(), timeout=min(0.1, remaining))
             except TimeoutError:
                 if self.kernel_exited or not await self.kernel_alive():
                     self.kernel_exited = True
@@ -2256,6 +2843,7 @@ class KernelRunner:
         try:
             await self.stop_batch_for_control()
             await self._stop_readers_and_channels()
+            self._clear_widgets()
             self.display_map.clear()
             self.kernel_exited = False
             self.interrupt_requested = False
@@ -2280,6 +2868,7 @@ class KernelRunner:
         self._stop_monitor()
         await self.stop_batch_for_control()
         await self._stop_readers_and_channels()
+        self._clear_widgets()
         if self.km is not None:
             try:
                 if self.km.has_kernel and await self.kernel_alive():
@@ -2364,6 +2953,7 @@ class HelperServer:
                 "protocol": PROTOCOL_VERSION,
                 "pythonVersion": platform.python_version(),
                 "generation": generation,
+                "widgetProtocol": WIDGET_PROTOCOL_VERSION,
             }
         )
         return True
@@ -2388,6 +2978,49 @@ class HelperServer:
             frame.get("cancelled"),
             frame.get("generation"),
         )
+
+    async def widget_update(self, frame: dict[str, Any]) -> None:
+        request_id = frame.get("requestId")
+        result: dict[str, Any] = {
+            "type": "result",
+            "command": "widgetUpdate",
+            "requestId": request_id,
+            "schemaVersion": frame.get("schemaVersion"),
+            "generation": self.current_generation,
+            "ok": False,
+        }
+        try:
+            if frame.get("schemaVersion") != WIDGET_PROTOCOL_VERSION:
+                raise InspectVariablesError("unsupported", "Unsupported widget protocol version.")
+            if not isinstance(request_id, str) or not request_id or len(request_id) > 200:
+                raise InspectVariablesError("unsupported", "Widget update request is invalid.")
+            if self.runner is None:
+                raise InspectVariablesError(
+                    "kernelExited", "Notebook kernel is not running.", terminal=True
+                )
+            ok, error = await self.runner.send_widget_update(
+                frame.get("generation"),
+                frame.get("commId"),
+                frame.get("modelId"),
+                frame.get("intent"),
+            )
+            if not ok:
+                raise InspectVariablesError(
+                    (error or {}).get("code", "unsupported"),
+                    (error or {}).get("message", "Live widget update failed."),
+                    retryable=bool((error or {}).get("retryable", False)),
+                    terminal=bool((error or {}).get("terminal", False)),
+                )
+            result["ok"] = True
+        except InspectVariablesError as exc:
+            result["error"] = _notebook_error(
+                exc.code, exc.message, retryable=exc.retryable, terminal=exc.terminal
+            )
+        except Exception:
+            result["error"] = _notebook_error(
+                "transportLost", "Live widget update failed.", retryable=True, terminal=False
+            )
+        self.send(result)
 
     async def inspect_variables(self, frame: dict[str, Any]) -> None:
         request_id = frame.get("requestId")
@@ -2519,6 +3152,7 @@ class HelperServer:
                     "protocol": PROTOCOL_VERSION,
                     "pythonVersion": platform.python_version(),
                     "generation": generation,
+                    "widgetProtocol": WIDGET_PROTOCOL_VERSION,
                 }
             )
             result["ok"] = True
@@ -2712,6 +3346,8 @@ async def amain(cwd: str, runtime_root: str) -> int:
                 server.input_reply(frame)
             elif frame_type == "inspectVariables":
                 await server.inspect_variables(frame)
+            elif frame_type == "widgetUpdate":
+                await server.widget_update(frame)
             elif frame_type == "interrupt":
                 await server.interrupt(frame)
             elif frame_type == "restart":

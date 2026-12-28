@@ -55,14 +55,23 @@ import {
     ExecuteBatchRequest,
     ExecuteBatchResult,
     ExecuteCellRequest,
+    GetLiveWidgetsRequest,
     InspectVariablesRequest,
+    LiveWidgetIntent,
+    LiveWidgetIntentRequest,
+    LiveWidgetIntentResult,
+    LiveWidgetState,
+    LiveWidgetsSnapshotResult,
     NotebookInputReplyRequest,
     InspectVariablesResult,
     InspectedVariable,
     NOTEBOOK_LIMITS,
     NOTEBOOK_VARIABLE_LIMITS,
     NOTEBOOK_VARIABLE_TYPES,
+    NOTEBOOK_WIDGET_LIMITS,
+    NOTEBOOK_WIDGET_PROTOCOL_VERSION,
     NUKE_NOTEBOOK_SCHEMA_VERSION,
+    SetLiveWidgetsEnabledRequest,
     unicodeCodePointLength,
     NotebookError,
     NotebookErrorCode,
@@ -477,7 +486,7 @@ interface PendingCommandResult {
 }
 
 interface PendingCommand {
-    command: 'interrupt' | 'restart' | 'shutdown' | 'inspectVariables';
+    command: 'interrupt' | 'restart' | 'shutdown' | 'inspectVariables' | 'widgetUpdate';
     expectedGeneration: number;
     timer: NodeJS.Timeout;
     resolve: (result: PendingCommandResult) => void;
@@ -536,6 +545,201 @@ interface SessionRecord {
     pythonVersion?: string;
     terminalError?: NotebookError;
     stderrTail: string;
+    trusted: boolean;
+    widgetSupported: boolean;
+    widgetsEnabled: boolean;
+    widgetsRevoked: boolean;
+    widgets: Map<string, LiveWidgetState>;
+    widgetSequence: number;
+    widgetRate: number[];
+    widgetBusy: boolean;
+}
+
+const SUPERVISOR_WIDGET_MODELS = new Set(['IntSliderModel', 'FloatSliderModel', 'CheckboxModel', 'DropdownModel', 'ButtonModel']);
+const SUPERVISOR_WIDGET_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function supervisorWidgetText(value: unknown, maxLength: number): string | undefined {
+    if (typeof value !== 'string' || value.length === 0 || value.length > maxLength || SUPERVISOR_WIDGET_CONTROL_PATTERN.test(value)) {
+        return undefined;
+    }
+    return value;
+}
+
+function parseSupervisorLiveWidgetState(raw: unknown): LiveWidgetState | undefined {
+    if (!isRecord(raw)) {
+        return undefined;
+    }
+    const commId = supervisorWidgetText(raw.commId, NOTEBOOK_WIDGET_LIMITS.maxStringLength);
+    const modelId = supervisorWidgetText(raw.modelId, NOTEBOOK_WIDGET_LIMITS.maxStringLength);
+    const moduleName = raw.module;
+    const modelName = raw.modelName;
+    const description =
+        typeof raw.description === 'string' ? raw.description.slice(0, NOTEBOOK_WIDGET_LIMITS.maxDescriptionLength) : undefined;
+    const disabled = raw.disabled === true;
+    const revision = raw.revision;
+    const origin = isRecord(raw.origin) ? raw.origin : undefined;
+    const runId = origin ? supervisorWidgetText(origin.runId, 200) : undefined;
+    const cellHandle = origin?.cellHandle;
+    if (
+        !commId ||
+        !modelId ||
+        moduleName !== '@jupyter-widgets/controls' ||
+        typeof modelName !== 'string' ||
+        !SUPERVISOR_WIDGET_MODELS.has(modelName) ||
+        description === undefined ||
+        typeof revision !== 'number' ||
+        !Number.isSafeInteger(revision) ||
+        revision < 0 ||
+        !origin ||
+        !runId ||
+        typeof cellHandle !== 'number' ||
+        !Number.isSafeInteger(cellHandle) ||
+        cellHandle < 0
+    ) {
+        return undefined;
+    }
+    const moduleVersion = raw.moduleVersion === undefined ? undefined : supervisorWidgetText(raw.moduleVersion, 40);
+    if (raw.moduleVersion !== undefined && !moduleVersion) {
+        return undefined;
+    }
+    const base = {
+        commId,
+        modelId,
+        module: '@jupyter-widgets/controls' as const,
+        modelName: modelName as LiveWidgetState['modelName'],
+        ...(moduleVersion ? { moduleVersion } : {}),
+        description,
+        disabled,
+        revision,
+        origin: { runId, cellHandle }
+    };
+    if (modelName === 'IntSliderModel' || modelName === 'FloatSliderModel') {
+        const value = raw.value;
+        const min = raw.min;
+        const max = raw.max;
+        const step = raw.step;
+        if (
+            typeof value !== 'number' ||
+            typeof min !== 'number' ||
+            typeof max !== 'number' ||
+            typeof step !== 'number' ||
+            !Number.isFinite(value) ||
+            !Number.isFinite(min) ||
+            !Number.isFinite(max) ||
+            !Number.isFinite(step) ||
+            min > max ||
+            step <= 0 ||
+            value < min ||
+            value > max
+        ) {
+            return undefined;
+        }
+        if (
+            modelName === 'IntSliderModel' &&
+            (!Number.isSafeInteger(value) || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || !Number.isSafeInteger(step))
+        ) {
+            return undefined;
+        }
+        return { ...base, kind: 'slider', numericKind: modelName === 'IntSliderModel' ? 'integer' : 'float', value, min, max, step };
+    }
+    if (modelName === 'CheckboxModel') {
+        return typeof raw.value === 'boolean' ? { ...base, kind: 'checkbox', value: raw.value } : undefined;
+    }
+    if (modelName === 'DropdownModel') {
+        if (!Array.isArray(raw.options) || raw.options.length === 0 || raw.options.length > NOTEBOOK_WIDGET_LIMITS.maxChoicesPerControl) {
+            return undefined;
+        }
+        const options: Array<{ label: string; value: string | number | boolean }> = [];
+        for (const option of raw.options) {
+            if (
+                !isRecord(option) ||
+                typeof option.label !== 'string' ||
+                option.label.length > NOTEBOOK_WIDGET_LIMITS.maxOptionLabelLength
+            ) {
+                return undefined;
+            }
+            const value = option.value;
+            if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+                return undefined;
+            }
+            if (
+                (typeof value === 'number' && !Number.isFinite(value)) ||
+                (typeof value === 'string' && value.length > NOTEBOOK_WIDGET_LIMITS.maxStringLength)
+            ) {
+                return undefined;
+            }
+            options.push({ label: option.label, value });
+        }
+        const value = raw.value;
+        if (raw.value !== undefined && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+            return undefined;
+        }
+        const selectedIndex = raw.selectedIndex;
+        if (
+            typeof selectedIndex !== 'number' ||
+            !Number.isInteger(selectedIndex) ||
+            selectedIndex < -1 ||
+            selectedIndex >= options.length
+        ) {
+            return undefined;
+        }
+        return {
+            ...base,
+            kind: 'dropdown',
+            options,
+            ...(value !== undefined ? { value: value as string | number | boolean } : {}),
+            selectedIndex
+        };
+    }
+    if (modelName === 'ButtonModel') {
+        return { ...base, kind: 'button' };
+    }
+    return undefined;
+}
+
+function validateSupervisorWidgetIntent(
+    state: LiveWidgetState,
+    intent: LiveWidgetIntent | unknown
+): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+    if (!isRecord(intent) || typeof intent.kind !== 'string') {
+        return { ok: false, reason: 'Widget change intent is malformed.' };
+    }
+    if (state.kind === 'slider') {
+        if (intent.kind !== 'set-number' || typeof intent.value !== 'number' || !Number.isFinite(intent.value)) {
+            return { ok: false, reason: 'Slider accepts only a finite numeric value.' };
+        }
+        const value = intent.value;
+        if (value < state.min || value > state.max) {
+            return { ok: false, reason: 'Slider value is outside the current bounds.' };
+        }
+        if (state.numericKind === 'integer' && !Number.isSafeInteger(value)) {
+            return { ok: false, reason: 'Integer slider value must be a safe integer.' };
+        }
+        const steps = (value - state.min) / state.step;
+        const tolerance = state.numericKind === 'integer' ? 0 : 1e-6;
+        if (Math.abs(steps - Math.round(steps)) > tolerance) {
+            return { ok: false, reason: 'Slider value does not match the step grid.' };
+        }
+        return { ok: true };
+    }
+    if (state.kind === 'checkbox') {
+        return intent.kind === 'set-boolean' && typeof intent.value === 'boolean'
+            ? { ok: true }
+            : { ok: false, reason: 'Checkbox accepts only a boolean value.' };
+    }
+    if (state.kind === 'dropdown') {
+        return intent.kind === 'select-option' &&
+            typeof intent.index === 'number' &&
+            Number.isInteger(intent.index) &&
+            intent.index >= 0 &&
+            intent.index < state.options.length
+            ? { ok: true }
+            : { ok: false, reason: 'Dropdown selection index is invalid.' };
+    }
+    if (state.kind === 'button') {
+        return intent.kind === 'click' ? { ok: true } : { ok: false, reason: 'Button accepts only an explicit click intent.' };
+    }
+    return { ok: false, reason: 'Unsupported widget model.' };
 }
 
 @injectable()
@@ -747,7 +951,15 @@ export class NotebookSessionSupervisor {
             pendingInputs: new Map(),
             batchChain: Promise.resolve(),
             queuedBatches: 0,
-            stderrTail: ''
+            stderrTail: '',
+            trusted: request.workspaceTrusted === true,
+            widgetSupported: false,
+            widgetsEnabled: false,
+            widgetsRevoked: false,
+            widgets: new Map(),
+            widgetSequence: 0,
+            widgetRate: [],
+            widgetBusy: false
         };
         this.sessions.set(sessionId, record);
         this.documentSessions.set(docKey, sessionId);
@@ -942,7 +1154,7 @@ export class NotebookSessionSupervisor {
         if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
             return failure(createNotebookError('staleDocument', 'Notebook session is no longer active.'), record.generation);
         }
-        if (!record.ready || record.status !== 'ready' || record.activeBatch || record.queuedBatches > 0) {
+        if (!record.ready || record.status !== 'ready' || record.activeBatch || record.queuedBatches > 0 || record.widgetBusy) {
             return failure(
                 createNotebookError('busy', 'Notebook kernel is not idle.', { retryable: true, terminal: false }),
                 record.generation
@@ -1087,6 +1299,12 @@ export class NotebookSessionSupervisor {
         const nextGeneration = record.generation + 1;
         const requestId = randomUUID();
         record.generation = nextGeneration;
+        record.widgets.clear();
+        record.widgetsEnabled = false;
+        record.widgetSupported = false;
+        record.widgetSequence = 0;
+        record.widgetRate = [];
+        record.widgetBusy = false;
         record.restarting = { nextGeneration, readySeen: false, requestId };
         this.setStatusAndEmit(record, 'restarting');
         const result = await this.awaitCommand(record, 'restart', nextGeneration, this.options.startupTimeoutMs, requestId);
@@ -1770,7 +1988,9 @@ export class NotebookSessionSupervisor {
                               ? 'Notebook kernel interrupt was not acknowledged in time.'
                               : command === 'inspectVariables'
                                 ? 'Notebook variable inspection timed out.'
-                                : 'Notebook helper command timed out.';
+                                : command === 'widgetUpdate'
+                                  ? 'Live widget update timed out.'
+                                  : 'Notebook helper command timed out.';
                     resolve({ ok: false, error: createNotebookError('timeout', message, { retryable: true, terminal: false }) });
                 },
                 Math.max(1, timeoutMs)
@@ -1815,6 +2035,7 @@ export class NotebookSessionSupervisor {
             if (generation !== undefined && generation !== record.generation) {
                 return;
             }
+            record.widgetSupported = raw.widgetProtocol === NOTEBOOK_WIDGET_PROTOCOL_VERSION;
             if (record.pendingStart) {
                 record.ready = true;
                 if (typeof raw.pythonVersion === 'string') {
@@ -1918,9 +2139,314 @@ export class NotebookSessionSupervisor {
             case 'batchFinished':
                 this.handleBatchFinished(record, raw);
                 break;
+            case 'widgetEvent':
+                this.handleWidgetEvent(record, raw);
+                break;
+            case 'widgetActivity':
+                this.handleWidgetActivity(record, raw);
+                break;
             default:
                 break;
         }
+    }
+
+    private handleWidgetEvent(record: SessionRecord, raw: Record<string, unknown>): void {
+        if (!record.trusted || record.widgetsRevoked || !record.widgetSupported || record.finalizing || record.shuttingDown) {
+            return;
+        }
+        const action = raw.action;
+        if (action === 'closed') {
+            const commId = asString(raw.commId, NOTEBOOK_WIDGET_LIMITS.maxStringLength);
+            if (!commId || !record.widgets.has(commId)) {
+                return;
+            }
+            record.widgets.delete(commId);
+            this.emitPayload(record, {
+                kind: 'liveWidgets',
+                enabled: record.widgetsEnabled,
+                action: 'removed',
+                busy: record.widgetBusy,
+                commIds: [commId]
+            });
+            return;
+        }
+        if (action !== 'state') {
+            return;
+        }
+        const state = parseSupervisorLiveWidgetState(raw.model);
+        if (!state) {
+            return;
+        }
+        if (!record.widgets.has(state.commId) && record.widgets.size >= NOTEBOOK_WIDGET_LIMITS.maxModelsPerSession) {
+            return;
+        }
+        const existing = record.widgets.get(state.commId);
+        if (existing && state.revision <= existing.revision) {
+            return;
+        }
+        const candidate = new Map(record.widgets);
+        candidate.set(state.commId, state);
+        const retained = JSON.stringify([...candidate.values()]);
+        if (Buffer.byteLength(retained, 'utf8') > NOTEBOOK_WIDGET_LIMITS.maxRetainedStateBytes) {
+            return;
+        }
+        record.widgets = candidate;
+        this.emitWidgetState(record);
+    }
+
+    private emitWidgetState(record: SessionRecord): void {
+        this.emitPayload(record, {
+            kind: 'liveWidgets',
+            enabled: record.widgetsEnabled,
+            action: 'state',
+            busy: record.widgetBusy,
+            models: [...record.widgets.values()]
+        });
+    }
+
+    private handleWidgetActivity(record: SessionRecord, raw: Record<string, unknown>): void {
+        if (!record.trusted || record.widgetsRevoked || !record.widgetSupported || record.finalizing || record.shuttingDown) {
+            return;
+        }
+        const busy = raw.busy === true;
+        if (record.widgetBusy === busy) {
+            return;
+        }
+        record.widgetBusy = busy;
+        this.emitWidgetState(record);
+    }
+
+    async getLiveWidgets(ownerId: string, request: GetLiveWidgetsRequest): Promise<LiveWidgetsSnapshotResult> {
+        const generation = request?.generation ?? 0;
+        const fail = (error: NotebookError, gen = generation): LiveWidgetsSnapshotResult => ({
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            ok: false,
+            generation: gen,
+            supported: false,
+            enabled: false,
+            models: [],
+            error
+        });
+        if (request?.schemaVersion !== NOTEBOOK_WIDGET_PROTOCOL_VERSION) {
+            return fail(createNotebookError('unsupported', 'Unsupported live widget protocol version.'));
+        }
+        const resolved = this.resolveWidgetSession(ownerId, request);
+        if (resolved.error) {
+            return fail(resolved.error);
+        }
+        const record = resolved.record;
+        if (request.generation !== record.generation) {
+            return fail(createNotebookError('staleDocument', 'Notebook session generation is stale.'), record.generation);
+        }
+        return {
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            ok: true,
+            generation: record.generation,
+            supported: record.widgetSupported && record.trusted && !record.widgetsRevoked,
+            enabled: record.widgetsEnabled && !record.widgetsRevoked,
+            busy: record.widgetBusy,
+            models: record.widgetsRevoked ? [] : [...record.widgets.values()]
+        };
+    }
+
+    async setLiveWidgetsEnabled(ownerId: string, request: SetLiveWidgetsEnabledRequest): Promise<LiveWidgetsSnapshotResult> {
+        const generation = request?.generation ?? 0;
+        const fail = (error: NotebookError, gen = generation): LiveWidgetsSnapshotResult => ({
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            ok: false,
+            generation: gen,
+            supported: false,
+            enabled: false,
+            models: [],
+            error
+        });
+        if (request?.schemaVersion !== NOTEBOOK_WIDGET_PROTOCOL_VERSION) {
+            return fail(createNotebookError('unsupported', 'Unsupported live widget protocol version.'));
+        }
+        const resolved = this.resolveWidgetSession(ownerId, request);
+        if (resolved.error) {
+            return fail(resolved.error);
+        }
+        const record = resolved.record;
+        if (request.generation !== record.generation) {
+            return fail(createNotebookError('staleDocument', 'Notebook session generation is stale.'), record.generation);
+        }
+        if (!record.trusted) {
+            record.widgetsRevoked = true;
+            record.widgetsEnabled = false;
+            record.widgets.clear();
+            record.widgetBusy = false;
+            return fail(createNotebookError('denied', 'Live widget controls require a trusted workspace.'), record.generation);
+        }
+        if (request.revoke === true) {
+            record.widgetsRevoked = true;
+            record.widgetsEnabled = false;
+            record.widgets.clear();
+            record.widgetBusy = false;
+            this.emitPayload(record, { kind: 'liveWidgets', enabled: false, action: 'reset', busy: false, models: [] });
+            return {
+                schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+                ok: true,
+                generation: record.generation,
+                supported: record.widgetSupported,
+                enabled: false,
+                models: []
+            };
+        }
+        if (!record.widgetSupported) {
+            return fail(createNotebookError('unsupported', 'Live widget controls are unavailable in this kernel.'), record.generation);
+        }
+        if (record.widgetsRevoked) {
+            return fail(createNotebookError('denied', 'Live widget controls were revoked for this session.'), record.generation);
+        }
+        if (
+            request.enabled === true &&
+            (record.status !== 'ready' ||
+                record.activeBatch ||
+                record.queuedBatches > 0 ||
+                record.widgetBusy ||
+                this.pendingInspection(record))
+        ) {
+            return fail(
+                createNotebookError('busy', 'Wait for the kernel to become idle before enabling live controls.', {
+                    retryable: true,
+                    terminal: false
+                }),
+                record.generation
+            );
+        }
+        record.widgetsEnabled = request.enabled === true;
+        this.emitWidgetState(record);
+        return {
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            ok: true,
+            generation: record.generation,
+            supported: true,
+            enabled: record.widgetsEnabled,
+            busy: record.widgetBusy,
+            models: [...record.widgets.values()]
+        };
+    }
+
+    async updateLiveWidget(ownerId: string, request: LiveWidgetIntentRequest): Promise<LiveWidgetIntentResult> {
+        const generation = request?.generation ?? 0;
+        const sequence = typeof request?.sequence === 'number' ? request.sequence : 0;
+        const fail = (code: NotebookErrorCode, message: string, applied = false): LiveWidgetIntentResult => ({
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            ok: false,
+            generation,
+            sequence,
+            applied,
+            error: createNotebookError(code, message, { retryable: code === 'busy', terminal: false })
+        });
+        if (request?.schemaVersion !== NOTEBOOK_WIDGET_PROTOCOL_VERSION) {
+            return fail('unsupported', 'Unsupported live widget protocol version.');
+        }
+        const resolved = this.resolveWidgetSession(ownerId, request);
+        if (resolved.error) {
+            return { ...fail(resolved.error.code, resolved.error.message), generation };
+        }
+        const record = resolved.record;
+        if (request.generation !== record.generation) {
+            return fail('staleDocument', 'Notebook session generation is stale.');
+        }
+        if (!record.trusted || record.widgetsRevoked) {
+            return fail('denied', 'Live widget controls are disabled for this session.');
+        }
+        if (!record.widgetsEnabled || !record.widgetSupported) {
+            return fail('denied', 'Enable live controls for this session before sending changes.');
+        }
+        if (
+            !record.ready ||
+            record.status !== 'ready' ||
+            record.activeBatch ||
+            record.queuedBatches > 0 ||
+            record.pendingInputs.size > 0 ||
+            record.widgetBusy ||
+            this.pendingInspection(record)
+        ) {
+            return fail('busy', 'Live widget controls are paused while the kernel is busy or waiting for input.');
+        }
+        if (!Number.isSafeInteger(request.sequence) || request.sequence <= record.widgetSequence) {
+            return fail('staleDocument', 'Stale or replayed live widget update sequence.');
+        }
+        const commId = asString(request.commId, NOTEBOOK_WIDGET_LIMITS.maxStringLength);
+        const modelId = asString(request.modelId, NOTEBOOK_WIDGET_LIMITS.maxStringLength);
+        if (!commId || !modelId) {
+            return fail('unsupported', 'Live widget update target is invalid.');
+        }
+        const widget = record.widgets.get(commId);
+        if (!widget || widget.modelId !== modelId) {
+            return fail('staleDocument', 'This widget is no longer live in the current kernel session.');
+        }
+        const intentValidation = validateSupervisorWidgetIntent(widget, request.intent);
+        if (!intentValidation.ok) {
+            return fail('unsupported', intentValidation.reason);
+        }
+        const now = Date.now();
+        record.widgetRate = record.widgetRate.filter((stamp) => now - stamp < 1000);
+        if (record.widgetRate.length >= NOTEBOOK_WIDGET_LIMITS.maxUpdatesPerSecond) {
+            return fail('busy', 'Too many live widget updates; wait a moment and try again.');
+        }
+        const expectedGeneration = record.generation;
+        record.widgetSequence = request.sequence;
+        record.widgetRate.push(now);
+        record.widgetBusy = true;
+        this.emitWidgetState(record);
+        const outcome = await this.awaitCommand(record, 'widgetUpdate', expectedGeneration, 2500, randomUUID(), {
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            commId,
+            modelId,
+            intent: request.intent
+        });
+        if (!outcome.ok) {
+            if (record.widgetBusy) {
+                record.widgetBusy = false;
+                this.emitWidgetState(record);
+            }
+            return {
+                schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+                ok: false,
+                generation: expectedGeneration,
+                sequence: request.sequence,
+                applied: false,
+                error: outcome.error ?? createNotebookError('timeout', 'Live widget update failed.')
+            };
+        }
+        return {
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            ok: true,
+            generation: expectedGeneration,
+            sequence: request.sequence,
+            applied: true
+        };
+    }
+
+    private resolveWidgetSession(
+        ownerId: string,
+        request: { session?: { sessionId?: unknown; generation?: unknown } | null; document?: unknown } | null | undefined
+    ): { record: SessionRecord; error?: undefined } | { record?: undefined; error: NotebookError } {
+        const session = request && typeof request === 'object' ? request.session : undefined;
+        const sessionId = session && typeof session.sessionId === 'string' ? session.sessionId : undefined;
+        const record = sessionId ? this.sessions.get(sessionId) : undefined;
+        if (!record) {
+            return { error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        if (record.ownerId !== ownerId) {
+            return { error: createNotebookError('denied', 'Notebook session is not owned by this client.') };
+        }
+        if (
+            !session ||
+            session.generation !== record.generation ||
+            !isRecord(request?.document) ||
+            !this.acceptDocumentRevision(record, request.document as unknown as DocumentRef)
+        ) {
+            return { error: createNotebookError('staleDocument', 'Notebook document or session generation is stale.') };
+        }
+        if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
+            return { error: createNotebookError('staleDocument', 'Notebook session is no longer active.') };
+        }
+        return { record };
     }
 
     private parseHelperError(raw: unknown, fallbackCode: NotebookErrorCode): NotebookError {

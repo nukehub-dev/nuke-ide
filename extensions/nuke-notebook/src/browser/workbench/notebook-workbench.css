@@ -772,3 +772,43 @@ body.theia-dark .nuke-notebook-workbench.nuke-notebook-workbench-menu-layer .nuk
         border-color: Highlight;
     }
 }
+
+.nuke-notebook-install-review {
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+    font-size: var(--theia-ui-font-size1, 13px);
+}
+.nuke-notebook-install-review :is(p, dl) {
+    margin: 0;
+}
+.nuke-notebook-install-review details[open] summary {
+    margin-bottom: 10px;
+}
+.nuke-notebook-install-review dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 16px;
+}
+.nuke-notebook-install-review dt,
+.nuke-notebook-install-review small {
+    color: var(--theia-descriptionForeground);
+}
+.nuke-notebook-install-review dd {
+    margin: 0;
+}
+.nuke-notebook-install-review summary {
+    cursor: pointer;
+    color: var(--theia-textLink-foreground);
+}
+.nuke-notebook-install-review pre {
+    padding: 10px;
+    background: var(--theia-editor-background);
+    white-space: pre-wrap;
+    user-select: text;
+}
+.nuke-notebook-install-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+}

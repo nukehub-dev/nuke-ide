@@ -27,47 +27,81 @@
 
 /**
  * Accessible preview table with stable sorting, preview-scope messaging,
- * range selection/copy and explicit CSV export.
+ * range selection/copy, explicit scoped CSV export and explicit preview plots.
  *
- * Search and sorting only operate on the bounded preview rows; the viewer
- * states this next to the table. Copy uses the guarded clipboard abstraction
- * and CSV export is an explicit host action that never modifies saved output.
+ * Search and sorting only operate on the bounded supplied preview rows; the
+ * viewer states this next to the table. Copy uses the guarded clipboard
+ * abstraction and CSV export is an explicit host action that never modifies
+ * saved output, kernel state or serialized MIME. Live variable snapshots carry
+ * source/stale metadata and are visibly distinguished from saved outputs.
  *
  * @module nuke-notebook/browser/results
  */
 
 import * as React from '@theia/core/shared/react';
+import { isUnavailableTableCellValue, readTableCell, tableColumnKey } from './notebook-chart-table';
 import type { ParsedTable, TableColumn } from './notebook-chart-table';
 import {
     createTableCellSelection,
+    describeActiveTableCell,
     formatTableCellDisplay,
     isTableCellSelected,
-    moveTableSelection,
     prepareTableView,
+    resolveTableGridKey,
     serializeTableSelection,
     writeClipboardText
 } from './notebook-results-widget-model';
-import type { TableSelection, TableSortDirection, TableViewOptions } from './notebook-results-widget-model';
+import type { TableActiveCellDetail, TableSelection, TableSortDirection, TableViewOptions } from './notebook-results-widget-model';
+import {
+    availableTableExportScopes,
+    prepareTableCallbackExport,
+    resolveTableExportScope,
+    selectTableExportData
+} from './notebook-table-export';
+import type { TableExportScope } from './notebook-table-export';
+import { buildTablePreviewPlot, describeTableSource, describeTableSummary, getTablePlotColumns } from './notebook-table-preview';
+import type { TablePreviewPlotRequest } from './notebook-table-preview';
+import './notebook-data-table.css';
+
+export interface TableCsvExportOptions {
+    readonly spreadsheetSafe: boolean;
+    readonly scope?: TableExportScope;
+    readonly previewOnly?: boolean;
+    readonly rowCount?: number;
+    readonly totalRows?: number;
+}
 
 export interface NotebookTableViewProps {
     readonly table: ParsedTable;
     readonly identityKey?: string;
     readonly caption?: string;
     readonly compact?: boolean;
+    readonly sourceLabel?: string;
     readonly onExportCsv?: (
         rows: readonly Record<string, unknown>[],
         columns: readonly TableColumn[],
-        options: { spreadsheetSafe: boolean }
+        options: TableCsvExportOptions
     ) => void | Promise<void>;
     readonly onNotice?: (message: string, kind: 'info' | 'warning') => void;
+    readonly onOpenInResults?: () => void;
+    readonly onReturnToCell?: (cell: TableActiveCellDetail) => void;
+    readonly onPlotPreview?: (request: TablePreviewPlotRequest) => void | Promise<void>;
 }
 
 export function NotebookTableView(props: NotebookTableViewProps): React.ReactElement {
-    const { table, identityKey, caption, onExportCsv, onNotice } = props;
+    const { table, identityKey, caption, sourceLabel, onExportCsv, onNotice, onOpenInResults, onReturnToCell, onPlotPreview } = props;
     const [search, setSearch] = React.useState('');
     const [sortColumn, setSortColumn] = React.useState<string | undefined>(undefined);
     const [sortDirection, setSortDirection] = React.useState<TableSortDirection>('asc');
-    const [selection, setSelection] = React.useState<TableSelection>(() => createTableCellSelection(0, 0));
+    const [selection, setSelection] = React.useState<TableSelection | undefined>(() => createTableCellSelection(0, 0));
+    const [exportScope, setExportScope] = React.useState<TableExportScope>('visible');
+    const [plotX, setPlotX] = React.useState('');
+    const [plotY, setPlotY] = React.useState('');
+    const tableRef = React.useRef<HTMLTableElement | null>(null);
+    const gridId = React.useId();
+    const scopeId = React.useId();
+    const summaryId = React.useId();
+    const focusId = React.useId();
 
     const options: TableViewOptions = {
         search,
@@ -76,11 +110,15 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
     const view = React.useMemo(() => prepareTableView(table, options), [table, search, sortColumn, sortDirection]);
     const rowCount = view.rows.length;
     const columnCount = view.columns.length;
-    const scopeId = React.useId();
-    const summaryId = React.useId();
 
     React.useEffect(() => {
         setSelection((previous) => {
+            if (!previous) {
+                return previous;
+            }
+            if (rowCount <= 0 || columnCount <= 0) {
+                return undefined;
+            }
             const maxRow = Math.max(0, rowCount - 1);
             const maxColumn = Math.max(0, columnCount - 1);
             const clamp = (address: { row: number; column: number }) => ({
@@ -102,25 +140,28 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
     }, [rowCount, columnCount]);
 
     React.useEffect(() => {
-        // Reset search/sort/selection when the table's source identity changes.
+        // Reset search/sort/selection/view-only choices when the table's source identity changes.
         setSearch('');
         setSortColumn(undefined);
         setSortDirection('asc');
         setSelection(createTableCellSelection(0, 0));
+        setExportScope('visible');
+        setPlotX('');
+        setPlotY('');
     }, [identityKey, table.columns.length, table.totalRows]);
 
-    const toggleSort = (columnName: string): void => {
-        if (sortColumn === columnName) {
+    const toggleSort = (columnKey: string): void => {
+        if (sortColumn === columnKey) {
             setSortDirection((direction) => (direction === 'asc' ? 'desc' : 'asc'));
         } else {
-            setSortColumn(columnName);
+            setSortColumn(columnKey);
             setSortDirection('asc');
         }
     };
 
     const copySelection = async (): Promise<void> => {
-        if (rowCount === 0 || columnCount === 0) {
-            onNotice?.('There are no table rows to copy.', 'warning');
+        if (!selection || rowCount === 0 || columnCount === 0) {
+            onNotice?.('No table cells are selected to copy.', 'warning');
             return;
         }
         const text = serializeTableSelection(view.columns, view.rows, selection);
@@ -132,54 +173,168 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
     };
 
     const handleGridKeyDown = (event: React.KeyboardEvent<HTMLTableElement>): void => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+        const resolution = resolveTableGridKey({
+            key: event.key,
+            shiftKey: event.shiftKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            selection,
+            rowCount,
+            columnCount
+        });
+        if (!resolution.handled) {
+            return;
+        }
+        if (resolution.action === 'copy') {
+            if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+                const nativeSelection = window.getSelection();
+                const grid = tableRef.current;
+                if (
+                    nativeSelection &&
+                    !nativeSelection.isCollapsed &&
+                    nativeSelection.toString().length > 0 &&
+                    grid &&
+                    nativeSelection.anchorNode &&
+                    grid.contains(nativeSelection.anchorNode)
+                ) {
+                    // Preserve an explicit browser text selection copy.
+                    return;
+                }
+            }
             event.preventDefault();
+            event.stopPropagation();
             void copySelection();
             return;
         }
-        const next = moveTableSelection(selection, rowCount, columnCount, event.key, event.shiftKey);
-        if (next !== selection) {
-            event.preventDefault();
-            setSelection(next);
+        event.preventDefault();
+        event.stopPropagation();
+        if (resolution.action === 'clear') {
+            setSelection(undefined);
+            return;
+        }
+        if (resolution.action === 'move') {
+            setSelection(resolution.selection);
+            return;
+        }
+        if (resolution.action === 'activate') {
+            const address = resolution.address;
+            const detail = address ? describeActiveTableCell(view.columns, view.rows, { anchor: address, focus: address }) : undefined;
+            if (detail) {
+                onReturnToCell?.(detail);
+            }
         }
     };
 
+    const source = describeTableSource(table, sourceLabel);
+    const summaryText = `${describeTableSummary(table, view)} · Source: ${source.label}`;
+    const activeCell = describeActiveTableCell(view.columns, view.rows, selection);
+    const activeCellId = activeCell ? `${gridId}-cell-${activeCell.row}-${activeCell.column}` : undefined;
+    const firstIndexColumn = view.columns.find((column) => column.isIndex) ?? view.columns[0];
+    const stickyIndexKey = firstIndexColumn ? tableColumnKey(firstIndexColumn) : undefined;
+
+    const exportOptions = availableTableExportScopes(table, view, selection);
+    const effectiveExportScope = resolveTableExportScope(exportOptions, exportScope);
+    const exportData = effectiveExportScope ? selectTableExportData(table, view, selection, effectiveExportScope) : undefined;
+
+    const plotColumns = getTablePlotColumns(table);
+    const showPlotControls = !!onPlotPreview && plotColumns.length >= 2;
+    const plotResult = plotX && plotY ? buildTablePreviewPlot(table, { xColumn: plotX, yColumn: plotY }) : undefined;
+
     const exportCsv = (spreadsheetSafe: boolean): void => {
-        if (!onExportCsv) {
+        if (!onExportCsv || !exportData || !effectiveExportScope) {
             return;
         }
-        void Promise.resolve(onExportCsv(view.rows, view.columns, { spreadsheetSafe })).catch(() => {
+        const callbackData = prepareTableCallbackExport(exportData);
+        const callbackOptions: TableCsvExportOptions = {
+            spreadsheetSafe,
+            scope: effectiveExportScope,
+            previewOnly: table.truncated || table.totalRows > table.previewRows,
+            rowCount: callbackData.rows.length,
+            totalRows: table.totalRows
+        };
+        void Promise.resolve(onExportCsv(callbackData.rows, callbackData.columns, callbackOptions)).catch(() => {
             onNotice?.('The CSV export action failed.', 'warning');
         });
     };
 
-    const summaryText = `${view.columns.length} columns, ${view.rows.length} visible rows. ${view.scopeMessage} Nulls sort last.`;
+    const runPlotPreview = (): void => {
+        if (!onPlotPreview) {
+            return;
+        }
+        const result = buildTablePreviewPlot(table, { xColumn: plotX, yColumn: plotY });
+        if (!result.ok) {
+            onNotice?.(result.reason, 'warning');
+            return;
+        }
+        void Promise.resolve(onPlotPreview(result.plot)).catch(() => {
+            onNotice?.('The preview plot action failed.', 'warning');
+        });
+    };
+
+    const duplicateLabel = (column: TableColumn): boolean =>
+        column.duplicateLabel === true || view.columns.filter((entry) => entry.name === column.name).length > 1;
+    const columnLabel = (column: TableColumn, columnIndex: number): string =>
+        column.name.length > 0 ? column.name : `Column ${columnIndex + 1}`;
+    const plotOptionLabel = (column: { readonly id: string; readonly label: string }): string => {
+        const count = table.columns.filter((entry) => entry.name === column.label).length;
+        if (count <= 1) {
+            return column.label.length > 0 ? column.label : 'Column';
+        }
+        const index = table.columns.findIndex((entry) => tableColumnKey(entry) === column.id) + 1;
+        return `${column.label.length > 0 ? column.label : 'Column'} (column ${index})`;
+    };
 
     return (
-        <div className={`nuke-notebook-table-view${props.compact ? ' compact' : ''}`} data-identity={identityKey ?? ''}>
+        <div
+            className={`nuke-notebook-table-view${props.compact ? ' compact' : ''}${source.liveSnapshot ? ' live-snapshot' : ''}`}
+            data-identity={identityKey ?? ''}
+            data-table-source={source.kind}
+        >
             <div className="nuke-notebook-table-toolbar">
                 <label className="nuke-notebook-table-search">
-                    <span>Search preview</span>
+                    <span>Find</span>
                     <input
                         type="search"
                         value={search}
-                        placeholder="Filter preview rows"
+                        placeholder="Find in supplied rows"
                         aria-label="Search preview rows"
                         aria-describedby={scopeId}
                         onChange={(event) => setSearch(event.target.value)}
                     />
                 </label>
                 <div className="nuke-notebook-table-actions">
-                    <button type="button" className="nuke-notebook-link-button" onClick={() => void copySelection()}>
-                        Copy selection
+                    <button
+                        type="button"
+                        className="nuke-notebook-link-button"
+                        onClick={() => void copySelection()}
+                        disabled={!selection || rowCount === 0 || columnCount === 0}
+                        aria-label="Copy selection as TSV"
+                    >
+                        Copy selection (TSV)
                     </button>
                     {onExportCsv && (
                         <>
+                            {exportOptions.length > 0 && (
+                                <label className="nuke-notebook-table-export-scope">
+                                    <span>Export scope</span>
+                                    <select
+                                        aria-label="Export scope"
+                                        value={effectiveExportScope ?? ''}
+                                        onChange={(event) => setExportScope(event.target.value as TableExportScope)}
+                                    >
+                                        {exportOptions.map((option) => (
+                                            <option key={option.value} value={option.value}>
+                                                {option.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                            )}
                             <button
                                 type="button"
                                 className="nuke-notebook-link-button"
                                 onClick={() => exportCsv(false)}
-                                disabled={view.rows.length === 0}
+                                disabled={!exportData}
                             >
                                 Export CSV (raw numeric)
                             </button>
@@ -187,47 +342,123 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
                                 type="button"
                                 className="nuke-notebook-link-button"
                                 onClick={() => exportCsv(true)}
-                                disabled={view.rows.length === 0}
+                                disabled={!exportData}
                             >
                                 Export CSV (spreadsheet-safe)
                             </button>
                         </>
                     )}
+                    {onOpenInResults && (
+                        <button type="button" className="nuke-notebook-link-button" onClick={onOpenInResults}>
+                            Open in Results
+                        </button>
+                    )}
                 </div>
             </div>
+            <p id={summaryId} className="nuke-notebook-table-summary">
+                <span>{summaryText}</span>
+                <span className={`nuke-notebook-table-source-badge${source.liveSnapshot ? ' live' : ''}`}>{source.badge}</span>
+                {source.liveSnapshot && source.capturedAtLabel && (
+                    <span className="nuke-notebook-table-snapshot-time">
+                        Snapshot captured {source.capturedAtLabel}
+                        {source.targetDisplayName ? ` · Target ${source.targetDisplayName}` : ''}
+                    </span>
+                )}
+            </p>
+            {source.statusNote && (
+                <p className="nuke-notebook-table-stale" role="note">
+                    {source.statusNote}
+                </p>
+            )}
+            {table.warnings.length > 0 && (
+                <ul className="nuke-notebook-table-warnings" role="note" aria-label="Table notes">
+                    {table.warnings.map((warning) => (
+                        <li key={warning}>{warning}</li>
+                    ))}
+                </ul>
+            )}
             <p id={scopeId} className="nuke-notebook-table-scope" role="status">
-                {view.scopeMessage} {view.resultMessage}
+                {view.scopeMessage} {view.resultMessage} Nulls sort last.
             </p>
-            <p id={summaryId} className="nuke-notebook-visually-hidden">
-                {summaryText}
+            <p className="nuke-notebook-table-range">
+                {view.visibleRangeMessage} {view.filterScopeMessage}
             </p>
+            {showPlotControls && (
+                <div className="nuke-notebook-table-plot" role="group" aria-label="Preview plot columns">
+                    <span className="nuke-notebook-table-plot-label">Plot preview</span>
+                    <label>
+                        <span>X column</span>
+                        <select aria-label="Plot x column" value={plotX} onChange={(event) => setPlotX(event.target.value)}>
+                            <option value="">Choose x column</option>
+                            {plotColumns.map((column) => (
+                                <option key={column.id} value={column.id}>
+                                    {plotOptionLabel(column)}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <label>
+                        <span>Y column</span>
+                        <select aria-label="Plot y column" value={plotY} onChange={(event) => setPlotY(event.target.value)}>
+                            <option value="">Choose y column</option>
+                            {plotColumns.map((column) => (
+                                <option key={column.id} value={column.id}>
+                                    {plotOptionLabel(column)}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <button type="button" className="nuke-notebook-link-button" onClick={runPlotPreview} disabled={!plotResult?.ok}>
+                        Plot preview
+                    </button>
+                    <span className="nuke-notebook-table-plot-note">
+                        Preview-based chart uses supplied rows only; missing or non-numeric x/y pairs are skipped, never invented.
+                    </span>
+                </div>
+            )}
             <div className="nuke-notebook-table-scroll">
                 <table
+                    ref={tableRef}
                     className="nuke-notebook-table"
                     role="grid"
                     tabIndex={0}
                     aria-label={caption ?? 'Notebook output table'}
-                    aria-describedby={`${scopeId} ${summaryId}`}
+                    aria-describedby={`${scopeId} ${summaryId} ${focusId}`}
                     aria-rowcount={view.rows.length + 1}
                     aria-colcount={view.columns.length}
+                    aria-activedescendant={activeCellId}
                     onKeyDown={handleGridKeyDown}
                 >
                     <thead>
                         <tr>
                             {view.columns.map((column, columnIndex) => {
-                                const sorted = sortColumn === column.name;
+                                const columnKey = tableColumnKey(column);
+                                const sorted = view.sortColumn === columnKey;
                                 const ariaSort = sorted ? (sortDirection === 'desc' ? 'descending' : 'ascending') : 'none';
+                                const label = columnLabel(column, columnIndex);
+                                const duplicate = duplicateLabel(column);
+                                const sortable = !column.precisionLimited;
+                                const sortAriaLabel = sortable
+                                    ? `Sort by ${label}${duplicate ? `, column ${columnIndex + 1}` : ''}${sorted ? `, currently ${sortDirection === 'desc' ? 'descending' : 'ascending'}` : ''}`
+                                    : `Sort by ${label} is unavailable: ${column.numericUnavailableReason ?? 'numeric precision is unavailable.'}`;
                                 return (
-                                    <th key={column.name} scope="col" aria-sort={ariaSort} role="columnheader">
+                                    <th
+                                        key={columnKey}
+                                        scope="col"
+                                        aria-sort={ariaSort}
+                                        role="columnheader"
+                                        className={`nuke-notebook-table-header${columnKey === stickyIndexKey ? ' nuke-notebook-table-index' : ''}`}
+                                    >
                                         <button
                                             type="button"
                                             className="nuke-notebook-table-sort"
-                                            onClick={() => toggleSort(column.name)}
-                                            aria-label={`Sort by ${column.name}${sorted ? `, currently ${sortDirection}ending` : ''}`}
+                                            onClick={() => toggleSort(columnKey)}
+                                            disabled={!sortable}
+                                            aria-label={sortAriaLabel}
                                         >
-                                            <span>{column.name}</span>
+                                            <span>{label}</span>
                                             <span className="nuke-notebook-table-sort-indicator" aria-hidden="true">
-                                                {sorted ? (sortDirection === 'asc' ? '▲' : '▼') : '↕'}
+                                                {sorted ? (sortDirection === 'asc' ? '▲' : '▼') : sortable ? '↕' : '!'}
                                             </span>
                                         </button>
                                     </th>
@@ -246,23 +477,24 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
                             view.rows.map((row, rowIndex) => (
                                 <tr key={`row-${rowIndex}`} aria-rowindex={rowIndex + 2}>
                                     {view.columns.map((column, columnIndex) => {
-                                        const value = row[column.name];
+                                        const columnKey = tableColumnKey(column);
+                                        const value = readTableCell(row, column);
                                         const selected = isTableCellSelected(selection, rowIndex, columnIndex);
-                                        const active = selection.focus.row === rowIndex && selection.focus.column === columnIndex;
+                                        const active = selection?.focus.row === rowIndex && selection?.focus.column === columnIndex;
                                         const isNull = value === null || value === undefined;
+                                        const unavailable = isUnavailableTableCellValue(value);
                                         return (
                                             <td
-                                                key={column.name}
+                                                key={columnKey}
+                                                id={active ? activeCellId : undefined}
                                                 role="gridcell"
                                                 aria-selected={selected}
                                                 aria-colindex={columnIndex + 1}
-                                                className={`nuke-notebook-table-cell${selected ? ' selected' : ''}${active ? ' active' : ''}${isNull ? ' null' : ''}`}
+                                                className={`nuke-notebook-table-cell${selected ? ' selected' : ''}${active ? ' active' : ''}${isNull ? ' null' : ''}${unavailable ? ' unavailable' : ''}${columnKey === stickyIndexKey ? ' nuke-notebook-table-index' : ''}`}
                                                 onClick={(event) => {
-                                                    const grid = event.currentTarget.closest('table');
-                                                    (grid as HTMLElement | null)?.focus();
                                                     const address = { row: rowIndex, column: columnIndex };
                                                     setSelection((previous) =>
-                                                        event.shiftKey
+                                                        event.shiftKey && previous
                                                             ? { anchor: previous.anchor, focus: address }
                                                             : { anchor: address, focus: address }
                                                     );
@@ -278,8 +510,24 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
                     </tbody>
                 </table>
             </div>
+            <div id={focusId} className="nuke-notebook-table-focus" aria-live="polite" aria-atomic="true">
+                {activeCell ? (
+                    <>
+                        <span className="nuke-notebook-table-focus-label">
+                            Focused cell: row {activeCell.rowNumber}, column {activeCell.columnNumber} (
+                            {activeCell.columnLabel.length > 0 ? activeCell.columnLabel : `Column ${activeCell.columnNumber}`})
+                        </span>{' '}
+                        <span className="nuke-notebook-table-focus-value">{activeCell.valueText}</span>
+                    </>
+                ) : (
+                    <span className="nuke-notebook-table-focus-empty">
+                        No cell selected. Arrow keys select a cell; Escape clears the selection.
+                    </span>
+                )}
+            </div>
             <p className="nuke-notebook-table-hint">
-                Arrow keys move the selection; hold Shift to extend a range; Ctrl/Cmd+C copies the selected cells as TSV.
+                Arrow keys move the selection; hold Shift to extend a range; Ctrl/Cmd+C copies the selected cells as TSV. Escape clears
+                selection; Enter/Return activates the focused cell.
             </p>
         </div>
     );

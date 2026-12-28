@@ -24,7 +24,7 @@ NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \
   tests/ui/notebook-native.spec.ts tests/ui/notebook-native-two-targets.spec.ts
 ```
 
-Workbench interface evidence (default Workbench with unset preference, explicit Classic opt-out, invalid-value fallback, live preference changes without open-DOM recreation, command forwarding, responsive tiers, dark/light, 200% zoom approximation, two editors, real kernel run):
+Workbench interface evidence (default Workbench with unset preference, explicit Classic opt-out, invalid-value fallback, live preference changes without open-DOM recreation, command forwarding, responsive tiers, dark/light, 200% zoom approximation, two editors, immediate untitled kernel run, Markdown equations and editing, installer review):
 
 ```bash
 NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \

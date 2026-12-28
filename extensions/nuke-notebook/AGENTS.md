@@ -21,8 +21,10 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - `src/common/nuke-notebook-protocol.ts` owns wire DTOs, limits, event schema version and the bounded error vocabulary; unknown schema versions and stale generations fail closed.
 - `python/notebook_helper.py` is launched with the target interpreter in isolated mode (`-I`) and speaks 4-byte big-endian length-prefixed UTF-8 JSON frames on stdin/stdout only; kernel stdio must never corrupt frames. Use `jupyter_client` with an in-memory kernelspec; no global kernelspec or server.
 - Backend checks workspace trust and session/document ownership; execution is explicit. Runtime files live in a private per-session directory with restrictive permissions and are removed on shutdown, crash and disconnect. No broad process-name kills.
-- Output rendering is passive and bounded: plain text, traceback, safe images and JSON first; unknown MIME stays preserved and inert. Never execute HTML/JavaScript, command links or arbitrary saved-output paths.
-- Rich results keep a canonical persisted MIME bundle separate from display projections; pins and comparisons are in-memory and never dirty the notebook. Provider/MIME selection is host-owned policy.
+- Output rendering is passive and bounded: representation priority is order-independent (validated specialized projection, PNG, JPEG, allowed semantic JSON/Markdown/text, inert placeholder); unknown MIME stays preserved and inert. Never execute HTML/JavaScript, command links, arbitrary saved-output paths or network-loaded renderers. Plotly.js is a lazy local dependency; 3D/frames require explicit activation and saved fallback; GIF/WebP and inline mesh data use closed bounded validators; passive saved widgets never contact a kernel and opt-in live controls validate owner/session/document/generation/trust with helper single-router comm handling and rate limits.
+- Rich results keep a canonical persisted MIME bundle separate from display projections; pins and comparisons are in-memory and never dirty the notebook. Provider/MIME selection is host-owned policy. The simple heatmap SVG path rejects hidden traces, nonuniform/duplicate coordinates, ambiguous string coordinates without explicit category axes, misleading axis orientations, custom colorscales and missing cells; animation export/full view waits for decoded frame draw and decode failures use drawn-state labels; live widget callbacks keep competing actions and variable inspection busy until matching kernel idle and placement requires current output identity.
+- Markdown images share one resolver in read and live-preview modes; neutralize destinations before DOM, bind attachments to the current cell only, read workspace-relative files only when trusted and inside the notebook's own root with bounded no-symlink reads, and insert source plus embedded attachment in one grouped undoable Replace edit. See `docs/dev/files-and-trust.md#markdown-image-trust-and-editing`.
+- Structured tables use `application/vnd.dataresource+json` with stable column IDs, explicit precision-limited columns, preview-scope disclosures and scoped CSV exports; default Pandas text/HTML is never parsed into a grid. `Inspect as table` projects validated live variable snapshots with capture/stale metadata.
 - Requirements live in `src/common/packages.json` and mirror `extensions/nuke-core/src/common/package-registry.json` and `applications/docker/environment.yml`.
 - The `NotebookEnvironmentDeletionParticipant` registers with Core's `NukeEnvironmentDeletionRegistry` to report active notebook sessions using an environment before Core deletes it; matching uses target display name/path and never exposes executable launch records or stops sessions itself.
 - Native notebook execution is the only runtime route: there are no plugin profiles and no compatibility fallback route.
@@ -32,9 +34,13 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   created and captured per editor; never recreate or migrate an open model on preference change. Invalid/unreadable values,
   preference-read failures and Workbench shell/toolbar render failures fall back safely to Classic for that editor.
   Workbench binds an editor-local layout/context in the standard child container, keeps the stock
-  widget/model/serializer/Monaco/viewport mounted in an editor-local header/outline/viewport/inspector grid, preserves
+  model/serializer/Monaco/viewport mounted in an editor-local header/outline/viewport/inspector grid, preserves
   stock/contributed actions, uses scoped theme-token CSS, real accessible buttons, shared `Tooltip` and local-only layout
   preferences. See `docs/dev/notebook-ux.md#workbench-interface`.
+- Workbench uses native document scrolling and shared hints for editor controls. Markdown editing keeps the cell's Monaco
+  model and undo history with an inert, removable preview. Classic retains Theia's UI. See `docs/dev/notebook-ux.md`.
+- Render Markdown equations locally in both Workbench views using bounded, untrusted KaTeX. Preserve literal Markdown
+  in the model and keep code outputs separate. See `docs/dev/notebook-ux.md`.
 - Plugin inventory staging and verification tools must refuse overlapping source/destination trees, symlinked or unmarked
   non-empty outputs, symlinked plugin directories at any depth and plugins outside the pinned extension-pack inventory
   instead of deleting or copying them.
@@ -79,6 +85,9 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - The stock notebook Select Kernel command is owned by `NotebookKernelCommandOwner` and routed to the unified native
   environment picker; keep readiness, missing packages, location and Workspace/Other sections honest without starting kernels
   on picker open. Lists update from live environment/session/readiness events without duplicate rows. See `docs/dev/notebook-ux.md`.
+- Match kernel id and target revision before binding a picker choice. Keep environment setup errors out of cell outputs.
+  Review install commands in `NukeDialog`, recheck the target before launch and require reselection after revision changes.
+  See `docs/dev/notebook-ux.md`.
 - Notebook cells use Nuke Python's editor intelligence provider for completion, hover and signature help over a synthetic
   source of prior Python cells plus the notebook's selected/suggested native kernel target; never send notebook cells to
   Core's file target or a notebook-incapable language server. See `extensions/nuke-python/AGENTS.md`.

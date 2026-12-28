@@ -116,6 +116,125 @@ export function unicodeCodePointLength(text: string): number {
     return count;
 }
 
+/** Version of the bounded opt-in live ipywidgets control transport. */
+export const NOTEBOOK_WIDGET_PROTOCOL_VERSION = 1;
+
+/** Bounded live widget transport limits (backend and helper enforce both sides). */
+export const NOTEBOOK_WIDGET_LIMITS = {
+    maxModelsPerSession: 32,
+    maxMessageBytes: 64 * 1024,
+    maxRetainedStateBytes: 512 * 1024,
+    maxChoicesPerControl: 128,
+    maxUpdatesPerSecond: 10,
+    maxDescriptionLength: 200,
+    maxOptionLabelLength: 120,
+    maxStringLength: 512
+} as const;
+
+export type LiveWidgetModelName = 'IntSliderModel' | 'FloatSliderModel' | 'CheckboxModel' | 'DropdownModel' | 'ButtonModel';
+
+export interface LiveWidgetOption {
+    label: string;
+    value: string | number | boolean;
+}
+
+export interface LiveWidgetOrigin {
+    runId: string;
+    cellHandle: number;
+}
+
+export interface LiveWidgetStateBase {
+    commId: string;
+    modelId: string;
+    module: '@jupyter-widgets/controls';
+    modelName: LiveWidgetModelName;
+    moduleVersion?: string;
+    description: string;
+    disabled: boolean;
+    /** Monotonic backend revision for this comm; stale browser echoes are rejected. */
+    revision: number;
+    origin: LiveWidgetOrigin;
+}
+
+export interface LiveWidgetSliderState extends LiveWidgetStateBase {
+    kind: 'slider';
+    numericKind: 'integer' | 'float';
+    value: number;
+    min: number;
+    max: number;
+    step: number;
+}
+
+export interface LiveWidgetCheckboxState extends LiveWidgetStateBase {
+    kind: 'checkbox';
+    value: boolean;
+}
+
+export interface LiveWidgetDropdownState extends LiveWidgetStateBase {
+    kind: 'dropdown';
+    options: LiveWidgetOption[];
+    value?: string | number | boolean;
+    selectedIndex: number;
+}
+
+export interface LiveWidgetButtonState extends LiveWidgetStateBase {
+    kind: 'button';
+}
+
+export type LiveWidgetState = LiveWidgetSliderState | LiveWidgetCheckboxState | LiveWidgetDropdownState | LiveWidgetButtonState;
+
+/** Browser-to-backend request binding one live widget operation to session/document/generation. */
+export interface NotebookWidgetSessionRequest {
+    schemaVersion: typeof NOTEBOOK_WIDGET_PROTOCOL_VERSION;
+    session: SessionRef;
+    document: DocumentRef;
+    generation: number;
+}
+
+export interface GetLiveWidgetsRequest extends NotebookWidgetSessionRequest {}
+
+export interface SetLiveWidgetsEnabledRequest extends NotebookWidgetSessionRequest {
+    /** Explicit user gesture enabling or revoking live controls for this session generation. */
+    enabled: boolean;
+    /** Permanent trust-revocation marker for this session generation (blocks re-enable). */
+    revoke?: boolean;
+}
+
+export interface LiveWidgetsSnapshotResult {
+    schemaVersion: typeof NOTEBOOK_WIDGET_PROTOCOL_VERSION;
+    ok: boolean;
+    generation: number;
+    supported: boolean;
+    enabled: boolean;
+    /** True while a dispatched widget callback is executing in the kernel. */
+    busy?: boolean;
+    models: LiveWidgetState[];
+    error?: NotebookError;
+}
+
+export type LiveWidgetIntent =
+    | { readonly kind: 'set-number'; readonly value: number }
+    | { readonly kind: 'set-boolean'; readonly value: boolean }
+    | { readonly kind: 'select-option'; readonly index: number }
+    | { readonly kind: 'click' };
+
+export interface LiveWidgetIntentRequest extends NotebookWidgetSessionRequest {
+    /** Monotonic per-session intent sequence; stale or replayed sequences are rejected. */
+    sequence: number;
+    commId: string;
+    modelId: string;
+    intent: LiveWidgetIntent;
+}
+
+export interface LiveWidgetIntentResult {
+    schemaVersion: typeof NOTEBOOK_WIDGET_PROTOCOL_VERSION;
+    ok: boolean;
+    generation: number;
+    sequence: number;
+    applied: boolean;
+    error?: NotebookError;
+}
+
 /** Bounded error vocabulary shared by notebook operations. */
 export type NotebookErrorCode =
     | 'unavailableTarget'
@@ -299,6 +418,17 @@ export type NotebookEventPayload =
           runId: string;
           status: 'ok' | 'error' | 'interrupted' | 'cancelled';
           error?: NotebookError;
+      }
+    | {
+          /** Ephemeral live widget snapshot/update; never persisted in notebook outputs or pins. */
+          kind: 'liveWidgets';
+          enabled: boolean;
+          action: 'state' | 'removed' | 'reset';
+          /** True while a dispatched widget callback is executing in the kernel. */
+          busy?: boolean;
+          models?: LiveWidgetState[];
+          commIds?: string[];
+          reason?: string;
       };
 
 export type NotebookServerEvent = NotebookEventEnvelope & NotebookEventPayload;
@@ -419,6 +549,9 @@ export interface NukeNotebookBackendServiceInterface {
     executeBatch(request: ExecuteBatchRequest): Promise<ExecuteBatchResult>;
     inputReply(request: NotebookInputReplyRequest): Promise<SessionActionResult>;
     inspectVariables(request: InspectVariablesRequest): Promise<InspectVariablesResult>;
+    getLiveWidgets(request: GetLiveWidgetsRequest): Promise<LiveWidgetsSnapshotResult>;
+    setLiveWidgetsEnabled(request: SetLiveWidgetsEnabledRequest): Promise<LiveWidgetsSnapshotResult>;
+    updateLiveWidget(request: LiveWidgetIntentRequest): Promise<LiveWidgetIntentResult>;
     interrupt(request: SessionActionRequest): Promise<SessionActionResult>;
     restart(request: SessionActionRequest): Promise<RestartSessionResult>;
     shutdown(request: SessionActionRequest): Promise<SessionActionResult>;

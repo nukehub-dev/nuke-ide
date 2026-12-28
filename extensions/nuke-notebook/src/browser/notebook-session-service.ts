@@ -65,6 +65,8 @@ import {
     NOTEBOOK_LIMITS,
     NOTEBOOK_VARIABLE_LIMITS,
     NOTEBOOK_VARIABLE_TYPES,
+    NOTEBOOK_WIDGET_LIMITS,
+    NOTEBOOK_WIDGET_PROTOCOL_VERSION,
     NUKE_NOTEBOOK_SCHEMA_VERSION,
     unicodeCodePointLength
 } from '../common/nuke-notebook-protocol';
@@ -75,6 +77,10 @@ import type {
     InspectVariablesResult,
     InspectedVariable,
     InspectedVariableDetail,
+    LiveWidgetIntent,
+    LiveWidgetIntentResult,
+    LiveWidgetState,
+    LiveWidgetsSnapshotResult,
     NukeNotebookBackendServiceInterface,
     NotebookError,
     NotebookErrorCode,
@@ -166,6 +172,33 @@ export interface NotebookExecutionOutcome {
     readonly items: readonly NotebookExecutionItemOutcome[];
 }
 
+/** Ephemeral live widget state for one open notebook; never persisted. */
+export interface NotebookLiveWidgetState {
+    readonly trusted: boolean;
+    readonly status: SessionStatus;
+    readonly session?: SessionRef;
+    readonly supported: boolean;
+    readonly enabled: boolean;
+    /** True while a dispatched widget callback is executing in the kernel. */
+    readonly busy: boolean;
+    readonly generation?: number;
+    readonly models: readonly LiveWidgetState[];
+}
+
+interface LiveWidgetEntryState {
+    supported: boolean;
+    enabled: boolean;
+    busy: boolean;
+    generation?: number;
+    readonly models: Map<string, LiveWidgetState>;
+    readonly commByModel: Map<string, string>;
+    sequence: number;
+    intentTimestamps: number[];
+}
+
+export type LiveWidgetEnableOutcome =
+    { readonly ok: true; readonly state: NotebookLiveWidgetState } | { readonly ok: false; readonly error: NotebookError };
+
 interface PendingNotebookInput {
     readonly inputId: string;
     readonly runId: string;
@@ -248,6 +281,7 @@ interface NotebookEntry {
     variableSnapshot?: VariableSnapshotView;
     pendingVariableInspection?: PendingVariableInspection;
     pendingInput?: PendingNotebookInput;
+    liveWidgets?: LiveWidgetEntryState;
 }
 
 interface EnsureSessionOutcome {
@@ -369,6 +403,8 @@ export class NotebookSessionService implements Disposable {
     protected readonly variablesChangedEmitter = new Emitter<void>();
     readonly onDidChangeSessions: Event<void> = this.sessionsChangedEmitter.event;
     readonly onDidChangeVariables: Event<void> = this.variablesChangedEmitter.event;
+    protected readonly liveWidgetsChangedEmitter = new Emitter<void>();
+    readonly onDidChangeLiveWidgets: Event<void> = this.liveWidgetsChangedEmitter.event;
 
     protected batchCounter = 0;
     protected noticeCounter = 0;
@@ -397,13 +433,34 @@ export class NotebookSessionService implements Disposable {
         }
         if (this.workspaceTrustService?.onDidChangeWorkspaceTrust) {
             this.listenerDisposables.push(
-                this.workspaceTrustService.onDidChangeWorkspaceTrust(() => {
+                this.workspaceTrustService.onDidChangeWorkspaceTrust((trusted) => {
                     for (const entry of this.entries.values()) {
                         this.invalidateVariableSnapshot(
                             entry,
                             'Workspace trust changed; variable summaries may be stale.',
                             'Workspace trust changed while inspecting variables.'
                         );
+                        if (trusted !== true && entry.liveWidgets) {
+                            // Revoke both ends: clear locally immediately and tell the backend to stop routing comms.
+                            const session = entry.session;
+                            entry.liveWidgets = undefined;
+                            this.emitLiveWidgetsChanged();
+                            if (session && this.backend && typeof this.backend.setLiveWidgetsEnabled === 'function') {
+                                const document = this.buildDocumentRef(entry);
+                                if (document) {
+                                    void Promise.resolve(
+                                        this.backend.setLiveWidgetsEnabled({
+                                            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+                                            session: cloneSession(session),
+                                            document,
+                                            generation: session.generation,
+                                            enabled: false,
+                                            revoke: true
+                                        })
+                                    ).catch(() => undefined);
+                                }
+                            }
+                        }
                     }
                 })
             );
@@ -755,6 +812,16 @@ export class NotebookSessionService implements Disposable {
         return rows;
     }
 
+    /** Resolve the same environment before consent is used and after package changes. */
+    async resolveInstallTarget(id: string): Promise<PythonTargetRef | undefined> {
+        try {
+            const result = await this.nukeCore.resolvePythonTarget(id);
+            return !result.error && result.target?.id === id ? result.target : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
     /** Prepare install commands for the notebook runtime packages of one target revision. */
     async prepareInstall(target: PythonTargetRef): Promise<TargetedInstallPlan> {
         this.invalidateTargetReadiness(target);
@@ -848,6 +915,7 @@ export class NotebookSessionService implements Disposable {
             'A new kernel session started; refresh to inspect current variables.',
             'Kernel session changed while inspecting variables.'
         );
+        this.clearLiveWidgets(entry);
         entry.status = 'starting';
         entry.error = undefined;
         entry.session = undefined;
@@ -950,8 +1018,8 @@ export class NotebookSessionService implements Disposable {
         entry.targetConfirmed = true;
         entry.pendingConfirmedKernelId = undefined;
         entry.error = undefined;
-        if (entry.session && sameTarget) {
-            entry.target = cloneTarget(targetRef);
+        if (!entry.session && entry.status === 'failed') {
+            entry.status = 'stopped';
         }
         this.emitSessionsChanged();
         return { ok: true };
@@ -959,6 +1027,7 @@ export class NotebookSessionService implements Disposable {
 
     protected async stopSessionInternal(entry: NotebookEntry, reason: string): Promise<{ ok: boolean; error?: NotebookError }> {
         const session = entry.session;
+        this.clearLiveWidgets(entry);
         this.invalidateVariableSnapshot(
             entry,
             'The kernel session changed; refresh to inspect current variables.',
@@ -1079,6 +1148,7 @@ export class NotebookSessionService implements Disposable {
             return { ok: false, error: createNotebookError('staleDocument', 'The notebook document is not available.') };
         }
         this.cancelWorkLocally(entry, 'Kernel restart.', 'kernelExited');
+        this.clearLiveWidgets(entry);
         entry.status = 'restarting';
         this.emitSessionsChanged();
         try {
@@ -1258,7 +1328,8 @@ export class NotebookSessionService implements Disposable {
             state.activeCellHandles.length > 0 ||
             state.queuedCellHandles.length > 0 ||
             entry.queuedBatches.length > 0 ||
-            entry.activeCells.size > 0
+            entry.activeCells.size > 0 ||
+            entry.liveWidgets?.busy === true
         ) {
             return {
                 ok: false,
@@ -1307,7 +1378,8 @@ export class NotebookSessionService implements Disposable {
                 currentTrust === true &&
                 entry.status === 'ready' &&
                 entry.activeCells.size === 0 &&
-                entry.queuedBatches.length === 0;
+                entry.queuedBatches.length === 0 &&
+                !entry.liveWidgets?.busy;
             if (!stillCurrent) {
                 if (entry.pendingVariableInspection === pending) {
                     entry.pendingVariableInspection = undefined;
@@ -1631,7 +1703,7 @@ export class NotebookSessionService implements Disposable {
                     continue;
                 }
                 if (stop) {
-                    this.skipItemSync(entry, item, 'Skipped: an earlier cell failed.');
+                    this.skipItemSync(entry, item, entry.session ? 'Skipped: an earlier cell failed.' : undefined);
                     continue;
                 }
                 if (batch.epoch !== entry.epoch || entry.status === 'shuttingDown') {
@@ -1732,7 +1804,13 @@ export class NotebookSessionService implements Disposable {
         if (!ensured.session || ensured.error) {
             const error = ensured.error ?? createNotebookError('unavailableTarget');
             this.notifySessionError(entry, error);
-            this.skipItemSync(entry, item, `Execution failed: ${error.message}`, 'failed', error);
+            // A startup failure belongs to the session. Preserve existing outputs and avoid
+            // appending environment diagnostics to the notebook on every retry.
+            const notice =
+                error.code === 'staleTarget' || error.code === 'unavailableTarget' || error.code === 'setupRequired'
+                    ? undefined
+                    : `Execution failed: ${error.message}`;
+            this.skipItemSync(entry, item, notice, 'failed', error);
             return 'failed';
         }
         const execution = item.execution ?? this.lookupExecution(entry.uri, item.handle) ?? this.ensureExecution(entry.uri, item.handle);
@@ -1938,6 +2016,7 @@ export class NotebookSessionService implements Disposable {
             return;
         }
         if (event.generation > entry.session.generation) {
+            this.clearLiveWidgets(entry, false);
             entry.session = { sessionId: entry.session.sessionId, generation: event.generation };
             this.emitSessionsChanged();
         }
@@ -1965,7 +2044,313 @@ export class NotebookSessionService implements Disposable {
             case 'batchFinished':
                 this.handleBatchFinished(entry, event);
                 break;
+            case 'liveWidgets':
+                this.handleLiveWidgetsEvent(entry, event);
+                break;
         }
+    }
+
+    protected emitLiveWidgetsChanged(): void {
+        if (!this.disposed) {
+            this.liveWidgetsChangedEmitter.fire();
+        }
+    }
+
+    protected clearLiveWidgets(entry: NotebookEntry, emit = true): void {
+        if (!entry.liveWidgets) {
+            return;
+        }
+        entry.liveWidgets = undefined;
+        if (emit) {
+            this.emitLiveWidgetsChanged();
+        }
+    }
+
+    protected handleLiveWidgetsEvent(entry: NotebookEntry, event: Extract<NotebookServerEvent, { kind: 'liveWidgets' }>): void {
+        if (!entry.session || event.generation !== entry.session.generation) {
+            return;
+        }
+        if (this.workspaceTrustService?.currentWorkspaceTrust !== true) {
+            this.clearLiveWidgets(entry);
+            return;
+        }
+        const existing = entry.liveWidgets;
+        const base: LiveWidgetEntryState =
+            existing ??
+            ({
+                supported: true,
+                enabled: false,
+                busy: false,
+                models: new Map(),
+                commByModel: new Map(),
+                sequence: 0,
+                intentTimestamps: []
+            } satisfies LiveWidgetEntryState);
+        const previousModelsJson =
+            event.action === 'state' && event.enabled === true ? JSON.stringify([...base.models.values()]) : undefined;
+        base.supported = true;
+        base.generation = event.generation;
+        if (event.action === 'reset') {
+            base.models.clear();
+            base.commByModel.clear();
+            base.enabled = event.enabled === true;
+            base.busy = false;
+        } else if (event.action === 'removed') {
+            if (event.busy !== undefined) {
+                base.busy = event.busy === true;
+            }
+            for (const commId of event.commIds ?? []) {
+                const removed = base.models.get(commId);
+                if (removed) {
+                    base.models.delete(commId);
+                    base.commByModel.delete(removed.modelId);
+                }
+            }
+        } else if (event.action === 'state') {
+            base.enabled = event.enabled === true;
+            base.busy = event.busy === true;
+            base.models.clear();
+            base.commByModel.clear();
+            for (const raw of event.models ?? []) {
+                const validated = validateLiveWidgetState(raw);
+                if (!validated) {
+                    continue;
+                }
+                if (base.models.size >= NOTEBOOK_WIDGET_LIMITS.maxModelsPerSession) {
+                    break;
+                }
+                base.models.set(validated.commId, validated);
+                base.commByModel.set(validated.modelId, validated.commId);
+            }
+            // Retained live state is bounded; reject bursts that exceed the byte budget.
+            const retained = JSON.stringify([...base.models.values()]);
+            if (retained.length > NOTEBOOK_WIDGET_LIMITS.maxRetainedStateBytes) {
+                base.models.clear();
+                base.commByModel.clear();
+                base.enabled = false;
+            }
+        }
+        entry.liveWidgets = base;
+        if (previousModelsJson !== undefined && JSON.stringify([...base.models.values()]) !== previousModelsJson) {
+            this.invalidateVariableSnapshot(
+                entry,
+                'A live widget changed kernel state; refresh to inspect current variables.',
+                'Live widget update may have changed kernel variables.'
+            );
+        }
+        this.emitLiveWidgetsChanged();
+    }
+
+    getLiveWidgetState(uri: URI): NotebookLiveWidgetState {
+        const entry = this.entries.get(uri.toString());
+        const trusted = this.workspaceTrustService?.currentWorkspaceTrust === true;
+        if (!entry || !entry.liveWidgets) {
+            return {
+                trusted,
+                status: entry?.status ?? 'stopped',
+                ...(entry?.session ? { session: cloneSession(entry.session) } : {}),
+                supported: false,
+                enabled: false,
+                busy: false,
+                models: []
+            };
+        }
+        return {
+            trusted,
+            status: entry.status,
+            ...(entry.session ? { session: cloneSession(entry.session) } : {}),
+            supported: entry.liveWidgets.supported,
+            enabled: entry.liveWidgets.enabled === true,
+            busy: entry.liveWidgets.busy === true,
+            ...(entry.liveWidgets.generation !== undefined ? { generation: entry.liveWidgets.generation } : {}),
+            models: [...entry.liveWidgets.models.values()]
+        };
+    }
+
+    async setLiveWidgetsEnabled(uri: URI, enabled: boolean): Promise<LiveWidgetEnableOutcome> {
+        const model = this.getModel(uri);
+        const entry = model ? this.entries.get(uri.toString()) : undefined;
+        if (!entry || !entry.session) {
+            return {
+                ok: false,
+                error: createNotebookError('unavailableTarget', 'Start the notebook kernel before enabling live widget controls.')
+            };
+        }
+        if (this.workspaceTrustService?.currentWorkspaceTrust !== true) {
+            return { ok: false, error: createNotebookError('denied', 'Live widget controls require a trusted workspace.') };
+        }
+        if (!this.backend || typeof this.backend.setLiveWidgetsEnabled !== 'function') {
+            return { ok: false, error: createNotebookError('unsupported', 'Live widget controls are unavailable in this build.') };
+        }
+        if (enabled && entry.status !== 'ready') {
+            return { ok: false, error: createNotebookError('busy', 'Wait for the kernel to become idle before enabling live controls.') };
+        }
+        const document = this.buildDocumentRef(entry);
+        if (!document) {
+            return { ok: false, error: createNotebookError('staleDocument', 'The notebook document is no longer available.') };
+        }
+        const generation = entry.session.generation;
+        let snapshot: LiveWidgetsSnapshotResult;
+        try {
+            snapshot = await this.backend.setLiveWidgetsEnabled({
+                schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+                session: cloneSession(entry.session),
+                document,
+                generation,
+                enabled
+            });
+        } catch (error) {
+            return { ok: false, error: toNotebookError(error, 'transportLost') };
+        }
+        if (entry.session?.generation !== generation) {
+            return {
+                ok: false,
+                error: createNotebookError('staleDocument', 'The notebook kernel changed while updating live widget controls.')
+            };
+        }
+        if (!snapshot || snapshot.schemaVersion !== NOTEBOOK_WIDGET_PROTOCOL_VERSION || snapshot.generation !== generation) {
+            return { ok: false, error: createNotebookError('unsupported', 'The notebook backend returned an invalid live widget state.') };
+        }
+        if (!snapshot.ok) {
+            return { ok: false, error: snapshot.error ?? createNotebookError('unsupported', 'Live widget controls could not be updated.') };
+        }
+        const next: LiveWidgetEntryState = entry.liveWidgets ?? {
+            supported: snapshot.supported === true,
+            enabled: false,
+            busy: false,
+            models: new Map(),
+            commByModel: new Map(),
+            sequence: 0,
+            intentTimestamps: []
+        };
+        next.supported = snapshot.supported === true;
+        next.enabled = snapshot.enabled === true;
+        next.busy = snapshot.busy === true;
+        next.generation = generation;
+        if (next.enabled || next.supported) {
+            next.models.clear();
+            next.commByModel.clear();
+            for (const raw of snapshot.models ?? []) {
+                const validated = validateLiveWidgetState(raw);
+                if (!validated) {
+                    continue;
+                }
+                if (next.models.size >= NOTEBOOK_WIDGET_LIMITS.maxModelsPerSession) {
+                    break;
+                }
+                next.models.set(validated.commId, validated);
+                next.commByModel.set(validated.modelId, validated.commId);
+            }
+        }
+        entry.liveWidgets = next;
+        this.emitLiveWidgetsChanged();
+        return { ok: true, state: this.getLiveWidgetState(uri) };
+    }
+
+    async updateLiveWidget(uri: URI, commId: string, modelId: string, intent: LiveWidgetIntent): Promise<LiveWidgetIntentResult> {
+        const entry = this.entries.get(uri.toString());
+        const generation = entry?.session?.generation ?? -1;
+        const reject = (code: NotebookErrorCode, message: string): LiveWidgetIntentResult => ({
+            schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+            ok: false,
+            generation,
+            sequence: entry?.liveWidgets?.sequence ?? 0,
+            applied: false,
+            error: createNotebookError(code, message)
+        });
+        if (!entry || !entry.session || !entry.liveWidgets) {
+            return reject('unavailableTarget', 'Live widget controls are not active for this notebook.');
+        }
+        if (this.workspaceTrustService?.currentWorkspaceTrust !== true) {
+            return reject('denied', 'Live widget controls require a trusted workspace.');
+        }
+        if (!entry.liveWidgets.enabled) {
+            return reject('denied', 'Enable live controls for this session before sending changes.');
+        }
+        if (
+            entry.status !== 'ready' ||
+            entry.pendingInput ||
+            entry.activeCells.size > 0 ||
+            entry.queuedBatches.length > 0 ||
+            entry.liveWidgets.busy
+        ) {
+            return reject('busy', 'Live widget controls are paused while the kernel is busy or waiting for input.');
+        }
+        if (!this.backend || typeof this.backend.updateLiveWidget !== 'function') {
+            return reject('unsupported', 'Live widget updates are unavailable in this build.');
+        }
+        const state = entry.liveWidgets.models.get(commId);
+        if (!state || state.modelId !== modelId) {
+            return reject('staleDocument', 'This widget is no longer live in the current kernel session.');
+        }
+        const validation = validateLiveWidgetIntent(state, intent);
+        if (!validation.ok) {
+            return reject('unsupported', validation.reason);
+        }
+        const now = this.now();
+        entry.liveWidgets.intentTimestamps = entry.liveWidgets.intentTimestamps.filter((time) => now - time < 1000);
+        if (entry.liveWidgets.intentTimestamps.length >= NOTEBOOK_WIDGET_LIMITS.maxUpdatesPerSecond) {
+            return reject('busy', 'Too many live widget updates; wait a moment and try again.');
+        }
+        const document = this.buildDocumentRef(entry);
+        if (!document) {
+            return reject('staleDocument', 'The notebook document is no longer available.');
+        }
+        entry.liveWidgets.sequence += 1;
+        const sequence = entry.liveWidgets.sequence;
+        entry.liveWidgets.intentTimestamps.push(now);
+        entry.liveWidgets.busy = true;
+        this.emitLiveWidgetsChanged();
+        const clearBusy = (): void => {
+            if (entry.liveWidgets?.busy) {
+                entry.liveWidgets.busy = false;
+                this.emitLiveWidgetsChanged();
+            }
+        };
+        let result: LiveWidgetIntentResult;
+        try {
+            result = await this.backend.updateLiveWidget({
+                schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+                session: cloneSession(entry.session),
+                document,
+                generation,
+                sequence,
+                commId,
+                modelId,
+                intent
+            });
+        } catch (error) {
+            clearBusy();
+            const normalized = toNotebookError(error, 'transportLost');
+            return {
+                schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+                ok: false,
+                generation,
+                sequence,
+                applied: false,
+                error: normalized
+            };
+        }
+        if (
+            !result ||
+            result.schemaVersion !== NOTEBOOK_WIDGET_PROTOCOL_VERSION ||
+            result.generation !== generation ||
+            result.sequence !== sequence
+        ) {
+            clearBusy();
+            return {
+                schemaVersion: NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+                ok: false,
+                generation,
+                sequence,
+                applied: false,
+                error: createNotebookError('unsupported', 'The notebook backend returned an invalid live widget result.')
+            };
+        }
+        if (!result.ok) {
+            clearBusy();
+        }
+        return result;
     }
 
     protected clearPendingInput(entry: NotebookEntry, runId?: string, cellHandle?: number): void {
@@ -2123,6 +2508,15 @@ export class NotebookSessionService implements Disposable {
                 ? 'Kernel activity may have changed variables; refresh to see current variables.'
                 : 'Kernel session changed; refresh to inspect current variables.';
         this.invalidateVariableSnapshot(entry, variableReason, 'Kernel session changed while inspecting variables.');
+        if (
+            event.status === 'starting' ||
+            event.status === 'restarting' ||
+            event.status === 'shuttingDown' ||
+            event.status === 'failed' ||
+            event.status === 'stopped'
+        ) {
+            this.clearLiveWidgets(entry);
+        }
         entry.status = event.status;
         if (event.target) {
             entry.target = cloneTarget(event.target);
@@ -2291,7 +2685,7 @@ export class NotebookSessionService implements Disposable {
     protected skipItemSync(
         entry: NotebookEntry,
         item: BatchItem,
-        notice: string,
+        notice: string | undefined,
         status: NotebookExecutionItemStatus = 'skipped',
         error?: NotebookError
     ): void {
@@ -2304,7 +2698,7 @@ export class NotebookSessionService implements Disposable {
         const execution = item.execution ?? this.lookupExecution(entry.uri, item.handle);
         if (execution) {
             item.execution = execution;
-            this.finishExecution(entry.uri, item.handle, execution, false, [{ text: notice }]);
+            this.finishExecution(entry.uri, item.handle, execution, false, notice ? [{ text: notice }] : []);
         }
     }
 
@@ -2375,6 +2769,7 @@ export class NotebookSessionService implements Disposable {
     protected handleTransportLost(): void {
         for (const entry of this.entries.values()) {
             const hadSession = !!entry.session;
+            this.clearLiveWidgets(entry);
             const error = createNotebookError('transportLost', 'The connection to the notebook session was lost.');
             this.invalidateVariableSnapshot(
                 entry,
@@ -2401,6 +2796,7 @@ export class NotebookSessionService implements Disposable {
     }
 
     protected removeEntry(entry: NotebookEntry, reason: string): void {
+        this.clearLiveWidgets(entry);
         this.invalidateVariableSnapshot(
             entry,
             'The notebook was closed; its variable summary is no longer current.',
@@ -2462,6 +2858,7 @@ export class NotebookSessionService implements Disposable {
             };
             entry.modelDisposables.dispose();
             entry.model = undefined;
+            this.clearLiveWidgets(entry, false);
             this.cancelWorkLocally(entry, 'Notebook service disposed.', 'staleDocument');
             entry.session = undefined;
             entry.document = undefined;
@@ -2482,7 +2879,219 @@ export class NotebookSessionService implements Disposable {
         this.invalidateReadinessCache();
         this.sessionsChangedEmitter.dispose();
         this.variablesChangedEmitter.dispose();
+        this.liveWidgetsChangedEmitter.dispose();
     }
+}
+
+const LIVE_WIDGET_MODULES = new Set(['@jupyter-widgets/controls']);
+const LIVE_WIDGET_MODEL_NAMES = new Set(['IntSliderModel', 'FloatSliderModel', 'CheckboxModel', 'DropdownModel', 'ButtonModel']);
+const LIVE_WIDGET_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function liveWidgetPlainObject(value: unknown): value is Record<string, unknown> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return false;
+    }
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+}
+
+function liveWidgetString(value: unknown, maxLength: number): string | undefined {
+    if (typeof value !== 'string' || value.length === 0 || value.length > maxLength || LIVE_WIDGET_CONTROL_PATTERN.test(value)) {
+        return undefined;
+    }
+    return value;
+}
+
+function liveWidgetFinite(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** Validate one backend-emitted live widget state record; unknown shapes fail closed. */
+export function validateLiveWidgetState(raw: unknown): LiveWidgetState | undefined {
+    if (!liveWidgetPlainObject(raw)) {
+        return undefined;
+    }
+    const commId = liveWidgetString(raw.commId, NOTEBOOK_WIDGET_LIMITS.maxStringLength);
+    const modelId = liveWidgetString(raw.modelId, NOTEBOOK_WIDGET_LIMITS.maxStringLength);
+    const moduleName = raw.module;
+    const modelName = raw.modelName;
+    const description =
+        typeof raw.description === 'string' ? raw.description.slice(0, NOTEBOOK_WIDGET_LIMITS.maxDescriptionLength) : undefined;
+    const disabled = raw.disabled === true;
+    const revision = raw.revision;
+    const origin = liveWidgetPlainObject(raw.origin) ? raw.origin : undefined;
+    const runId = origin ? liveWidgetString(origin.runId, 200) : undefined;
+    const cellHandle = origin?.cellHandle;
+    if (
+        !commId ||
+        !modelId ||
+        typeof moduleName !== 'string' ||
+        !LIVE_WIDGET_MODULES.has(moduleName) ||
+        typeof modelName !== 'string' ||
+        !LIVE_WIDGET_MODEL_NAMES.has(modelName) ||
+        description === undefined ||
+        !Number.isSafeInteger(revision) ||
+        (revision as number) < 0 ||
+        !origin ||
+        !runId ||
+        !Number.isSafeInteger(cellHandle) ||
+        (cellHandle as number) < 0
+    ) {
+        return undefined;
+    }
+    const moduleVersion = raw.moduleVersion === undefined ? undefined : liveWidgetString(raw.moduleVersion, 40);
+    if (raw.moduleVersion !== undefined && !moduleVersion) {
+        return undefined;
+    }
+    const base = {
+        commId,
+        modelId,
+        module: '@jupyter-widgets/controls' as const,
+        modelName: modelName as LiveWidgetState['modelName'],
+        ...(moduleVersion ? { moduleVersion } : {}),
+        description,
+        disabled,
+        revision: revision as number,
+        origin: { runId, cellHandle: cellHandle as number }
+    };
+    if (modelName === 'IntSliderModel' || modelName === 'FloatSliderModel') {
+        const value = raw.value;
+        const min = raw.min;
+        const max = raw.max;
+        const step = raw.step;
+        if (!liveWidgetFinite(value) || !liveWidgetFinite(min) || !liveWidgetFinite(max) || !liveWidgetFinite(step)) {
+            return undefined;
+        }
+        if (min > max || step <= 0) {
+            return undefined;
+        }
+        if (
+            modelName === 'IntSliderModel' &&
+            (!Number.isSafeInteger(value) || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || !Number.isSafeInteger(step))
+        ) {
+            return undefined;
+        }
+        if (value < min || value > max) {
+            return undefined;
+        }
+        return {
+            ...base,
+            kind: 'slider',
+            numericKind: modelName === 'IntSliderModel' ? 'integer' : 'float',
+            value,
+            min,
+            max,
+            step
+        };
+    }
+    if (modelName === 'CheckboxModel') {
+        if (typeof raw.value !== 'boolean') {
+            return undefined;
+        }
+        return { ...base, kind: 'checkbox', value: raw.value };
+    }
+    if (modelName === 'DropdownModel') {
+        if (!Array.isArray(raw.options) || raw.options.length === 0 || raw.options.length > NOTEBOOK_WIDGET_LIMITS.maxChoicesPerControl) {
+            return undefined;
+        }
+        const options: Array<{ label: string; value: string | number | boolean }> = [];
+        for (const entry of raw.options) {
+            if (!liveWidgetPlainObject(entry)) {
+                return undefined;
+            }
+            const label = typeof entry.label === 'string' ? entry.label : undefined;
+            const value = entry.value;
+            const scalar = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+            if (
+                label === undefined ||
+                label.length > NOTEBOOK_WIDGET_LIMITS.maxOptionLabelLength ||
+                !scalar ||
+                (typeof value === 'number' && !Number.isFinite(value)) ||
+                (typeof value === 'string' && value.length > NOTEBOOK_WIDGET_LIMITS.maxStringLength)
+            ) {
+                return undefined;
+            }
+            options.push({ label, value: value as string | number | boolean });
+        }
+        const value = raw.value;
+        const validValue =
+            value === undefined
+                ? undefined
+                : typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+                  ? value
+                  : null;
+        if (validValue === null) {
+            return undefined;
+        }
+        const selectedIndex = validValue === undefined ? -1 : options.findIndex((option) => Object.is(option.value, validValue));
+        return {
+            ...base,
+            kind: 'dropdown',
+            options,
+            ...(validValue !== undefined ? { value: validValue } : {}),
+            selectedIndex
+        };
+    }
+    if (modelName === 'ButtonModel') {
+        return { ...base, kind: 'button' };
+    }
+    return undefined;
+}
+
+/** Validate a controlled browser intent against the current live model state. */
+export function validateLiveWidgetIntent(
+    state: LiveWidgetState,
+    intent: unknown
+): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+    if (!liveWidgetPlainObject(intent) || typeof intent.kind !== 'string') {
+        return { ok: false, reason: 'widget change intent is malformed' };
+    }
+    if (state.kind === 'slider') {
+        if (intent.kind !== 'set-number' || !liveWidgetFinite(intent.value)) {
+            return { ok: false, reason: 'slider accepts only a finite numeric value' };
+        }
+        const value = intent.value;
+        if (value < state.min || value > state.max) {
+            return { ok: false, reason: 'slider value is outside the saved bounds' };
+        }
+        if (state.numericKind === 'integer' && !Number.isSafeInteger(value)) {
+            return { ok: false, reason: 'integer slider value must be a safe integer' };
+        }
+        const step = state.step;
+        if (step > 0) {
+            const steps = (value - state.min) / step;
+            const tolerance = state.numericKind === 'integer' ? 0 : 1e-6;
+            if (Math.abs(steps - Math.round(steps)) > tolerance) {
+                return { ok: false, reason: 'slider value does not match the step grid' };
+            }
+        }
+        return { ok: true };
+    }
+    if (state.kind === 'checkbox') {
+        if (intent.kind !== 'set-boolean' || typeof intent.value !== 'boolean') {
+            return { ok: false, reason: 'checkbox accepts only a boolean value' };
+        }
+        return { ok: true };
+    }
+    if (state.kind === 'dropdown') {
+        if (
+            intent.kind !== 'select-option' ||
+            typeof intent.index !== 'number' ||
+            !Number.isInteger(intent.index) ||
+            intent.index < 0 ||
+            intent.index >= state.options.length
+        ) {
+            return { ok: false, reason: 'dropdown selection index is invalid' };
+        }
+        return { ok: true };
+    }
+    if (state.kind === 'button') {
+        if (intent.kind !== 'click') {
+            return { ok: false, reason: 'button accepts only an explicit click intent' };
+        }
+        return { ok: true };
+    }
+    return { ok: false, reason: 'unsupported widget model' };
 }
 
 const VARIABLE_TYPE_SET = new Set<string>(NOTEBOOK_VARIABLE_TYPES);

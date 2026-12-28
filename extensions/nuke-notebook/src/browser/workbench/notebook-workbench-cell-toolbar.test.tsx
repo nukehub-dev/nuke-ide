@@ -272,6 +272,17 @@ describe('WorkbenchNotebookCellToolbarFactory rendering', () => {
         expect(noCommands).toContain('aria-label="Cell"');
     });
 
+    it('hides an empty linked More group and names a populated extension menu', () => {
+        const sidebar = (nodes: FakeMenuNode[]) => {
+            const h = makeHarness({
+                outputSidebarNodes: [submenuNode('more', 'More', 'codicon codicon-ellipsis', [submenuNode('contributed', '', '', nodes)])]
+            });
+            return renderSidebar(h, ['code-cell-output-sidebar-menu'], { contextMenuArgs: () => [h.model, h.cell, undefined] });
+        };
+        expect(sidebar([])).not.toContain('aria-haspopup="menu"');
+        expect(sidebar([commandNode('plugin.action', 'Inspect')])).toContain('aria-label="Extension actions"');
+    });
+
     it('marks disabled stock actions as aria-disabled and preserves stock submenus', () => {
         const harness = makeHarness({
             readOnly: true,
@@ -319,9 +330,7 @@ describe('WorkbenchNotebookCellToolbarFactory rendering', () => {
         const output = renderSidebar(harness, ['code-cell-output-sidebar-menu'], {
             contextMenuArgs: () => [harness.model, harness.cell, undefined]
         });
-        expect(output).toContain('aria-label="More"');
-        expect(output).toContain('aria-haspopup="menu"');
-        expect(output).toContain('aria-expanded="false"');
+        expect(output).not.toContain('aria-haspopup="menu"');
         expect(output).not.toMatch(/\btitle=/);
     });
 

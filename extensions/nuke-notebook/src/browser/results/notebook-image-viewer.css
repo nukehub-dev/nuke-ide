@@ -1,0 +1,430 @@
+/*
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE. SPDX-License-Identifier: BSD-2-Clause
+ */
+
+/* Shared validated image viewer (outputs, Results dock and rendered Markdown). */
+
+.nuke-notebook-image-view {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--theia-foreground);
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.nuke-notebook-image-view *,
+.nuke-notebook-image-view *::before,
+.nuke-notebook-image-view *::after {
+    box-sizing: border-box;
+}
+
+.nuke-notebook-image-view .nuke-notebook-visually-hidden,
+.nuke-notebook-image-dialog .nuke-notebook-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.nuke-notebook-image-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    min-width: 0;
+    min-height: 24px;
+}
+
+.nuke-notebook-image-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.nuke-notebook-image-title {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+.nuke-notebook-image-dimensions,
+.nuke-notebook-image-mime {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.nuke-notebook-image-actions,
+.nuke-notebook-image-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+
+.nuke-notebook-image-action {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font: inherit;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.nuke-notebook-image-action:hover:not(:disabled) {
+    background: var(--theia-list-hoverBackground, var(--theia-editorWidget-background));
+    border-color: var(--theia-panel-border, transparent);
+}
+
+.nuke-notebook-image-action:focus-visible,
+.nuke-notebook-image-link-button:focus-visible,
+.nuke-notebook-image-menu-item:focus-visible,
+.nuke-notebook-image-preview-button:focus-visible,
+.nuke-notebook-image-stage:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-notebook-image-action:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.nuke-notebook-image-action.active,
+.nuke-notebook-image-action[aria-pressed='true'] {
+    background: var(--theia-list-activeSelectionBackground, var(--theia-editorWidget-background));
+    border-color: var(--theia-focusBorder);
+}
+
+.nuke-notebook-image-action-icon {
+    font-size: 13px;
+    line-height: 1;
+}
+
+.nuke-notebook-image-overflow {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.nuke-notebook-image-overflow-trigger {
+    padding: 2px 4px;
+}
+
+.nuke-notebook-image-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    min-width: 170px;
+    padding: 4px;
+    border: 1px solid var(--theia-panel-border, var(--theia-menu-border));
+    border-radius: 6px;
+    background: var(--theia-menu-background, var(--theia-editorWidget-background));
+    color: var(--theia-menu-foreground, var(--theia-foreground));
+    box-shadow: var(--nuke-shadow-lg, 0 6px 18px rgba(0, 0, 0, 0.28));
+}
+
+.nuke-notebook-image-menu-item {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.nuke-notebook-image-menu-item:hover,
+.nuke-notebook-image-menu-item:focus-visible {
+    background: var(--theia-list-hoverBackground, var(--theia-menu-selectionBackground));
+}
+
+.nuke-notebook-image-figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.nuke-notebook-image-preview-button {
+    appearance: none;
+    display: block;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    cursor: zoom-in;
+    text-align: left;
+}
+
+.nuke-notebook-image-preview {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    object-fit: contain;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 5px;
+    background: var(--theia-editor-background);
+}
+
+.nuke-notebook-image-fallback {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 10px;
+    border: 1px dashed var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 5px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-image-link-button {
+    appearance: none;
+    min-height: 24px;
+    padding: 2px 8px;
+    border: 1px solid var(--theia-panel-border, var(--theia-button-border));
+    border-radius: 4px;
+    background: var(--theia-button-secondaryBackground, var(--theia-button-background));
+    color: var(--theia-button-secondaryForeground, var(--theia-button-foreground));
+    font: inherit;
+    cursor: pointer;
+}
+
+.nuke-notebook-image-link-button:hover {
+    background: var(--theia-button-secondaryHoverBackground, var(--theia-button-hoverBackground));
+}
+
+/* Expanded inspection dialog (rendered in a portal over the workbench). */
+.nuke-notebook-image-dialog {
+    width: min(1120px, 96vw);
+    max-height: min(92vh, 100%);
+}
+
+.nuke-notebook-image-dialog.nuke-notebook-image-dialog-maximized,
+.nuke-notebook-image-dialog:fullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    max-width: 100vw;
+    height: 100vh;
+    max-height: 100vh;
+    border-radius: 0;
+}
+
+.nuke-notebook-image-dialog-body {
+    gap: 8px;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.nuke-notebook-image-dialog-caption,
+.nuke-notebook-image-dialog-notice {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-image-dialog-notice {
+    color: var(--theia-foreground);
+}
+
+.nuke-notebook-image-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: min(62vh, 640px);
+    min-height: 220px;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--theia-panel-border, var(--theia-editorWidget-border));
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+    touch-action: none;
+    user-select: none;
+}
+
+.nuke-notebook-image-dialog-maximized .nuke-notebook-image-stage,
+.nuke-notebook-image-dialog:fullscreen .nuke-notebook-image-stage {
+    height: calc(100vh - 180px);
+}
+
+.nuke-notebook-image-stage-transparent {
+    background-color: var(--theia-editor-background);
+    background-image:
+        linear-gradient(45deg, color-mix(in srgb, var(--theia-foreground) 9%, transparent) 25%, transparent 25%),
+        linear-gradient(-45deg, color-mix(in srgb, var(--theia-foreground) 9%, transparent) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--theia-foreground) 9%, transparent) 75%),
+        linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--theia-foreground) 9%, transparent) 75%);
+    background-size: 16px 16px;
+    background-position:
+        0 0,
+        0 8px,
+        8px -8px,
+        -8px 0;
+}
+
+.nuke-notebook-image-stage.pannable {
+    cursor: grab;
+}
+
+.nuke-notebook-image-stage.pannable:active {
+    cursor: grabbing;
+}
+
+.nuke-notebook-image-stage-img {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    max-width: none;
+    max-height: none;
+    transform-origin: center center;
+    user-select: none;
+    pointer-events: none;
+    image-rendering: auto;
+}
+
+.nuke-notebook-image-decode-fallback {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 16px;
+    text-align: center;
+    color: var(--theia-descriptionForeground);
+    max-width: 420px;
+}
+
+.nuke-notebook-image-decode-fallback p {
+    margin: 0;
+}
+
+.nuke-notebook-image-zoom {
+    min-width: 44px;
+    padding: 0 4px;
+    text-align: center;
+    color: var(--theia-foreground);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+}
+
+.nuke-notebook-image-dialog-actions {
+    justify-content: flex-end;
+    width: 100%;
+}
+
+@container (max-width: 520px) {
+    .nuke-notebook-image-actions .nuke-notebook-image-action:not(.nuke-notebook-image-overflow-trigger) .nuke-notebook-image-action-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    .nuke-notebook-image-actions .nuke-notebook-image-action:not(.nuke-notebook-image-overflow-trigger) {
+        padding: 2px 5px;
+    }
+}
+
+@container (max-width: 360px) {
+    .nuke-notebook-image-dimensions,
+    .nuke-notebook-image-mime {
+        display: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .nuke-notebook-image-action,
+    .nuke-notebook-image-link-button,
+    .nuke-notebook-image-menu,
+    .nuke-notebook-image-menu-item,
+    .nuke-notebook-image-preview,
+    .nuke-notebook-image-stage {
+        border: 1px solid CanvasText;
+    }
+
+    .nuke-notebook-image-action[aria-pressed='true'],
+    .nuke-notebook-image-action.active {
+        outline: 2px solid Highlight;
+    }
+
+    .nuke-notebook-image-preview {
+        forced-color-adjust: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-notebook-image-view *,
+    .nuke-notebook-image-dialog * {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}

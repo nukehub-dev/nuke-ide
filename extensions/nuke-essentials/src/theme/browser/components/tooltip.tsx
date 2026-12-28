@@ -305,24 +305,27 @@ export const useTooltip = (content: string, position: TooltipPosition = 'top') =
     const anchorRectRef = React.useRef<TooltipAnchorRect | null>(null);
     const tipRef = React.useRef<HTMLDivElement>(null);
 
-    const onMouseEnter = (e: React.MouseEvent) => {
-        const currentTarget = e.currentTarget as HTMLElement;
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => {
-            if (!currentTarget) return;
-            const rect = currentTarget.getBoundingClientRect();
-            anchorRectRef.current = rect;
-            const placement = resolveTooltipPlacement(rect, position);
-            setEffectivePosition(placement.position);
-            setCoords({ x: placement.x, y: placement.y });
-            setVisible(true);
-        }, 300);
-    };
+    const showForElement = React.useCallback(
+        (currentTarget: HTMLElement) => {
+            if (timerRef.current) clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => {
+                if (!currentTarget?.isConnected) return;
+                const rect = currentTarget.getBoundingClientRect();
+                anchorRectRef.current = rect;
+                const placement = resolveTooltipPlacement(rect, position);
+                setEffectivePosition(placement.position);
+                setCoords({ x: placement.x, y: placement.y });
+                setVisible(true);
+            }, 300);
+        },
+        [position]
+    );
+    const onMouseEnter = (e: React.MouseEvent) => showForElement(e.currentTarget as HTMLElement);
 
-    const onMouseLeave = () => {
+    const onMouseLeave = React.useCallback(() => {
         if (timerRef.current) clearTimeout(timerRef.current);
         setVisible(false);
-    };
+    }, []);
 
     React.useEffect(() => {
         return () => {
@@ -367,6 +370,7 @@ export const useTooltip = (content: string, position: TooltipPosition = 'top') =
         ? ReactDOM.createPortal(
               <div
                   ref={tipRef}
+                  role="tooltip"
                   className={`nuke-tooltip nuke-tooltip-${effectivePosition}`}
                   style={{
                       position: 'fixed',
@@ -381,5 +385,5 @@ export const useTooltip = (content: string, position: TooltipPosition = 'top') =
           )
         : null;
 
-    return { onMouseEnter, onMouseLeave, tooltipElement };
+    return { onMouseEnter, onMouseLeave, showForElement, tooltipElement };
 };

@@ -132,6 +132,7 @@ describe('notebook-environment-picker-model', () => {
         expect(model.rows[0].isWorkspace).toBe(true);
         expect(model.rows[1].isPrevious).toBe(true);
         expect(model.rows[1].isCurrent).toBe(true);
+        expect(model.rows[1].detail).not.toContain('Previous notebook choice');
         expect(model.activeTargetId).toBe(TARGET_PREVIOUS.id);
         expect(model.workspaceTargetId).toBe(TARGET_WORKSPACE.id);
         expect(model.previousTargetId).toBe(TARGET_PREVIOUS.id);
@@ -168,6 +169,7 @@ describe('notebook-environment-picker-model', () => {
         const previous = model.rows.find((row) => row.id === TARGET_PREVIOUS.id)!;
         expect(previous.readinessText).toBe('Install notebook support');
         expect(previous.detail).toContain('Missing packages: ipykernel');
+        expect(previous.detail.match(/Missing packages:/g)).toHaveLength(1);
         expect(model.rows.find((row) => row.id === TARGET_SYSTEM.id)?.readinessText).toBe('Unsupported version (<3.9)');
         expect(duplicateA.readinessText).toBe('Unavailable — Python target is unavailable.');
         expect(duplicateA.readinessDetail).toBe('Python target is unavailable.');

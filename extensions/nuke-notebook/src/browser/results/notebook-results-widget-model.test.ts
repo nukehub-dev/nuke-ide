@@ -26,9 +26,12 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
-import { chartToTable } from './notebook-chart-table';
+import { chartToTable, parseDataResourceJson, tableColumnKey } from './notebook-chart-table';
 import type { ParsedChart, ParsedTable } from './notebook-chart-table';
 import type { PinnedResult } from './notebook-results-pins';
+import type { NotebookOutputRecord } from './notebook-results-service';
+import type { LiveWidgetState } from '../../common/nuke-notebook-protocol';
+import { WIDGET_VIEW_MIME } from './notebook-passive-widget';
 import {
     buildChartViewData,
     buildPinCsv,
@@ -36,6 +39,7 @@ import {
     computeLinearTicks,
     computeLogTicks,
     createTableCellSelection,
+    describeActiveTableCell,
     describeOutputForNotice,
     describeOutputKind,
     describePinForNotice,
@@ -47,9 +51,11 @@ import {
     formatPinSource,
     formatSampleEntry,
     isTableCellSelected,
+    mirrorLiveWidgetOutputs,
     moveTableSelection,
     normalizeTableSelection,
     prepareTableView,
+    resolveTableGridKey,
     resultRefKey,
     sampleIndices,
     serializePinJson,
@@ -177,6 +183,117 @@ describe('table view model', () => {
             { spreadsheetSafe: true }
         );
         expect(safeCsv).toContain("'=1+1,0.30000000000000004");
+    });
+
+    it('sorts duplicate labels independently by stable id and never mutates the source table', () => {
+        const parsed = parseDataResourceJson({
+            schema: {
+                fields: [
+                    { name: 'a', title: 'value', type: 'number' },
+                    { name: 'b', title: 'value', type: 'number' }
+                ]
+            },
+            data: [
+                { a: 2, b: 10 },
+                { a: 1, b: 20 }
+            ]
+        });
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) {
+            return;
+        }
+        const table = parsed.table;
+        const sourceSnapshot = JSON.parse(JSON.stringify(table));
+        const [first, second] = table.columns;
+        const sortedFirst = prepareTableView(table, { sortColumn: tableColumnKey(first), sortDirection: 'asc' });
+        expect(sortedFirst.rows.map((row) => row[tableColumnKey(first)])).toEqual([1, 2]);
+        expect(sortedFirst.rows.map((row) => row[tableColumnKey(second)])).toEqual([20, 10]);
+        const sortedSecond = prepareTableView(table, { sortColumn: tableColumnKey(second), sortDirection: 'desc' });
+        expect(sortedSecond.rows.map((row) => row[tableColumnKey(second)])).toEqual([20, 10]);
+        expect(sortedSecond.rows.map((row) => row[tableColumnKey(first)])).toEqual([1, 2]);
+        const selected = serializeTableSelection(sortedFirst.columns, sortedFirst.rows, {
+            anchor: { row: 0, column: 0 },
+            focus: { row: 1, column: 1 }
+        });
+        expect(selected).toBe('1\t20\n2\t10');
+        expect(table).toEqual(sourceSnapshot);
+    });
+
+    it('disables sorting for precision-limited rounded integer columns and reports scope text', () => {
+        const parsed = parseDataResourceJson({
+            schema: {
+                fields: [
+                    { name: 'big', type: 'integer' },
+                    { name: 'x', type: 'number' }
+                ]
+            },
+            data: [
+                { big: 9223372036854775807, x: 2 },
+                { big: 1, x: 1 }
+            ]
+        });
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) {
+            return;
+        }
+        const table = parsed.table;
+        const bigColumn = table.columns[0];
+        const sorted = prepareTableView(table, { sortColumn: tableColumnKey(bigColumn), sortDirection: 'asc' });
+        expect(sorted.sortColumn).toBeUndefined();
+        expect(sorted.rows.map((row) => row.x)).toEqual([2, 1]);
+        expect(sorted.scopeMessage).toBe('Search and sort cover all 2 rows.');
+        expect(sorted.filterScopeMessage).toContain('Filtering is off');
+        expect(sorted.filterScopeMessage).toContain('supplied preview rows');
+        expect(sorted.visibleRangeMessage).toBe('Showing rows 1-2 of 2 supplied preview rows.');
+        const filtered = prepareTableView(table, { search: '1' });
+        expect(filtered.filterScopeMessage).toContain('Filter searched only the 2 supplied preview rows');
+        expect(filtered.visibleRangeMessage).toBe('Showing rows 1-1 of 2 supplied preview rows.');
+    });
+
+    it('resolves keyboard actions for range selection, Escape, Return and copy', () => {
+        const initial = createTableCellSelection(0, 0);
+        const extended = resolveTableGridKey({ key: 'ArrowDown', shiftKey: true, selection: initial, rowCount: 4, columnCount: 3 });
+        expect(extended).toMatchObject({ handled: true, action: 'move' });
+        if (extended.handled && extended.action === 'move') {
+            expect(normalizeTableSelection(extended.selection)).toEqual({ top: 0, bottom: 1, left: 0, right: 0 });
+        }
+        const cleared = resolveTableGridKey({ key: 'Escape', selection: initial, rowCount: 4, columnCount: 3 });
+        expect(cleared).toEqual({ handled: true, action: 'clear', selection: undefined });
+        const activated = resolveTableGridKey({ key: 'Enter', selection: initial, rowCount: 4, columnCount: 3 });
+        expect(activated).toMatchObject({ handled: true, action: 'activate', address: { row: 0, column: 0 } });
+        expect(resolveTableGridKey({ key: 'Enter', rowCount: 4, columnCount: 3 })).toEqual({ handled: false });
+        expect(resolveTableGridKey({ key: 'c', ctrlKey: true, selection: initial, rowCount: 4, columnCount: 3 })).toEqual({
+            handled: true,
+            action: 'copy'
+        });
+        const fromCleared = resolveTableGridKey({ key: 'ArrowRight', rowCount: 2, columnCount: 2 });
+        expect(fromCleared).toMatchObject({
+            handled: true,
+            action: 'move',
+            selection: { anchor: { row: 0, column: 1 }, focus: { row: 0, column: 1 } }
+        });
+        expect(resolveTableGridKey({ key: 'a', selection: initial, rowCount: 4, columnCount: 3 })).toEqual({ handled: false });
+        expect(resolveTableGridKey({ key: 'ArrowDown', rowCount: 0, columnCount: 3 })).toEqual({ handled: false });
+    });
+
+    it('describes the active cell with full text for accessibility callbacks', () => {
+        const source = table();
+        const active = describeActiveTableCell(source.columns, source.rows, createTableCellSelection(0, 1));
+        expect(active).toMatchObject({
+            row: 0,
+            column: 1,
+            rowNumber: 1,
+            columnNumber: 2,
+            columnId: 'value',
+            columnLabel: 'value',
+            valueText: '0.30000000000000004',
+            isNull: false,
+            unavailable: false
+        });
+        const missing = describeActiveTableCell(source.columns, source.rows, createTableCellSelection(1, 1));
+        expect(missing).toMatchObject({ isNull: true, valueText: 'null (missing)', displayText: '∅' });
+        expect(describeActiveTableCell(source.columns, source.rows, undefined)).toBeUndefined();
+        expect(describeActiveTableCell(source.columns, source.rows, createTableCellSelection(99, 99))).toBeUndefined();
     });
 });
 
@@ -411,5 +528,56 @@ describe('chart view model and export helpers', () => {
                 }
             })
         ).toBe(false);
+    });
+
+    it('mirrors current live widget values as read-only passive Result projections without mutating outputs', () => {
+        const output = {
+            documentKey: 'doc',
+            cellHandle: 1,
+            outputId: 'out-1',
+            workspaceTrusted: true,
+            items: [
+                {
+                    mime: WIDGET_VIEW_MIME,
+                    encoding: 'utf8',
+                    data: JSON.stringify({ version_major: 2, version_minor: 0, model_id: 'model-1' })
+                }
+            ],
+            projection: {
+                kind: 'placeholder',
+                mime: 'application/vnd.jupyter.widget-view+json',
+                reason: 'invalid',
+                message: 'saved widget',
+                displayTruncated: false,
+                outputLimited: false
+            }
+        } as unknown as NotebookOutputRecord;
+        const live: LiveWidgetState = {
+            commId: 'comm-1',
+            modelId: 'model-1',
+            module: '@jupyter-widgets/controls',
+            modelName: 'IntSliderModel',
+            moduleVersion: '2.0.0',
+            description: 'Level',
+            disabled: false,
+            revision: 3,
+            origin: { runId: 'run-1', cellHandle: 1 },
+            kind: 'slider',
+            numericKind: 'integer',
+            value: 8,
+            min: 0,
+            max: 10,
+            step: 2
+        };
+        const outputs = [output];
+        const mirrored = mirrorLiveWidgetOutputs(outputs, [live]);
+        expect(mirrored[0].projection).toMatchObject({
+            kind: 'widget',
+            mime: WIDGET_VIEW_MIME,
+            widget: { modelId: 'model-1', modelName: 'IntSliderModel', value: 8, min: 0, max: 10, step: 2 }
+        });
+        expect(output.projection.kind).toBe('placeholder');
+        expect(mirrorLiveWidgetOutputs(outputs, [])).toBe(outputs);
+        expect(mirrorLiveWidgetOutputs(outputs, [{ ...live, modelId: 'other-model' }])).toBe(outputs);
     });
 });

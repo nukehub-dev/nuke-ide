@@ -131,6 +131,8 @@ import { VisualizerDiagnosticsCapabilities } from './capabilities/visualizer-dia
 import { VisualizerUiContextService } from './services/visualizer-ui-context-service';
 import { VisualizerPromptActions } from './ai/visualizer-prompt-actions';
 import { NukeVisualizerNotebookCommandContribution } from './notebook/nuke-visualizer-notebook-handoff';
+import { NukeNotebookSceneContribution } from 'nuke-core/lib/common/notebook-scene-protocol';
+import { NotebookSceneContribution } from './notebook/notebook-scene-provider';
 import { VisualizerRecipeExecutor } from './ai/visualizer-recipe-executor';
 import { VisualizerRecipeCommandContribution } from './ai/visualizer-recipe-commands';
 
@@ -827,4 +829,8 @@ export default new ContainerModule((bind: interfaces.Bind) => {
 
     bind(NukeVisualizerNotebookCommandContribution).toSelf().inSingletonScope();
     bind(CommandContribution).toService(NukeVisualizerNotebookCommandContribution);
+
+    // Optional inline notebook 3D scene provider; Core owns the neutral contract.
+    bind(NotebookSceneContribution).toSelf().inSingletonScope();
+    bind(NukeNotebookSceneContribution).toService(NotebookSceneContribution);
 });

@@ -32,13 +32,58 @@
  * and testable without a DOM. Nothing here mutates saved notebook outputs.
  */
 
-import { chartToTable, serializeTableCsv } from './notebook-chart-table';
+import {
+    chartToTable,
+    findTableColumn,
+    isUnavailableTableCellValue,
+    readTableCell,
+    serializeTableCsv,
+    tableColumnKey
+} from './notebook-chart-table';
 import type { ParsedChart, ParsedTable, TableColumn } from './notebook-chart-table';
 import type { PinnedResult } from './notebook-results-pins';
 import type { NotebookOutputRecord, ResultOutputProjection } from './notebook-results-service';
+import { WIDGET_VIEW_MIME } from './notebook-passive-widget';
+import { liveWidgetModelIdForRecord, liveWidgetToPassiveSummary } from './notebook-live-widget-model';
+import type { LiveWidgetState } from '../../common/nuke-notebook-protocol';
 
 export const NOTEBOOK_RESULTS_WIDGET_ID = 'nuke-notebook-results';
 export const NOTEBOOK_RESULTS_WIDGET_LABEL = 'Notebook Results';
+
+/**
+ * Mirror current live widget state as read-only passive projections for the
+ * Results dock. Saved outputs and pins are never mutated; unmatched outputs
+ * keep their original projection.
+ */
+export function mirrorLiveWidgetOutputs(
+    outputs: readonly NotebookOutputRecord[],
+    liveModels: readonly LiveWidgetState[]
+): readonly NotebookOutputRecord[] {
+    if (liveModels.length === 0) {
+        return outputs;
+    }
+    const byModelId = new Map(liveModels.map((widget) => [widget.modelId, widget]));
+    let changed = false;
+    const mirrored = outputs.map((output) => {
+        const modelId = liveWidgetModelIdForRecord(output);
+        const widget = modelId ? byModelId.get(modelId) : undefined;
+        if (!widget) {
+            return output;
+        }
+        changed = true;
+        return {
+            ...output,
+            projection: {
+                kind: 'widget',
+                mime: WIDGET_VIEW_MIME,
+                widget: liveWidgetToPassiveSummary(widget),
+                displayTruncated: false,
+                outputLimited: false
+            } satisfies ResultOutputProjection
+        };
+    });
+    return changed ? mirrored : outputs;
+}
 
 export type NotebookResultsTab = 'live' | 'pins' | 'compare';
 
@@ -70,6 +115,18 @@ export function describeOutputKind(projection: ResultOutputProjection): string {
             return 'JSON';
         case 'image':
             return `Image · ${projection.width}×${projection.height}`;
+        case 'animation':
+            return `Animation · ${projection.animation.frameCount} frames`;
+        case 'plotly':
+            return projection.figure.is3d
+                ? '3D figure · Plotly'
+                : projection.figure.hasFrames
+                  ? `Animated figure · ${projection.figure.frameCount} frames`
+                  : 'Figure · Plotly';
+        case 'mesh':
+            return `3D mesh · ${projection.mesh.vertexCount} vertices`;
+        case 'widget':
+            return `Saved widget · disconnected (${projection.widget.modelName})`;
         case 'placeholder':
             return `Placeholder · ${projection.reason}`;
     }
@@ -112,6 +169,26 @@ export function describeProjectionDetail(projection: ResultOutputProjection): st
             return boundText(projection.text, 200);
         case 'image':
             return `PNG/JPEG · ${projection.width}×${projection.height} · ${projection.byteLength} bytes`;
+        case 'animation':
+            return boundText(
+                `${projection.animation.mime} · ${projection.animation.width}×${projection.animation.height} · ${projection.animation.frameCount} frames · ${(projection.animation.totalDurationMs / 1000).toFixed(3)} s`,
+                200
+            );
+        case 'plotly':
+            return boundText(
+                `${projection.figure.is3d ? '3D ' : ''}${projection.figure.hasFrames ? `${projection.figure.frameCount}-frame ` : ''}Plotly figure · ${projection.figure.traceCount} traces · ${projection.figure.summaryLines.slice(0, 2).join(' · ')}`,
+                200
+            );
+        case 'mesh':
+            return boundText(
+                `${projection.mesh.vertexCount} vertices · ${projection.mesh.triangleCount} triangles · ${projection.mesh.fields.length} scalar fields`,
+                200
+            );
+        case 'widget':
+            return boundText(
+                `${projection.widget.modelName} · saved state only (disconnected) · ${projection.widget.description || 'no description'}`,
+                200
+            );
         case 'placeholder':
             return boundText(projection.message, 200);
     }
@@ -130,6 +207,14 @@ function noticeResultNoun(projection: ResultOutputProjection, isError = false): 
             return 'table';
         case 'image':
             return 'image';
+        case 'animation':
+            return 'animation';
+        case 'plotly':
+            return projection.figure.is3d ? '3D figure' : projection.figure.hasFrames ? 'animated figure' : 'figure';
+        case 'mesh':
+            return '3D mesh';
+        case 'widget':
+            return 'saved widget summary';
         case 'text':
         case 'markdown':
             return isError ? 'error output' : 'text output';
@@ -204,12 +289,15 @@ export interface TableViewModel {
     readonly previewOnly: boolean;
     readonly scopeMessage: string;
     readonly resultMessage: string;
+    readonly filterScopeMessage: string;
+    readonly visibleRangeMessage: string;
     readonly sortColumn?: string;
+    readonly sortColumnLabel?: string;
     readonly sortDirection?: TableSortDirection;
     readonly search: string;
 }
 
-/** Format a value for copy/CSV without losing numeric precision. */
+/** Format a value for display/copy/CSV without losing numeric precision. */
 export function formatCellValue(value: unknown): string {
     if (value === null || value === undefined) {
         return '';
@@ -226,8 +314,12 @@ export function formatCellValue(value: unknown): string {
     if (typeof value === 'string') {
         return value;
     }
+    if (typeof value === 'bigint') {
+        return value.toString();
+    }
     try {
-        return JSON.stringify(value);
+        const serialized = JSON.stringify(value);
+        return typeof serialized === 'string' ? serialized : String(value);
     } catch {
         return String(value);
     }
@@ -255,6 +347,8 @@ function compareCellValues(left: unknown, right: unknown, direction: TableSortDi
     let comparison: number;
     if (typeof left === 'number' && typeof right === 'number') {
         comparison = left === right ? 0 : left < right ? -1 : 1;
+    } else if (typeof left === 'boolean' && typeof right === 'boolean') {
+        comparison = left === right ? 0 : left ? 1 : -1;
     } else {
         comparison = String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: 'base' });
     }
@@ -271,14 +365,20 @@ export function prepareTableView(table: ParsedTable, options: TableViewOptions =
     const needle = search.toLowerCase();
     const indexed = table.rows.map((row, index) => ({ row, index }));
     const filtered = needle
-        ? indexed.filter(({ row }) => columns.some((column) => formatCellValue(row[column.name]).toLowerCase().includes(needle)))
+        ? indexed.filter(({ row }) => columns.some((column) => formatCellValue(readTableCell(row, column)).toLowerCase().includes(needle)))
         : indexed;
-    const sortColumn = options.sortColumn && columns.some((column) => column.name === options.sortColumn) ? options.sortColumn : undefined;
+    const requestedSortColumn = findTableColumn(columns, options.sortColumn);
+    const sortableColumn = requestedSortColumn && !requestedSortColumn.precisionLimited ? requestedSortColumn : undefined;
+    const sortColumn = sortableColumn ? tableColumnKey(sortableColumn) : undefined;
     const sortDirection: TableSortDirection = options.sortDirection === 'desc' ? 'desc' : 'asc';
     const sorted =
-        sortColumn !== undefined
+        sortableColumn !== undefined
             ? [...filtered].sort((left, right) => {
-                  const comparison = compareCellValues(left.row[sortColumn], right.row[sortColumn], sortDirection);
+                  const comparison = compareCellValues(
+                      readTableCell(left.row, sortableColumn),
+                      readTableCell(right.row, sortableColumn),
+                      sortDirection
+                  );
                   return comparison !== 0 ? comparison : left.index - right.index;
               })
             : filtered;
@@ -290,6 +390,14 @@ export function prepareTableView(table: ParsedTable, options: TableViewOptions =
     const resultMessage = needle
         ? `${sorted.length} of ${previewRows} preview ${previewRows === 1 ? 'row matches' : 'rows match'} "${boundText(search, 80)}".`
         : `${sorted.length} ${sorted.length === 1 ? 'row' : 'rows'} shown.`;
+    const rowWord = previewRows === 1 ? 'row' : 'rows';
+    const filterScopeMessage = needle
+        ? `Filter searched only the ${previewRows} supplied preview ${rowWord}; omitted rows were not searched.`
+        : `Filtering is off; search and sort apply only to the ${previewRows} supplied preview ${rowWord}.`;
+    const visibleRangeMessage =
+        sorted.length === 0
+            ? `Showing rows 0 of ${previewRows} supplied preview ${rowWord}.`
+            : `Showing rows 1-${sorted.length} of ${previewRows} supplied preview ${rowWord}.`;
     return {
         columns,
         rows: sorted.map((entry) => ({ ...entry.row })),
@@ -299,7 +407,9 @@ export function prepareTableView(table: ParsedTable, options: TableViewOptions =
         previewOnly,
         scopeMessage,
         resultMessage,
-        ...(sortColumn ? { sortColumn } : {}),
+        filterScopeMessage,
+        visibleRangeMessage,
+        ...(sortColumn ? { sortColumn, sortColumnLabel: sortableColumn?.name } : {}),
         sortDirection,
         search
     };
@@ -396,6 +506,113 @@ export function moveTableSelection(
     return extend ? { anchor: selection.anchor, focus: clamped } : { anchor: clamped, focus: clamped };
 }
 
+export type TableGridKeyResolution =
+    | { readonly handled: false }
+    | { readonly handled: true; readonly action: 'copy' }
+    | { readonly handled: true; readonly action: 'clear'; readonly selection: undefined }
+    | { readonly handled: true; readonly action: 'activate'; readonly address?: TableCellAddress }
+    | { readonly handled: true; readonly action: 'move'; readonly selection: TableSelection };
+
+export interface TableGridKeyInput {
+    readonly key: string;
+    readonly shiftKey?: boolean;
+    readonly ctrlKey?: boolean;
+    readonly metaKey?: boolean;
+    readonly selection?: TableSelection;
+    readonly rowCount: number;
+    readonly columnCount: number;
+}
+
+const TABLE_NAVIGATION_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
+
+/** Pure grid key handling: navigation, range extension, Escape, Return and copy. */
+export function resolveTableGridKey(input: TableGridKeyInput): TableGridKeyResolution {
+    if ((input.ctrlKey === true || input.metaKey === true) && input.key.toLowerCase() === 'c') {
+        return { handled: true, action: 'copy' };
+    }
+    if (input.key === 'Escape') {
+        return { handled: true, action: 'clear', selection: undefined };
+    }
+    if (input.key === 'Enter' || input.key === 'Return') {
+        if (!input.selection || input.rowCount <= 0 || input.columnCount <= 0) {
+            return { handled: false };
+        }
+        return { handled: true, action: 'activate', address: input.selection.focus };
+    }
+    if (!TABLE_NAVIGATION_KEYS.has(input.key) || input.rowCount <= 0 || input.columnCount <= 0) {
+        return { handled: false };
+    }
+    const base = input.selection ?? createTableCellSelection(0, 0);
+    const selection = moveTableSelection(base, input.rowCount, input.columnCount, input.key, input.shiftKey === true);
+    return { handled: true, action: 'move', selection };
+}
+
+export interface TableActiveCellDetail {
+    readonly row: number;
+    readonly column: number;
+    readonly rowNumber: number;
+    readonly columnNumber: number;
+    readonly columnId: string;
+    readonly columnLabel: string;
+    readonly value: unknown;
+    readonly valueText: string;
+    readonly displayText: string;
+    readonly isNull: boolean;
+    readonly unavailable: boolean;
+}
+
+/** Full-value detail for the focused cell, used for accessibility and optional callbacks. */
+export function describeActiveTableCell(
+    columns: readonly TableColumn[],
+    rows: ReadonlyArray<Record<string, unknown>>,
+    selection: TableSelection | undefined
+): TableActiveCellDetail | undefined {
+    if (!selection) {
+        return undefined;
+    }
+    const row = rows[selection.focus.row];
+    const column = columns[selection.focus.column];
+    if (!row || !column) {
+        return undefined;
+    }
+    const value = readTableCell(row, column);
+    const isNull = value === null || value === undefined;
+    const unavailable = isUnavailableTableCellValue(value);
+    const valueText = isNull ? 'null (missing)' : unavailable ? String(value) : formatCellValue(value);
+    return {
+        row: selection.focus.row,
+        column: selection.focus.column,
+        rowNumber: selection.focus.row + 1,
+        columnNumber: selection.focus.column + 1,
+        columnId: tableColumnKey(column),
+        columnLabel: column.name,
+        value,
+        valueText,
+        displayText: isNull ? '∅' : formatTableCellDisplay(value),
+        isNull,
+        unavailable
+    };
+}
+
+function defineProjectedValue(row: Record<string, unknown>, key: string, value: unknown): void {
+    Object.defineProperty(row, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true
+    });
+}
+
+function projectRowsForCsv(rows: ReadonlyArray<Record<string, unknown>>, columns: readonly TableColumn[]): Array<Record<string, unknown>> {
+    return rows.map((row) => {
+        const projected: Record<string, unknown> = {};
+        for (const column of columns) {
+            defineProjectedValue(projected, tableColumnKey(column), readTableCell(row, column));
+        }
+        return projected;
+    });
+}
+
 /** Serialize a rectangular cell selection as TSV for clipboard copy. */
 export function serializeTableSelection(
     columns: readonly TableColumn[],
@@ -407,7 +624,7 @@ export function serializeTableSelection(
     for (let rowIndex = normalized.top; rowIndex <= Math.min(normalized.bottom, rows.length - 1); rowIndex += 1) {
         const cells: string[] = [];
         for (let columnIndex = normalized.left; columnIndex <= Math.min(normalized.right, columns.length - 1); columnIndex += 1) {
-            cells.push(formatCellValue(rows[rowIndex]?.[columns[columnIndex].name]).replace(/\t/g, ' ').replace(/\r?\n/g, ' '));
+            cells.push(formatCellValue(readTableCell(rows[rowIndex], columns[columnIndex])).replace(/\t/g, ' ').replace(/\r?\n/g, ' '));
         }
         lines.push(cells.join('\t'));
     }
@@ -421,11 +638,13 @@ export function serializeTableSelectionCsv(
     options: { spreadsheetSafe?: boolean } = {}
 ): string {
     const normalized = normalizeTableSelection(selection);
-    const selectedColumns = columns
-        .slice(normalized.left, Math.min(normalized.right + 1, columns.length))
-        .map((column) => ({ key: column.name, label: column.name }));
+    const selectedColumns = columns.slice(normalized.left, Math.min(normalized.right + 1, columns.length));
     const selectedRows = rows.slice(normalized.top, Math.min(normalized.bottom + 1, rows.length));
-    return serializeTableCsv(selectedRows, selectedColumns, options);
+    return serializeTableCsv(
+        projectRowsForCsv(selectedRows, selectedColumns),
+        selectedColumns.map((column) => ({ key: tableColumnKey(column), label: column.name })),
+        options
+    );
 }
 
 /** Guarded clipboard write for browsers and tests. */
@@ -758,8 +977,8 @@ export function serializeProjectionCsv(
         return undefined;
     }
     return serializeTableCsv(
-        table.rows,
-        table.columns.map((column) => ({ key: column.name, label: column.name })),
+        projectRowsForCsv(table.rows, table.columns),
+        table.columns.map((column) => ({ key: tableColumnKey(column), label: column.name })),
         { spreadsheetSafe: options.spreadsheetSafe !== false }
     );
 }

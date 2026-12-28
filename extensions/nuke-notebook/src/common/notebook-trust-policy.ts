@@ -828,19 +828,44 @@ function evaluateItem(item: NotebookOutputTrustItem, trusted: boolean, bundle: N
     return { placeholder: createPlaceholder(classification.mime, 'unsupported', outputLimited, byteEstimate) };
 }
 
-function isFallbackCandidate(item: NotebookOutputTrustItem | undefined): boolean {
+/**
+ * Passive projection priority for one display result, independent of MIME item
+ * order in the saved or live bundle:
+ * 1. validated PNG
+ * 2. validated JPEG
+ * 3. trusted semantic JSON / Markdown
+ * 4. passive text (plain text, stdout, stderr, traceback)
+ *
+ * Specialized scientific projections (charts, tables, meshes, bounded
+ * animations and passive widget summaries) are ranked ahead of this safe
+ * fallback by the Results projection layer when the workspace is trusted.
+ */
+function passiveProjectionRank(item: NotebookOutputTrustItem | undefined, trusted: boolean): number | undefined {
     if (!item || typeof item !== 'object') {
-        return false;
+        return undefined;
     }
-    const kind = classifyOutputMime(item.mime).kind;
-    return kind === 'text' || kind === 'image';
+    const classification = classifyOutputMime(item.mime);
+    if (classification.kind === 'image') {
+        return classification.normalizedMime === 'image/png' ? 0 : 1;
+    }
+    if (trusted && classification.normalizedMime === 'application/json') {
+        return 2;
+    }
+    if (trusted && classification.normalizedMime === 'text/markdown') {
+        return 3;
+    }
+    if (classification.kind === 'text') {
+        return 4;
+    }
+    return undefined;
 }
 
 /**
- * Select a bounded passive projection for an output bundle. The primary item
- * is considered first; when it is unsupported, unsafe or invalid, the first
- * safe text or image fallback is used, otherwise an inert placeholder naming
- * the MIME type and size is returned. The input bundle is never mutated.
+ * Select a bounded passive projection for an output bundle by representation
+ * priority rather than stored item order. A malformed or oversized preferred
+ * representation falls through to the next safe candidate once per candidate.
+ * When no candidate is usable, an inert placeholder naming the highest-ranked
+ * or primary MIME type is returned. The input bundle is never mutated.
  */
 export function selectSafeOutputProjection(bundle: NotebookOutputTrustBundle, options: OutputTrustOptions): SafeOutputProjection {
     const trusted = options?.workspaceTrusted === true;
@@ -849,19 +874,60 @@ export function selectSafeOutputProjection(bundle: NotebookOutputTrustBundle, op
     if (items.length === 0) {
         return createPlaceholder('unknown', 'invalid', bundleLimited, 0, 'no output data');
     }
-    const primaryEvaluation = evaluateItem(items[0], trusted, bundle);
-    if (primaryEvaluation.projection) {
-        return primaryEvaluation.projection;
-    }
-    for (let index = 1; index < items.length; index += 1) {
-        const candidate = items[index];
-        if (!isFallbackCandidate(candidate)) {
-            continue;
-        }
-        const fallbackEvaluation = evaluateItem(candidate, trusted, bundle);
-        if (fallbackEvaluation.projection) {
-            return fallbackEvaluation.projection;
+    for (const rank of [0, 1, 2, 3, 4]) {
+        for (let index = 0; index < items.length; index += 1) {
+            const candidate = items[index];
+            if (passiveProjectionRank(candidate, trusted) !== rank) {
+                continue;
+            }
+            const evaluation = evaluateItem(candidate, trusted, bundle);
+            if (evaluation.projection) {
+                return evaluation.projection;
+            }
         }
     }
-    return primaryEvaluation.placeholder;
+    return evaluateItem(items[0], trusted, bundle).placeholder;
+}
+
+/** Stable content key for a passive projection; includes original bytes so identical duplicates share one retry. */
+export function passiveProjectionKey(projection: SafeOutputProjection): string {
+    switch (projection.kind) {
+        case 'image':
+            return `image|${projection.mime}|${projection.data}`;
+        case 'text':
+        case 'markdown':
+        case 'json':
+            return `${projection.kind}|${projection.mime}|${projection.text}`;
+        case 'placeholder':
+            return `placeholder|${projection.mime}|${projection.reason}`;
+    }
+}
+
+/**
+ * Find the next valid passive candidate after a decode failure, skipping every
+ * candidate whose content key was already tried for this output revision.
+ * Returns undefined when no different safe candidate remains.
+ */
+export function selectSafeOutputAlternative(
+    bundle: NotebookOutputTrustBundle,
+    options: OutputTrustOptions,
+    excludedKeys: ReadonlySet<string>
+): SafeOutputProjection | undefined {
+    const trusted = options?.workspaceTrusted === true;
+    const items = bundle && Array.isArray(bundle.items) ? bundle.items : [];
+    if (excludedKeys.size === 0) {
+        return undefined;
+    }
+    for (const rank of [0, 1, 2, 3, 4]) {
+        for (const candidate of items) {
+            if (passiveProjectionRank(candidate, trusted) !== rank) {
+                continue;
+            }
+            const evaluation = evaluateItem(candidate, trusted, bundle);
+            if (evaluation.projection && !excludedKeys.has(passiveProjectionKey(evaluation.projection))) {
+                return evaluation.projection;
+            }
+        }
+    }
+    return undefined;
 }
