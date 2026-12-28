@@ -7,14 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-NukeIDE now includes Notebook Workbench and Nuke Python. Run standard `.ipynb` notebooks locally, compare scientific results
-and debug Python files in your selected environment. CAD adds guided sketching, feature previews and local draft recovery.
+NukeIDE now includes Notebook Workbench and Nuke Python. Run standard `.ipynb` notebooks locally, inspect images, Plotly figures,
+tables, animations and 3D meshes, and opt into supported live widgets. CAD adds guided sketching, feature previews and local recovery.
 
 **Upgrading from 0.4.0**
 
 - Nuke Notebook and Nuke Python replace the bundled Microsoft Python and Jupyter extensions. Personal extensions stay installed.
 - Open an existing `.ipynb` file without conversion and choose **Select Kernel** to run it with a local Python environment.
-- For remote kernels, live widgets, non-Python execution or notebook debugging, open the same file in JupyterLab.
+- For remote kernels, unsupported widgets, non-Python execution or notebook debugging, open the same file in JupyterLab.
 - To debug Python files, create a `nuke-python` launch configuration. NukeIDE leaves existing configurations untouched.
 - Keep a copy of NukeIDE 0.4.0 if your workflow requires the bundled Microsoft extensions.
 
@@ -53,23 +53,23 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 - nuke-notebook: Adjust declared parameters with sliders, dropdowns and checkboxes. Preview and undo edits without running code.
 - nuke-notebook: Run a section with up to eight parameter values and pin successful results. Editing the section stops the sweep.
 - nuke-notebook: Analyze OpenMC statepoints, CAD models, FESTIM results and OpenFOAM series in editable notebook cells.
-- nuke-notebook: Find Insert Analysis in the Notebook section of Nuke Tools with notebook shortcuts for environment selection, analysis and outline.
+- nuke-notebook: Find Insert Analysis in Nuke Tools with notebook shortcuts for environment selection, analysis and outline.
 - nuke-notebook: Open verified notebook inputs in Nuke Visualizer from the workspace that contains the notebook.
-- nuke-notebook: Markdown cells render validated attachment, data-URI and trusted workspace-relative images in read and preview modes with an Image review dialog, paste/drop embedding and grouped undo.
-- nuke-notebook: Matplotlib, Seaborn, Pillow and PyVista PNG/JPEG outputs choose the best validated representation regardless of saved MIME order, with original-byte download and decode-failure fallback.
-- nuke-notebook: Inspect images with zoom, fit/actual size, fullscreen, copy, download and keyboard controls in outputs, Results and Markdown.
-- nuke-notebook: Plotly Express, subplots, error bars, 3D figures and frames render through local lazy Plotly.js with explicit 3D/frame activation; simple charts keep the lightweight SVG path.
-- nuke-notebook: Structured Pandas data-resource tables support index/MultiIndex, stable column identity, safe-integer warnings, Find/sort, scoped CSV exports, preview plots and Inspect as table snapshots.
-- nuke-notebook: Bounded GIF/WebP and Plotly frame animation players open paused with explicit playback, speed, stepping, reduced-motion pause, full view and current-frame save.
-- nuke-notebook: Portable inline 3D meshes show saved fallbacks and field summaries, with optional Visualizer Interact in 3D scenes under shared context budgets.
-- nuke-notebook: Saved widgets show disconnected summaries; trusted live sessions can explicitly enable selected native slider, checkbox, dropdown and button controls with rate limits and trust revocation.
+- nuke-notebook: Markdown cells render validated attachment, data-URI and trusted workspace images with review, paste/drop and grouped undo.
+- nuke-notebook: Matplotlib, Seaborn, Pillow and PyVista images rank validated formats, with original-byte download and decode fallback.
+- nuke-notebook: Inspect images in outputs, Results and Markdown: zoom, fit, actual size, fullscreen, copy, download and keyboard controls.
+- nuke-notebook: Advanced Plotly 2D figures load local Plotly.js automatically; 3D/frames activate explicitly; simple charts keep SVG.
+- nuke-notebook: Structured Pandas data-resource tables: indexes, Find/sort, CSV, plots, Inspect as table; `display(df)` HTML stays inert.
+- nuke-notebook: Bounded GIF/WebP and Plotly players open paused with play, speed, stepping, reduced-motion pause, full view and frame save.
+- nuke-notebook: Inline 3D meshes show saved fallbacks and field summaries; optional Visualizer Interact shares context budgets.
+- nuke-notebook: Saved widgets stay disconnected; trusted sessions enable rate-limited, revocable slider/checkbox/dropdown/button controls.
 - nuke-python: Run Python files with arguments or send selected code to a persistent REPL in the selected environment.
 - nuke-python: Use Jedi for completion, hover, signature help and Go to Definition in Python files.
 - nuke-python: Format and lint Python with Ruff and review diagnostics in the Problems panel.
 - nuke-python: Discover and run pytest tests in Test Explorer and inspect failures by file or test case.
 - nuke-python: Debug saved Python files with debugpy using breakpoints, stepping, variables and the call stack.
 - nuke-python: Optionally start experimental BasedPyright support for diagnostics, references and rename previews.
-- nuke-python: Find Run Python File, Run Selection, terminal/REPL, Ruff, pytest and debug actions in the Python section of Nuke Tools with selected-file shortcuts.
+- nuke-python: Find Run Python File, Run Selection, terminal/REPL, Ruff, pytest and debug in Nuke Tools with selected-file shortcuts.
 
 ### Changed
 
@@ -90,8 +90,8 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 - nuke-notebook: Workbench opens by default with a resizable Outline and inspector. Select Classic in Settings and reopen to switch.
 - nuke-notebook: Review missing packages and terminal commands in a dialog before installing notebook support.
 - nuke-notebook: Workbench uses native scrolling, shared tooltips and clearer cell menus.
-- nuke-notebook: Saved outputs display without starting a kernel. Unsupported notebooks and widgets outside the native set offer Open in JupyterLab.
-- nuke-notebook: Output selection ranks validated formats instead of trusting stored MIME order, and malformed images fall through to another safe alternative.
+- nuke-notebook: Saved outputs display without a kernel. Unsupported notebooks and widgets outside the native set offer Open in JupyterLab.
+- nuke-notebook: Output selection ranks validated formats instead of MIME order, and malformed images fall through to a safe alternative.
 - nuke-notebook: Advanced 2D Plotly figures add an explicit Wheel zoom toggle, and Results mirrors live widget values read-only.
 - nuke-visualizer: Contributes an optional local Three.js provider for inline notebook mesh previews without making Visualizer mandatory.
 
@@ -133,15 +133,15 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 - nuke-notebook: Reopening after discarding edits restores the saved file. Large notebooks respond faster during runs and scrolling.
 - nuke-notebook: Keyboard focus returns to the correct editor after closing a menu or pane, including in split views.
 - nuke-notebook: Screen readers can access precise result values and hear when a variable snapshot is ready.
-- nuke-notebook: Plotly heatmaps announce their samples correctly, and DataFrame tables keep duplicate columns and rounded-value warnings distinct.
+- nuke-notebook: Plotly heatmaps announce samples; DataFrame tables keep duplicate columns and rounded-value warnings distinct.
 - nuke-notebook: Saved widget guidance stays one passive banner and unsupported widget bundles keep safe text or image fallbacks.
-- nuke-notebook: Literal HTML in Markdown cells stays inert text even with encoded angle brackets, while code fences and inline code keep their literal content.
-- nuke-notebook: Heatmaps with hidden traces, nonuniform/duplicate coordinates, ambiguous numeric/date string coordinates without an explicit category axis, mismatched SVG axis orientation, custom colorscales or missing cells render through local Plotly.js instead of the simplified SVG chart.
-- nuke-notebook: Animation Save current frame and Full view wait until the requested frame finishes drawing, decode failures stay explicit beside the last drawn frame, stepping labels reflect the drawn frame, and unmounted players unregister cleanly.
-- nuke-notebook: Live widget callbacks keep competing controls and variable inspection disabled and reject duplicate actions until kernel idle; cleared or replaced outputs lose live controls.
-- nuke-notebook: Insert Analysis and notebook shortcuts act on the selected notebook even when Nuke Tools has focus, and stale previews never edit another notebook.
-- nuke-notebook: Insert Analysis resolves each recipe's own validated artifact, so generic FESTIM CSV and OpenFOAM monitor files preview like direct commands.
-- nuke-notebook: Review analysis uses a bounded scrollable dialog with warnings, generated cells and the selected cell's current position instead of an oversized notification.
+- nuke-notebook: Literal HTML in Markdown stays inert even with encoded angle brackets; code fences and inline code stay literal.
+- nuke-notebook: Heatmaps: hidden traces, nonuniform/duplicate/ambiguous coordinates, missing cells, colors or axis mismatch use Plotly.js.
+- nuke-notebook: Animation save/full view wait for drawing; decode errors stay by last frame; stepping labels match; unmount cleanup runs.
+- nuke-notebook: Live widget callbacks disable other controls/inspection until idle, reject duplicates and clear controls on output changes.
+- nuke-notebook: Notebook shortcuts and Insert Analysis act on the selected notebook when Nuke Tools is focused and reject stale previews.
+- nuke-notebook: Insert Analysis resolves validated per-recipe artifacts so FESTIM CSV/OpenFOAM monitor files preview like direct commands.
+- nuke-notebook: Review analysis uses a bounded scrollable dialog with warnings, generated cells and the selected cell's current position.
 - nuke-notebook: Analysis confirmation refuses stale artifacts, recipes, notebooks and interpreter targets; new previews refresh.
 - nuke-notebook: Analysis review resolves Suggested environment per destination and qualifies multi-root nested target paths.
 - nuke-python: Run, selection, Ruff and debug commands stay bound to the selected Python editor instead of a previously focused file.

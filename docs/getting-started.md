@@ -63,7 +63,7 @@ NukeIDE opens and creates standard Jupyter notebooks (`.ipynb`) with the **Jupyt
 
 1. Open an existing `.ipynb` file or choose **File → New → New Jupyter Notebook** (also available from the command palette, the **Welcome** page's **Start** section when Nuke Notebook is included, and the **Notebook** section of Nuke Tools). Saving an untitled notebook uses **Save As**.
 2. Select a Python environment with **Select Kernel**.
-3. Run a cell or **Run All** to execute cells. Saved outputs remain readable before a kernel starts, and saving stores standard nbformat 4 `.ipynb` files.
+3. Run a cell or **Run All** to execute cells. Saved outputs remain readable before a kernel starts: text and validated static images remain available without trust, while rich scientific rendering (Plotly figures, structured tables, animations and portable 3D meshes) and supported widget summaries require a trusted workspace. Live widget controls require explicit opt-in in a trusted live session. Saving stores standard nbformat 4 `.ipynb` files.
 4. To use the stock Theia notebook layout instead, set `"nuke.notebook.interface": "classic"` in user settings or `.nuke-ide/settings.json` and reopen the notebook. Invalid preference values and Workbench render failures fall back safely to Classic.
 
 Native notebook execution adds **Nuke Notebook: Choose Notebook Environment**. That picker shows the target path, Python version and notebook readiness before any kernel starts, and missing notebook support can be previewed and installed explicitly for that target. **Nuke Notebook: Use Workspace Environment** switches the notebook to the workspace environment; native execution is the only notebook execution route.
