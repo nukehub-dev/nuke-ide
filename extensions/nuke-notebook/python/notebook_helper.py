@@ -2696,6 +2696,9 @@ class KernelRunner:
             pass
         return False
 
+    def _widget_callback_pending(self) -> bool:
+        return bool(self._widget_pending_msg_ids) or self._widget_activity_busy
+
     async def _evaluate_user_expression(self, expression: str) -> str:
         if self.run_task is not None and not self.run_task.done():
             raise InspectVariablesError(
@@ -2704,6 +2707,13 @@ class KernelRunner:
         if self._execution_queue is not None or self.active_cell is not None:
             raise InspectVariablesError(
                 "busy", "Notebook kernel is busy.", retryable=True, terminal=False
+            )
+        if self._widget_callback_pending():
+            raise InspectVariablesError(
+                "busy",
+                "A live widget callback is still running; wait for it to finish.",
+                retryable=True,
+                terminal=False,
             )
         queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
         self._execution_queue = queue
@@ -2719,6 +2729,13 @@ class KernelRunner:
         if self.run_task is not None and not self.run_task.done():
             raise InspectVariablesError(
                 "busy", "Notebook kernel is busy.", retryable=True, terminal=False
+            )
+        if self._widget_callback_pending():
+            raise InspectVariablesError(
+                "busy",
+                "A live widget callback is still running; wait for it to finish.",
+                retryable=True,
+                terminal=False,
             )
         if self.kc is None:
             raise InspectVariablesError(

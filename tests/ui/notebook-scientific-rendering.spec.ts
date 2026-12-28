@@ -370,8 +370,13 @@ test.describe('notebook scientific rendering', () => {
                 }
                 const originalDecode = Original.prototype.decode;
                 Original.prototype.decode = function (this: unknown, init: any): any {
-                    const result = originalDecode.call(this, init);
                     const index = init && typeof init === 'object' ? init.frameIndex : undefined;
+                    const state = window as unknown as { __failNextAnimationDecode?: boolean };
+                    if (index === 2 && state.__failNextAnimationDecode === true) {
+                        state.__failNextAnimationDecode = false;
+                        return Promise.reject(new Error('simulated frame decode failure'));
+                    }
+                    const result = originalDecode.call(this, init);
                     if (index !== 1 && index !== 2) {
                         return result;
                     }
@@ -529,6 +534,7 @@ test.describe('notebook scientific rendering', () => {
             await expect.poll(async () => (await canvasPixel(canvas))[1]).toBeGreaterThan(180);
             await expect(saveFrameButton).toBeEnabled({ timeout: 5_000 });
             await expect(fullViewButton).toBeEnabled({ timeout: 5_000 });
+            await expect(animation.locator('.nuke-notebook-animation-status')).toContainText('Paused · Frame 2 of 3');
             const frameDownload = page.waitForEvent('download', { timeout: 20_000 });
             await saveFrameButton.click();
             const downloadedFrame = await frameDownload;
@@ -578,14 +584,64 @@ test.describe('notebook scientific rendering', () => {
             await fullViewDialog.locator('.nuke-dialog-close').click();
             await expect(fullViewDialog).toHaveCount(0, { timeout: 10_000 });
 
+            // Decode failure for the requested third frame keeps the successfully
+            // rendered second frame visible and explicitly labels the failure instead
+            // of showing the green pixels under a "Frame 3" label.
+            await page.evaluate(() => {
+                (window as unknown as { __failNextAnimationDecode?: boolean }).__failNextAnimationDecode = true;
+            });
+            await nextFrameButton.click();
+            await expect(animation.locator('input[type="range"]')).toHaveValue('2');
+            await expect(animation).toHaveAttribute('data-frame-failure', '2');
+            const decodeFailure = animation.locator('.nuke-notebook-animation-error');
+            await expect(decodeFailure).toContainText('Frame 3 of 3 could not be decoded.');
+            await expect(decodeFailure).toContainText('Showing frame 2 of 3.');
+            await expect(animation.locator('.nuke-notebook-animation-status')).toContainText('Frame decode failed · Frame 2 of 3');
+            await expect(saveFrameButton).toBeDisabled();
+            await expect(fullViewButton).toBeDisabled();
+            const failedPixel = await canvasPixel(canvas);
+            expect(failedPixel[1]).toBeGreaterThan(180);
+            expect(failedPixel[2]).toBeLessThan(60);
+
+            // Manual stepping back describes the successfully rendered frame as paused,
+            // not "Paused on first frame".
+            await animation.getByRole('button', { name: 'Previous frame' }).click();
+            await expect(animation.locator('input[type="range"]')).toHaveValue('1');
+            await expect(animation.locator('.nuke-notebook-animation-error')).toHaveCount(0);
+            await expect(animation.locator('.nuke-notebook-animation-status')).toContainText('Paused · Frame 2 of 3');
+            await expect(saveFrameButton).toBeEnabled({ timeout: 5_000 });
+
+            // Retrying the failed frame succeeds after idle/reset of the retry path.
             await nextFrameButton.click();
             await expect(animation.locator('input[type="range"]')).toHaveValue('2');
             await expect(saveFrameButton).toBeDisabled();
             await expect.poll(async () => (await canvasPixel(canvas))[2]).toBeGreaterThan(180);
             await expect(saveFrameButton).toBeEnabled({ timeout: 5_000 });
+            await expect(animation.locator('.nuke-notebook-animation-status')).toContainText('Paused · Frame 3 of 3');
             const frameDownload3 = page.waitForEvent('download', { timeout: 20_000 });
             await saveFrameButton.click();
-            expect((await frameDownload3).suggestedFilename()).toMatch(/frame-3\.png$/);
+            const downloadedFrame3 = await frameDownload3;
+            expect(downloadedFrame3.suggestedFilename()).toMatch(/frame-3\.png$/);
+            const savedFrame3Base64 = fs.readFileSync(await downloadedFrame3.path()).toString('base64');
+            const savedFrame3Pixel = await page.evaluate(async (base64) => {
+                const binary = atob(base64);
+                const bytes = new Uint8Array(binary.length);
+                for (let index = 0; index < binary.length; index += 1) {
+                    bytes[index] = binary.charCodeAt(index);
+                }
+                const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+                const pixelCanvas = document.createElement('canvas');
+                pixelCanvas.width = bitmap.width;
+                pixelCanvas.height = bitmap.height;
+                const context = pixelCanvas.getContext('2d')!;
+                context.drawImage(bitmap, 0, 0);
+                const pixel = Array.from(context.getImageData(0, 0, 1, 1).data);
+                bitmap.close();
+                return pixel;
+            }, savedFrame3Base64);
+            expect(savedFrame3Pixel[2]).toBeGreaterThan(180);
+            expect(savedFrame3Pixel[0]).toBeLessThan(60);
+            expect(savedFrame3Pixel[1]).toBeLessThan(60);
             await animation.getByRole('button', { name: 'Reset' }).click();
             await expect(animation.locator('input[type="range"]')).toHaveValue('0');
 

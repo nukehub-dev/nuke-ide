@@ -577,6 +577,22 @@ describe('NotebookSessionService live widgets', () => {
         expect(transportFailure.error?.message).toContain('socket closed');
     });
 
+    it('blocks variable inspection while a live widget callback is busy', async () => {
+        const harness = createHarness();
+        await harness.start();
+        harness.emit({ kind: 'liveWidgets', enabled: true, action: 'state', busy: true, models: [liveSlider()] });
+        expect(harness.service.getLiveWidgetState(harness.uri).busy).toBe(true);
+        await expect(harness.service.inspectVariables(harness.uri)).resolves.toMatchObject({
+            ok: false,
+            error: { code: 'busy' }
+        });
+        expect(harness.backend.inspectVariables).not.toHaveBeenCalled();
+
+        harness.emit({ kind: 'liveWidgets', enabled: true, action: 'state', busy: false, models: [liveSlider()] });
+        await expect(harness.service.inspectVariables(harness.uri)).resolves.toEqual({ ok: true });
+        expect(harness.backend.inspectVariables).toHaveBeenCalledTimes(1);
+    });
+
     it('clears live state on trust revocation, restart and reset events', async () => {
         const harness = createHarness();
         await harness.start();

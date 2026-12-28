@@ -1585,7 +1585,7 @@ describe('plotlyFigureToSimpleChart fidelity gate', () => {
                 {
                     type: 'heatmap',
                     x: ['a', 'b'],
-                    y: ['r1', 'r2'],
+                    y: [1, 0],
                     z: [
                         [1, 2],
                         [3, 6]
@@ -1596,7 +1596,7 @@ describe('plotlyFigureToSimpleChart fidelity gate', () => {
         const simpleHeatmap = plotlyFigureToSimpleChart(heatmap);
         expect(simpleHeatmap?.heatmap).toEqual({
             x: ['a', 'b'],
-            y: ['r1', 'r2'],
+            y: [1, 0],
             z: [
                 [1, 2],
                 [3, 6]
@@ -1647,7 +1647,9 @@ describe('plotlyFigureToSimpleChart fidelity gate', () => {
         expect(simple([{ type: 'heatmap', z: [[1, 2]], texttemplate: '%{z}' }])).toBeUndefined();
         expect(simple([{ type: 'heatmap', z: [[1, 2]], visible: false }])).toBeUndefined();
         expect(simple([{ type: 'heatmap', z: [[1, 2]], visible: 'legendonly' }])).toBeUndefined();
-        expect(simple([{ type: 'heatmap', x: [1, 2, 100], y: [0], z: [[1, 2, 3]] }])).toBeUndefined();
+        expect(simple([{ type: 'heatmap', x: [1, 2, 100], y: [1], z: [[1, 2, 3]] }])).toBeUndefined();
+        expect(simple([{ type: 'heatmap', x: [0, 1e-12, 9e-10], y: [1], z: [[1, 2, 3]] }])).toBeUndefined();
+        expect(simple([{ type: 'heatmap', x: [0, 1e-12, 1e-12], y: [1], z: [[1, 2, 3]] }])).toBeUndefined();
         expect(
             simple([
                 {
@@ -1660,15 +1662,66 @@ describe('plotlyFigureToSimpleChart fidelity gate', () => {
                     ]
                 }
             ])
+        ).toBeUndefined();
+        expect(
+            simple([
+                {
+                    type: 'heatmap',
+                    x: [0, 1, 2],
+                    y: [1, 0],
+                    z: [
+                        [1, 2, 3],
+                        [4, 5, 6]
+                    ]
+                }
+            ])
         ).toBeDefined();
         expect(
             simple([
                 {
                     type: 'heatmap',
-                    z: [[1, 2]],
-                    colorscale: [
-                        [0, '#000000'],
-                        [1, '#ffffff']
+                    x: [2, 1, 0],
+                    y: [1, 0],
+                    z: [
+                        [1, 2, 3],
+                        [4, 5, 6]
+                    ]
+                }
+            ])
+        ).toBeUndefined();
+        expect(
+            simple([
+                {
+                    type: 'heatmap',
+                    x: ['a', 'b'],
+                    y: ['r1', 'r2'],
+                    z: [
+                        [1, 2],
+                        [3, 4]
+                    ]
+                }
+            ])
+        ).toBeUndefined();
+        expect(
+            simple([
+                {
+                    type: 'heatmap',
+                    x: ['a', 'b'],
+                    y: [1, 0],
+                    z: [
+                        [1, 2],
+                        [3, 4]
+                    ]
+                }
+            ])
+        ).toBeDefined();
+        expect(
+            simple([
+                {
+                    type: 'heatmap',
+                    z: [
+                        [1, 2],
+                        [3, 4]
                     ]
                 }
             ])

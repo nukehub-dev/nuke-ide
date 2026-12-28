@@ -17,6 +17,7 @@ import {
     LiveWidgetIntentRequest,
     LiveWidgetState,
     NOTEBOOK_WIDGET_PROTOCOL_VERSION,
+    NUKE_NOTEBOOK_SCHEMA_VERSION,
     NotebookServerEvent,
     PythonTargetRef,
     SessionRef,
@@ -520,6 +521,39 @@ describe('NotebookSessionSupervisor live widgets', () => {
         const nextPromise = harness.supervisor.updateLiveWidget('owner-1', updateRequest(harness, session, 2));
         await answerWidgetUpdates(child, handled);
         expect(await nextPromise).toMatchObject({ ok: true, sequence: 2, applied: true });
+    });
+
+    it('rejects variable inspection while helper reports widget callback activity busy', async () => {
+        const harness = createHarness();
+        const events: NotebookServerEvent[] = [];
+        const { child, session, request } = await startReady(harness, { events });
+        child.send({ type: 'widgetActivity', generation: 1, busy: true });
+        await waitFor(() => events.some((event) => event.kind === 'liveWidgets' && event.busy === true));
+        const base = { schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION, session, document: request.document };
+        expect(await harness.supervisor.inspectVariables('owner-1', base)).toMatchObject({
+            ok: false,
+            error: { code: 'busy' }
+        });
+        expect(child.receivedFrames.some((frame) => frame.type === 'inspectVariables')).toBe(false);
+
+        child.send({ type: 'widgetActivity', generation: 1, busy: false });
+        await waitFor(() => events.some((event) => event.kind === 'liveWidgets' && event.busy === false));
+        const pending = harness.supervisor.inspectVariables('owner-1', base);
+        await waitFor(() => child.receivedFrames.some((frame) => frame.type === 'inspectVariables'));
+        const frame = child.receivedFrames.find((item) => item.type === 'inspectVariables')!;
+        child.send({
+            type: 'result',
+            command: 'inspectVariables',
+            requestId: frame.requestId,
+            schemaVersion: NUKE_NOTEBOOK_SCHEMA_VERSION,
+            generation: 1,
+            ok: true,
+            variables: [],
+            totalCount: 0,
+            truncated: false,
+            snapshotSequence: 1
+        });
+        await expect(pending).resolves.toMatchObject({ ok: true, snapshotSequence: 1 });
     });
 
     it('rejects stale/replayed sequences and enforces the one-second rate limit', async () => {

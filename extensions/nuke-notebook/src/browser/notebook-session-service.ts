@@ -1328,7 +1328,8 @@ export class NotebookSessionService implements Disposable {
             state.activeCellHandles.length > 0 ||
             state.queuedCellHandles.length > 0 ||
             entry.queuedBatches.length > 0 ||
-            entry.activeCells.size > 0
+            entry.activeCells.size > 0 ||
+            entry.liveWidgets?.busy === true
         ) {
             return {
                 ok: false,
@@ -1377,7 +1378,8 @@ export class NotebookSessionService implements Disposable {
                 currentTrust === true &&
                 entry.status === 'ready' &&
                 entry.activeCells.size === 0 &&
-                entry.queuedBatches.length === 0;
+                entry.queuedBatches.length === 0 &&
+                !entry.liveWidgets?.busy;
             if (!stillCurrent) {
                 if (entry.pendingVariableInspection === pending) {
                     entry.pendingVariableInspection = undefined;

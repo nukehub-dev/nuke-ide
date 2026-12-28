@@ -248,7 +248,23 @@ describe('independent rendering review probes', () => {
     it('routes heatmaps with hidden, nonuniform, custom-colored or missing data to local Plotly', () => {
         const cases = [
             { data: [{ type: 'heatmap', z: [[1, 2]], visible: false }] },
-            { data: [{ type: 'heatmap', x: [1, 2, 100], y: [0], z: [[1, 2, 3]] }] },
+            { data: [{ type: 'heatmap', x: [1, 2, 100], y: [1], z: [[1, 2, 3]] }] },
+            { data: [{ type: 'heatmap', x: [0, 1e-12, 9e-10], y: [1], z: [[1, 2, 3]] }] },
+            { data: [{ type: 'heatmap', x: [0, 1e-12, 1e-12], y: [1], z: [[1, 2, 3]] }] },
+            {
+                data: [
+                    {
+                        type: 'heatmap',
+                        x: [0, 1],
+                        y: [0, 1],
+                        z: [
+                            [1, 2],
+                            [3, 4]
+                        ]
+                    }
+                ]
+            },
+            { data: [{ type: 'heatmap', x: [2, 1, 0], y: [1], z: [[1, 2, 3]] }] },
             {
                 data: [
                     {
@@ -285,7 +301,7 @@ describe('independent rendering review probes', () => {
                         {
                             type: 'heatmap',
                             x: [0, 1],
-                            y: [0, 1],
+                            y: [1, 0],
                             z: [
                                 [1, 2],
                                 [3, 4]

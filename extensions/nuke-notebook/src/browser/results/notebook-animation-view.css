@@ -256,3 +256,7 @@
         scroll-behavior: auto !important;
     }
 }
+
+.nuke-notebook-animation-error {
+    color: var(--theia-errorForeground, var(--theia-errorText, var(--theia-foreground)));
+}

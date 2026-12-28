@@ -692,6 +692,36 @@ def test_widget_update_rate_limit_generation_busy_and_invalid_intent(monkeypatch
     asyncio.run(scenario())
 
 
+def test_widget_callback_pending_blocks_variable_inspection() -> None:
+    emitted: list[dict[str, Any]] = []
+    runner, _ = _runner_with_fake_kernel(emitted)
+    execute_calls: list[Any] = []
+
+    def execute(*args: Any, **kwargs: Any) -> str:
+        execute_calls.append((args, kwargs))
+        return "msg"
+
+    runner.kc.execute = execute
+    runner._widget_pending_msg_ids.add("pending-widget-msg")
+    for operation in (
+        lambda: runner.inspect_variables(),
+        lambda: runner.inspect_variable_detail("value"),
+    ):
+        with pytest.raises(helper.InspectVariablesError) as caught:
+            asyncio.run(operation())
+        assert caught.value.code == "busy"
+        assert caught.value.retryable is True
+        assert caught.value.terminal is False
+    assert execute_calls == []
+
+    runner._widget_pending_msg_ids.clear()
+    runner._widget_activity_busy = True
+    with pytest.raises(helper.InspectVariablesError) as activity_caught:
+        asyncio.run(runner.inspect_variables())
+    assert activity_caught.value.code == "busy"
+    assert execute_calls == []
+
+
 # ---------------------------------------------------------------------------
 # Real kernel integration (skipped cleanly without jupyter/ipywidgets)
 # ---------------------------------------------------------------------------
@@ -1221,10 +1251,19 @@ def test_real_slow_widget_callback_rejects_second_click_until_idle(tmp_path: Pat
             "import ipywidgets as widgets\n"
             "from IPython.display import display\n"
             "hits = []\n"
+            "hooks_after_callback = 0\n"
+            "callback_finished = False\n"
+            "def _post_execute_hook():\n"
+            "    global hooks_after_callback\n"
+            "    if callback_finished:\n"
+            "        hooks_after_callback += 1\n"
+            "get_ipython().events.register('post_execute', _post_execute_hook)\n"
             "button = widgets.Button(description='Slow callback')\n"
             "def on_click(_):\n"
+            "    global callback_finished\n"
             "    hits.append(1)\n"
-            "    time.sleep(0.6)\n"
+            "    time.sleep(2.2)\n"
+            "    callback_finished = True\n"
             "button.on_click(on_click)\n"
             "display(button)\n"
         )
@@ -1246,6 +1285,29 @@ def test_real_slow_widget_callback_rejects_second_click_until_idle(tmp_path: Pat
         second = _widget_update(client, "click-2", comm_id, {"kind": "click"}, wait_idle=False)
         assert second["result"]["ok"] is False, second
         assert second["result"]["error"]["code"] == "busy"
+        # Variable inspection must also fail immediately while the widget callback
+        # is busy instead of timing out and leaving a queued silent execute that
+        # runs later (and triggers Python execution hooks).
+        inspect_started = time.monotonic()
+        client.send(
+            {
+                "type": "inspectVariables",
+                "requestId": "inspect-during-widget",
+                "generation": 1,
+                "schemaVersion": 1,
+            }
+        )
+        inspect_frames = client.collect_until(
+            lambda frame: (
+                frame.get("type") == "result" and frame.get("requestId") == "inspect-during-widget"
+            ),
+            timeout=10.0,
+        )
+        inspect_result = inspect_frames[-1]
+        assert time.monotonic() - inspect_started < 1.5
+        assert inspect_result["ok"] is False, inspect_result
+        assert inspect_result["error"]["code"] == "busy"
+
         # Wait for the busy callback to complete and clear the helper gate.
         idle_frames = client.collect_until(
             lambda frame: frame.get("type") == "widgetActivity" and frame.get("busy") is False,
@@ -1259,3 +1321,20 @@ def test_real_slow_widget_callback_rejects_second_click_until_idle(tmp_path: Pat
             "assert hits == [1], hits\nprint('slow-widget-verified')\n",
         )
         assert verify[-1]["status"] == "ok", verify
+        hooks = _send_batch(
+            client,
+            "run-slow-hooks",
+            3,
+            "print('HOOKS_AFTER_CALLBACK', hooks_after_callback)\n",
+        )
+        hook_text = "".join(
+            item["data"]
+            for frame in hooks
+            if frame.get("type") == "output"
+            for item in frame["output"]["items"]
+            if item["mime"] == helper.STDOUT_MIME
+        )
+        # After the callback: its own comm_msg post_execute hook plus the verification
+        # cell hook = 2. A queued/timed-out inspection execute would have run another
+        # hook and made this 3.
+        assert "HOOKS_AFTER_CALLBACK 2" in hook_text, hook_text

@@ -1154,7 +1154,7 @@ export class NotebookSessionSupervisor {
         if (record.finalizing || record.shuttingDown || record.status === 'stopped' || record.status === 'failed') {
             return failure(createNotebookError('staleDocument', 'Notebook session is no longer active.'), record.generation);
         }
-        if (!record.ready || record.status !== 'ready' || record.activeBatch || record.queuedBatches > 0) {
+        if (!record.ready || record.status !== 'ready' || record.activeBatch || record.queuedBatches > 0 || record.widgetBusy) {
             return failure(
                 createNotebookError('busy', 'Notebook kernel is not idle.', { retryable: true, terminal: false }),
                 record.generation

@@ -60,6 +60,11 @@ export interface NotebookAnimationViewProps {
 
 type PlaybackCapability = 'full' | 'static' | 'failed';
 
+interface FrameDecodeFailure {
+    readonly frameIndex: number;
+    readonly message: string;
+}
+
 interface FrameCacheEntry {
     readonly bitmap: ImageBitmap;
     readonly bytes: number;
@@ -144,6 +149,7 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
     const [, forceRender] = React.useReducer((value: number) => value + 1, 0);
     const [capability, setCapability] = React.useState<PlaybackCapability>('static');
     const [renderedFrame, setRenderedFrame] = React.useState<number | undefined>(undefined);
+    const [frameFailure, setFrameFailure] = React.useState<FrameDecodeFailure | undefined>(undefined);
     const [capabilityReason, setCapabilityReason] = React.useState<string | undefined>(undefined);
     const [reducedMotion, setReducedMotion] = React.useState(false);
     const [droppedNotice, setDroppedNotice] = React.useState<string | undefined>(undefined);
@@ -156,6 +162,7 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
     const pendingRef = React.useRef<Map<number, Promise<ImageBitmap | undefined>>>(new Map());
     const posterBitmapRef = React.useRef<ImageBitmap | undefined>(undefined);
     const renderedFrameRef = React.useRef<number | undefined>(undefined);
+    const frameFailureRef = React.useRef<FrameDecodeFailure | undefined>(undefined);
     const disposedRef = React.useRef(false);
     const seekTokenRef = React.useRef(0);
     const rafRef = React.useRef<number | undefined>(undefined);
@@ -164,10 +171,22 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
     const onNoticeRef = React.useRef(onNotice);
     onNoticeRef.current = onNotice;
 
-    const markRenderedFrame = React.useCallback((index: number) => {
-        renderedFrameRef.current = index;
-        setRenderedFrame((current) => (current === index ? current : index));
+    const clearFrameFailure = React.useCallback(() => {
+        if (frameFailureRef.current === undefined) {
+            return;
+        }
+        frameFailureRef.current = undefined;
+        setFrameFailure(undefined);
     }, []);
+
+    const markRenderedFrame = React.useCallback(
+        (index: number) => {
+            renderedFrameRef.current = index;
+            clearFrameFailure();
+            setRenderedFrame((current) => (current === index ? current : index));
+        },
+        [clearFrameFailure]
+    );
 
     const releaseBitmaps = React.useCallback(() => {
         const bitmaps = new Set<ImageBitmap>();
@@ -200,7 +219,9 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
         disposedRef.current = false;
         seekTokenRef.current += 1;
         renderedFrameRef.current = undefined;
+        frameFailureRef.current = undefined;
         setRenderedFrame(undefined);
+        setFrameFailure(undefined);
         releaseBitmaps();
         pendingRef.current.clear();
         controller.reset();
@@ -268,6 +289,7 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
     const renderFrame = React.useCallback(
         async (index: number): Promise<void> => {
             const token = ++seekTokenRef.current;
+            clearFrameFailure();
             const decoder = decoderRef.current;
             if (!decoder || disposedRef.current) {
                 const poster = posterBitmapRef.current;
@@ -304,6 +326,19 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
                 pendingRef.current.delete(index);
             }
             if (!bitmap) {
+                if (
+                    !disposedRef.current &&
+                    decoderRef.current === decoder &&
+                    token === seekTokenRef.current &&
+                    controller.frameIndex === index
+                ) {
+                    const failure: FrameDecodeFailure = {
+                        frameIndex: index,
+                        message: `Frame ${index + 1} of ${animation.frameCount} could not be decoded.`
+                    };
+                    frameFailureRef.current = failure;
+                    setFrameFailure(failure);
+                }
                 return;
             }
             if (disposedRef.current || decoderRef.current !== decoder) {
@@ -340,7 +375,7 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
                 markRenderedFrame(index);
             }
         },
-        [controller, drawBitmap, markRenderedFrame]
+        [clearFrameFailure, controller, drawBitmap, markRenderedFrame]
     );
     renderFrameRef.current = renderFrame;
 
@@ -685,9 +720,19 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
         setFullViewOpen(true);
     }, [capability, pause]);
 
-    const frameDescription = controller.describeFrame();
-    const statusLabel = STATE_LABELS[controller.state];
+    const displayedFrame = renderedFrame ?? 0;
+    const frameDescription = controller.describeFrame(displayedFrame);
+    const requestedFrameDescription = controller.describeFrame();
+    const currentFrameFailure = frameFailure && frameFailure.frameIndex === controller.frameIndex ? frameFailure : undefined;
     const frameReady = capability !== 'failed' && renderedFrame === controller.frameIndex;
+    const pendingFrame = capability === 'full' && renderedFrame !== controller.frameIndex && currentFrameFailure === undefined;
+    let statusLabel = STATE_LABELS[controller.state];
+    if (controller.state === 'poster') {
+        statusLabel = displayedFrame === 0 ? 'Paused on first frame' : 'Paused';
+    }
+    if (currentFrameFailure) {
+        statusLabel = 'Frame decode failed';
+    }
     const canPlay = capability === 'full' && !reducedMotion;
     const titleText = title ?? 'Animation';
     const playLabel = controller.state === 'playing' ? 'Pause' : 'Play';
@@ -730,6 +775,7 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
             data-playback-state={controller.state}
             data-playback-capability={capability}
             data-rendered-frame={renderedFrame === undefined ? '' : String(renderedFrame)}
+            data-frame-failure={currentFrameFailure ? String(currentFrameFailure.frameIndex) : ''}
             aria-label={`${titleText} (${animation.frameCount} frames, ${animation.width} by ${animation.height} pixels)`}
         >
             <header className="nuke-notebook-animation-header">
@@ -802,7 +848,7 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
                     type="range"
                     className="nuke-notebook-animation-slider"
                     aria-label="Animation frame"
-                    aria-valuetext={frameDescription}
+                    aria-valuetext={currentFrameFailure ? `${requestedFrameDescription} · frame decode failed` : requestedFrameDescription}
                     min={0}
                     max={Math.max(0, animation.frameCount - 1)}
                     step={1}
@@ -846,6 +892,16 @@ export const NotebookAnimationView: React.FC<NotebookAnimationViewProps> = ({
                 {statusLabel} · {frameDescription}
                 {controller.droppedFramesTotal > 0 ? ` · ${controller.droppedFramesTotal} display frames skipped` : ''}
             </p>
+            {currentFrameFailure && (
+                <p className="nuke-notebook-animation-note nuke-notebook-animation-error" role="alert">
+                    {currentFrameFailure.message} Showing frame {displayedFrame + 1} of {animation.frameCount}.
+                </p>
+            )}
+            {pendingFrame && (
+                <p className="nuke-notebook-animation-note" role="status">
+                    Decoding frame {controller.frameIndex + 1} of {animation.frameCount}…
+                </p>
+            )}
             {reducedMotion && (
                 <p className="nuke-notebook-animation-note" role="note">
                     Reduced motion is enabled. Playback is paused; use Previous and Next to step through exact frames.

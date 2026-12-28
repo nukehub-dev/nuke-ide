@@ -7389,8 +7389,11 @@ function simpleHeatmapCoordinatesAreFaithful(coords: readonly (number | string)[
     if (coords.length <= 1) {
         return true;
     }
+    if (new Set(coords).size !== coords.length) {
+        return false;
+    }
     if (coords.every((value): value is string => typeof value === 'string')) {
-        return new Set(coords).size === coords.length;
+        return true;
     }
     if (!coords.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) {
         return false;
@@ -7399,10 +7402,47 @@ function simpleHeatmapCoordinatesAreFaithful(coords: readonly (number | string)[
     if (!Number.isFinite(firstStep) || firstStep === 0) {
         return false;
     }
-    const scale = Math.max(1, Math.abs(firstStep), ...coords.map((value) => Math.abs(value)));
-    const tolerance = scale * 1e-9;
+    const tolerance = Math.abs(firstStep) * 1e-6;
     for (let index = 2; index < coords.length; index += 1) {
         if (Math.abs(coords[index] - coords[index - 1] - firstStep) > tolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function simpleHeatmapAxisOrientationIsFaithful(
+    coords: readonly (number | string)[] | undefined,
+    expectedLength: number,
+    axis: 'x' | 'y'
+): boolean {
+    if (!coords) {
+        // Default coordinates are ascending indices. SVG columns run left to
+        // right, but SVG rows run top to bottom; only a single row is safe.
+        return axis === 'x' || expectedLength <= 1;
+    }
+    if (coords.length <= 1) {
+        return true;
+    }
+    if (coords.every((value): value is string => typeof value === 'string')) {
+        // Plotly category X follows trace order left-to-right, while category Y
+        // runs bottom-to-top and would be vertically inverted by the SVG grid.
+        return axis === 'x';
+    }
+    if (!coords.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) {
+        return false;
+    }
+    if (axis === 'x') {
+        for (let index = 1; index < coords.length; index += 1) {
+            if (coords[index] <= coords[index - 1]) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // SVG row 0 is drawn at the top; Plotly places larger Y values at the top.
+    for (let index = 1; index < coords.length; index += 1) {
+        if (coords[index] >= coords[index - 1]) {
             return false;
         }
     }
@@ -7487,7 +7527,12 @@ export function plotlyFigureToSimpleChart(figure: NormalizedPlotlyFigure): Parse
         if (heatX.length !== columns || heatY.length !== rows) {
             return undefined;
         }
-        if (!simpleHeatmapCoordinatesAreFaithful(trace.x, columns) || !simpleHeatmapCoordinatesAreFaithful(trace.y, rows)) {
+        if (
+            !simpleHeatmapCoordinatesAreFaithful(trace.x, columns) ||
+            !simpleHeatmapCoordinatesAreFaithful(trace.y, rows) ||
+            !simpleHeatmapAxisOrientationIsFaithful(trace.x, columns, 'x') ||
+            !simpleHeatmapAxisOrientationIsFaithful(trace.y, rows, 'y')
+        ) {
             return undefined;
         }
         if (layout.coloraxes && Object.keys(layout.coloraxes).some((id) => id !== trace.coloraxis)) {
