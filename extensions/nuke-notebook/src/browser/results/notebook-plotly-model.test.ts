@@ -1591,7 +1591,8 @@ describe('plotlyFigureToSimpleChart fidelity gate', () => {
                         [3, 6]
                     ]
                 }
-            ]
+            ],
+            layout: { xaxis: { type: 'category' } }
         });
         const simpleHeatmap = plotlyFigureToSimpleChart(heatmap);
         expect(simpleHeatmap?.heatmap).toEqual({
@@ -1714,7 +1715,72 @@ describe('plotlyFigureToSimpleChart fidelity gate', () => {
                     ]
                 }
             ])
+        ).toBeUndefined();
+        expect(
+            simple(
+                [
+                    {
+                        type: 'heatmap',
+                        x: ['a', 'b'],
+                        y: [1, 0],
+                        z: [
+                            [1, 2],
+                            [3, 4]
+                        ]
+                    }
+                ],
+                { xaxis: { type: 'category' } }
+            )
         ).toBeDefined();
+        expect(
+            simple([
+                {
+                    type: 'heatmap',
+                    x: ['100', '2', '1'],
+                    y: [1],
+                    z: [[1, 2, 3]]
+                }
+            ])
+        ).toBeUndefined();
+        expect(
+            simple([
+                {
+                    type: 'heatmap',
+                    x: ['2024-01-01', '2024-01-03', '2024-01-10'],
+                    y: [1],
+                    z: [[1, 2, 3]]
+                }
+            ])
+        ).toBeUndefined();
+        expect(
+            simple(
+                [
+                    {
+                        type: 'heatmap',
+                        x: ['100', '2', '1'],
+                        y: [1],
+                        z: [[1, 2, 3]]
+                    }
+                ],
+                { xaxis: { type: 'category' } }
+            )
+        ).toBeDefined();
+        expect(
+            simple(
+                [
+                    {
+                        type: 'heatmap',
+                        x: ['a', 'b'],
+                        y: ['r1', 'r2'],
+                        z: [
+                            [1, 2],
+                            [3, 4]
+                        ]
+                    }
+                ],
+                { xaxis: { type: 'category' }, yaxis: { type: 'category' } }
+            )
+        ).toBeUndefined();
         expect(
             simple([
                 {

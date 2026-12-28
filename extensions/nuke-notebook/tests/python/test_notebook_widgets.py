@@ -1313,7 +1313,13 @@ def test_real_slow_widget_callback_rejects_second_click_until_idle(tmp_path: Pat
             lambda frame: frame.get("type") == "widgetActivity" and frame.get("busy") is False,
             timeout=10.0,
         )
-        assert any(frame.get("busy") is True for frame in first["frames"] + idle_frames)
+        # The busy notification can arrive while the competing click and
+        # inspection requests are in flight, so inspect every captured window.
+        activity_frames = first["frames"] + second["frames"] + inspect_frames + idle_frames
+        assert any(
+            frame.get("type") == "widgetActivity" and frame.get("busy") is True
+            for frame in activity_frames
+        )
         verify = _send_batch(
             client,
             "run-slow-verify",

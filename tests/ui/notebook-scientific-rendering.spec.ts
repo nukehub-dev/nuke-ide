@@ -175,7 +175,7 @@ function scientificRenderingNotebook(): NotebookCellFixtureInput[] {
             id: 'render-plotly-heatmap',
             source:
                 'import plotly.graph_objects as go\n' +
-                "fig = go.Figure(go.Heatmap(x=[1,2,100], y=[0,1], z=[[1,None,3],[4,5,6]], colorscale=[[0,'#111111'],[1,'#ffcc00']]))\n" +
+                "fig = go.Figure(go.Heatmap(x=['100','2','1'], y=[0,1], z=[[1,None,3],[4,5,6]], colorscale=[[0,'#111111'],[1,'#ffcc00']]))\n" +
                 "fig.update_layout(title='Heatmap gate')\n" +
                 "fig.show(renderer='plotly_mimetype')\n"
         },

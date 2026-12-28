@@ -136,7 +136,7 @@ and debug Python files in your selected environment. CAD adds guided sketching, 
 - nuke-notebook: Plotly heatmaps announce their samples correctly, and DataFrame tables keep duplicate columns and rounded-value warnings distinct.
 - nuke-notebook: Saved widget guidance stays one passive banner and unsupported widget bundles keep safe text or image fallbacks.
 - nuke-notebook: Literal HTML in Markdown cells stays inert text even with encoded angle brackets, while code fences and inline code keep their literal content.
-- nuke-notebook: Heatmaps with hidden traces, nonuniform/duplicate coordinates, mismatched SVG axis orientation, custom colorscales or missing cells render through local Plotly.js instead of the simplified SVG chart.
+- nuke-notebook: Heatmaps with hidden traces, nonuniform/duplicate coordinates, ambiguous numeric/date string coordinates without an explicit category axis, mismatched SVG axis orientation, custom colorscales or missing cells render through local Plotly.js instead of the simplified SVG chart.
 - nuke-notebook: Animation Save current frame and Full view wait until the requested frame finishes drawing, decode failures stay explicit beside the last drawn frame, stepping labels reflect the drawn frame, and unmounted players unregister cleanly.
 - nuke-notebook: Live widget callbacks keep competing controls and variable inspection disabled and reject duplicate actions until kernel idle; cleared or replaced outputs lose live controls.
 - nuke-notebook: Insert Analysis and notebook shortcuts act on the selected notebook even when Nuke Tools has focus, and stale previews never edit another notebook.

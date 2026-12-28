@@ -7379,7 +7379,11 @@ function emptyAxisForSimple(axis: NormalizedPlotlyAxis | undefined, expected: 'x
  * explicit ranges/ticks, horizontal or stacked bars, shortened samples, text
  * annotations or a colorbar unit is left to the local Plotly renderer.
  */
-function simpleHeatmapCoordinatesAreFaithful(coords: readonly (number | string)[] | undefined, expectedLength: number): boolean {
+function simpleHeatmapCoordinatesAreFaithful(
+    coords: readonly (number | string)[] | undefined,
+    expectedLength: number,
+    explicitCategory: boolean
+): boolean {
     if (!coords) {
         return true;
     }
@@ -7392,8 +7396,18 @@ function simpleHeatmapCoordinatesAreFaithful(coords: readonly (number | string)[
     if (new Set(coords).size !== coords.length) {
         return false;
     }
-    if (coords.every((value): value is string => typeof value === 'string')) {
-        return true;
+    const allStrings = coords.every((value): value is string => typeof value === 'string');
+    if (explicitCategory) {
+        // Explicit category mode is the only string case the SVG category
+        // layout can faithfully mirror; numeric coordinates under a category
+        // axis are left to Plotly's own category handling.
+        return allStrings;
+    }
+    if (allStrings) {
+        // Without an explicit category axis Plotly auto-detects numeric strings
+        // and ISO dates as linear/date axes with nonuniform spacing, which the
+        // equal-spaced SVG grid would misrepresent.
+        return false;
     }
     if (!coords.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) {
         return false;
@@ -7414,7 +7428,8 @@ function simpleHeatmapCoordinatesAreFaithful(coords: readonly (number | string)[
 function simpleHeatmapAxisOrientationIsFaithful(
     coords: readonly (number | string)[] | undefined,
     expectedLength: number,
-    axis: 'x' | 'y'
+    axis: 'x' | 'y',
+    explicitCategory: boolean
 ): boolean {
     if (!coords) {
         // Default coordinates are ascending indices. SVG columns run left to
@@ -7425,9 +7440,10 @@ function simpleHeatmapAxisOrientationIsFaithful(
         return true;
     }
     if (coords.every((value): value is string => typeof value === 'string')) {
-        // Plotly category X follows trace order left-to-right, while category Y
-        // runs bottom-to-top and would be vertically inverted by the SVG grid.
-        return axis === 'x';
+        // Plotly category X follows trace order left-to-right when category mode
+        // is explicit, while category Y runs bottom-to-top and would be
+        // vertically inverted by the SVG grid.
+        return axis === 'x' && explicitCategory;
     }
     if (!coords.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) {
         return false;
@@ -7527,11 +7543,13 @@ export function plotlyFigureToSimpleChart(figure: NormalizedPlotlyFigure): Parse
         if (heatX.length !== columns || heatY.length !== rows) {
             return undefined;
         }
+        const xCategory = layout.axes.x?.type === 'category';
+        const yCategory = layout.axes.y?.type === 'category';
         if (
-            !simpleHeatmapCoordinatesAreFaithful(trace.x, columns) ||
-            !simpleHeatmapCoordinatesAreFaithful(trace.y, rows) ||
-            !simpleHeatmapAxisOrientationIsFaithful(trace.x, columns, 'x') ||
-            !simpleHeatmapAxisOrientationIsFaithful(trace.y, rows, 'y')
+            !simpleHeatmapCoordinatesAreFaithful(trace.x, columns, xCategory) ||
+            !simpleHeatmapCoordinatesAreFaithful(trace.y, rows, yCategory) ||
+            !simpleHeatmapAxisOrientationIsFaithful(trace.x, columns, 'x', xCategory) ||
+            !simpleHeatmapAxisOrientationIsFaithful(trace.y, rows, 'y', yCategory)
         ) {
             return undefined;
         }

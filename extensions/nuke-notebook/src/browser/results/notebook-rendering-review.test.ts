@@ -265,6 +265,17 @@ describe('independent rendering review probes', () => {
                 ]
             },
             { data: [{ type: 'heatmap', x: [2, 1, 0], y: [1], z: [[1, 2, 3]] }] },
+            { data: [{ type: 'heatmap', x: ['100', '2', '1'], y: [1], z: [[1, 2, 3]] }] },
+            {
+                data: [
+                    {
+                        type: 'heatmap',
+                        x: ['2024-01-01', '2024-01-03', '2024-01-10'],
+                        y: [1],
+                        z: [[1, 2, 3]]
+                    }
+                ]
+            },
             {
                 data: [
                     {
