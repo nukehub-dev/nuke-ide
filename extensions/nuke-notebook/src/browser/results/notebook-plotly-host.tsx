@@ -636,7 +636,7 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
                         <PlotlyActionButton
                             label="Show in Results"
                             tooltip="Show in Results"
-                            icon="codicon codicon-graph-line"
+                            icon="codicon codicon-nuke-notebook-results"
                             onClick={() => {
                                 if (maximized) {
                                     maximizeTriggerRef.current = null;

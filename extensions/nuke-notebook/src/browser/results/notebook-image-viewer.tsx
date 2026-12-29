@@ -1024,7 +1024,7 @@ export const NotebookImageView: React.FC<NotebookImageViewProps> = ({
                             <ViewerActionButton
                                 label="Show in Results"
                                 tooltip="Show in Results"
-                                icon="codicon codicon-graph-line"
+                                icon="codicon codicon-nuke-notebook-results"
                                 onClick={onShowInResults}
                             />
                         )}

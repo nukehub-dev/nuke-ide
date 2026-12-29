@@ -147,7 +147,7 @@ export const WORKBENCH_TOOLBAR_CONFIG: WorkbenchToolbarConfig = {
         inspect: 'codicon codicon-layout-sidebar-right',
         runAll: 'codicon codicon-play',
         runSection: 'codicon codicon-run',
-        results: 'codicon codicon-output',
+        results: 'codicon codicon-nuke-notebook-results',
         restart: 'codicon codicon-debug-restart',
         shutdown: 'codicon codicon-debug-disconnect',
         interrupt: 'codicon codicon-debug-stop',

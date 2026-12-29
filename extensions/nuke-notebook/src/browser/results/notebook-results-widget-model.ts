@@ -45,6 +45,7 @@ import type { PinnedResult } from './notebook-results-pins';
 import type { NotebookOutputRecord, ResultOutputProjection } from './notebook-results-service';
 import { WIDGET_VIEW_MIME } from './notebook-passive-widget';
 import { liveWidgetModelIdForRecord, liveWidgetToPassiveSummary } from './notebook-live-widget-model';
+import { STDOUT_MIME, STDERR_MIME, ERROR_MIME } from '../../common/nuke-notebook-protocol';
 import type { LiveWidgetState } from '../../common/nuke-notebook-protocol';
 
 export const NOTEBOOK_RESULTS_WIDGET_ID = 'nuke-notebook-results';
@@ -129,6 +130,60 @@ export function describeOutputKind(projection: ResultOutputProjection): string {
             return `Saved widget · disconnected (${projection.widget.modelName})`;
         case 'placeholder':
             return `Placeholder · ${projection.reason}`;
+    }
+}
+
+/** Presentation only. Use the selected projection even when text/plain came first in the bundle. */
+export function resultRowContent(projection: ResultOutputProjection): { icon: string; title: string; detail: string } {
+    switch (projection.kind) {
+        case 'plotly': {
+            const figure = projection.figure;
+            const type = figure.is3d ? '3D figure' : figure.hasFrames ? 'Animated figure' : 'Plotly figure';
+            const count = figure.hasFrames ? figure.frameCount : figure.traceCount;
+            const isAssembly = figure.title === 'CadQuery' && figure.is3d && figure.data.every((trace) => trace.type === 'mesh3d');
+            const unit = figure.hasFrames ? 'frame' : isAssembly ? 'part' : 'trace';
+            const detail = `${count} ${unit}${count === 1 ? '' : 's'}`;
+            return {
+                icon: figure.is3d ? 'package' : 'graph',
+                title: figure.title || type,
+                detail: figure.title ? `${type} · ${detail}` : detail
+            };
+        }
+        case 'chart':
+            return {
+                icon: 'graph-line',
+                title: projection.chart.title || (projection.chart.heatmap ? 'Heatmap' : 'Chart'),
+                detail: projection.chart.heatmap
+                    ? `${projection.chart.heatmap.z.length} × ${projection.chart.heatmap.z[0]?.length ?? 0} grid`
+                    : `${projection.chart.traces.length} series`
+            };
+        case 'mesh':
+            return {
+                icon: 'package',
+                title: projection.mesh.name || '3D mesh',
+                detail: `${projection.mesh.triangleCount} triangles`
+            };
+        case 'text':
+        case 'markdown':
+        case 'json': {
+            const preview = boundText(projection.text.slice(0, 160), 100);
+            if (projection.kind === 'json') return { icon: 'json', title: 'JSON', detail: preview };
+            if (projection.kind === 'markdown') return { icon: 'markdown', title: 'Markdown', detail: preview };
+            if (projection.mime === ERROR_MIME) return { icon: 'error', title: 'Error', detail: preview };
+            if (projection.mime === STDERR_MIME) return { icon: 'terminal', title: 'Standard error', detail: preview };
+            if (projection.mime === STDOUT_MIME) return { icon: 'terminal', title: 'Standard output', detail: preview };
+            return { icon: 'symbol-string', title: 'Text', detail: preview };
+        }
+        case 'widget':
+            return { icon: 'settings-gear', title: projection.widget.modelName, detail: projection.widget.description || 'Widget' };
+        case 'placeholder':
+            return { icon: 'info', title: 'Preview unavailable', detail: boundText(projection.message, 100) };
+        case 'animation':
+            return { icon: 'play-circle', title: 'Animation', detail: `${projection.animation.frameCount} frames` };
+        case 'image':
+            return { icon: 'file-media', title: 'Image', detail: `${projection.width} × ${projection.height} px` };
+        case 'table':
+            return { icon: 'table', title: 'Table', detail: `${projection.table.previewRows} of ${projection.table.totalRows} rows` };
     }
 }
 
@@ -232,7 +287,7 @@ export function describeResultForNotice(
     options: { readonly error?: boolean } = {}
 ): string {
     const noun = noticeResultNoun(projection, options.error === true);
-    const cell = typeof cellLabel === 'string' ? boundText(cellLabel, 48) : '';
+    const cell = typeof cellLabel === 'string' ? boundText(cellLabel.replace(/^(Cell \d+) \(.+\)$/, '$1'), 48) : '';
     return cell ? `${noun} from ${cell}` : noun;
 }
 
@@ -244,7 +299,10 @@ export function describeOutputForNotice(output: NotebookOutputRecord): string {
 }
 
 function cellLabelFromPin(pin: PinnedResult): string | undefined {
-    const first = pin.label.split('·', 1)[0]?.trim();
+    const first = pin.label
+        .split('·', 1)[0]
+        ?.trim()
+        .replace(/^(Cell \d+) \(.+\)$/, '$1');
     return first && first.length <= 80 ? first : undefined;
 }
 
@@ -1031,7 +1089,7 @@ export function formatPinnedAt(timestamp: number): string {
 }
 
 export function formatPinSource(pin: PinnedResult): string {
-    const cell = pin.source.cellId ? `Cell ${pin.source.cellHandle} (${pin.source.cellId})` : `Cell ${pin.source.cellHandle}`;
+    const cell = `Cell handle ${pin.source.cellHandle}${pin.source.cellId ? ' (' + pin.source.cellId + ')' : ''}`;
     return `${cell} · output ${pin.source.outputId}`;
 }
 

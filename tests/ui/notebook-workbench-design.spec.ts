@@ -696,6 +696,97 @@ test.describe('notebook workbench integrated redesign', () => {
         }
     });
 
+    test('Results dock keeps long lists, pinned previews and keyboard navigation usable at sidebar widths', async ({ page }, testInfo) => {
+        test.setTimeout(150_000);
+        let launcher: NotebookLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const errors = collectErrors(page);
+        try {
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-dark' });
+                    writeNotebook(
+                        workspace,
+                        'results.ipynb',
+                        Array.from({ length: 14 }, (_, i) => ({
+                            cellType: 'code' as const,
+                            id: 'internal-id-' + i,
+                            source: 'print(' + i + ')',
+                            execution_count: i + 1,
+                            outputs: [
+                                { output_type: 'stream', name: 'stdout', text: 'Value ' + i },
+                                ...(i === 0 ? [{ output_type: 'stream', name: 'stderr', text: 'Warning' }] : [])
+                            ]
+                        }))
+                    );
+                }
+            });
+            launcher = app;
+            const file = path.join(app.workspace, 'results.ipynb');
+            const bytes = fs.readFileSync(file);
+            const notebook = await preparePage(page, app, 'results.ipynb');
+            await runCommand(page, 'Toggle Notebook Results');
+            const dock = page.locator('.nuke-notebook-results-widget');
+            const list = dock.getByRole('group', { name: 'Notebook cell outputs' });
+            const rows = list.getByRole('button');
+            await expect(rows).toHaveCount(15, { timeout: 20000 });
+            await expect(rows.first()).toContainText('Cell 1 · Output 1');
+            await expect(rows.nth(1)).toContainText('Standard error');
+            await expect(list).not.toContainText(/internal-id|application[/]|text[/]plain/);
+            const sidebarIcon = page.locator('.lm-TabBar-tabIcon.codicon-nuke-notebook-results').first();
+            await expect(sidebarIcon).toBeVisible();
+            expect(await sidebarIcon.evaluate((el) => getComputedStyle(el, '::before').maskImage)).toContain('svg');
+            await rows.first().focus();
+            await page.keyboard.press('End');
+            await expect(rows.last()).toBeFocused();
+            await expect(rows.last()).toBeInViewport();
+            const preview = dock.getByRole('article');
+            await expect(preview).toContainText('Value 13');
+            await expect(preview).toBeInViewport();
+            await expect(preview.getByText('internal-id-13', { exact: true })).toBeHidden();
+            await preview.getByText('Output details').click();
+            await expect(preview.getByText('internal-id-13', { exact: true })).toBeVisible();
+            await dock.getByRole('button', { name: 'Hide result list' }).click();
+            await expect(list).toBeHidden();
+            await dock.getByRole('button', { name: 'Show result list' }).click();
+            await expect(rows.last()).toBeInViewport();
+            await preview.getByRole('button', { name: 'Pin output' }).click();
+            await expect(preview).toContainText('Value 13');
+            const live = dock.getByRole('tab', { name: /Live output/ });
+            await live.focus();
+            await page.keyboard.press('ArrowRight');
+            await expect(dock.getByRole('tab', { name: /Pinned/ })).toBeFocused();
+            await expect(preview).toContainText('Frozen snapshot');
+            await expect(preview).toContainText('Value 13');
+            await page.keyboard.press('ArrowRight');
+            await expect(dock.getByLabel('Baseline result')).toBeVisible();
+            await page.keyboard.press('Home');
+            await expect(live).toBeFocused();
+            await expect(preview).toContainText('Value 13');
+            expect(await dock.getByRole('tabpanel').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+            await captureEvidenceScreenshot(page, testInfo, 'results-sidebar');
+            await preview.getByRole('button', { name: 'Go to source cell' }).click();
+            await expect(notebook.locator('.theia-notebook-cell').last()).toHaveClass(/focused/);
+            expect(fs.readFileSync(file).equals(bytes)).toBe(true);
+            annotateBaselineNoise(testInfo, assertCleanWorkbenchErrors(errors, [app]));
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeWorkbenchResources(testInfo, errors, [launcher], [], !completed && !skipped);
+        }
+    });
+
     test('3D drags stay in the viewer and Full view retains the scene above the notebook', async ({ page }, testInfo) => {
         test.setTimeout(150_000);
         let launcher: NotebookLauncher | undefined;
@@ -823,7 +914,9 @@ test.describe('notebook workbench integrated redesign', () => {
             await full.click();
             await dialog.getByRole('button', { name: 'Show in Results' }).click();
             await expect(dialog).toHaveCount(0);
-            await expect(page.locator('.nuke-notebook-results-widget')).toBeVisible();
+            const dock = page.locator('.nuke-notebook-results-widget');
+            await expect(dock).toBeVisible();
+            await expect(dock.locator('.nuke-notebook-output-item')).toContainText('3D figure · 1 part');
             await host.getByRole('button', { name: 'Return to poster' }).click();
             await page.setViewportSize({ width: 680, height: 660 });
             const actions = root.getByRole('button', { name: 'Cell actions', exact: true });

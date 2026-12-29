@@ -95,6 +95,7 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-notebook: Saved outputs display without a kernel. Unsupported notebooks and widgets outside the native set offer Open in JupyterLab.
 - nuke-notebook: Output selection ranks validated formats instead of MIME order, and malformed images fall through to a safe alternative.
 - nuke-notebook: Advanced 2D Plotly figures add an explicit Wheel zoom toggle, and Results mirrors live widget values read-only.
+- nuke-notebook: Results dock rows show readable captions in a scrollable list with preview actions and collapsible details.
 - nuke-visualizer: Contributes an optional local Three.js provider for inline notebook mesh previews without making Visualizer mandatory.
 
 ### Removed

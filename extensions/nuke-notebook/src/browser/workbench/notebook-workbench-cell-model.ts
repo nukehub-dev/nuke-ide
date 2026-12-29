@@ -338,7 +338,12 @@ export function buildWorkbenchCellMenu(input: WorkbenchCellMenuInput): CellMenuA
     }
     if (input.canShowInResults && input.hasOutputs && input.cellExists) {
         items.push(
-            operationDescriptor(WORKBENCH_CELL_OPERATION_IDS.showInResults, WORKBENCH_CELL_LABELS.showInResults, 'graph-line', undefined)
+            operationDescriptor(
+                WORKBENCH_CELL_OPERATION_IDS.showInResults,
+                WORKBENCH_CELL_LABELS.showInResults,
+                'nuke-notebook-results',
+                undefined
+            )
         );
     }
     if (input.codeWrapping !== undefined) {

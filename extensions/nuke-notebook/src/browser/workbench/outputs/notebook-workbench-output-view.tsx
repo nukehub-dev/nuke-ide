@@ -413,7 +413,7 @@ export const WorkbenchOutputFallback: React.FC<WorkbenchOutputFallbackProps> = (
     <div className="nuke-notebook-workbench-output-placeholder nuke-notebook-workbench-output-fallback" role="note">
         <p className="nuke-notebook-workbench-output-placeholder-message">{message}</p>
         <button type="button" className="nuke-notebook-workbench-output-link-button" onClick={onShowInResults}>
-            <span className="codicon codicon-graph-line nuke-notebook-workbench-output-action-icon" aria-hidden="true" />
+            <span className="codicon codicon-nuke-notebook-results nuke-notebook-workbench-output-action-icon" aria-hidden="true" />
             Show in Results
         </button>
     </div>

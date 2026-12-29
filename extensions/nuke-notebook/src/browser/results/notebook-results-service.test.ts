@@ -211,6 +211,9 @@ describe('NotebookResultsService projections and pins', () => {
         expect(outputs[0].projection.kind).toBe('chart');
         expect(outputs[0].executionCount).toBe(4);
         expect(outputs[0].runLabel).toBe('Run 4');
+        expect(service.createPinInput(outputs[0]).label).toBe('Cell 1 · Output 1 · Run 4');
+        expect(service.createPinInput(outputs[1]).label).toBe('Cell 1 · Output 2 · Run 4');
+        expect(service.createPinInput(outputs[2]).label).toBe('Cell 2 · Run 5');
         expect(outputs[0].bundle.items.map((item) => item.mime)).toEqual(['text/plain', 'application/vnd.plotly.v1+json']);
         expect(outputs[1].projection).toMatchObject({
             kind: 'placeholder',
