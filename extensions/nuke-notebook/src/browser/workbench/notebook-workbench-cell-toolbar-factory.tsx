@@ -118,9 +118,7 @@ interface OpenLocalMenu {
     readonly label: string;
     readonly items: readonly CellMenuActionDescriptor[];
     readonly edge: 'first' | 'last';
-    readonly left: number;
-    readonly top: number;
-    readonly trigger: HTMLButtonElement | null;
+    readonly trigger: HTMLButtonElement;
 }
 
 interface CellActionButtonProps {
@@ -184,21 +182,28 @@ const CellActionButton: React.FC<CellActionButtonProps> = ({
     );
 };
 
-function computeMenuPosition(trigger: HTMLElement, itemCount: number): { readonly left: number; readonly top: number } {
-    const rect = trigger.getBoundingClientRect();
-    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024;
-    const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 768;
-    const estimatedWidth = 220;
-    const estimatedHeight = Math.min(itemCount * 44 + 12, 360);
-    let left = rect.left;
-    if (left + estimatedWidth > viewportWidth - 8) {
-        left = Math.max(8, viewportWidth - estimatedWidth - 8);
-    }
-    let top = rect.bottom + 4;
-    if (top + estimatedHeight > viewportHeight - 8) {
-        top = Math.max(8, rect.top - estimatedHeight - 4);
-    }
-    return { left, top };
+// The popup is portaled to the owning editor. Its visible area can be much
+// smaller than the window when a dock or another editor is open.
+function positionCellMenu(layer: HTMLElement, trigger: HTMLElement, editor: HTMLElement): void {
+    const anchor = trigger.getBoundingClientRect();
+    const bounds = editor.getBoundingClientRect();
+    const left = Math.max(0, bounds.left) + 8;
+    const right = Math.min(window.innerWidth, bounds.right) - 8;
+    const top = Math.max(0, bounds.top) + 8;
+    const bottom = Math.min(window.innerHeight, bounds.bottom) - 8;
+    const width = Math.max(0, right - left);
+    layer.style.minWidth = Math.min(210, width) + 'px';
+    layer.style.maxWidth = Math.min(320, width) + 'px';
+    const above = anchor.top - 4 - top;
+    const below = bottom - anchor.bottom - 4;
+    const space = Math.max(above, below);
+    // On very short editors use the entire visible area, even over the trigger.
+    layer.style.maxHeight = Math.max(0, Math.min(360, space < 80 ? bottom - top : space)) + 'px';
+    const size = layer.getBoundingClientRect();
+    const x = anchor.left + size.width <= right ? anchor.left : anchor.right - size.width;
+    const y = below >= size.height || below >= above ? anchor.bottom + 4 : anchor.top - size.height - 4;
+    layer.style.left = Math.max(left, Math.min(x, right - size.width)) - bounds.left + 'px';
+    layer.style.top = Math.max(top, Math.min(y, bottom - size.height)) - bounds.top + 'px';
 }
 
 interface LocalCellMenuProps {
@@ -212,6 +217,19 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
     const [state, setState] = React.useState<CellMenuState>(() => openCellMenu(menu.items.length, menu.edge).state);
     const layerRef = React.useRef<HTMLDivElement>(null);
     const itemRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+    const portalTarget = menu.trigger.closest<HTMLElement>('.theia-notebook-main-container');
+
+    React.useLayoutEffect(() => {
+        const layer = layerRef.current;
+        if (!layer || !portalTarget) {
+            return;
+        }
+        const position = (): void => positionCellMenu(layer, menu.trigger, portalTarget);
+        position();
+        const observer = new ResizeObserver(position);
+        observer.observe(portalTarget);
+        return () => observer.disconnect();
+    }, [menu.trigger, portalTarget]);
 
     React.useEffect(() => {
         if (state.activeIndex >= 0) {
@@ -304,7 +322,6 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
             className="nuke-notebook-workbench-cell-menu-popup"
             role="menu"
             aria-label={menu.label}
-            style={{ left: `${menu.left}px`, top: `${menu.top}px` }}
             onKeyDown={onLayerKeyDown}
         >
             {menu.items.map((item, index) => (
@@ -349,14 +366,7 @@ const LocalCellMenu: React.FC<LocalCellMenuProps> = ({ id, menu, host, onClose }
             ))}
         </div>
     );
-    // The toolbar lives inside the cell list's stacking context (z-index 0) and
-    // the editor panes paint at z-index 4; a fixed menu rendered there is
-    // visually covered and cannot receive pointer events. Portal the menu to
-    // the editor-local container so its fixed layer paints above all panes
-    // while keeping the Workbench-scoped menu styles and per-editor scope.
-    const trigger = menu.trigger;
-    const portalTarget =
-        typeof document !== 'undefined' && trigger ? (trigger.closest('.theia-notebook-main-container') as HTMLElement | null) : null;
+    // Stay above the outline and inspector without leaving this editor.
     return portalTarget ? ReactDOM.createPortal(content, portalTarget) : content;
 };
 
@@ -403,15 +413,12 @@ const WorkbenchCellToolbarView: React.FC<WorkbenchCellToolbarViewProps> = ({ get
         if (!item.menuKey || !item.items || item.items.length === 0) {
             return;
         }
-        const position = computeMenuPosition(trigger, item.items.length);
         const next: OpenLocalMenu = {
             key: item.key,
             menuKey: item.menuKey,
             label: item.accessibleName,
             items: item.items,
             edge,
-            left: position.left,
-            top: position.top,
             trigger
         };
         openMenuRef.current = next;
@@ -577,15 +584,12 @@ const WorkbenchCellActionsTrigger: React.FC<WorkbenchCellActionsTriggerProps> = 
         if (items.length === 0) {
             return;
         }
-        const position = computeMenuPosition(event.currentTarget, items.length);
         const next: OpenLocalMenu = {
             key: 'persistent-cell-actions',
             menuKey: 'overflow',
             label: WORKBENCH_CELL_LABELS.toolbar,
             items,
             edge: 'first',
-            left: position.left,
-            top: position.top,
             trigger: event.currentTarget
         };
         openMenuRef.current = next;

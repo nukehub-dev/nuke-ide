@@ -39,6 +39,8 @@ cylinder
 
 Choose **Interact in 3D** for Plotly rotation, zoom and full view. **View with Visualizer** opens the optional inline viewer with camera presets. **Return to poster** releases the scene. No export or Python Plotly installation is needed.
 
+Drag within either viewer to orbit the model without moving the cell. In Plotly, **Full view** expands the current scene over the IDE and follows window resizing. Press **Escape** to return to the same inline view. **Return to poster** and **Show in Results** also close Full view.
+
 The notebook saves a triangle preview with assembly positions and RGB colors. Keep the Python source to rebuild the exact geometry. Previews require faces and support up to 16 parts and 50,000 vertices and triangles combined. For larger models, display individual parts. If an older output contains only a CadQuery object address, restart the updated kernel and rerun the cells that build the model.
 
 ## Notebook Results dock

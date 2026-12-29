@@ -1059,6 +1059,13 @@ export function NotebookPlotlyView(props: NotebookPlotlyViewProps): React.ReactE
                 key={attempt}
                 ref={plotHostRef}
                 className="nuke-notebook-plotly-plot"
+                // Cancel browser cell dragging without stopping Plotly's own mouse handlers.
+                onMouseDownCapture={(event) => {
+                    if (event.button === 0) {
+                        event.preventDefault();
+                        event.currentTarget.focus({ preventScroll: true });
+                    }
+                }}
                 tabIndex={0}
                 role="img"
                 aria-label={plotlyFigureAriaLabel(figure)}

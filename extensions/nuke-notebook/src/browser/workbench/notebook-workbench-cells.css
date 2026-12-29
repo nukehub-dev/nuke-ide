@@ -1020,16 +1020,14 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 /* Local Insert/Cell/More and persistent ellipsis menus */
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-popup {
-    position: fixed;
+    position: absolute;
     z-index: 10002;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 1px;
     width: max-content;
-    min-width: min(210px, calc(100vw - 16px));
-    max-width: min(320px, calc(100vw - 16px));
-    max-height: min(360px, calc(100vh - 16px));
+    overscroll-behavior: contain;
     margin: 0;
     padding: 4px;
     overflow-y: auto;

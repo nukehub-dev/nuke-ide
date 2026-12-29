@@ -24,6 +24,8 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - `python/notebook_helper.py` is launched with the target interpreter in isolated mode (`-I`) and speaks 4-byte big-endian length-prefixed UTF-8 JSON frames on stdin/stdout only; kernel stdio must never corrupt frames. Use `jupyter_client` with an in-memory kernelspec; no global kernelspec or server.
 - Keep `python/notebook_kernel.py` beside the helper. Register CadQuery display lazily and save bounded Plotly geometry and text only.
   Visualizer activation stays explicit and inline. See `docs/dev/results-and-analysis.md`.
+- Keep viewer gestures local to the plot or mesh surface. Plotly Full view must keep the same canvas above the shell,
+  resize with the viewport and release the overlay on exit. See `docs/dev/results-and-analysis.md`.
 - Backend checks workspace trust and session/document ownership; execution is explicit. Runtime files live in a private per-session directory with restrictive permissions and are removed on shutdown, crash and disconnect. No broad process-name kills.
 - Output rendering is passive and bounded: representation priority is order-independent (validated specialized projection, PNG, JPEG, allowed semantic JSON/Markdown/text, inert placeholder); unknown MIME stays preserved and inert. Never execute HTML/JavaScript, command links, arbitrary saved-output paths or network-loaded renderers. Plotly.js is a lazy local dependency; 3D/frames require explicit activation and saved fallback; GIF/WebP and inline mesh data use closed bounded validators; passive saved widgets never contact a kernel and opt-in live controls validate owner/session/document/generation/trust with helper single-router comm handling and rate limits.
 - Rich results keep a canonical persisted MIME bundle separate from display projections; pins and comparisons are in-memory and never dirty the notebook. Provider/MIME selection is host-owned policy. The simple heatmap SVG path rejects hidden traces, nonuniform/duplicate coordinates, ambiguous string coordinates without explicit category axes, misleading axis orientations, custom colorscales and missing cells; animation export/full view waits for decoded frame draw and decode failures use drawn-state labels; live widget callbacks keep competing actions and variable inspection busy until matching kernel idle and placement requires current output identity.
@@ -63,7 +65,8 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Workbench cell/code renderer replacement keeps stock menu visibility/args/contributions and real accessible buttons, uses
   one grouped undoable edit per cell operation, scopes CSS to Workbench containers only, and renders unified code/output
   cards host-side from passive results projections (the shared output webview is hidden only in Workbench; Classic is
-  untouched). Cell action groups dock in the card rail without covering code and collapse to the persistent actions menu
+  untouched). Keep local menus within the visible editor bounds when docks or split editors change its width.
+  Cell action groups dock in the card rail without covering code and collapse to the persistent actions menu
   at narrow card widths; code wrapping is an optional locally remembered view toggle (Cell menu **Wrap Code**) that
   restores editor options without mutating notebooks; duplicate clears outputs/execution state, lossy conversions fail
   closed, and inline Plot/Table/Pin honors trust/limits with inert Show in Results fallback.

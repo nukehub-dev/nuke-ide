@@ -142,6 +142,8 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-notebook: Unsupported frames and older CadQuery outputs explain how to proceed instead of showing object addresses.
 - nuke-notebook: Saving an output with blocked content keeps its original plain-text alternative across reopens.
 - nuke-notebook: Markdown editing keeps space below the caret with the preview hidden.
+- nuke-notebook: Cell menus stay inside the editor when Notebook Results or another sidebar is open.
+- nuke-notebook: Rotating a 3D preview no longer drags the cell. Plotly Full view fills the window above the notebook controls.
 - nuke-notebook: Literal HTML in Markdown stays inert even with encoded angle brackets; code fences and inline code stay literal.
 - nuke-notebook: Heatmaps: hidden traces, nonuniform/duplicate/ambiguous coordinates, missing cells, colors or axis mismatch use Plotly.js.
 - nuke-notebook: Animation save/full view wait for drawing; decode errors stay by last frame; stepping labels match; unmount cleanup runs.

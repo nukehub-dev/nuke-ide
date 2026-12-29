@@ -403,7 +403,8 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   the persistent **Cell actions** trigger in the rail, while Markdown cell actions use a floated
   spacer so the selected first line wraps before the group. Insert/Move/Duplicate/Convert/
   output-collapse/Show in Results keep their safe grouped undoable edits and disabled reasons.
-  Menus portal into the editor container so they paint above the embedded panes. The persistent
+  Menus portal into the editor container so they paint above embedded panes. Measure the popup
+  and fit it to the visible editor on open and pane resize. Scroll tall menus internally. The persistent
   trigger and both local menus reuse `notebook-workbench-cell-model.ts` pure menu/layout/edit helpers
   and tests. Reserve the trigger height during hover and selection. Omit empty stock More submenus
   and label populated ones **Extension actions**.

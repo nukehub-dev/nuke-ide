@@ -2,7 +2,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NotebookHarnessPrerequisiteError, launchNotebook, preflightNotebook, type NotebookLauncher } from './notebook-launcher';
+import {
+    NotebookHarnessPrerequisiteError,
+    launchNotebook,
+    preflightNotebook,
+    writeNotebook,
+    type NotebookLauncher
+} from './notebook-launcher';
 import {
     WORKBENCH_SHIELDING_NOTEBOOK,
     assertCleanWorkbenchErrors,
@@ -676,6 +682,173 @@ test.describe('notebook workbench integrated redesign', () => {
                 await approveFixtureInstaller();
                 await expect(page.getByText(/Notebook support installation finished, but/).first()).toBeVisible({ timeout: 20_000 });
             }
+            annotateBaselineNoise(testInfo, assertCleanWorkbenchErrors(errors, [app]));
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeWorkbenchResources(testInfo, errors, [launcher], [], !completed && !skipped);
+        }
+    });
+
+    test('3D drags stay in the viewer and Full view retains the scene above the notebook', async ({ page }, testInfo) => {
+        test.setTimeout(150_000);
+        let launcher: NotebookLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const errors = collectErrors(page);
+        try {
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeNotebook(workspace, 'preview.ipynb', [
+                        {
+                            cellType: 'code',
+                            id: 'model',
+                            source: 'model',
+                            execution_count: 1,
+                            outputs: [
+                                {
+                                    output_type: 'display_data',
+                                    metadata: {},
+                                    data: {
+                                        'text/plain': 'CadQuery · 1 part',
+                                        'application/vnd.plotly.v1+json': {
+                                            layout: { title: { text: 'CadQuery' }, scene: { aspectmode: 'data' } },
+                                            data: [
+                                                {
+                                                    name: 'Part 1',
+                                                    type: 'mesh3d',
+                                                    color: '#3988c6',
+                                                    x: [0, 2, 0, 0],
+                                                    y: [0, 0, 1, 0],
+                                                    z: [0, 0, 0, 1],
+                                                    i: [0, 0, 0, 1],
+                                                    j: [2, 1, 3, 2],
+                                                    k: [1, 3, 2, 3]
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    ]);
+                }
+            });
+            launcher = app;
+            const root = await preparePage(page, app, 'preview.ipynb');
+            const drag = async (surface: Locator) => {
+                await surface.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+                await page.mouse.move(1, 1);
+                const before = await surface.screenshot();
+                const box = (await surface.boundingBox())!;
+                const x = box.x + box.width / 2;
+                const y = box.y + box.height / 2;
+                await page.mouse.move(x, y);
+                await page.mouse.down();
+                try {
+                    await page.mouse.move(x + 90, y + 40, { steps: 10 });
+                    await expect(page.locator('.theia-notebook-drag-ghost-image')).toHaveCount(0, { timeout: 1000 });
+                } finally {
+                    await page.mouse.up();
+                }
+                await page.mouse.move(1, 1);
+                await expect.poll(async () => (await surface.screenshot()).equals(before)).toBe(false);
+            };
+            const host = root.locator('.nuke-notebook-plotly-host');
+            const activate = host.getByRole('button', { name: 'Interact in 3D' });
+            await expect(activate).toBeVisible();
+            const visualizer = host.getByRole('button', { name: 'View with Visualizer' });
+            if (await visualizer.isVisible()) {
+                await visualizer.click();
+                const mesh = root.locator('.nuke-notebook-mesh-view');
+                await expect(mesh.locator('canvas')).toBeVisible();
+                await drag(mesh.locator('.nuke-notebook-mesh-host'));
+                await mesh.getByRole('button', { name: 'Return to poster' }).click();
+            }
+            await activate.click();
+            const plot = host.locator('.nuke-notebook-plotly-plot');
+            await expect(plot).toHaveAttribute('data-plotly-status', 'ready', { timeout: 60000 });
+            await drag(plot);
+            const canvas = await plot.locator('canvas').first().elementHandle();
+            const full = host.getByRole('button', { name: 'Full view', exact: true });
+            const inline = (await plot.boundingBox())!.height;
+            await full.click();
+            const dialog = page.getByRole('dialog', { name: /full view/ });
+            const checkFull = async () => {
+                await expect(dialog).toBeVisible();
+                await expect
+                    .poll(() =>
+                        dialog.evaluate((el) => {
+                            const top = document.elementFromPoint(100, 100);
+                            const view = el.querySelector('.nuke-notebook-plotly-plot')!.getBoundingClientRect();
+                            const svg = el.querySelector('.main-svg')!.getBoundingClientRect();
+                            return (
+                                top &&
+                                el.contains(top) &&
+                                view.height >= innerHeight * 0.65 &&
+                                Math.abs(view.height - svg.height) < 2 &&
+                                Math.abs(view.width - svg.width) < 2
+                            );
+                        })
+                    )
+                    .toBe(true);
+                expect(await canvas.evaluate((el) => el.isConnected)).toBe(true);
+            };
+            await checkFull();
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-plotly-full-view');
+            await page.setViewportSize({ width: 940, height: 660 });
+            await checkFull();
+            await page.keyboard.press('Escape');
+            await expect(dialog).toHaveCount(0);
+            await expect(full).toBeFocused();
+            await expect.poll(async () => (await plot.boundingBox())!.height).toBe(inline);
+            expect(await canvas.evaluate((el) => el.isConnected)).toBe(true);
+            await full.click();
+            await host.getByRole('button', { name: 'Return to poster' }).click();
+            await expect(activate).toBeVisible();
+            await expect(dialog).toHaveCount(0);
+            await activate.click();
+            await expect(plot).toHaveAttribute('data-plotly-status', 'ready');
+            await full.click();
+            await dialog.getByRole('button', { name: 'Show in Results' }).click();
+            await expect(dialog).toHaveCount(0);
+            await expect(page.locator('.nuke-notebook-results-widget')).toBeVisible();
+            await host.getByRole('button', { name: 'Return to poster' }).click();
+            await page.setViewportSize({ width: 680, height: 660 });
+            const actions = root.getByRole('button', { name: 'Cell actions', exact: true });
+            await actions.click({ timeout: 10000 });
+            const menu = root.locator('.nuke-notebook-workbench-cell-menu-popup');
+            await expect(menu).toBeVisible();
+            const bounds = await menu.evaluate((el) => {
+                const editor = el.closest('.theia-notebook-main-container')!.getBoundingClientRect();
+                const popup = el.getBoundingClientRect();
+                return {
+                    left: popup.left - editor.left,
+                    right: editor.right - popup.right,
+                    top: popup.top - editor.top,
+                    bottom: editor.bottom - popup.bottom,
+                    hit: el.contains(document.elementFromPoint(popup.right - 10, popup.top + 15))
+                };
+            });
+            expect(Math.min(bounds.left, bounds.right, bounds.top, bounds.bottom)).toBeGreaterThanOrEqual(7);
+            expect(bounds.hit).toBe(true);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-cell-menu-results');
+            await page.keyboard.press('End');
+            await expect(menu.locator('[role^=menuitem]').last()).toBeFocused();
+            await expect(menu.locator('[role^=menuitem]').last()).toBeInViewport();
+            await page.keyboard.press('Escape');
+            await expect(actions).toBeFocused();
             annotateBaselineNoise(testInfo, assertCleanWorkbenchErrors(errors, [app]));
             completed = true;
         } catch (error) {

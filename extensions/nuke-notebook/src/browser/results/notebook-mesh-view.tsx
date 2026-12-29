@@ -419,6 +419,8 @@ export const NotebookMeshView: React.FC<NotebookMeshViewProps> = ({
                     <div
                         ref={hostRef}
                         className="nuke-notebook-mesh-host"
+                        // Keep the draggable notebook cell from stealing an orbit gesture.
+                        onMouseDownCapture={(event) => event.preventDefault()}
                         role="img"
                         aria-label={`${title ?? mesh.name ?? 'Mesh'} interactive 3D view. Use the camera preset and reset buttons for non-pointer navigation.`}
                     />
