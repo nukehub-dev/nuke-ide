@@ -34,7 +34,12 @@
  * @module nuke-notebook/browser/results
  */
 
-import { classifyOutputMime } from '../../common/notebook-trust-policy';
+import {
+    classifyOutputMime,
+    NOTEBOOK_OUTPUT_TRUST_LIMITS,
+    selectSafeOutputProjection,
+    truncateUtf8Preview
+} from '../../common/notebook-trust-policy';
 import { ERROR_MIME, STDERR_MIME, STDOUT_MIME } from '../../common/nuke-notebook-protocol';
 
 export interface CopyTextResult {
@@ -48,99 +53,33 @@ interface CopyTextBundleLike {
     readonly items: readonly { readonly mime: string; readonly data: string; readonly encoding: 'utf8' | 'base64' }[];
 }
 
-function utf8ByteLength(text: string): number {
-    let bytes = 0;
-    for (let index = 0; index < text.length; index += 1) {
-        const code = text.charCodeAt(index);
-        if (code < 0x80) {
-            bytes += 1;
-        } else if (code < 0x800) {
-            bytes += 2;
-        } else if (code >= 0xd800 && code <= 0xdbff) {
-            const next = index + 1 < text.length ? text.charCodeAt(index + 1) : 0;
-            if (next >= 0xdc00 && next <= 0xdfff) {
-                bytes += 4;
-                index += 1;
-            } else {
-                bytes += 3;
-            }
-        } else {
-            bytes += 3;
-        }
-    }
-    return bytes;
-}
+const COPY_PRIORITY = ['text/plain', STDOUT_MIME, STDERR_MIME, ERROR_MIME];
 
-function trimPreviewText(text: string, maxBytes: number): { text: string; truncated: boolean; byteLength: number } {
-    const fullBytes = utf8ByteLength(text);
-    if (fullBytes <= maxBytes) {
-        return { text, truncated: false, byteLength: fullBytes };
-    }
-    const marker = '\n… [text shortened by results viewer]';
-    const budget = Math.max(0, maxBytes - utf8ByteLength(marker));
-    let bytes = 0;
-    let cut = 0;
-    for (let index = 0; index < text.length; index += 1) {
-        const code = text.charCodeAt(index);
-        let width = 1;
-        if (code >= 0xd800 && code <= 0xdbff) {
-            width = 2;
-        } else if (code >= 0x800) {
-            width = 3;
-        } else if (code >= 0x80) {
-            width = 2;
+/** Use the same passive, bounded preview as the renderer, even for a graphic's text alternative. */
+export function extractCopyTextFromBundle(
+    bundle: CopyTextBundleLike,
+    maxBytes: number = NOTEBOOK_OUTPUT_TRUST_LIMITS.maxTextPreviewBytes
+): CopyTextResult | undefined {
+    const items = [];
+    for (const item of bundle.items) {
+        const classification = classifyOutputMime(item.mime);
+        if (item.encoding === 'utf8' && classification.kind === 'text') {
+            items.push({ ...item, mime: classification.mime });
         }
-        if (bytes + width > budget) {
-            break;
-        }
-        bytes += width;
-        cut = index + (width === 2 ? 2 : 1);
     }
-    return { text: `${text.slice(0, cut)}${marker}`, truncated: true, byteLength: fullBytes };
-}
-
-/** Extract copyable safe text from a canonical bundle (text/plain preview or stream MIME). */
-export function extractCopyTextFromBundle(bundle: CopyTextBundleLike, maxBytes = 64 * 1024): CopyTextResult | undefined {
-    const items = Array.isArray(bundle?.items) ? [...bundle.items] : [];
-    const ordered = items.sort((left, right) => {
-        const rank = (mime: string): number => {
-            if (mime === 'text/plain') {
-                return 0;
-            }
-            if (
-                mime === STDOUT_MIME ||
-                mime === STDOUT_MIME.replace('application/vnd.code.notebook.', 'application/vnd.jupyter.') ||
-                mime === 'application/vnd.jupyter.stdout'
-            ) {
-                return 1;
-            }
-            if (mime === STDERR_MIME || mime === 'application/vnd.jupyter.stderr') {
-                return 2;
-            }
-            if (mime === ERROR_MIME || mime === 'application/vnd.jupyter.error') {
-                return 3;
-            }
-            return 99;
-        };
-        return rank(left.mime) - rank(right.mime);
-    });
-    const item = ordered.find((candidate) => {
-        const classification = classifyOutputMime(candidate.mime);
-        return (
-            classification.kind === 'text' ||
-            candidate.mime === STDOUT_MIME ||
-            candidate.mime === STDERR_MIME ||
-            candidate.mime === ERROR_MIME
-        );
-    });
-    if (!item || item.encoding !== 'utf8') {
+    if (!items.length) {
         return undefined;
     }
-    const preview = trimPreviewText(item.data, maxBytes);
-    return {
-        text: preview.text,
-        mime: item.mime,
-        truncated: preview.truncated,
-        byteLength: preview.byteLength
-    };
+    items.sort((left, right) => COPY_PRIORITY.indexOf(left.mime) - COPY_PRIORITY.indexOf(right.mime));
+    const projection = selectSafeOutputProjection({ items }, { workspaceTrusted: false });
+    if (projection.kind !== 'text') {
+        return undefined;
+    }
+    const truncated = projection.displayTruncated || projection.previewByteLength > maxBytes;
+    let text = projection.text;
+    if (truncated) {
+        const marker = truncateUtf8Preview('\n… [text shortened by results viewer]', maxBytes);
+        text = truncateUtf8Preview(text, maxBytes - marker.previewByteLength).text + marker.text;
+    }
+    return { text, mime: projection.mime, truncated, byteLength: projection.byteLength };
 }

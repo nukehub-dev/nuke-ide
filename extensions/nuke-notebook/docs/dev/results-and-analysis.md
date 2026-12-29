@@ -11,12 +11,21 @@ Developer contract for the Notebook Results dock, frozen pins and comparisons, v
 - `pinOutput(record, overrides)` builds a `ResultPinInput` and stores it in `ResultPinStore`. Pins freeze a deep clone of canonical data; later output changes never mutate them. Capacity errors (`maxPins`/`maxBytes`) are returned with an explicit message and never evict silently. `unpinOutput`, `listPins` and `getPin` delegate to the store.
 - `handleModelRemoved(model)` (also subscribed to `NotebookService.onDidRemoveNotebookDocument` and per-model `onDidDispose`) detaches all pins for that document, drops current outputs and clears a comparison that references them. `identity.forget(model)` prevents reuse.
 - `getProjectionForIdentity`, `isIdentityCurrent`, `requestOutputFocus` and `pinOutputByIdentity` validate all identity fields including a content/metadata `payloadRevision`, so a reused output id with changed bytes is a new identity and stale references fail closed. `requestOutputFocus(identity)` emits `onDidRequestOutputFocus` for the dock; the widget selects that output on its Live tab (across tab changes via a monotonic focus token). Workspace trust changes clear cached projections until callers re-list outputs with the new trust state.
-- `extractCopyTextFromBundle` returns bounded safe `text/plain` or stream MIME previews (never HTML/raw payloads). `getCopyTextForOutput`, `getCopyTextForPin` and `getCopyTextForRef` expose it to commands and the widget.
+- `common/notebook-output-text.ts` decodes Theia and Jupyter error fields and removes ANSI formatting from errors and streams before the UTF-8 preview limit. Ordinary text and JSON stay literal. Rendering and copying leave canonical MIME bytes intact.
+- `extractCopyTextFromBundle` uses passive projections for bounded plain text, streams and tracebacks. `getCopyTextForOutput`, `getCopyTextForPin` and `getCopyTextForRef` expose it to commands and the widget. Workbench **Copy output** writes the current visible text, Markdown or JSON projection directly and reports shortened previews or clipboard failures.
 - `buildClearCellOutputsEdit(cellIndex, deleteCount)` is the pure helper for clearing a cell's outputs via `NotebookModel.applyEdits`.
 - `compareRefs(baselineRef, latestRef, options)` / `compareItems(...)` extract numeric series from chart traces or from table columns using explicit `xColumn`/`yColumn` mapping (stable column ids preferred, legacy labels accepted; duplicate labels resolve by id and precision-limited columns are refused), then call `checkSeriesCompatibility`, `computeSignedDifference` and `computeRelativeDifference` from `notebook-results-pins.ts`. Compatible results include aligned arrays and signed/relative differences with masks; incompatible results include reasons and side-by-side projections. Units and labels come only from present metadata, chart titles or column names; nothing is converted, interpolated, resampled or tested for statistical significance. `compareRefs` publishes the request through `onDidChangeComparison` for the Results dock.
 - `projectRef(ref)` and `chartTableForProjection(projection)` provide stable projections and the chart-to-table route.
 
 Pins and comparison state are memory-only. Nothing in this service calls `applyEdits`, marks a model dirty or writes files.
+
+## CadQuery display
+
+The native kernel emits a text summary and standard Plotly `mesh3d` traces, one per part, with composed locations and opaque RGB colors. The formatter limits parts before tessellation and counts samples after each part. Native meshing itself can still consume significant time and memory. Models without faces or over the limit get text guidance.
+
+Trusted Plotly projections matching the CadQuery layout may also offer the registered Visualizer provider. Rebase each trace's triangle indices, validate combined geometry through the mesh parser and pass derived sRGB bytes only in memory. Keep the persisted mesh schema closed. Activation uses the ordinary per-editor scene budget and grants no file or kernel access.
+
+Recognized IPython frame and legacy CadQuery object addresses in plain text receive passive guidance. Never parse the active MIME, extract URLs or change the canonical text.
 
 ## Results dock UI
 

@@ -32,10 +32,9 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
 - Nuke Tools uses 16 px section icons, including the flat NukeAI Torus and Notebook/Python codicons, and dims the official
   OpenMC, FESTIM, and OpenFOAM marks. See `docs/dev/tools-sidebar.md`.
 - Commands must already exist in the Theia `CommandRegistry`; the sidebar only invokes them.
-- `src/common/notebook-scene-protocol.ts` and `src/browser/services/notebook-scene-registry.ts` own the optional inline notebook 3D
-  scene provider contract. `NukeNotebookSceneRegistry` collects `NukeNotebookSceneContribution` registrations (zero providers in a
-  bare build), validates provider id/version/mount, and enforces active-scene budgets (2 per editor, 4 application-wide) via slots;
-  providers receive validated mesh/scalar data only and own Three.js scene disposal. No Notebook contract grants file/session access.
+- `NukeNotebookSceneRegistry` validates optional scene providers and limits activity to two scenes per editor and four per app.
+  Providers receive validated geometry, optional sRGB vertex colors and scalars only. They own disposal and have no file or session access.
+  See `src/common/notebook-scene-protocol.ts` and `docs/dev/service-api.md`.
 - `src/browser/capabilities/` owns the cross-extension capability contract. Capabilities carry an optional positive
   `version` (default `1`); the registry rejects invalid versions and logs the first duplicate id collision once.
   `NukeCapabilityContext` carries legacy active paths plus bounded UI fields (`activeExtension`, `activeDocument`,

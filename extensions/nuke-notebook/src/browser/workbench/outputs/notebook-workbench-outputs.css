@@ -84,8 +84,24 @@
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout
     .nuke-notebook-workbench-output.nuke-notebook-workbench-output-tone-error
-    .nuke-notebook-workbench-output-text {
-    color: var(--nuke-workbench-error, var(--theia-errorForeground, #e51400));
+    .nuke-notebook-workbench-output-text
+    strong {
+    color: color-mix(in srgb, var(--nuke-workbench-error, var(--theia-errorForeground, #e51400)) 68%, var(--theia-editor-foreground));
+    font-weight: 600;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-text-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px;
+}
+
+.theia-notebook-main-container.nuke-notebook-workbench-layout
+    .nuke-notebook-workbench-output-text-row
+    .nuke-notebook-workbench-output-action {
+    width: 26px;
+    padding: 0;
 }
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-output-body {

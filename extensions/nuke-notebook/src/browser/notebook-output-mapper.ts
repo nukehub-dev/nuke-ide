@@ -30,7 +30,7 @@
  * updates and inert, bounded output items.
  *
  * Output rendering is passive: script-bearing MIME types are rejected with a
- * visible plain-text notice, malformed or oversized values fail closed, and
+ * plain-text fallback, malformed or oversized values fail closed, and
  * unknown MIME types are preserved as raw bytes without interpretation.
  *
  * @module nuke-notebook/browser
@@ -90,7 +90,7 @@ const MIME_ALIASES: Record<string, string> = {
 
 /**
  * MIME types that can execute scripts when handed to a webview or browser.
- * They are rejected with a plain-text notice instead of reaching a renderer.
+ * Rejected before rendering. Supply a notice only if no plain fallback survives.
  */
 const UNSAFE_ACTIVE_MIME_TYPES = new Set([
     'text/html',
@@ -470,7 +470,9 @@ export class NotebookOutputMapper {
     }
 
     protected attachDropNotices(items: CellOutputItem[], dropped: OutputDrop[]): CellOutputItem[] {
-        if (!this.includeDropNotices || dropped.length === 0) {
+        // nbformat keys a bundle by MIME. A second text/plain item overwrites
+        // the kernel's fallback on save, including non-executable frame hints.
+        if (!this.includeDropNotices || dropped.length === 0 || items.some((item) => item.mime === 'text/plain')) {
             return items;
         }
         return [...items, createDropNoticeItem(dropped)];

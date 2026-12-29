@@ -1318,7 +1318,46 @@ test.describe('notebook workbench interface', () => {
             await invokeNotebookCommand(page, 'New Jupyter Notebook');
             const root = visibleNotebookContainer(page);
             await expect(root.locator('.theia-notebook-cell')).toHaveCount(1);
-            await root.locator('.theia-notebook-cell-editor .monaco-editor').first().click();
+            const editor = root.locator('.theia-notebook-cell-editor').first();
+            const guidance = root.getByRole('note', { name: 'Notebook compatibility guidance' });
+            const useCellMenu = async (action: string): Promise<void> => {
+                await root.locator('.theia-notebook-cell').click();
+                const toolbar = root.locator('.nuke-notebook-workbench-cell-toolbar:visible').first();
+                await toolbar.getByRole('button', { name: 'Cell', exact: true }).click();
+                await page.getByRole('menuitem', { name: action, exact: true }).click();
+            };
+            const convertOnlyCell = async (kind: 'Code' | 'Markdown'): Promise<void> => {
+                await useCellMenu(`Convert to ${kind}`);
+                await expect.poll(async () => (await cellKindCounts(root)).code).toBe(kind === 'Code' ? 1 : 0);
+            };
+            await expect(editor).toHaveAttribute('data-mode-id', 'python');
+            const chooseLanguage = async (language: string): Promise<void> => {
+                await useCellMenu('Change Language');
+                const input = page.locator('.quick-input-widget input:visible');
+                await input.fill(language === 'plaintext' ? 'plain' : language);
+                await page
+                    .locator('.quick-input-widget .monaco-list-row:visible', { hasText: `(${language})` })
+                    .first()
+                    .click();
+                await expect(editor).toHaveAttribute('data-mode-id', language, { timeout: 5000 });
+            };
+            await chooseLanguage('plaintext');
+            await expect(guidance).toContainText('Cell → Change Language → Python');
+            await expect(guidance).not.toContainText('Save this notebook');
+            await chooseLanguage('python');
+            await expect(guidance).toHaveCount(0);
+            // The first code cell after a Markdown-only state must be runnable
+            // through both the cell menu and the stock Add Code command.
+            await convertOnlyCell('Markdown');
+            await convertOnlyCell('Code');
+            await expect(editor).toHaveAttribute('data-mode-id', 'python', { timeout: 5000 });
+            await expect(guidance).toHaveCount(0);
+            await convertOnlyCell('Markdown');
+            await activateToolbarAction(page, root, ACTION_PATTERNS.code);
+            await expect(root.locator('.theia-notebook-cell')).toHaveCount(2);
+            await expect(editor).toHaveAttribute('data-mode-id', 'python', { timeout: 5000 });
+            await expect(guidance).toHaveCount(0);
+            await editor.locator('.monaco-editor').click();
             await page.keyboard.insertText('import sys\nprint("Notebook ran", sys.version_info.major)');
             // Do not wait for the toolbar label. Registration can still be in flight.
             await chooseTargetThroughWorkbenchKernel(page, root, pythonTarget);
@@ -1491,6 +1530,12 @@ test.describe('notebook workbench interface', () => {
             const inlineError = compareCell.locator('.nuke-notebook-workbench-output-tone-error').first();
             await expect(inlineError).toBeVisible({ timeout: 30_000 });
             await expect(inlineError).toContainText(/RuntimeError/);
+            const traceback = await inlineError.locator('pre').innerText();
+            expect(traceback).toContain('\nRuntimeError: workbench recovery probe');
+            expect(traceback).not.toMatch(/\\u001b|\x1b|"stack":|"traceback":/i);
+            await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(app.url).origin });
+            await inlineError.getByRole('button', { name: 'Copy output', exact: true }).click();
+            await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(traceback);
             const runtimeBanner = container.locator('.nuke-notebook-workbench-runtime');
             await expect(runtimeBanner).toBeVisible({ timeout: 30_000 });
             await expect(runtimeBanner).toContainText(/Cell 5 failed/i);
@@ -1507,6 +1552,10 @@ test.describe('notebook workbench interface', () => {
             await compareCell.locator('.nuke-notebook-workbench-run-button').click();
             await expect.poll(() => renderedNotebookOutputText(page), { timeout: 120_000 }).toContain('workbench recovered');
             await expect(runtimeBanner).toHaveCount(0, { timeout: 15_000 });
+            const copyOutput = compareCell.getByRole('button', { name: 'Copy output', exact: true });
+            await copyOutput.focus();
+            await copyOutput.press('Enter');
+            await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('workbench recovered\n');
             await captureEvidenceScreenshot(page, testInfo, 'workbench-recovered');
 
             await inspector.getByRole('tab', { name: 'Variables' }).click();

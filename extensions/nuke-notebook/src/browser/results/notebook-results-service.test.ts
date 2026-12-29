@@ -352,6 +352,19 @@ describe('NotebookResultsService projections and pins', () => {
         expect(mapped.previewRows).toBe(3);
     });
 
+    it('copies readable tracebacks from live results and pins while preserving the original bundle', () => {
+        const data = JSON.stringify({ name: 'ValueError', message: 'λ', stack: 'Cell In[4]\n\x1b[31mValueError\x1b[0m: λ' });
+        const model = makeModel([makeCell(1, [{ outputId: 'err', outputs: [textItem('application/vnd.jupyter.error', data)] }])]);
+        const { service } = makeService();
+        const output = service.listOutputs(model as any)[0];
+        const text = 'Cell In[4]\nValueError: λ';
+        expect(output.projection).toMatchObject({ kind: 'text', text });
+        expect(service.getCopyTextForOutput(output)?.text).toBe(text);
+        expect(output.bundle.items[0].data).toBe(data);
+        const pinned = service.pinOutput(output);
+        expect(pinned.ok && service.getCopyTextForPin(pinned.pin)?.text).toBe(text);
+    });
+
     it('copies safe text preview or stream MIME with bounded truncation', () => {
         const bundle = canonicalizeOutputBundle([
             { mime: STDOUT_MIME, data: 'stream line\n' },

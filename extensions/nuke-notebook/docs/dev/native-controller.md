@@ -19,8 +19,9 @@ the only runtime route: there are no plugin profiles and no compatibility fallba
   the same `outputId` becomes an appended `OutputItems` update. `clear_output(wait=True)` is deferred
   until the next output and dropped at cell finish. Output items are sanitized: invalid encodings,
   malformed base64, oversized items (default `NOTEBOOK_LIMITS.maxRichItemBytes`), per-cell overflow and
-  active script-bearing MIME types (`text/html`, `image/svg+xml`, JavaScript, etc.) are dropped with a
-  plain-text notice. Unknown MIME types stay raw and inert. Empty output items are skipped. Error MIME is
+  active script-bearing MIME types (`text/html`, `image/svg+xml`, JavaScript, etc.) are dropped. Add a notice
+  only when no plain-text fallback survives, since a duplicate MIME would replace the original on save.
+  Unknown MIME types stay raw and inert. Empty output items are skipped. Error MIME is
   normalized to the JSON `{ ename, evalue, traceback }` shape. `outputUpdate` uses `OutputItems` with
   `append: false`; Theia's item update has no metadata field, so metadata is retained only in the
   mapper's tracked output.

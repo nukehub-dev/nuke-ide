@@ -145,6 +145,20 @@ function buildGeometry(mesh: NotebookSceneMesh, selection: string): { geometry: 
     if (mesh.indices) {
         geometry.setIndex(new THREE.BufferAttribute(mesh.indices.slice(), 1));
     }
+    if (!field && mesh.vertexColors?.length === mesh.vertexCount * 3) {
+        const rgb = new THREE.Color();
+        const colors = new Float32Array(mesh.vertexColors.length);
+        for (let i = 0; i < colors.length; i += 3) {
+            rgb.fromArray(mesh.vertexColors, i)
+                .multiplyScalar(1 / 255)
+                .convertSRGBToLinear()
+                .toArray(colors, i);
+        }
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        return { geometry, colorBy };
+    }
     const colors = new Float32Array(mesh.vertexCount * 3);
     const solid: [number, number, number] = [0.34, 0.62, 0.88];
     for (let index = 0; index < mesh.vertexCount; index += 1) {

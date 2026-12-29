@@ -43,6 +43,7 @@ import type { CellData, CellMetadataEdit, NotebookCellMetadata } from '@theia/no
 import type { NotebookCellModel } from '@theia/notebook/lib/browser/view-model/notebook-cell-model';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import { updateCellMetadataTags } from '../../common/notebook-cell-tags';
+import { resolveNotebookCodeLanguage } from '../editor/notebook-code-language';
 
 export const WORKBENCH_CELL_INLINE_LIMIT = 4;
 /** Compact contextual toolbar keeps only the workbench menus plus overflow. */
@@ -817,12 +818,6 @@ export function generateUniqueCellId(sourceId: string | undefined, used: Readonl
         suffix += 1;
     }
     return candidate;
-}
-
-/** Resolve the notebook's preferred code-cell language using the stock rule. */
-export function resolveNotebookCodeLanguage(model: NotebookModel): string {
-    const language = model.cells.find((cell) => cell.cellKind === CellKind.Code)?.language;
-    return language ?? 'plaintext';
 }
 
 /**

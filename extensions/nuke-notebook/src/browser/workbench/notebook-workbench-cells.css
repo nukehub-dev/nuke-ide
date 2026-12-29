@@ -439,8 +439,10 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-editor-container .theia-notebook-cell-editor {
     box-sizing: border-box;
-    padding: 9px 12px 7px;
-    width: 100%;
+    /* Theia sets an inline height of Monaco content + 7px. Keep the inset outside that box. */
+    margin: 9px 12px 2px;
+    padding: 0;
+    width: auto;
     min-width: 0;
 }
 

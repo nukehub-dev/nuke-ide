@@ -94,6 +94,7 @@ export interface WorkbenchOutputItemProps {
 
 interface OutputActionButtonProps {
     readonly label: string;
+    readonly iconOnly?: boolean;
     readonly tooltip: string;
     readonly icon: string;
     readonly pressed?: boolean;
@@ -104,6 +105,7 @@ interface OutputActionButtonProps {
 
 const OutputActionButton = React.memo(function OutputActionButton({
     label,
+    iconOnly,
     tooltip,
     icon,
     pressed,
@@ -120,7 +122,7 @@ const OutputActionButton = React.memo(function OutputActionButton({
             onClick={onClick}
         >
             <span className={`${icon} nuke-notebook-workbench-output-action-icon`} aria-hidden="true" />
-            <span className="nuke-notebook-workbench-output-action-label">{label}</span>
+            {!iconOnly && <span className="nuke-notebook-workbench-output-action-label">{label}</span>}
         </button>
     );
     return (
@@ -129,6 +131,42 @@ const OutputActionButton = React.memo(function OutputActionButton({
         </Tooltip>
     );
 });
+
+interface InlineOutputTextProps {
+    readonly projection: Extract<SafeOutputProjection, { kind: 'text' | 'markdown' | 'json' }>;
+    readonly error?: boolean;
+    readonly onNotice: (message: string, kind?: 'info' | 'warning') => void;
+}
+
+function InlineOutputText({ projection, error, onNotice }: InlineOutputTextProps): React.ReactElement {
+    const { text, outputLimited, displayTruncated } = projection;
+    const shortened = displayTruncated || outputLimited;
+    const summaryStart = error && !shortened ? text.trimEnd().lastIndexOf('\n') + 1 : text.length;
+    const copy = async (): Promise<void> => {
+        if (await writeClipboardText(text)) {
+            onNotice(shortened ? 'Copied the visible output preview.' : 'Copied output.', 'info');
+        } else {
+            onNotice('Clipboard unavailable. Select the output text and use Copy.', 'warning');
+        }
+    };
+    return (
+        <div className="nuke-notebook-workbench-output-text-row">
+            <pre className={`nuke-notebook-workbench-output-text nuke-notebook-workbench-output-text-${projection.kind}`}>
+                {text.slice(0, summaryStart)}
+                {summaryStart < text.length && <strong>{text.slice(summaryStart)}</strong>}
+            </pre>
+            {text.length > 0 && (
+                <OutputActionButton
+                    label="Copy output"
+                    tooltip={shortened ? 'Copy visible output preview' : 'Copy output'}
+                    icon="codicon codicon-copy"
+                    iconOnly
+                    onClick={() => void copy()}
+                />
+            )}
+        </div>
+    );
+}
 
 interface PinButtonProps {
     readonly pinned: boolean;
@@ -359,9 +397,7 @@ function WorkbenchImageOutput({
                 <p className="nuke-notebook-workbench-output-note" role="status">
                     The image could not be decoded; showing the safe {current.kind} alternative. The saved output is unchanged.
                 </p>
-                <pre className={`nuke-notebook-workbench-output-text nuke-notebook-workbench-output-text-${current.kind}`}>
-                    {current.text}
-                </pre>
+                <InlineOutputText projection={current} onNotice={onNotice} />
             </div>
         );
     }
@@ -456,7 +492,11 @@ function WorkbenchOutputItemView({ context, record, outputIndex, outputCount, se
         },
         [record, onNotice]
     );
-    const copyableText = React.useMemo(() => extractCopyTextFromBundle(record.bundle), [record.bundle]);
+    const copyableText = React.useMemo(() => {
+        return projection.kind === 'text'
+            ? { text: projection.text, mime: projection.mime, truncated: projection.displayTruncated }
+            : extractCopyTextFromBundle(record.bundle);
+    }, [projection, record.bundle]);
     const onCopyText = React.useCallback((): void => {
         if (!copyableText) {
             onNotice('This output has no safe plain-text alternative to copy.', 'warning');
@@ -623,9 +663,7 @@ function WorkbenchOutputItemView({ context, record, outputIndex, outputCount, se
             case 'json':
                 body = (
                     <div className={`nuke-notebook-workbench-output-body nuke-notebook-workbench-output-body-${projection.kind}`}>
-                        <pre className={`nuke-notebook-workbench-output-text nuke-notebook-workbench-output-text-${projection.kind}`}>
-                            {projection.text}
-                        </pre>
+                        <InlineOutputText projection={projection} error={tone === 'error'} onNotice={onNotice} />
                         {(projection.displayTruncated || projection.outputLimited) && (
                             <p className="nuke-notebook-workbench-output-note" role="status">
                                 {projection.outputLimited

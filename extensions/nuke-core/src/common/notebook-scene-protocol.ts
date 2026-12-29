@@ -65,6 +65,8 @@ export interface NotebookSceneScalarField {
 }
 
 export interface NotebookSceneMesh {
+    /** Optional sRGB triples, one per vertex, for solid part colors. */
+    readonly vertexColors?: Uint8Array;
     /** Vertex positions, three finite coordinates per vertex. */
     readonly positions: Float32Array;
     /** Optional triangle indices; absent when the provider should render points/lines. */

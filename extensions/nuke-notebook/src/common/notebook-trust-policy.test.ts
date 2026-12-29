@@ -159,6 +159,25 @@ describe('MIME classification and support descriptions', () => {
 });
 
 describe('safe output projection', () => {
+    it('explains iframe and old CadQuery object addresses without interpreting markup or altering ordinary text', () => {
+        const frame = '<IPython.lib.display.IFrame at 0x7faf123>';
+        const cad = '<cadquery.cq.Workplane at 0x7a213>';
+        for (const options of [TRUSTED, UNTRUSTED]) {
+            const bundle = bundleOf(textItem(frame), { mime: 'text/html', data: '<iframe src="https://example.org"></iframe>' });
+            expect(selectSafeOutputProjection(bundle, options)).toMatchObject({
+                kind: 'text',
+                text: expect.stringContaining('Embedded frame blocked')
+            });
+            expect(bundle.items[0].data).toBe(frame);
+            expect(selectSafeOutputProjection(bundleOf(textItem(cad)), options)).toMatchObject({
+                text: expect.stringContaining('No CadQuery mesh')
+            });
+            for (const text of ['Output ' + frame, cad + ' is valid', '<Thing at 0x42>']) {
+                expect(selectSafeOutputProjection(bundleOf(textItem(text)), options)).toMatchObject({ text });
+            }
+        }
+    });
+
     it('renders passive text identically in trusted and untrusted workspaces', () => {
         const bundle = bundleOf(textItem('plain output'));
         for (const options of [TRUSTED, UNTRUSTED, TRUSTED_WITH_GESTURE]) {
@@ -575,6 +594,43 @@ describe('safe output projection', () => {
             kind: 'placeholder',
             mime: 'application/vnd.example.custom+json'
         });
+    });
+
+    it('formats native and saved error payloads without changing the original output or repeating the exception', () => {
+        const message = "No module named 'pyne'";
+        const lines = [
+            '\x1b[31m----------\x1b[0m',
+            'Cell In[3], line 1',
+            '----> 1 import pyne',
+            '\x1b[31mModuleNotFoundError\x1b[0m: ' + message
+        ];
+        for (const payload of [
+            { name: 'ModuleNotFoundError', message, stack: lines.join('\n') },
+            { ename: 'ModuleNotFoundError', evalue: message, traceback: lines }
+        ]) {
+            const data = JSON.stringify(payload);
+            const bundle = bundleOf(textItem(data, ERROR_MIME));
+            for (const trust of [TRUSTED, UNTRUSTED]) {
+                expect(selectSafeOutputProjection(bundle, trust)).toMatchObject({
+                    kind: 'text',
+                    text: "Cell In[3], line 1\n----> 1 import pyne\nModuleNotFoundError: No module named 'pyne'",
+                    byteLength: new TextEncoder().encode(data).length
+                });
+            }
+            expect(bundle.items[0].data).toBe(data);
+        }
+    });
+
+    it('keeps short failures, literal escape examples and unstructured output readable', () => {
+        const error = (value: string) => selectSafeOutputProjection(bundleOf(textItem(value, 'application/vnd.jupyter.error')), UNTRUSTED);
+        expect(error('{"ename":"ValueError","evalue":"negative","traceback":[]}')).toMatchObject({ text: 'ValueError: negative' });
+        expect(error('{"name":"Error","message":"bad","stack":"line 1"}')).toMatchObject({ text: 'line 1\nError: bad' });
+        expect(error('{\x1b[31mfailed\x1b[0m')).toMatchObject({ text: '{failed' });
+        expect(error('{"unknown":true}')).toMatchObject({ text: '{"unknown":true}' });
+        const literal = '{"name":"Example","stack":"\\u001b[31m"}';
+        expect(selectSafeOutputProjection(bundleOf(textItem(literal)), TRUSTED)).toMatchObject({ text: literal });
+        const stream = '\x1b]8;;https://example.org\x07\x1b[32mλ\x1b[0m\x1b]8;;\x07\n';
+        expect(selectSafeOutputProjection(bundleOf(textItem(stream, STDOUT_MIME)), TRUSTED)).toMatchObject({ text: 'λ\n' });
     });
 
     it('preserves traceback, stdout/stderr aliases, Unicode and CRLF exactly', () => {

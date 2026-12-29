@@ -1562,7 +1562,12 @@ def _import_jupyter() -> tuple[Any, Any, Any]:
 
 def _make_kernel_spec_manager(KernelSpecManager: Any, KernelSpec: Any) -> Any:
     spec = KernelSpec(
-        argv=[sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
+        argv=[
+            sys.executable,
+            os.path.join(os.path.dirname(__file__), "notebook_kernel.py"),
+            "-f",
+            "{connection_file}",
+        ],
         display_name="Nuke Notebook (Python)",
         language="python",
         env={},

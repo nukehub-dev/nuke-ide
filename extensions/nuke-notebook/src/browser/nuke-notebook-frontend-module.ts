@@ -35,7 +35,7 @@
  * @module nuke-notebook/browser
  */
 
-import { ContainerModule, interfaces } from '@theia/core/shared/inversify';
+import { ContainerModule, injectable, interfaces } from '@theia/core/shared/inversify';
 import {
     bindViewContribution,
     FrontendApplicationContribution,
@@ -53,7 +53,9 @@ import {
     NotebookModelProps
 } from '@theia/notebook/lib/browser/view-model/notebook-model';
 import { NotebookEditorProps, NotebookEditorWidgetContainerFactory } from '@theia/notebook/lib/browser/notebook-editor-widget';
+import { NotebookService } from '@theia/notebook/lib/browser/service/notebook-service';
 import {
+    NOTEBOOK_VIEW_TYPE,
     NUKE_NOTEBOOK_BACKEND_PATH,
     NukeNotebookBackendService,
     NukeNotebookBackendServiceInterface
@@ -65,6 +67,7 @@ import {
     resolveNotebookInterfaceMode
 } from './notebook-workbench-preferences';
 import { createNukeNotebookEditorWidget } from './editor/notebook-editor-container';
+import { resolveNotebookCodeLanguage } from './editor/notebook-code-language';
 import { NotebookRpcClient } from './notebook-rpc-client';
 import { NotebookSessionService } from './notebook-session-service';
 import { NotebookKernelController } from './kernel/kernel-controller';
@@ -89,6 +92,14 @@ import { NotebookEnvironmentDeletionParticipant } from './ux/notebook-environmen
 import { NotebookWorkbenchRegistry } from './workbench/notebook-workbench-registry';
 import { NotebookMarkdownImageService } from './workbench/cells/notebook-markdown-image-service';
 
+/** Stock insert and conversion commands serve both Classic and Workbench. */
+@injectable()
+class NukeNotebookService extends NotebookService {
+    override getCodeCellLanguage(model: NotebookModel): string {
+        return model.viewType === NOTEBOOK_VIEW_TYPE ? resolveNotebookCodeLanguage(model) : super.getCodeCellLanguage(model);
+    }
+}
+
 export default new ContainerModule(
     (bind: interfaces.Bind, unbind: interfaces.Unbind, isBound: interfaces.IsBound, rebind: interfaces.Rebind) => {
         bindNukeNotebookPreferences(bind);
@@ -107,10 +118,11 @@ export default new ContainerModule(
         bind(NotebookWorkbenchRegistry).toSelf().inSingletonScope();
         bind(NotebookMarkdownImageService).toSelf().inSingletonScope();
 
+        rebind(NotebookService).to(NukeNotebookService).inSingletonScope();
         // Use the guarded save path only for standard notebook models.
         rebind(NotebookModelFactory).toFactory((ctx) => (props: NotebookModelProps) => {
             const child = createNotebookModelContainer(ctx.container, props);
-            if (props.viewType === 'jupyter-notebook') {
+            if (props.viewType === NOTEBOOK_VIEW_TYPE) {
                 child.rebind(NotebookModel).to(SafeNotebookModel);
             }
             return child.get(NotebookModel);

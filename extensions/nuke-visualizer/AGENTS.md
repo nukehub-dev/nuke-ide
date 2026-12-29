@@ -165,10 +165,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   active-array data ranges. Never preload data or copy source camera distance.
 - Field-series panes require matching physical quantity and vector component before sharing a range. They retain individual
   written times and compare cell-order identities when supplied by the source. See `docs/dev/output-viewers.md`.
-- Inline notebook mesh previews are contributed through `browser/notebook/notebook-scene-provider.ts` as an optional
-  `NukeNotebookSceneContribution` (Core contract); the provider mounts a disposable Three.js/OrbitControls scene for
-  validated mesh data only, supports color-by, standard camera presets and screenshot via `viewer-core/colormaps`, and
-  never imports Notebook or grants file/kernel access. Notebook-only builds render saved fallbacks without Visualizer.
+- `browser/notebook/notebook-scene-provider.ts` mounts disposable inline Three.js scenes through Core, without file or kernel access.
+  Preserve optional sRGB part colors, scalar color-by, camera presets and screenshots. See `docs/dev/output-viewers.md`.
 - Generic probe (`viewer-core/probe-model.ts`, `widgets/probe-dialog.tsx`, `base.probe`) maps raycast hits by
   triangle/segment/voxel indices; keep point sampling client-side and line profiles file-backed, and never
   map derived overlay geometry (edges, caps, glyphs, selection) onto dataset tuples. Point samples render as

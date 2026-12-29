@@ -737,7 +737,24 @@ test.describe('notebook workbench integrated redesign', () => {
             await expect(page.getByRole('tooltip', { name: 'Bold' })).toBeVisible();
             await panel.locator('.monaco-editor').click();
             await page.keyboard.press('ControlOrMeta+a');
+            await page.keyboard.press('Backspace');
+            await panel.getByRole('button', { name: 'Markdown preview' }).click();
+            await expect(panel.locator('.nuke-md-preview')).toHaveCount(0);
+            const sourceInsets = () =>
+                panel.evaluate((el) => {
+                    const panes = el.querySelector('.nuke-md-panes')!.getBoundingClientRect();
+                    // Measure the caret viewport. Monaco's outer box also includes theme padding.
+                    const editor = el.querySelector('.monaco-editor .overflow-guard')!.getBoundingClientRect();
+                    const top = editor.top - panes.top;
+                    const bottom = panes.bottom - editor.bottom;
+                    return top >= 7 && Math.abs(bottom - top) <= 1 && editor.width >= panes.width - 26 && editor.right <= panes.right - 7;
+                });
+            await expect.poll(sourceInsets).toBe(true);
+            await panel.locator('.monaco-editor').click();
             await page.keyboard.type('Study data');
+            await expect.poll(sourceInsets).toBe(true);
+            await panel.getByRole('button', { name: 'Markdown preview' }).click();
+            await panel.locator('.monaco-editor').click();
             await page.keyboard.press('ControlOrMeta+a');
             await bold.click();
             await expect(panel.locator('.nuke-md-preview strong')).toHaveText('Study data');
@@ -770,6 +787,7 @@ test.describe('notebook workbench integrated redesign', () => {
             await captureEvidenceScreenshot(page, testInfo, 'workbench-equations');
             await panel.getByRole('button', { name: 'Markdown preview' }).click();
             await expect(panel.locator('.nuke-md-preview')).toHaveCount(0);
+            await expect.poll(sourceInsets).toBe(true);
             await panel.getByRole('button', { name: 'Markdown preview' }).click();
             await page.setViewportSize({ width: 520, height: 800 });
             await expect

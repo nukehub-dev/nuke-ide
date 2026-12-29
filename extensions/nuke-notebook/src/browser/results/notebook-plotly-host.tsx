@@ -43,6 +43,8 @@ import { AnimationPlaybackController, type AnimationSpeed } from './notebook-ani
 import type { NormalizedPlotlyFigure, NormalizedPlotlyFrame, NormalizedPlotlyTrace } from './notebook-plotly-model';
 import { NotebookPlotlyView, type NotebookPlotlyViewApi, type PlotlyViewStatus } from './notebook-plotly-view';
 import { NotebookImageView } from './notebook-image-viewer';
+import { cadQueryMesh } from './notebook-cadquery-mesh';
+import { NotebookMeshView } from './notebook-mesh-view';
 import './notebook-plotly-host.css';
 
 export interface NotebookPlotlyHostProps {
@@ -512,7 +514,9 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
     const titleText = title ?? figure.title ?? 'Plotly figure';
     const kindLabel = figure.is3d ? '3D Plotly figure' : hasFrames ? `Plotly animation · ${frames.length} frames` : 'Plotly figure';
 
-    const body = (
+    const hasProvider = sceneRegistry?.hasProvider;
+    const mesh = React.useMemo(() => (hasProvider ? cadQueryMesh(figure) : undefined), [figure, hasProvider]);
+    const renderBody = (openVisualizer?: () => void) => (
         <div
             className={[
                 'nuke-notebook-plotly-host',
@@ -532,6 +536,14 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
                     <span className="nuke-notebook-plotly-host-kind">{kindLabel}</span>
                 </div>
                 <div className="nuke-notebook-plotly-host-actions" role="group" aria-label="Plotly view actions">
+                    {openVisualizer && (
+                        <PlotlyActionButton
+                            label="View with Visualizer"
+                            tooltip="Inspect the mesh here with Nuke Visualizer’s camera presets"
+                            icon="codicon codicon-package"
+                            onClick={openVisualizer}
+                        />
+                    )}
                     {requiresActivation && !activated && (
                         <PlotlyActionButton
                             label={figure.is3d ? 'Interact in 3D' : 'Interact'}
@@ -823,7 +835,20 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
             className={isMaximized ? 'nuke-notebook-plotly-maximized-backdrop' : 'nuke-notebook-plotly-host-frame'}
             {...(isMaximized ? { role: 'dialog', 'aria-modal': true, 'aria-label': `${titleText} full view` } : {})}
         >
-            {body}
+            {mesh && !activated && !maximized ? (
+                <NotebookMeshView
+                    mesh={mesh}
+                    identityKey={revisionKey}
+                    title="CadQuery · Visualizer"
+                    registry={sceneRegistry}
+                    ownerKey={sceneOwnerKey}
+                    onNotice={onNotice}
+                    filenameBase={filenameBase}
+                    renderPoster={renderBody}
+                />
+            ) : (
+                renderBody()
+            )}
         </div>
     );
 };
