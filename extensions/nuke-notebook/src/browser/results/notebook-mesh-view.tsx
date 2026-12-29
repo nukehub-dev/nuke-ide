@@ -50,6 +50,8 @@ import { NotebookImageView } from './notebook-image-viewer';
 import './notebook-mesh-view.css';
 
 export interface NotebookMeshViewProps {
+    /** A shared poster can offer explicit activation of another renderer too. */
+    readonly renderPoster?: (activate: () => void) => React.ReactElement;
     readonly mesh: NormalizedMesh;
     readonly identityKey?: string;
     readonly title?: string;
@@ -88,7 +90,7 @@ function meshContentSignature(mesh: NormalizedMesh): string {
             mix(text.charCodeAt(index));
         }
     };
-    const mixArray = (values: Float32Array | Uint32Array): void => {
+    const mixArray = (values: Float32Array | Uint32Array | Uint8Array): void => {
         const bytes = new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
         for (let index = 0; index < bytes.length; index += 1) {
             mix(bytes[index]);
@@ -97,6 +99,9 @@ function meshContentSignature(mesh: NormalizedMesh): string {
     mixText(`${mesh.schemaVersion}:${mesh.vertexCount}:${mesh.triangleCount}:${mesh.name ?? ''}:${mesh.unit ?? ''}`);
     mixArray(mesh.positions);
     mixArray(mesh.indices);
+    if (mesh.vertexColors) {
+        mixArray(mesh.vertexColors);
+    }
     for (const field of mesh.fields) {
         mixText(`${field.association}:${field.name}:${field.unit ?? ''}:${field.missingCount}`);
         mixArray(field.values);
@@ -122,6 +127,7 @@ function downloadDataUrl(dataUrl: string, filename: string): void {
 }
 
 export const NotebookMeshView: React.FC<NotebookMeshViewProps> = ({
+    renderPoster,
     mesh,
     identityKey,
     title,
@@ -374,6 +380,9 @@ export const NotebookMeshView: React.FC<NotebookMeshViewProps> = ({
     }, [colorBy, mesh.fields]);
 
     const hasProvider = Boolean(provider && registry);
+    if (phase === 'poster' && hasProvider && renderPoster) {
+        return renderPoster(activate);
+    }
     const fallbackImage = isImageFallback(fallback) ? fallback : undefined;
     const fallbackText =
         fallback && (fallback.kind === 'text' || fallback.kind === 'markdown' || fallback.kind === 'json') ? fallback.text : undefined;
@@ -393,7 +402,7 @@ export const NotebookMeshView: React.FC<NotebookMeshViewProps> = ({
                     </span>
                 </div>
                 <div className="nuke-notebook-mesh-header-actions">
-                    {phase === 'active' && (
+                    {(phase === 'active' || (phase === 'failed' && renderPoster)) && (
                         <button type="button" className="nuke-notebook-mesh-link" onClick={returnToPoster}>
                             Return to poster
                         </button>
@@ -410,6 +419,8 @@ export const NotebookMeshView: React.FC<NotebookMeshViewProps> = ({
                     <div
                         ref={hostRef}
                         className="nuke-notebook-mesh-host"
+                        // Keep the draggable notebook cell from stealing an orbit gesture.
+                        onMouseDownCapture={(event) => event.preventDefault()}
                         role="img"
                         aria-label={`${title ?? mesh.name ?? 'Mesh'} interactive 3D view. Use the camera preset and reset buttons for non-pointer navigation.`}
                     />

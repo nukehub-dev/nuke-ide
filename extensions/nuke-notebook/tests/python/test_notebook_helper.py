@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import notebook_helper as helper
+import notebook_kernel
 import pytest
 
 # ---------------------------------------------------------------------------
@@ -2125,3 +2126,86 @@ def test_real_helper_kernel_flow(tmp_path: Path):
         assert not [
             name for name in os.listdir(runtime_root) if name.startswith(("connection-", "k-"))
         ]
+
+
+def test_cadquery_limits_and_errors_never_publish_partial_geometry(monkeypatch):
+    class Shape:
+        def copy(self):
+            return self
+
+        def tessellate(self, *_):
+            return [None] * notebook_kernel.MAX_SAMPLES, [(0, 1, 2)]
+
+    class Workplane:
+        def vals(self):
+            return [Shape()] * (notebook_kernel.MAX_PARTS + 1)
+
+    cad = types.SimpleNamespace(Shape=Shape, Assembly=type("Assembly", (), {}), Workplane=Workplane)
+    monkeypatch.setitem(sys.modules, "cadquery", cad)
+    for model, reason in [
+        (Workplane(), "16 parts"),
+        (Shape(), "50,000"),
+        (object(), "unavailable"),
+    ]:
+        result = notebook_kernel.cadquery_bundle(model)
+        assert set(result) == {"text/plain"}
+        assert reason in result["text/plain"]
+
+
+def test_real_cadquery_formats_solids_and_assemblies_without_javascript(tmp_path: Path):
+    _require_kernel_runtime()
+    pytest.importorskip("cadquery")
+    with _HelperProcess(tmp_path, tmp_path / "runtime") as client:
+        client.send(
+            {
+                "type": "start",
+                "cwd": str(tmp_path),
+                "targetId": "target-test",
+                "targetRevision": "rev-test",
+                "generation": 1,
+            }
+        )
+        assert client.recv()["type"] == "ready"
+        sources = [
+            "import sys\nassert 'cadquery' not in sys.modules\n"
+            "import cadquery as cq\ns = cq.Workplane('XY').box(2, 2, 2)\ns",
+            "display(s.val())",
+            "a = cq.Assembly()\na.add(s, color=cq.Color('red'))\n"
+            "a.add(s, loc=cq.Location(cq.Vector(4,0,0)), color=cq.Color('blue'))\na",
+            "s.edges()",
+            "import cadquery as cq\ncq.Workplane('XY').circle(1).extrude(3)",
+        ]
+        client.send(
+            {
+                "type": "executeBatch",
+                "runId": "cad",
+                "generation": 1,
+                "stopOnError": True,
+                "cells": [
+                    {
+                        "cellHandle": i,
+                        "cellId": f"cell-{i}",
+                        "sourceVersion": 1,
+                        "source": source,
+                        "language": "python",
+                    }
+                    for i, source in enumerate(sources, 1)
+                ],
+            }
+        )
+        frames = client.collect_until(lambda frame: frame.get("type") == "batchFinished")
+        assert frames[-1]["status"] == "ok"
+        outputs = [
+            {item["mime"]: item["data"] for item in frame["output"]["items"]}
+            for frame in frames
+            if frame["type"] == "output"
+        ]
+        assert len(outputs) == 5
+        mime = "application/vnd.plotly.v1+json"
+        for index in (0, 1, 2, 4):
+            assert set(outputs[index]) == {"text/plain", mime}
+            assert json.loads(outputs[index][mime])["data"][0]["type"] == "mesh3d"
+        red, blue = json.loads(outputs[2][mime])["data"]
+        assert red["color"] == "#ff0000" and blue["color"] == "#0000ff"
+        assert min(red["x"]) == -1 and min(blue["x"]) == 3
+        assert "needs faces" in outputs[3]["text/plain"]

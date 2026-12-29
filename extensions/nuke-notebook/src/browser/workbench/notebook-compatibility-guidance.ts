@@ -48,7 +48,7 @@ export interface CompatibilityGuidanceModelLike {
     readonly uri?: { toString(): string };
 }
 
-export type CompatibilityGuidanceKind = 'non-python' | 'interactive-widgets';
+export type CompatibilityGuidanceKind = 'non-python' | 'plaintext-cell' | 'interactive-widgets';
 
 export interface NotebookCompatibilityGuidance {
     readonly kind: CompatibilityGuidanceKind;
@@ -88,7 +88,9 @@ function displayLanguage(value: string): string {
     return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function nonPythonLanguage(model: CompatibilityGuidanceModelLike): { language: string; displayName: string } | undefined {
+function nonPythonLanguage(
+    model: CompatibilityGuidanceModelLike
+): { language: string; displayName: string; cellNumber?: number } | undefined {
     const metadata = metadataHost(model.metadata);
     const kernelspec = plainObject(metadata?.kernelspec);
     const languageInfo = plainObject(metadata?.language_info);
@@ -99,13 +101,13 @@ function nonPythonLanguage(model: CompatibilityGuidanceModelLike): { language: s
             displayName: boundedText(kernelspec?.display_name, 60) || displayLanguage(declaredLanguage)
         };
     }
-    for (const cell of model.cells ?? []) {
+    for (const [index, cell] of (model.cells ?? []).entries()) {
         if (!cell || cell.cellKind !== CODE_CELL_KIND) {
             continue;
         }
         const language = boundedText(cell.language, 40).toLowerCase();
         if (language && !PYTHON_LANGUAGES.has(language)) {
-            return { language, displayName: displayLanguage(language) };
+            return { language, displayName: displayLanguage(language), cellNumber: index + 1 };
         }
     }
     return undefined;
@@ -144,7 +146,13 @@ export function canOpenNotebookInJupyterLab(model: CompatibilityGuidanceModelLik
 export function detectNotebookCompatibilityGuidance(model: CompatibilityGuidanceModelLike): NotebookCompatibilityGuidance[] {
     const guidance: NotebookCompatibilityGuidance[] = [];
     const language = nonPythonLanguage(model);
-    if (language) {
+    if (language?.language === 'plaintext' && language.cellNumber !== undefined) {
+        guidance.push({
+            kind: 'plaintext-cell',
+            title: `Cell ${language.cellNumber} is set to Plain Text`,
+            detail: 'Run skips this cell. To run Python, select the cell, choose Cell → Change Language → Python, then run it again.'
+        });
+    } else if (language) {
         guidance.push({
             kind: 'non-python',
             title: `${language.displayName} notebook`,

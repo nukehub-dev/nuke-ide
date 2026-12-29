@@ -49,6 +49,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import type { URI } from '@theia/core/lib/common/uri';
 import { NotebookEditorWidget } from '@theia/notebook/lib/browser/notebook-editor-widget';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
+import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { NotebookSessionService } from '../notebook-session-service';
 import { serializeTableCsv, tableColumnKey } from './notebook-chart-table';
 import type { ParsedChart, ParsedTable, TableColumn } from './notebook-chart-table';
@@ -69,7 +70,7 @@ import type {
     ResultItemRef,
     ResultOutputProjection
 } from './notebook-results-service';
-import { NotebookResultsService, canonicalBundleFromData } from './notebook-results-service';
+import { NotebookResultsService, canonicalBundleFromData, outputLocation, resultRunLabel } from './notebook-results-service';
 import { passiveProjectionKey, selectSafeOutputAlternative } from '../../common/notebook-trust-policy';
 import type { SafeImageOutputProjection, SafeOutputProjection } from '../../common/notebook-trust-policy';
 import type { CanonicalOutputBundle } from './notebook-results-service';
@@ -79,8 +80,7 @@ import {
     NOTEBOOK_RESULTS_WIDGET_LABEL,
     buildPinCsv,
     describeOutputForNotice,
-    describeOutputKind,
-    describeOutputRecord,
+    resultRowContent,
     describePinForNotice,
     mirrorLiveWidgetOutputs,
     formatAxes,
@@ -115,7 +115,7 @@ function pinIdentityKey(pinId: string): string {
 }
 
 function compareItemProjectionLabel(projection: ResultOutputProjection | undefined): string {
-    return projection ? describeOutputKind(projection) : 'No projection';
+    return projection ? resultRowContent(projection).title : 'No projection';
 }
 
 function buildOverlayChart(comparison: ResultComparison): ParsedChart | undefined {
@@ -412,7 +412,7 @@ function PinMetadata(props: { readonly pin: PinnedResult }): React.ReactElement 
                 <dd>{pin.targetDisplayName ?? 'Not recorded'}</dd>
             </div>
             <div>
-                <dt>Source</dt>
+                <dt>Source identity</dt>
                 <dd>{formatPinSource(pin)}</dd>
             </div>
             {pin.runLabel && (
@@ -467,6 +467,107 @@ function PinMetadata(props: { readonly pin: PinnedResult }): React.ReactElement 
     );
 }
 
+function navigationIndex(key: string, index: number, count: number, vertical: boolean): number | undefined {
+    if (key === 'Home') return 0;
+    if (key === 'End') return count - 1;
+    if (vertical) {
+        if (key === 'ArrowUp') return Math.max(0, index - 1);
+        if (key === 'ArrowDown') return Math.min(count - 1, index + 1);
+    } else {
+        if (key === 'ArrowLeft') return (index + count - 1) % count;
+        if (key === 'ArrowRight') return (index + 1) % count;
+    }
+    return undefined;
+}
+
+interface ResultRow {
+    key: string;
+    projection: ResultOutputProjection;
+    source: string;
+    stamp: string;
+    detached?: boolean;
+}
+
+function ResultList({
+    rows,
+    selected,
+    onSelect,
+    label
+}: {
+    rows: ResultRow[];
+    selected: string;
+    onSelect: (key: string) => void;
+    label: string;
+}): React.ReactElement {
+    const list = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+        const container = list.current;
+        const current = container?.querySelector<HTMLElement>('[aria-pressed="true"]');
+        if (!container || !current) return;
+        const bounds = container.getBoundingClientRect();
+        const row = current.getBoundingClientRect();
+        if (row.top < bounds.top) container.scrollTop += row.top - bounds.top;
+        else if (row.bottom > bounds.bottom) container.scrollTop += row.bottom - bounds.bottom;
+    }, [selected]);
+
+    return (
+        <div className="nuke-notebook-output-list" ref={list} role="group" aria-label={label}>
+            {rows.map(({ key, source, stamp, projection, detached }, index) => {
+                const { icon, title, detail } = resultRowContent(projection);
+                return (
+                    <button
+                        type="button"
+                        key={key}
+                        className="nuke-notebook-output-item"
+                        aria-pressed={key === selected}
+                        tabIndex={key === selected ? 0 : -1}
+                        onClick={() => onSelect(key)}
+                        onKeyDown={(event) => {
+                            const next = navigationIndex(event.key, index, rows.length, true);
+                            if (next === undefined) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            onSelect(rows[next].key);
+                            (list.current?.children[next] as HTMLElement)?.focus({ preventScroll: true });
+                        }}
+                    >
+                        <span aria-hidden="true" className={`nuke-result-type codicon codicon-${icon}`} data-kind={projection.kind} />
+                        <span className="nuke-result-caption">
+                            <strong>{title}</strong>
+                            <span>{detail}</span>
+                        </span>
+                        <span className="nuke-result-origin">
+                            <span>{source}</span>
+                            <span>{detached ? 'Detached' : stamp}</span>
+                        </span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
+function ResultAction({
+    icon,
+    label,
+    onClick,
+    disabled
+}: {
+    icon: string;
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+}): React.ReactElement {
+    return (
+        <Tooltip content={label} position="bottom">
+            <button type="button" className="nuke-result-action" aria-label={label} disabled={disabled} onClick={onClick}>
+                <span className={`codicon codicon-${icon}`} aria-hidden="true" />
+                <span className="nuke-result-action-text">{label}</span>
+            </button>
+        </Tooltip>
+    );
+}
+
 interface NotebookResultsPanelProps {
     readonly activeNotebookLabel?: string;
     readonly focusedOutputKey?: string;
@@ -481,7 +582,7 @@ interface NotebookResultsPanelProps {
     readonly onPinOutput: (output: NotebookOutputRecord) => void;
     readonly onUnpin: (pinId: string) => void;
     readonly onCopyText: (ref: ResultItemRef) => void;
-    readonly onFocusSource: (pin: PinnedResult) => void;
+    readonly onFocusSource: (source: PinnedResult['source']) => void;
     readonly onExportPin: (pinId: string, format: 'json' | 'csv', spreadsheetSafe?: boolean) => void;
     readonly onExportCsv: (
         rows: readonly Record<string, unknown>[],
@@ -499,23 +600,28 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
     const [selectedPinId, setSelectedPinId] = React.useState('');
     const [displayModes, setDisplayModes] = React.useState<Record<string, 'chart' | 'table'>>({});
     const [differenceMode, setDifferenceMode] = React.useState<'signed' | 'relative'>('signed');
-    const [menuOpen, setMenuOpen] = React.useState(false);
+    const [listVisible, setListVisible] = React.useState(true);
     const [baselineKey, setBaselineKey] = React.useState('');
     const [latestKey, setLatestKey] = React.useState('');
     const [baselineX, setBaselineX] = React.useState('');
     const [baselineY, setBaselineY] = React.useState('');
     const [latestX, setLatestX] = React.useState('');
     const [latestY, setLatestY] = React.useState('');
-    const menuRef = React.useRef<HTMLDivElement | null>(null);
+    const handledFocus = React.useRef<number | undefined>(undefined);
 
     const selectedOutput = props.outputs.find((output) => outputIdentityKey(output) === selectedOutputKey) ?? props.outputs[0];
     const selectedPin = props.pins.find((entry) => entry.pin.pinId === selectedPinId) ?? props.pins[0];
 
     React.useEffect(() => {
-        if (!props.focusedOutputKey || !props.outputs.some((output) => outputIdentityKey(output) === props.focusedOutputKey)) {
+        if (
+            (props.focusToken !== undefined && handledFocus.current === props.focusToken) ||
+            !props.focusedOutputKey ||
+            !props.outputs.some((output) => outputIdentityKey(output) === props.focusedOutputKey)
+        ) {
             return;
         }
         setTab('live');
+        handledFocus.current = props.focusToken;
         setSelectedOutputKey(props.focusedOutputKey);
     }, [props.focusedOutputKey, props.focusToken, props.outputs]);
     const baselineItem = props.compareItems.find((item) => item.key === baselineKey);
@@ -589,8 +695,6 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
               outputId: selectedOutput.outputId
           }
         : undefined;
-    const selectedPinRef: ResultItemRef | undefined = selectedPin ? { kind: 'pin', pinId: selectedPin.pin.pinId } : undefined;
-
     const runCompare = (): void => {
         if (!baselineItem || !latestItem) {
             props.onNotice('Choose both a baseline and a latest result before comparing.', 'warning');
@@ -609,25 +713,6 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
         }
         props.onCompare(baselineItem.ref, latestItem.ref, Object.keys(options).length > 0 ? options : undefined);
     };
-
-    const exportSelectedPinJson = (): void => {
-        if (selectedPin) {
-            props.onExportPin(selectedPin.pin.pinId, 'json');
-        }
-    };
-
-    const copySelectedOutput = (): void => {
-        if (selectedOutputRef) {
-            props.onCopyText(selectedOutputRef);
-        } else if (selectedPinRef) {
-            props.onCopyText(selectedPinRef);
-        } else {
-            props.onNotice('No result is selected to copy.', 'warning');
-        }
-        setMenuOpen(false);
-    };
-
-    const closeMenu = (): void => setMenuOpen(false);
 
     const comparison = props.comparison;
     const compatible = comparison?.result.compatible === true;
@@ -649,121 +734,61 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
 
     const selectedPinTable = selectedPin ? tableForProjectionExport(selectedPin.projection) : undefined;
     const selectedPinKey = selectedPin ? pinIdentityKey(selectedPin.pin.pinId) : '';
-    const menuId = React.useId();
+
     const tabId = (value: NotebookResultsTab): string => `nuke-results-tab-${value}`;
+
+    const tabs = [
+        { key: 'live', text: 'Live output' },
+        { key: 'pins', text: 'Pinned' },
+        { key: 'compare', text: 'Compare' }
+    ] as const;
+    const selectedLocation = selectedOutput && outputLocation(selectedOutput);
+    const hasList = tab === 'live' ? props.outputs.length > 0 : tab === 'pins' && props.pins.length > 0;
 
     return (
         <div className="nuke-notebook-results">
             <header className="nuke-notebook-results-header">
                 <div className="nuke-notebook-results-context">
-                    <span className="nuke-notebook-results-context-label">Notebook Results</span>
-                    <span className="nuke-notebook-results-context-value">
-                        {props.activeNotebookLabel ? `Active: ${props.activeNotebookLabel}` : 'No active notebook'}
-                    </span>
-                    {!props.workspaceTrusted && <span className="nuke-notebook-badge">Untrusted workspace · rich previews limited</span>}
-                </div>
-                <div className="nuke-notebook-results-tabs" role="tablist" aria-label="Notebook results sections">
-                    <button
-                        type="button"
-                        role="tab"
-                        id={tabId('live')}
-                        aria-selected={tab === 'live'}
-                        aria-controls="nuke-results-panel-live"
-                        className={`nuke-notebook-tab${tab === 'live' ? ' active' : ''}`}
-                        onClick={() => setTab('live')}
-                    >
-                        Live output
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        id={tabId('pins')}
-                        aria-selected={tab === 'pins'}
-                        aria-controls="nuke-results-panel-pins"
-                        className={`nuke-notebook-tab${tab === 'pins' ? ' active' : ''}`}
-                        onClick={() => setTab('pins')}
-                    >
-                        Pinned ({props.pins.length})
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        id={tabId('compare')}
-                        aria-selected={tab === 'compare'}
-                        aria-controls="nuke-results-panel-compare"
-                        className={`nuke-notebook-tab${tab === 'compare' ? ' active' : ''}`}
-                        onClick={() => setTab('compare')}
-                    >
-                        Compare
-                    </button>
-                </div>
-                <div className="nuke-notebook-results-overflow" ref={menuRef}>
-                    <button
-                        type="button"
-                        className="nuke-notebook-icon-button"
-                        aria-haspopup="menu"
-                        aria-expanded={menuOpen}
-                        aria-controls={menuId}
-                        aria-label="More notebook result actions"
-                        onClick={() => setMenuOpen((open) => !open)}
-                        onKeyDown={(event) => {
-                            if (event.key === 'Escape') {
-                                setMenuOpen(false);
-                            }
-                        }}
-                    >
-                        ⋯
-                    </button>
-                    {menuOpen && (
-                        <div
-                            id={menuId}
-                            className="nuke-notebook-overflow-menu"
-                            role="menu"
-                            aria-label="More notebook result actions"
-                            onKeyDown={(event) => {
-                                if (event.key === 'Escape') {
-                                    event.preventDefault();
-                                    setMenuOpen(false);
-                                }
-                            }}
-                        >
-                            <button
-                                type="button"
-                                role="menuitem"
-                                className="nuke-notebook-menu-item"
-                                onClick={copySelectedOutput}
-                                disabled={!selectedOutputRef && !selectedPinRef}
-                            >
-                                Copy selected result text
-                            </button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                className="nuke-notebook-menu-item"
-                                disabled={!selectedPin}
-                                onClick={() => {
-                                    if (selectedPin) {
-                                        props.onUnpin(selectedPin.pin.pinId);
-                                    }
-                                    closeMenu();
-                                }}
-                            >
-                                Unpin selected pin
-                            </button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                className="nuke-notebook-menu-item"
-                                disabled={!selectedPin}
-                                onClick={() => {
-                                    exportSelectedPinJson();
-                                    closeMenu();
-                                }}
-                            >
-                                Export selected pin JSON
-                            </button>
-                        </div>
+                    <span aria-hidden="true" className="codicon codicon-notebook" />
+                    <Tooltip content={props.activeNotebookLabel || 'No active notebook'} position="bottom">
+                        <span className="nuke-notebook-results-context-value">{props.activeNotebookLabel || 'No active notebook'}</span>
+                    </Tooltip>
+                    {hasList && (
+                        <ResultAction
+                            icon={listVisible ? 'collapse-all' : 'expand-all'}
+                            label={listVisible ? 'Hide result list' : 'Show result list'}
+                            onClick={() => setListVisible((value) => !value)}
+                        />
                     )}
+                </div>
+                {!props.workspaceTrusted && <span className="nuke-notebook-badge">Untrusted workspace · rich previews limited</span>}
+                <div className="nuke-notebook-results-tabs" role="tablist" aria-label="Notebook results sections">
+                    {tabs.map(({ key, text }, index) => {
+                        const count = key === 'live' ? props.outputs.length : key === 'pins' ? props.pins.length : undefined;
+                        return (
+                            <button
+                                key={key}
+                                type="button"
+                                role="tab"
+                                id={tabId(key)}
+                                aria-selected={tab === key}
+                                tabIndex={tab === key ? 0 : -1}
+                                aria-controls={tab === key ? 'nuke-results-panel-' + key : undefined}
+                                onClick={() => setTab(key)}
+                                onKeyDown={(event) => {
+                                    const next = navigationIndex(event.key, index, tabs.length, false);
+                                    if (next === undefined) return;
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setTab(tabs[next].key);
+                                    (event.currentTarget.parentElement?.children[next] as HTMLElement)?.focus();
+                                }}
+                            >
+                                {text}
+                                {count !== undefined && <span className="nuke-result-count">{count}</span>}
+                            </button>
+                        );
+                    })}
                 </div>
             </header>
 
@@ -776,64 +801,45 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                 >
                     {props.outputs.length === 0 ? (
                         <p className="nuke-notebook-empty-state">
-                            No cell outputs are available. Run a cell to inspect its output here; unknown output types stay preserved and
-                            inert in the notebook.
+                            {props.activeNotebookLabel ? 'Run a cell to see its output here.' : 'Open a notebook to explore its outputs.'}
                         </p>
                     ) : (
                         <>
-                            <div className="nuke-notebook-output-list" role="list" aria-label="Notebook cell outputs">
-                                {props.outputs.map((output) => {
-                                    const key = outputIdentityKey(output);
-                                    const selected = selectedOutput ? outputIdentityKey(selectedOutput) === key : false;
-                                    return (
-                                        <button
-                                            key={key}
-                                            type="button"
-                                            className={`nuke-notebook-output-item${selected ? ' selected' : ''}`}
-                                            aria-pressed={selected}
-                                            onClick={() => setSelectedOutputKey(key)}
-                                        >
-                                            <span className="nuke-notebook-output-item-label">
-                                                {output.cellLabel} · {output.runLabel ?? 'Saved output'}
-                                            </span>
-                                            <span className="nuke-notebook-output-item-kind">
-                                                {describeOutputKind(output.projection)} · {output.primaryMime}
-                                            </span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
+                            {listVisible && (
+                                <ResultList
+                                    label="Notebook cell outputs"
+                                    selected={outputIdentityKey(selectedOutput)}
+                                    onSelect={setSelectedOutputKey}
+                                    rows={props.outputs.map((output) => ({
+                                        key: outputIdentityKey(output),
+                                        projection: output.projection,
+                                        source: outputLocation(output),
+                                        stamp: resultRunLabel(output)
+                                    }))}
+                                />
+                            )}
                             {selectedOutput && (
-                                <article
-                                    className="nuke-notebook-output-card"
-                                    aria-label={`Preview of ${describeOutputRecord(selectedOutput)}`}
-                                >
+                                <article className="nuke-notebook-output-card" aria-label={`Preview of ${selectedLocation}`}>
                                     <div className="nuke-notebook-card-header">
-                                        <div className="nuke-notebook-card-heading">
-                                            <h3>{selectedOutput.cellLabel}</h3>
-                                            <p>
-                                                {selectedOutput.runLabel ?? 'Saved output'} · cell handle {selectedOutput.cellHandle} ·
-                                                output {selectedOutput.outputId} · {selectedOutput.primaryMime}
-                                            </p>
-                                        </div>
+                                        <h3>
+                                            {selectedLocation}
+                                            <span>{resultRunLabel(selectedOutput)}</span>
+                                        </h3>
                                         <div className="nuke-notebook-preview-actions">
-                                            <button
-                                                type="button"
-                                                className="nuke-notebook-link-button"
-                                                onClick={() => props.onPinOutput(selectedOutput)}
-                                            >
-                                                Pin output
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="nuke-notebook-link-button"
+                                            <ResultAction
+                                                label="Go to source cell"
+                                                icon="go-to-file"
+                                                onClick={() => props.onFocusSource(selectedOutput.identity)}
+                                            />
+                                            <ResultAction label="Pin output" icon="pin" onClick={() => props.onPinOutput(selectedOutput)} />
+                                            <ResultAction
+                                                label="Copy text"
+                                                icon="copy"
                                                 onClick={() => selectedOutputRef && props.onCopyText(selectedOutputRef)}
-                                            >
-                                                Copy text
-                                            </button>
+                                            />
                                         </div>
                                     </div>
-                                    {outputIdentityKey(selectedOutput) && selectedOutput.bundle.metadata?.nukeNotebook !== undefined && (
+                                    {selectedOutput.bundle.metadata?.nukeNotebook !== undefined && (
                                         <p className="nuke-notebook-status-note" role="note">
                                             Saved output metadata is inert; it cannot trigger commands or artifact opening.
                                         </p>
@@ -850,6 +856,29 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                         onExportCsv={props.onExportCsv}
                                         onNotice={props.onNotice}
                                     />
+                                    <details className="nuke-result-details">
+                                        <summary>Output details</summary>
+                                        <dl className="nuke-notebook-pin-metadata">
+                                            <div>
+                                                <dt>Formats</dt>
+                                                <dd>{selectedOutput.mimeTypes.join(', ') || 'Unknown'}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>Cell handle</dt>
+                                                <dd>{selectedOutput.cellHandle}</dd>
+                                            </div>
+                                            {selectedOutput.identity.cellId && (
+                                                <div>
+                                                    <dt>Cell ID</dt>
+                                                    <dd>{selectedOutput.identity.cellId}</dd>
+                                                </div>
+                                            )}
+                                            <div>
+                                                <dt>Output ID</dt>
+                                                <dd>{selectedOutput.outputId}</dd>
+                                            </div>
+                                        </dl>
+                                    </details>
                                 </article>
                             )}
                         </>
@@ -871,102 +900,49 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                         </p>
                     ) : (
                         <>
-                            <ul className="nuke-notebook-pin-list" aria-label="Pinned results">
-                                {props.pins.map(({ pin, projection }) => {
-                                    const selected = selectedPin?.pin.pinId === pin.pinId;
-                                    return (
-                                        <li key={pin.pinId} className={`nuke-notebook-pin-list-item${selected ? ' selected' : ''}`}>
-                                            <button
-                                                type="button"
-                                                className="nuke-notebook-pin-summary"
-                                                aria-pressed={selected}
-                                                onClick={() => setSelectedPinId(pin.pinId)}
-                                            >
-                                                <span className="nuke-notebook-pin-label">{pin.label}</span>
-                                                <span className="nuke-notebook-pin-subline">
-                                                    {formatPinnedAt(pin.pinnedAt)} · {describeOutputKind(projection)}
-                                                </span>
-                                                <span className="nuke-notebook-pin-subline">
-                                                    {pin.targetDisplayName ?? 'No target recorded'}
-                                                    {pin.field ? ` · field ${pin.field}` : ''}
-                                                    {pin.units ? ` · ${pin.units}` : ''}
-                                                </span>
-                                                {pin.detached && (
-                                                    <span className="nuke-notebook-badge">
-                                                        Detached · source cell removed or notebook closed
-                                                    </span>
-                                                )}
-                                            </button>
-                                            <div className="nuke-notebook-pin-quick-actions">
-                                                <button
-                                                    type="button"
-                                                    className="nuke-notebook-link-button"
-                                                    disabled={pin.detached}
-                                                    onClick={() => props.onFocusSource(pin)}
-                                                >
-                                                    Go to source cell
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="nuke-notebook-link-button"
-                                                    onClick={() => props.onUnpin(pin.pinId)}
-                                                >
-                                                    Unpin
-                                                </button>
-                                            </div>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
+                            {listVisible && (
+                                <ResultList
+                                    label="Pinned results"
+                                    selected={selectedPin.pin.pinId}
+                                    onSelect={setSelectedPinId}
+                                    rows={props.pins.map(({ pin, projection }) => ({
+                                        key: pin.pinId,
+                                        projection,
+                                        source: pin.label,
+                                        stamp: new Date(pin.pinnedAt).toLocaleTimeString(),
+                                        detached: pin.detached
+                                    }))}
+                                />
+                            )}
                             {selectedPin && (
                                 <article className="nuke-notebook-pin-detail" aria-label={`Pinned result ${selectedPin.pin.label}`}>
                                     <div className="nuke-notebook-card-header">
-                                        <div className="nuke-notebook-card-heading">
-                                            <h3>{selectedPin.pin.label}</h3>
-                                            <p>Frozen snapshot · updates to the notebook never mutate this pin.</p>
+                                        <h3>
+                                            {selectedPin.pin.label}
+                                            <span>Frozen snapshot</span>
+                                        </h3>
+                                        <div className="nuke-notebook-preview-actions">
+                                            <ResultAction
+                                                label="Go to source cell"
+                                                icon="go-to-file"
+                                                disabled={selectedPin.pin.detached}
+                                                onClick={() => props.onFocusSource(selectedPin.pin.source)}
+                                            />
+                                            <ResultAction
+                                                label="Unpin"
+                                                icon="pinned"
+                                                onClick={() => props.onUnpin(selectedPin.pin.pinId)}
+                                            />
+                                            <ResultAction
+                                                label="Copy text"
+                                                icon="copy"
+                                                onClick={() => props.onCopyText({ kind: 'pin', pinId: selectedPin.pin.pinId })}
+                                            />
                                         </div>
                                     </div>
                                     {selectedPin.pin.detached && (
                                         <p className="nuke-notebook-status-note" role="note">
                                             Detached: the source cell is no longer present, but the frozen result remains viewable.
-                                        </p>
-                                    )}
-                                    <PinMetadata pin={selectedPin.pin} />
-                                    <div className="nuke-notebook-preview-actions">
-                                        <button
-                                            type="button"
-                                            className="nuke-notebook-link-button"
-                                            disabled={!selectedPinTable}
-                                            onClick={() => props.onExportPin(selectedPin.pin.pinId, 'csv', false)}
-                                        >
-                                            Export CSV (raw numeric)
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="nuke-notebook-link-button"
-                                            disabled={!selectedPinTable}
-                                            onClick={() => props.onExportPin(selectedPin.pin.pinId, 'csv', true)}
-                                        >
-                                            Export CSV (spreadsheet-safe)
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="nuke-notebook-link-button"
-                                            onClick={() => props.onExportPin(selectedPin.pin.pinId, 'json')}
-                                        >
-                                            Export JSON
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="nuke-notebook-link-button"
-                                            onClick={() => props.onCopyText({ kind: 'pin', pinId: selectedPin.pin.pinId })}
-                                        >
-                                            Copy text
-                                        </button>
-                                    </div>
-                                    {!selectedPinTable && (
-                                        <p className="nuke-notebook-status-note">
-                                            CSV export is available for chart and table pins; JSON keeps the frozen canonical data.
                                         </p>
                                     )}
                                     <ProjectionPreview
@@ -981,6 +957,37 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                         onExportCsv={props.onExportCsv}
                                         onNotice={props.onNotice}
                                     />
+                                    <div className="nuke-notebook-preview-actions">
+                                        {selectedPinTable && (
+                                            <button
+                                                type="button"
+                                                className="nuke-notebook-link-button"
+                                                onClick={() => props.onExportPin(selectedPin.pin.pinId, 'csv', false)}
+                                            >
+                                                Export CSV (raw numeric)
+                                            </button>
+                                        )}
+                                        {selectedPinTable && (
+                                            <button
+                                                type="button"
+                                                className="nuke-notebook-link-button"
+                                                onClick={() => props.onExportPin(selectedPin.pin.pinId, 'csv', true)}
+                                            >
+                                                Export CSV (spreadsheet-safe)
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            className="nuke-notebook-link-button"
+                                            onClick={() => props.onExportPin(selectedPin.pin.pinId, 'json')}
+                                        >
+                                            Export JSON
+                                        </button>
+                                    </div>
+                                    <details className="nuke-result-details">
+                                        <summary>Snapshot details</summary>
+                                        <PinMetadata pin={selectedPin.pin} />
+                                    </details>
                                 </article>
                             )}
                         </>
@@ -1106,8 +1113,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                             </p>
                                             {comparisonSeriesInfo.length > 0 && (
                                                 <ul className="nuke-notebook-comparison-series" aria-label="Compared series">
-                                                    {comparisonSeriesInfo.map((series) => (
-                                                        <li key={series.label}>
+                                                    {comparisonSeriesInfo.map((series, index) => (
+                                                        <li key={index}>
                                                             {series.label}: {series.x.length} samples
                                                             {series.sampled ? ' · preview sampled' : ''}
                                                             {series.shortened ? ' · data shortened' : ''}
@@ -1202,11 +1209,10 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                                     { side: comparison.result.latest, key: 'compare-latest' }
                                                 ].map(({ side, key }) => (
                                                     <article key={key} className="nuke-notebook-side-card">
-                                                        <h3>{side.label}</h3>
-                                                        <p className="nuke-notebook-side-mime">
-                                                            {side.mime}
-                                                            {side.seriesReason ? ` · ${side.seriesReason}` : ''}
-                                                        </p>
+                                                        <h3>
+                                                            {key === 'compare-baseline' ? 'Baseline' : 'Latest'} · {side.label}
+                                                        </h3>
+                                                        <p className="nuke-notebook-side-mime">{side.seriesReason}</p>
                                                         <ProjectionPreview
                                                             projection={side.projection}
                                                             identityKey={`${key}:${side.label}`}
@@ -1289,7 +1295,7 @@ export class NotebookResultsWidget extends ReactWidget {
         this.id = NotebookResultsWidget.ID;
         this.title.label = NotebookResultsWidget.LABEL;
         this.title.closable = true;
-        this.title.iconClass = 'codicon codicon-graph-line';
+        this.title.iconClass = 'codicon codicon-nuke-notebook-results';
         this.addClass('nuke-notebook-results-widget');
     }
 
@@ -1561,11 +1567,7 @@ export class NotebookResultsWidget extends ReactWidget {
         }
     }
 
-    protected focusSourceCell(pin: PinnedResult): void {
-        if (pin.detached) {
-            this.notice('The source cell is detached because its notebook or cell was removed.', 'warning');
-            return;
-        }
+    protected focusSourceCell(source: PinnedResult['source']): void {
         const candidates: Array<NotebookEditorWidget | undefined> = [this.activeEditor, this.lastNotebookEditor];
         for (const editor of candidates) {
             const model = editor?.model;
@@ -1578,24 +1580,23 @@ export class NotebookResultsWidget extends ReactWidget {
             } catch {
                 documentKey = undefined;
             }
-            if (documentKey !== pin.source.documentKey) {
+            if (documentKey !== source.documentKey) {
                 continue;
             }
-            const cell = model.cells.find((candidate) => candidate.handle === pin.source.cellHandle);
+            const cell = model.cells.find((candidate) => candidate.handle === source.cellHandle);
             if (!cell) {
                 this.notice('The source cell is no longer present in this notebook.', 'warning');
                 return;
             }
             void this.shell.activateWidget(editor.id);
             try {
-                const selected = editor.viewModel?.setSelectedCell?.(cell, true);
-                void selected;
+                editor.viewModel?.setSelectedCell?.(cell, true);
             } catch {
                 // focus best effort
             }
             return;
         }
-        this.notice('Open the source notebook to jump to this pinned result.', 'warning');
+        this.notice('Open the source notebook to jump to this result.', 'warning');
     }
 
     protected async saveTextFile(title: string, inputValue: string, filters: Record<string, string[]>, content: string): Promise<void> {
@@ -1712,7 +1713,7 @@ export class NotebookResultsWidget extends ReactWidget {
             items.push({
                 key: resultRefKey(ref),
                 ref,
-                label: describeOutputRecord(output),
+                label: outputLocation(output) + ' · ' + resultRunLabel(output),
                 mime: output.primaryMime,
                 projection: output.projection
             });
@@ -1762,7 +1763,7 @@ export class NotebookResultsWidget extends ReactWidget {
                 onPinOutput={(output) => this.pinOutput(output)}
                 onUnpin={(pinId) => this.unpinOutput(pinId)}
                 onCopyText={(ref) => void this.copyText(ref)}
-                onFocusSource={(pin) => this.focusSourceCell(pin)}
+                onFocusSource={(source) => this.focusSourceCell(source)}
                 onExportPin={(pinId, format, spreadsheetSafe) => this.exportPin(pinId, format, spreadsheetSafe)}
                 onExportCsv={(rows, columns, options) => this.exportCsv(rows, columns, options)}
                 onCompare={(baseline, latest, options) => {

@@ -439,8 +439,10 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .theia-notebook-markdown-editor-container .theia-notebook-cell-editor {
     box-sizing: border-box;
-    padding: 9px 12px 7px;
-    width: 100%;
+    /* Theia sets an inline height of Monaco content + 7px. Keep the inset outside that box. */
+    margin: 9px 12px 2px;
+    padding: 0;
+    width: auto;
     min-width: 0;
 }
 
@@ -1018,16 +1020,14 @@ body.theia-dark .theia-notebook-main-container.nuke-notebook-workbench-layout {
 /* Local Insert/Cell/More and persistent ellipsis menus */
 
 .theia-notebook-main-container.nuke-notebook-workbench-layout .nuke-notebook-workbench-cell-menu-popup {
-    position: fixed;
+    position: absolute;
     z-index: 10002;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 1px;
     width: max-content;
-    min-width: min(210px, calc(100vw - 16px));
-    max-width: min(320px, calc(100vw - 16px));
-    max-height: min(360px, calc(100vh - 16px));
+    overscroll-behavior: contain;
     margin: 0;
     padding: 4px;
     overflow-y: auto;

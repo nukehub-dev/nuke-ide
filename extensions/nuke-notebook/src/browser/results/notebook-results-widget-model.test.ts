@@ -57,6 +57,7 @@ import {
     prepareTableView,
     resolveTableGridKey,
     resultRefKey,
+    resultRowContent,
     sampleIndices,
     serializePinJson,
     serializeProjectionCsv,
@@ -117,6 +118,23 @@ function chart(overrides: Partial<ParsedChart> = {}): ParsedChart {
         ...overrides
     };
 }
+
+describe('Results rows', () => {
+    it('describes the chosen preview with a bounded readable caption', () => {
+        const base = { displayTruncated: false, outputLimited: false, mime: 'application/vnd.plotly.v1+json' };
+        expect(resultRowContent({ ...base, kind: 'chart', chart: chart() })).toMatchObject({ title: 'Flux profile', detail: '2 series' });
+        expect(resultRowContent({ ...base, kind: 'table', table: previewTable() })).toMatchObject({
+            title: 'Table',
+            detail: '200 of 500 rows'
+        });
+        const text = { ...base, kind: 'text' as const, text: 'a\nb' + 'c'.repeat(200), byteLength: 203, previewByteLength: 203 };
+        const error = resultRowContent({ ...text, mime: 'application/vnd.code.notebook.stderr' });
+        expect(error.title).toBe('Standard error');
+        expect(error.detail.length).toBeLessThanOrEqual(100);
+        expect(error.detail).not.toContain('\n');
+        expect(resultRowContent({ ...text, mime: 'application/vnd.example.error' }).title).toBe('Text');
+    });
+});
 
 describe('table view model', () => {
     it('filters and stably sorts preview rows with nulls last and preserved numeric precision', () => {
@@ -423,7 +441,7 @@ describe('chart view model and export helpers', () => {
         });
         expect(formatPinnedAt(pin.pinnedAt)).toBe('2023-11-14T22:13:20.000Z');
         expect(formatPinnedAt(Number.NaN)).toBe('unknown time');
-        expect(formatPinSource(pin)).toBe('Cell 2 (cell-2) · output out-1');
+        expect(formatPinSource(pin)).toBe('Cell handle 2 (cell-2) · output out-1');
         expect(formatAxes({ x: 'x [cm]', y: 'y [MeV]' })).toBe('x: x [cm] · y: y [MeV]');
         expect(formatAxes(undefined)).toBe('');
     });
@@ -478,7 +496,7 @@ describe('chart view model and export helpers', () => {
                 primaryMime: chartProjection.mime,
                 outputType: 'display_data'
             } as never)
-        ).toBe('"Transmission (%)" chart from Cell 5 (plot)');
+        ).toBe('"Transmission (%)" chart from Cell 5');
         expect(
             describeOutputForNotice({
                 projection: {
@@ -505,8 +523,8 @@ describe('chart view model and export helpers', () => {
             data: {},
             detached: false
         } as PinnedResult;
-        expect(describePinForNotice(pin, chartProjection)).toBe('"Transmission (%)" chart from Cell 5 (plot)');
-        expect(describePinForNotice(pin)).toBe('pinned result from Cell 5 (plot)');
+        expect(describePinForNotice(pin, chartProjection)).toBe('"Transmission (%)" chart from Cell 5');
+        expect(describePinForNotice(pin)).toBe('pinned result from Cell 5');
         expect(describePinForNotice(pin, chartProjection)).not.toMatch(/application\/vnd|plotly/i);
     });
 

@@ -55,6 +55,23 @@ describe('notebook compatibility guidance', () => {
         expect(render(PYTHON_NOTEBOOK)).toBe('');
     });
 
+    it('points to the Plain Text cell and the local language picker without requiring a save', () => {
+        const model = {
+            ...PYTHON_NOTEBOOK,
+            uri: { toString: () => 'untitled:Untitled-notebook-1.ipynb' },
+            cells: [
+                { cellKind: 1, language: 'markdown' },
+                { cellKind: 2, language: 'plaintext' }
+            ]
+        };
+        const html = render(model);
+        expect(html).toContain('Cell 2 is set to Plain Text');
+        expect(html).toContain('Cell → Change Language → Python');
+        expect(html).not.toContain('JupyterLab');
+        expect(render({ ...model, cells: [...model.cells, ...WIDGET_NOTEBOOK.cells] })).toContain('Save this notebook to a file');
+        expect(render({ ...model, metadata: JULIA_NOTEBOOK.metadata })).toContain('Julia 1.10 notebook');
+    });
+
     it('explains non-Python kernels and offers JupyterLab for saved files', () => {
         const guidance = detectNotebookCompatibilityGuidance(JULIA_NOTEBOOK);
         expect(guidance).toHaveLength(1);

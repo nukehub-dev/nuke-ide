@@ -49,6 +49,7 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-notebook: Edit standard cell tags, filter the Outline by tag and remember your Wrap Code preference.
 - nuke-notebook: Switch between plots and tables, inspect values, zoom, pan and export charts as PNG images.
 - nuke-notebook: Pin results in memory and compare compatible snapshots across runs.
+- nuke-notebook: Copy visible text, tracebacks, JSON and Markdown directly from a cell's output in Workbench.
 - nuke-notebook: Search variables in an idle kernel and preview scalars, arrays and DataFrames as text, charts or tables.
 - nuke-notebook: Adjust declared parameters with sliders, dropdowns and checkboxes. Preview and undo edits without running code.
 - nuke-notebook: Run a section with up to eight parameter values and pin successful results. Editing the section stops the sweep.
@@ -61,6 +62,7 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-notebook: Advanced Plotly 2D figures load local Plotly.js automatically; 3D/frames activate explicitly; simple charts keep SVG.
 - nuke-notebook: Structured Pandas data-resource tables: indexes, Find/sort, CSV, plots, Inspect as table; `display(df)` HTML stays inert.
 - nuke-notebook: Bounded GIF/WebP and Plotly players open paused with play, speed, stepping, reduced-motion pause, full view and frame save.
+- nuke-notebook: Preview CadQuery solids and colored assemblies in 3D without a setup cell or file export.
 - nuke-notebook: Inline 3D meshes show saved fallbacks and field summaries; optional Visualizer Interact shares context budgets.
 - nuke-notebook: Saved widgets stay disconnected; trusted sessions enable rate-limited, revocable slider/checkbox/dropdown/button controls.
 - nuke-python: Run Python files with arguments or send selected code to a persistent REPL in the selected environment.
@@ -93,6 +95,7 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-notebook: Saved outputs display without a kernel. Unsupported notebooks and widgets outside the native set offer Open in JupyterLab.
 - nuke-notebook: Output selection ranks validated formats instead of MIME order, and malformed images fall through to a safe alternative.
 - nuke-notebook: Advanced 2D Plotly figures add an explicit Wheel zoom toggle, and Results mirrors live widget values read-only.
+- nuke-notebook: Results dock rows show readable captions in a scrollable list with preview actions and collapsible details.
 - nuke-visualizer: Contributes an optional local Three.js provider for inline notebook mesh previews without making Visualizer mandatory.
 
 ### Removed
@@ -124,8 +127,10 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-essentials: The Welcome switch has an accessible name, saves the latest rapid choice after closing and reverts failed saves.
 - nuke-notebook: Reselecting an updated environment uses its new kernel and startup errors no longer pile up in cell output.
 - nuke-notebook: Run All waits for your kernel selection to finish without asking you to choose twice.
+- nuke-notebook: Adding code after the last Python cell is removed or converted to Markdown keeps the new cell runnable before saving.
 - nuke-notebook: Installation checks finish when the installer exits without waiting for you to close a shell.
 - nuke-notebook: Code cells keep their height as you hover or select them.
+- nuke-notebook: Python errors show readable tracebacks in cells and Results. Copied errors omit JSON wrappers and terminal color codes.
 - nuke-notebook: New notebooks stay untitled until saved. Save As protects newer edits and detects competing file changes.
 - nuke-notebook: Save As identifies recovery copies when a conflict prevents restoring the original file.
 - nuke-notebook: Saved analysis cells keep their source information when you reopen a notebook in NukeIDE or JupyterLab.
@@ -135,6 +140,11 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-notebook: Screen readers can access precise result values and hear when a variable snapshot is ready.
 - nuke-notebook: Plotly heatmaps announce samples; DataFrame tables keep duplicate columns and rounded-value warnings distinct.
 - nuke-notebook: Saved widget guidance stays one passive banner and unsupported widget bundles keep safe text or image fallbacks.
+- nuke-notebook: Unsupported frames and older CadQuery outputs explain how to proceed instead of showing object addresses.
+- nuke-notebook: Saving an output with blocked content keeps its original plain-text alternative across reopens.
+- nuke-notebook: Markdown editing keeps space below the caret with the preview hidden.
+- nuke-notebook: Cell menus stay inside the editor when Notebook Results or another sidebar is open.
+- nuke-notebook: Rotating a 3D preview no longer drags the cell. Plotly Full view fills the window above the notebook controls.
 - nuke-notebook: Literal HTML in Markdown stays inert even with encoded angle brackets; code fences and inline code stay literal.
 - nuke-notebook: Heatmaps: hidden traces, nonuniform/duplicate/ambiguous coordinates, missing cells, colors or axis mismatch use Plotly.js.
 - nuke-notebook: Animation save/full view wait for drawing; decode errors stay by last frame; stepping labels match; unmount cleanup runs.

@@ -623,6 +623,10 @@ const unpackedPath = resolveAsarUnpacked(scriptPath);
 
 ---
 
+## Notebook scenes
+
+`NukeNotebookSceneRegistry` collects optional `NukeNotebookSceneContribution` providers. Reserve a scene slot before mounting and release it when the scene closes or fails. A `NotebookSceneMesh` may include `vertexColors` as three sRGB bytes per vertex for the solid surface. Scalar color selection takes precedence. The provider receives no file or kernel access.
+
 ## Target-Scoped Python Services
 
 `PythonTargetResolver` ([`src/node/services/python-target-resolver.ts`](https://github.com/nukehub-dev/nuke-ide/blob/main/extensions/nuke-core/src/node/services/python-target-resolver.ts)) and `PythonTargetService` ([`src/node/services/python-target-service.ts`](https://github.com/nukehub-dev/nuke-ide/blob/main/extensions/nuke-core/src/node/services/python-target-service.ts)) implement target-scoped interpreter identity, readiness, and install preview. The shared contracts live in [`src/common/python-target-protocol.ts`](https://github.com/nukehub-dev/nuke-ide/blob/main/extensions/nuke-core/src/common/python-target-protocol.ts).

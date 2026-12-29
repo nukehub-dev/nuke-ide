@@ -4,6 +4,10 @@ How OpenMC output files (`tracks.h5`, `weight_windows.h5`, …) become interacti
 
 ---
 
+## Inline notebook scenes
+
+The notebook provider accepts only validated in-memory meshes through Core. Optional per-vertex sRGB bytes preserve solid part colors in linear Three.js material space. An explicit scalar field takes precedence. No workspace file is created.
+
 ## OutputViewerRegistry
 
 `src/browser/output-viewer/output-viewer-registry.ts` collects `OutputViewerContribution` instances (DI, same provider pattern as other registries):

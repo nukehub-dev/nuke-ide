@@ -92,6 +92,7 @@ export const WorkbenchNotebookCompatibilityBanner: React.FC<WorkbenchCompatibili
     if (guidance.length === 0) {
         return null;
     }
+    const offerJupyterLab = guidance.some((entry) => entry.kind !== 'plaintext-cell');
     const canOpen = canOpenNotebookInJupyterLab(notebookModel);
     const openInJupyterLab = (): void => {
         try {
@@ -121,17 +122,19 @@ export const WorkbenchNotebookCompatibilityBanner: React.FC<WorkbenchCompatibili
                     </span>
                 ))}
             </div>
-            <div className="nuke-notebook-workbench-compatibility-actions">
-                {canOpen ? (
-                    <button type="button" className="nuke-notebook-workbench-compatibility-action" onClick={openInJupyterLab}>
-                        Open in JupyterLab
-                    </button>
-                ) : (
-                    <span className="nuke-notebook-workbench-compatibility-hint">
-                        Save this notebook to a file to open it in JupyterLab.
-                    </span>
-                )}
-            </div>
+            {offerJupyterLab && (
+                <div className="nuke-notebook-workbench-compatibility-actions">
+                    {canOpen ? (
+                        <button type="button" className="nuke-notebook-workbench-compatibility-action" onClick={openInJupyterLab}>
+                            Open in JupyterLab
+                        </button>
+                    ) : (
+                        <span className="nuke-notebook-workbench-compatibility-hint">
+                            Save this notebook to a file to open it in JupyterLab.
+                        </span>
+                    )}
+                </div>
+            )}
         </div>
     );
 };

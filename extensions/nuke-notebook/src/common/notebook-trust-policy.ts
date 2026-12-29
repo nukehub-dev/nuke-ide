@@ -38,6 +38,7 @@
  */
 
 import { ERROR_MIME, NOTEBOOK_LIMITS, STDERR_MIME, STDOUT_MIME } from './nuke-notebook-protocol';
+import { formatNotebookOutputText } from './notebook-output-text';
 
 export const NOTEBOOK_OUTPUT_TRUST_LIMITS = {
     maxItemBytes: NOTEBOOK_LIMITS.maxRichItemBytes,
@@ -422,16 +423,19 @@ function decodeItemData(data: string, encoding: OutputEncoding): DecodedItemData
     return { byteLength: bytes.byteLength, text: decodeUtf8(bytes), bytes };
 }
 
-function truncateUtf8Preview(text: string): { text: string; previewByteLength: number; displayTruncated: boolean } {
+export function truncateUtf8Preview(
+    text: string,
+    maxBytes: number = NOTEBOOK_OUTPUT_TRUST_LIMITS.maxTextPreviewBytes
+): { text: string; previewByteLength: number; displayTruncated: boolean } {
     const total = utf8ByteLength(text);
-    if (total <= NOTEBOOK_OUTPUT_TRUST_LIMITS.maxTextPreviewBytes) {
+    if (total <= maxBytes) {
         return { text, previewByteLength: total, displayTruncated: false };
     }
     let used = 0;
     let preview = '';
     for (const character of text) {
         const size = utf8ByteLength(character);
-        if (used + size > NOTEBOOK_OUTPUT_TRUST_LIMITS.maxTextPreviewBytes) {
+        if (used + size > maxBytes) {
             break;
         }
         preview += character;
@@ -643,7 +647,7 @@ function evaluateItem(item: NotebookOutputTrustItem, trusted: boolean, bundle: N
                 );
                 return { placeholder };
             }
-            const preview = truncateUtf8Preview(decoded.text);
+            const preview = truncateUtf8Preview(formatNotebookOutputText(classification.mime, decoded.text));
             return {
                 placeholder: createPlaceholder(classification.mime, 'invalid', outputLimited, decoded.byteLength),
                 projection: {

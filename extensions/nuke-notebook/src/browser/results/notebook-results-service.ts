@@ -261,6 +261,8 @@ export interface NotebookOutputRecord {
     readonly cellHandle: number;
     readonly outputId: string;
     readonly cellIndex: number;
+    /** One-based position for cells with multiple results. Only used in UI labels. */
+    readonly outputPosition?: number;
     readonly cellLabel: string;
     readonly cellKind: number;
     readonly outputType?: string;
@@ -272,6 +274,14 @@ export interface NotebookOutputRecord {
     readonly bundle: CanonicalOutputBundle;
     readonly projection: ResultOutputProjection;
     readonly workspaceTrusted: boolean;
+}
+
+export function outputLocation(output: NotebookOutputRecord): string {
+    return `Cell ${output.cellIndex + 1}${output.outputPosition ? ' · Output ' + output.outputPosition : ''}`;
+}
+
+export function resultRunLabel(output: NotebookOutputRecord): string {
+    return output.executionCount !== undefined ? `Run ${output.executionCount}` : output.runLabel ? 'Run' : 'Saved';
 }
 
 export interface ResultItemRefPin {
@@ -1474,6 +1484,7 @@ export class NotebookResultsService implements Disposable {
             const runId = internal && typeof internal.executionId === 'string' ? internal.executionId : undefined;
             const runLabel = executionCount !== undefined ? `Run ${executionCount}` : runId ? `Run ${runId}` : undefined;
             const cellLabel = cellId ? `Cell ${cellIndex + 1} (${cellId})` : `Cell ${cellIndex + 1}`;
+            const multipleOutputs = cell.outputs.length > 1;
             (cell.outputs as readonly OutputLike[]).forEach((rawOutput: OutputLike, outputIndex: number) => {
                 if (!rawOutput || typeof rawOutput !== 'object') {
                     return;
@@ -1505,6 +1516,7 @@ export class NotebookResultsService implements Disposable {
                     cellHandle: cell.handle,
                     outputId,
                     cellIndex,
+                    ...(multipleOutputs ? { outputPosition: outputIndex + 1 } : {}),
                     cellLabel,
                     cellKind: typeof cell.cellKind === 'number' ? cell.cellKind : 0,
                     ...(bundle.outputType ? { outputType: bundle.outputType } : {}),
@@ -1643,9 +1655,7 @@ export class NotebookResultsService implements Disposable {
     // -------------------------------------------------------------------------
 
     protected inferPinLabel(output: NotebookOutputRecord): string {
-        const run = output.runLabel ?? (output.executionCount !== undefined ? `Run ${output.executionCount}` : 'Saved output');
-        const mime = output.primaryMime.length > 48 ? `${output.primaryMime.slice(0, 45)}...` : output.primaryMime;
-        return `${output.cellLabel} · ${run} · ${mime}`;
+        return `${outputLocation(output)} · ${resultRunLabel(output)}`;
     }
 
     /** Build a transient pin input from a current output record; never mutates the output. */

@@ -334,6 +334,10 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
 
 ### Cells, context actions and inline scientific output
 
+- For standard Jupyter notebooks, `NukeNotebookService.getCodeCellLanguage` routes Theia's insert and conversion
+  commands through the same `resolveNotebookCodeLanguage` helper as Workbench cell actions. When the first code
+  cell is missing or uses Plain Text, use the declared Python kernel from direct or wrapped notebook metadata.
+  Existing cells keep their own language until explicitly changed. Other notebook providers use Theia's rule.
 - `workbench/cells/notebook-workbench-code-cell-renderer.tsx` exports
   `WorkbenchNotebookCodeCellRenderer`, a Workbench-bound subclass of `NotebookCodeCellRenderer` that
   reuses the stock `CellEditor` (Monaco editing, focus, find, completion) and renders one unified card
@@ -399,7 +403,8 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   the persistent **Cell actions** trigger in the rail, while Markdown cell actions use a floated
   spacer so the selected first line wraps before the group. Insert/Move/Duplicate/Convert/
   output-collapse/Show in Results keep their safe grouped undoable edits and disabled reasons.
-  Menus portal into the editor container so they paint above the embedded panes. The persistent
+  Menus portal into the editor container so they paint above embedded panes. Measure the popup
+  and fit it to the visible editor on open and pane resize. Scroll tall menus internally. The persistent
   trigger and both local menus reuse `notebook-workbench-cell-model.ts` pure menu/layout/edit helpers
   and tests. Reserve the trigger height during hover and selection. Omit empty stock More submenus
   and label populated ones **Extension actions**.
@@ -576,7 +581,8 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   widget state/view MIME). `notebook-workbench-compatibility-banner.tsx` renders a `role="note"`
   banner preserving all content and offering **Open in JupyterLab** for saved `file:` notebooks via
   `nuke.notebook.openInJupyterLab` (spawns `jupyter lab <path>` in a terminal); it never modifies
-  metadata, rewrites widget bundles or executes non-Python cells.
+  metadata, rewrites widget bundles or executes non-Python cells. For a Plain Text code cell, identify the cell
+  by position and explain **Cell → Change Language → Python**. Show external actions only for independent compatibility issues.
 - Interactive `input()` uses `allow_stdin=True` in the helper's kernel execute request, validated
   `inputRequest` (runId, cellHandle, inputId, sanitized/bounded prompt, password flag) and
   `inputReply` (session/document/inputId/value or cancelled) frames plus `NotebookSessionService`

@@ -225,6 +225,26 @@ describe('notebook output mapper', () => {
         expect(update.outputs[0].outputs[0].data.toString()).toContain('Output omitted');
     });
 
+    it('keeps the original plain fallback unique when filtering active MIME on display and update', () => {
+        const mapper = new NotebookOutputMapper();
+        const text = { mime: 'text/plain', data: '<IPython.lib.display.IFrame at 0x123>', encoding: 'utf8' as const };
+        const html = { mime: 'text/html', data: '<iframe></iframe>', encoding: 'utf8' as const };
+        const base = { runId: 'run-1', cellHandle: 1 };
+        const display = mapper.map(event({ ...base, kind: 'output', append: false, output: { outputId: 'o1', items: [text, html] } }));
+        const update = mapper.map(event({ ...base, kind: 'outputUpdate', outputId: 'o1', items: [html, text] }));
+        for (const mapped of [display, update]) {
+            expect(mapped!.dropped).toMatchObject([{ reason: 'unsafeMime' }]);
+            const edit = mapped!.updates[0];
+            const items =
+                edit.editType === CellExecutionUpdateType.Output
+                    ? edit.outputs[0].outputs
+                    : edit.editType === CellExecutionUpdateType.OutputItems
+                      ? edit.items
+                      : [];
+            expect(items.map((item) => [item.mime, item.data.toString()])).toEqual([['text/plain', text.data]]);
+        }
+    });
+
     it('maps outputUpdate to a non-appending OutputItems edit', () => {
         const mapper = new NotebookOutputMapper();
         mapper.map(

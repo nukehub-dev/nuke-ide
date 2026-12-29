@@ -12,6 +12,8 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 
 - Keep `vscode.ipynb` as the only `jupyter-notebook` serializer; never register a duplicate view type or proprietary format. New, open, save and templates use standard nbformat 4 `.ipynb`.
 - New notebook creation opens an untitled model through the built-in notebook provider and never writes a destination file; keep one visible creation command, with `ipynb.newUntitledIpynb` as a hidden alias when nuke-notebook is present. See `docs/dev/notebook-ux.md`.
+- Workbench and Classic use the declared Python language for new code cells when the first code cell is absent or Plain Text.
+  Existing Plain Text cells require an explicit language change. See `docs/dev/notebook-ux.md`.
 - Save As normalizes `.ipynb` paths, binds overwrite consent (including in-app Electron consent) to a
   backend identity/content token read before prompting, publishes only through staged
   `createFileExclusive`/`replaceFileConditional` no-replace operations, restores symlinks without
@@ -20,9 +22,15 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Frontend addresses Python by opaque target id + revision from Core; sessions use connection-scoped ownership derived by the backend, opaque session IDs and a monotonic generation. Never submit or persist executable paths, command lines or session IDs in notebooks.
 - `src/common/nuke-notebook-protocol.ts` owns wire DTOs, limits, event schema version and the bounded error vocabulary; unknown schema versions and stale generations fail closed.
 - `python/notebook_helper.py` is launched with the target interpreter in isolated mode (`-I`) and speaks 4-byte big-endian length-prefixed UTF-8 JSON frames on stdin/stdout only; kernel stdio must never corrupt frames. Use `jupyter_client` with an in-memory kernelspec; no global kernelspec or server.
+- Keep `python/notebook_kernel.py` beside the helper. Register CadQuery display lazily and save bounded Plotly geometry and text only.
+  Visualizer activation stays explicit and inline. See `docs/dev/results-and-analysis.md`.
+- Keep viewer gestures local to the plot or mesh surface. Plotly Full view must keep the same canvas above the shell,
+  resize with the viewport and release the overlay on exit. See `docs/dev/results-and-analysis.md`.
 - Backend checks workspace trust and session/document ownership; execution is explicit. Runtime files live in a private per-session directory with restrictive permissions and are removed on shutdown, crash and disconnect. No broad process-name kills.
 - Output rendering is passive and bounded: representation priority is order-independent (validated specialized projection, PNG, JPEG, allowed semantic JSON/Markdown/text, inert placeholder); unknown MIME stays preserved and inert. Never execute HTML/JavaScript, command links, arbitrary saved-output paths or network-loaded renderers. Plotly.js is a lazy local dependency; 3D/frames require explicit activation and saved fallback; GIF/WebP and inline mesh data use closed bounded validators; passive saved widgets never contact a kernel and opt-in live controls validate owner/session/document/generation/trust with helper single-router comm handling and rate limits.
 - Rich results keep a canonical persisted MIME bundle separate from display projections; pins and comparisons are in-memory and never dirty the notebook. Provider/MIME selection is host-owned policy. The simple heatmap SVG path rejects hidden traces, nonuniform/duplicate coordinates, ambiguous string coordinates without explicit category axes, misleading axis orientations, custom colorscales and missing cells; animation export/full view waits for decoded frame draw and decode failures use drawn-state labels; live widget callbacks keep competing actions and variable inspection busy until matching kernel idle and placement requires current output identity.
+- Decode error MIME and strip terminal styling from errors and streams in passive projections. Inline **Copy output** copies
+  only the visible preview. Preserve plain-text alternatives when filtering active MIME. See `docs/dev/results-and-analysis.md`.
 - Markdown images share one resolver in read and live-preview modes; neutralize destinations before DOM, bind attachments to the current cell only, read workspace-relative files only when trusted and inside the notebook's own root with bounded no-symlink reads, and insert source plus embedded attachment in one grouped undoable Replace edit. See `docs/dev/files-and-trust.md#markdown-image-trust-and-editing`.
 - Structured tables use `application/vnd.dataresource+json` with stable column IDs, explicit precision-limited columns, preview-scope disclosures and scoped CSV exports; default Pandas text/HTML is never parsed into a grid. `Inspect as table` projects validated live variable snapshots with capture/stale metadata.
 - Requirements live in `src/common/packages.json` and mirror `extensions/nuke-core/src/common/package-registry.json` and `applications/docker/environment.yml`.
@@ -57,7 +65,8 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
 - Workbench cell/code renderer replacement keeps stock menu visibility/args/contributions and real accessible buttons, uses
   one grouped undoable edit per cell operation, scopes CSS to Workbench containers only, and renders unified code/output
   cards host-side from passive results projections (the shared output webview is hidden only in Workbench; Classic is
-  untouched). Cell action groups dock in the card rail without covering code and collapse to the persistent actions menu
+  untouched). Keep local menus within the visible editor bounds when docks or split editors change its width.
+  Cell action groups dock in the card rail without covering code and collapse to the persistent actions menu
   at narrow card widths; code wrapping is an optional locally remembered view toggle (Cell menu **Wrap Code**) that
   restores editor options without mutating notebooks; duplicate clears outputs/execution state, lossy conversions fail
   closed, and inline Plot/Table/Pin honors trust/limits with inert Show in Results fallback.

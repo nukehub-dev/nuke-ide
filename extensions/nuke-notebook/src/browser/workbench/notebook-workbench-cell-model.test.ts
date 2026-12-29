@@ -1019,6 +1019,36 @@ describe('workbench cell operations', () => {
         expect(model.cells.map((cell) => cell.cellKind)).toEqual([CellKind.Markup, CellKind.Code]);
     });
 
+    it.each([
+        { nbformat: 4, metadata: { kernelspec: { language: 'python' } } },
+        { language_info: { name: 'python' } },
+        { kernelspec: { name: 'python3' } }
+    ])('uses the declared Python language for the first code cell with metadata %j', (metadata) => {
+        const markdown = new FakeCell(0, { cellKind: CellKind.Markup, language: 'markdown', source: 'print(42)' });
+        const model = new FakeNotebookModel([markdown], { metadata });
+        convertCell(asModel(model), asCell(markdown), 'code');
+        expect(model.cells[0]).toMatchObject({ language: 'python', source: 'print(42)' });
+        model.undo();
+        expect(model.cells[0].language).toBe('markdown');
+        insertCellRelative(asModel(model), asCell(model.cells[0]), CellKind.Code, 'below');
+        expect(model.cells[1].language).toBe('python');
+    });
+
+    it('keeps an existing Plain Text cell inert without propagating its language to new Python cells', () => {
+        const text = new FakeCell(0, { language: 'plaintext', source: 'notes' });
+        const model = new FakeNotebookModel([text], { metadata: { kernelspec: { language: 'python' } } });
+        insertCellRelative(asModel(model), asCell(text), CellKind.Code, 'below');
+        expect(model.cells.map((cell) => cell.language)).toEqual(['plaintext', 'python']);
+    });
+
+    it('respects a non-Python declaration when no code cells remain', () => {
+        const markdown = new FakeCell(0, { cellKind: CellKind.Markup, language: 'markdown' });
+        const metadata = { nbformat: 4, metadata: { kernelspec: { language: 'julia' }, language_info: { name: 'python' } } };
+        const model = new FakeNotebookModel([markdown], { metadata });
+        convertCell(asModel(model), asCell(markdown), 'code');
+        expect(model.cells[0].language).toBe('plaintext');
+    });
+
     it('uses plaintext when converting a lone Markdown cell with no code-cell language', () => {
         const markdown = new FakeCell(0, {
             cellKind: CellKind.Markup,

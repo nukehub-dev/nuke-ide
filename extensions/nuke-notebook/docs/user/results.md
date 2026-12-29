@@ -12,6 +12,8 @@ Nuke Notebook keeps the default view focused on code and outputs and makes scien
 
 ## Rich outputs and safety
 
+In Workbench, use the **Copy output** icon beside a text, stream, error, JSON or Markdown preview. It copies the displayed text, up to 64 KiB per output. Select text and use **Ctrl+C** (**Cmd+C** on macOS) for just part of an output. Python errors show the traceback and exception with terminal colors removed. The notebook retains the original data for saving.
+
 - Plain text, stdout/stderr, tracebacks, safe JSON, PNG/JPEG, passive Markdown and structured trusted projections render under host-owned passive policy; HTML stays inert. Outputs choose a validated representation by capability rather than stored MIME order (scientific projection, PNG, JPEG, allowed semantic text/JSON/Markdown, plain text, inert placeholder); the saved MIME order and bytes stay unchanged. In Workbench, supported outputs render host-side inside the unified cell card: plain text and errors stay readable, images are bounded, and unknown/untrusted MIME shows an inert placeholder with **Show in Results** instead of executing markup or duplicating the stock output webview.
 - **Images** (PNG/JPEG, including Pillow, Matplotlib, Seaborn and PyVista offscreen screenshots) show exact dimensions and **Inspect image** with Fit, Actual size, zoom, pan, fullscreen, **Copy image**, **Download original**, **Copy text** when a text alternative exists and **Inspect image** keyboard access (`+`/`-`/`0`/`1`, arrows, Escape exits fullscreen before closing). Downloads preserve the original bytes and extension; denied clipboard permissions show a clear message and keep Download available. A decode failure falls through once to another validated image or safe text alternative without stranding the card.
 - **Plotly** simple scatter/line/bar/heatmap figures use the bounded local SVG chart path (Plot/Table/Pin, keyboard sample inspection, zoom/pan/reset, PNG export with title/legend). Advanced validated figures (Plotly Express typed arrays, categorical legends, log axes, subplots, two y scales, error bars, 3D scatter/surface/triangle meshes and declarative frames) render through the local lazy Plotly.js runtime with no network requests, cloud/upload, arbitrary config or kernel HTML: 2D figures load in the card after validation; 3D and frame figures open paused on their saved image/summary with explicit **Interact** / **Interact in 3D**, one host toolbar (Wheel zoom for 2D figures, Reset view, Export PNG, Full view, Return to poster, Pin, Show in Results), and non-pointer figure details. Frame figures add Play/Pause, previous/next, frame slider with exact index/time, 0.5×/1×/2× speed, Loop off by default, Reset and Save current frame; playback never autoplays, pauses when hidden/offscreen or reduced motion is enabled and reports skipped display frames if behind. Maps, transforms, external resources, callbacks and arbitrary modules fail to their saved image/text fallback. Error-bar support is part of the normalized Plotly model and advanced renderer; the simple SVG chart path refuses figures it cannot represent faithfully, including heatmaps with hidden traces, nonuniform or duplicate coordinates, ambiguous numeric/date string coordinates without an explicit category axis, ascending Y/descending X/category-Y orientations the SVG grid cannot match, missing cells or custom colorscales (those use local Plotly).
@@ -24,9 +26,27 @@ Nuke Notebook keeps the default view focused on code and outputs and makes scien
 - HTML, SVG, links, unsupported widgets and unknown MIME types stay untrusted inert content. Nothing in a saved output can execute scripts, start kernels, open arbitrary paths or trigger package installs. Malformed or oversized values fall back to a compact placeholder.
 - **Copy Text**, **Clear Output** and **Open in Visualizer** appear as output actions. **Copy Text** copies only a safe plain-text/stream preview (including from a graphic with a text alternative). **Open in Visualizer** accepts only a verified supported workspace artifact explicitly chosen by the user, never a path printed by a kernel or stored in inert metadata.
 
+## CadQuery previews
+
+In a trusted workspace, choose a Python environment with CadQuery installed. Run a cell with the model as its last expression, or use `display(model)`.
+
+```python
+import cadquery as cq
+
+cylinder = cq.Workplane("XY").circle(1).extrude(3)
+cylinder
+```
+
+Choose **Interact in 3D** for Plotly rotation, zoom and full view. **View with Visualizer** opens the optional inline viewer with camera presets. **Return to poster** releases the scene. No export or Python Plotly installation is needed.
+
+Drag within either viewer to orbit the model without moving the cell. In Plotly, **Full view** expands the current scene over the IDE and follows window resizing. Press **Escape** to return to the same inline view. **Return to poster** and **Show in Results** also close Full view.
+
+The notebook saves a triangle preview with assembly positions and RGB colors. Keep the Python source to rebuild the exact geometry. Previews require faces and support up to 16 parts and 50,000 vertices and triangles combined. For larger models, display individual parts. If an older output contains only a CadQuery object address, restart the updated kernel and rerun the cells that build the model.
+
 ## Notebook Results dock
 
-- **Toggle Notebook Results** opens or hides the **Notebook Results** dock for the active notebook. Its tabs show the current live output preview, **Pinned** snapshots and **Compare**.
+- **Toggle Notebook Results** opens or hides the **Notebook Results** dock for the active notebook. Its **Live output**, **Pinned** and **Compare** tabs show counts, switch with Left/Right/Home/End, and keep the selected preview visible below a scrollable result list.
+- Result rows show a readable icon, title, preview summary and source/output or run/time label instead of MIME types. Use Up/Down/Home/End to move through rows or **Hide result list** / **Show result list** to compare only the selected preview. The preview header offers **Go to source cell**, **Pin output** or **Unpin**, and **Copy text**; **Output details** and **Snapshot details** disclose formats, handles, IDs and pin metadata on demand.
 - **Show Output in Results** (also in the Workbench cell **Cell** menu for cells with outputs and on inline fallbacks) opens the dock focused on that exact output, revalidating the current output identity first; a stale or replaced output is refused with a bounded message. The inline output **Pin** button and inspector use the same service.
 - **Pin Output** (or inline **Pin**) freezes a completed output with its run label, timestamp, target display name, field, axes, units, normalization and source-cell link. Pin notifications describe results by chart title or kind and cell instead of printing MIME identifiers. Updates and later runs never mutate an existing pin; deleting the source marks the pin detached. Pins live in memory and are bounded by count and size; the Workbench inspector explains that pins are in-memory and reports capacity errors without eviction.
 - Pins can be removed with **Unpin Output**. Export is always an explicit action: **Export CSV (raw numeric)**, **Export CSV (spreadsheet-safe)**, **Export JSON** or **Copy Output Text**. Pinning and pin UI actions never dirty the notebook.

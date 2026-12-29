@@ -37,6 +37,13 @@
  * @module nuke-notebook/browser/workbench
  */
 
+import {
+    parseStructuredError,
+    stripTerminalFormatting,
+    structuredFromUnknown,
+    type RawStructuredError
+} from '../../common/notebook-output-text';
+
 /** Command ids used by the runtime banner. */
 export const RUNTIME_COMMANDS = {
     selectKernel: 'notebook.selectKernel',
@@ -298,7 +305,7 @@ function normalizedSingleLine(value: string): string {
 }
 
 function stripAnsiAndControl(value: string, preserveNewlines: boolean): string {
-    let result = value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '');
+    let result = stripTerminalFormatting(value);
     if (preserveNewlines) {
         result = result.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001b\u007f]/g, '');
     } else {
@@ -563,63 +570,14 @@ function isTextLikeMime(mime: string): boolean {
     );
 }
 
-interface RawStructuredError {
-    readonly name?: string;
-    readonly message?: string;
-    readonly traceback?: string | readonly string[];
-}
-
-function structuredFromUnknown(value: unknown): RawStructuredError | undefined {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        return undefined;
-    }
-    const record = value as Record<string, unknown>;
-    const name = firstString(record.ename, record.name, record.type);
-    const message = firstString(record.evalue, record.message);
-    const tracebackValue = record.traceback !== undefined ? record.traceback : record.stack;
-    let traceback: string | readonly string[] | undefined;
-    if (typeof tracebackValue === 'string') {
-        traceback = tracebackValue;
-    } else if (Array.isArray(tracebackValue)) {
-        const lines = tracebackValue.filter((entry): entry is string => typeof entry === 'string');
-        if (lines.length > 0) {
-            traceback = lines;
-        }
-    }
-    if (!name && !message && traceback === undefined) {
-        return undefined;
-    }
-    return {
-        ...(name ? { name } : {}),
-        ...(message ? { message } : {}),
-        ...(traceback !== undefined ? { traceback } : {})
-    };
-}
-
-function firstString(...values: unknown[]): string | undefined {
-    for (const value of values) {
-        if (typeof value === 'string' && value.trim().length > 0) {
-            return value;
-        }
-    }
-    return undefined;
-}
-
 function structuredFromErrorText(text: string): RawStructuredError | undefined {
     const trimmed = text.trim();
     if (!trimmed) {
         return undefined;
     }
-    if (trimmed.startsWith('{')) {
-        try {
-            const parsed: unknown = JSON.parse(trimmed);
-            const structured = structuredFromUnknown(parsed);
-            if (structured) {
-                return structured;
-            }
-        } catch {
-            // Fall through to plain traceback text.
-        }
+    const structured = parseStructuredError(trimmed);
+    if (structured) {
+        return structured;
     }
     const derived = exceptionFromPlainText(trimmed);
     return {
@@ -702,8 +660,8 @@ export function extractCellFailure(cell: RuntimeCellLike, cellNumber: number): R
     let traceback: string | undefined;
     if (structuredErrors.length > 0) {
         const chosen = structuredErrors[structuredErrors.length - 1];
-        const rawName = firstString(chosen.name);
-        const rawMessage = firstString(chosen.message);
+        const rawName = chosen.name;
+        const rawMessage = chosen.message;
         if (rawName) {
             const normalized = normalizedSingleLine(stripAnsiAndControl(rawName, false));
             exceptionName = normalized ? boundText(normalized, RUNTIME_LIMITS.maxExceptionNameChars) : undefined;

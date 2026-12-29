@@ -2,7 +2,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { NotebookHarnessPrerequisiteError, launchNotebook, preflightNotebook, type NotebookLauncher } from './notebook-launcher';
+import {
+    NotebookHarnessPrerequisiteError,
+    launchNotebook,
+    preflightNotebook,
+    writeNotebook,
+    type NotebookLauncher
+} from './notebook-launcher';
 import {
     WORKBENCH_SHIELDING_NOTEBOOK,
     assertCleanWorkbenchErrors,
@@ -690,6 +696,266 @@ test.describe('notebook workbench integrated redesign', () => {
         }
     });
 
+    test('Results dock keeps long lists, pinned previews and keyboard navigation usable at sidebar widths', async ({ page }, testInfo) => {
+        test.setTimeout(150_000);
+        let launcher: NotebookLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const errors = collectErrors(page);
+        try {
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-dark' });
+                    writeNotebook(
+                        workspace,
+                        'results.ipynb',
+                        Array.from({ length: 14 }, (_, i) => ({
+                            cellType: 'code' as const,
+                            id: 'internal-id-' + i,
+                            source: 'print(' + i + ')',
+                            execution_count: i + 1,
+                            outputs: [
+                                { output_type: 'stream', name: 'stdout', text: 'Value ' + i },
+                                ...(i === 0 ? [{ output_type: 'stream', name: 'stderr', text: 'Warning' }] : [])
+                            ]
+                        }))
+                    );
+                }
+            });
+            launcher = app;
+            const file = path.join(app.workspace, 'results.ipynb');
+            const bytes = fs.readFileSync(file);
+            const notebook = await preparePage(page, app, 'results.ipynb');
+            await runCommand(page, 'Toggle Notebook Results');
+            const dock = page.locator('.nuke-notebook-results-widget');
+            const list = dock.getByRole('group', { name: 'Notebook cell outputs' });
+            const rows = list.getByRole('button');
+            await expect(rows).toHaveCount(15, { timeout: 20000 });
+            await expect(rows.first()).toContainText('Cell 1 · Output 1');
+            await expect(rows.nth(1)).toContainText('Standard error');
+            await expect(list).not.toContainText(/internal-id|application[/]|text[/]plain/);
+            const sidebarIcon = page.locator('.lm-TabBar-tabIcon.codicon-nuke-notebook-results').first();
+            await expect(sidebarIcon).toBeVisible();
+            expect(await sidebarIcon.evaluate((el) => getComputedStyle(el, '::before').maskImage)).toContain('svg');
+            await rows.first().focus();
+            await page.keyboard.press('End');
+            await expect(rows.last()).toBeFocused();
+            await expect(rows.last()).toBeInViewport();
+            const preview = dock.getByRole('article');
+            await expect(preview).toContainText('Value 13');
+            await expect(preview).toBeInViewport();
+            await expect(preview.getByText('internal-id-13', { exact: true })).toBeHidden();
+            await preview.getByText('Output details').click();
+            await expect(preview.getByText('internal-id-13', { exact: true })).toBeVisible();
+            await dock.getByRole('button', { name: 'Hide result list' }).click();
+            await expect(list).toBeHidden();
+            await dock.getByRole('button', { name: 'Show result list' }).click();
+            await expect(rows.last()).toBeInViewport();
+            await preview.getByRole('button', { name: 'Pin output' }).click();
+            await expect(preview).toContainText('Value 13');
+            const live = dock.getByRole('tab', { name: /Live output/ });
+            await live.focus();
+            await page.keyboard.press('ArrowRight');
+            await expect(dock.getByRole('tab', { name: /Pinned/ })).toBeFocused();
+            await expect(preview).toContainText('Frozen snapshot');
+            await expect(preview).toContainText('Value 13');
+            await page.keyboard.press('ArrowRight');
+            await expect(dock.getByLabel('Baseline result')).toBeVisible();
+            await page.keyboard.press('Home');
+            await expect(live).toBeFocused();
+            await expect(preview).toContainText('Value 13');
+            expect(await dock.getByRole('tabpanel').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+            await captureEvidenceScreenshot(page, testInfo, 'results-sidebar');
+            await preview.getByRole('button', { name: 'Go to source cell' }).click();
+            await expect(notebook.locator('.theia-notebook-cell').last()).toHaveClass(/focused/);
+            expect(fs.readFileSync(file).equals(bytes)).toBe(true);
+            annotateBaselineNoise(testInfo, assertCleanWorkbenchErrors(errors, [app]));
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeWorkbenchResources(testInfo, errors, [launcher], [], !completed && !skipped);
+        }
+    });
+
+    test('3D drags stay in the viewer and Full view retains the scene above the notebook', async ({ page }, testInfo) => {
+        test.setTimeout(150_000);
+        let launcher: NotebookLauncher | undefined;
+        let completed = false;
+        let skipped = false;
+        const errors = collectErrors(page);
+        try {
+            const preflight = preflightNotebook();
+            const app = await launchNotebook({
+                pluginsSourceDir: preflight.pluginsSourceDir,
+                repoRoot: preflight.repoRoot,
+                testOutputDir: testInfo.outputPath(),
+                prepareWorkspace: (workspace) => {
+                    writeWorkbenchWorkspaceSettings(workspace, { mode: 'workbench', theme: 'nukeide-light' });
+                    writeNotebook(workspace, 'preview.ipynb', [
+                        {
+                            cellType: 'code',
+                            id: 'model',
+                            source: 'model',
+                            execution_count: 1,
+                            outputs: [
+                                {
+                                    output_type: 'display_data',
+                                    metadata: {},
+                                    data: {
+                                        'text/plain': 'CadQuery · 1 part',
+                                        'application/vnd.plotly.v1+json': {
+                                            layout: { title: { text: 'CadQuery' }, scene: { aspectmode: 'data' } },
+                                            data: [
+                                                {
+                                                    name: 'Part 1',
+                                                    type: 'mesh3d',
+                                                    color: '#3988c6',
+                                                    x: [0, 2, 0, 0],
+                                                    y: [0, 0, 1, 0],
+                                                    z: [0, 0, 0, 1],
+                                                    i: [0, 0, 0, 1],
+                                                    j: [2, 1, 3, 2],
+                                                    k: [1, 3, 2, 3]
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    ]);
+                }
+            });
+            launcher = app;
+            const root = await preparePage(page, app, 'preview.ipynb');
+            const drag = async (surface: Locator) => {
+                await surface.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+                await page.mouse.move(1, 1);
+                const before = await surface.screenshot();
+                const box = (await surface.boundingBox())!;
+                const x = box.x + box.width / 2;
+                const y = box.y + box.height / 2;
+                await page.mouse.move(x, y);
+                await page.mouse.down();
+                try {
+                    await page.mouse.move(x + 90, y + 40, { steps: 10 });
+                    await expect(page.locator('.theia-notebook-drag-ghost-image')).toHaveCount(0, { timeout: 1000 });
+                } finally {
+                    await page.mouse.up();
+                }
+                await page.mouse.move(1, 1);
+                await expect.poll(async () => (await surface.screenshot()).equals(before)).toBe(false);
+            };
+            const host = root.locator('.nuke-notebook-plotly-host');
+            const activate = host.getByRole('button', { name: 'Interact in 3D' });
+            await expect(activate).toBeVisible();
+            const visualizer = host.getByRole('button', { name: 'View with Visualizer' });
+            if (await visualizer.isVisible()) {
+                await visualizer.click();
+                const mesh = root.locator('.nuke-notebook-mesh-view');
+                await expect(mesh.locator('canvas')).toBeVisible();
+                await drag(mesh.locator('.nuke-notebook-mesh-host'));
+                await mesh.getByRole('button', { name: 'Return to poster' }).click();
+            }
+            await activate.click();
+            const plot = host.locator('.nuke-notebook-plotly-plot');
+            await expect(plot).toHaveAttribute('data-plotly-status', 'ready', { timeout: 60000 });
+            await drag(plot);
+            const canvas = await plot.locator('canvas').first().elementHandle();
+            const full = host.getByRole('button', { name: 'Full view', exact: true });
+            const inline = (await plot.boundingBox())!.height;
+            await full.click();
+            const dialog = page.getByRole('dialog', { name: /full view/ });
+            const checkFull = async () => {
+                await expect(dialog).toBeVisible();
+                await expect
+                    .poll(() =>
+                        dialog.evaluate((el) => {
+                            const top = document.elementFromPoint(100, 100);
+                            const view = el.querySelector('.nuke-notebook-plotly-plot')!.getBoundingClientRect();
+                            const svg = el.querySelector('.main-svg')!.getBoundingClientRect();
+                            return (
+                                top &&
+                                el.contains(top) &&
+                                view.height >= innerHeight * 0.65 &&
+                                Math.abs(view.height - svg.height) < 2 &&
+                                Math.abs(view.width - svg.width) < 2
+                            );
+                        })
+                    )
+                    .toBe(true);
+                expect(await canvas.evaluate((el) => el.isConnected)).toBe(true);
+            };
+            await checkFull();
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-plotly-full-view');
+            await page.setViewportSize({ width: 940, height: 660 });
+            await checkFull();
+            await page.keyboard.press('Escape');
+            await expect(dialog).toHaveCount(0);
+            await expect(full).toBeFocused();
+            await expect.poll(async () => (await plot.boundingBox())!.height).toBe(inline);
+            expect(await canvas.evaluate((el) => el.isConnected)).toBe(true);
+            await full.click();
+            await host.getByRole('button', { name: 'Return to poster' }).click();
+            await expect(activate).toBeVisible();
+            await expect(dialog).toHaveCount(0);
+            await activate.click();
+            await expect(plot).toHaveAttribute('data-plotly-status', 'ready');
+            await full.click();
+            await dialog.getByRole('button', { name: 'Show in Results' }).click();
+            await expect(dialog).toHaveCount(0);
+            const dock = page.locator('.nuke-notebook-results-widget');
+            await expect(dock).toBeVisible();
+            await expect(dock.locator('.nuke-notebook-output-item')).toContainText('3D figure · 1 part');
+            await host.getByRole('button', { name: 'Return to poster' }).click();
+            await page.setViewportSize({ width: 680, height: 660 });
+            const actions = root.getByRole('button', { name: 'Cell actions', exact: true });
+            await actions.click({ timeout: 10000 });
+            const menu = root.locator('.nuke-notebook-workbench-cell-menu-popup');
+            await expect(menu).toBeVisible();
+            const bounds = await menu.evaluate((el) => {
+                const editor = el.closest('.theia-notebook-main-container')!.getBoundingClientRect();
+                const popup = el.getBoundingClientRect();
+                return {
+                    left: popup.left - editor.left,
+                    right: editor.right - popup.right,
+                    top: popup.top - editor.top,
+                    bottom: editor.bottom - popup.bottom,
+                    hit: el.contains(document.elementFromPoint(popup.right - 10, popup.top + 15))
+                };
+            });
+            expect(Math.min(bounds.left, bounds.right, bounds.top, bounds.bottom)).toBeGreaterThanOrEqual(7);
+            expect(bounds.hit).toBe(true);
+            await captureEvidenceScreenshot(page, testInfo, 'workbench-cell-menu-results');
+            await page.keyboard.press('End');
+            await expect(menu.locator('[role^=menuitem]').last()).toBeFocused();
+            await expect(menu.locator('[role^=menuitem]').last()).toBeInViewport();
+            await page.keyboard.press('Escape');
+            await expect(actions).toBeFocused();
+            annotateBaselineNoise(testInfo, assertCleanWorkbenchErrors(errors, [app]));
+            completed = true;
+        } catch (error) {
+            if (error instanceof NotebookHarnessPrerequisiteError) {
+                skipped = true;
+                test.skip(true, error.message);
+                return;
+            }
+            throw error;
+        } finally {
+            await finalizeWorkbenchResources(testInfo, errors, [launcher], [], !completed && !skipped);
+        }
+    });
+
     test('Markdown formatting previews source edits, native scrolling and cell actions keep their geometry', async ({ page }, testInfo) => {
         test.setTimeout(150_000);
         let launcher: NotebookLauncher | undefined;
@@ -737,7 +1003,24 @@ test.describe('notebook workbench integrated redesign', () => {
             await expect(page.getByRole('tooltip', { name: 'Bold' })).toBeVisible();
             await panel.locator('.monaco-editor').click();
             await page.keyboard.press('ControlOrMeta+a');
+            await page.keyboard.press('Backspace');
+            await panel.getByRole('button', { name: 'Markdown preview' }).click();
+            await expect(panel.locator('.nuke-md-preview')).toHaveCount(0);
+            const sourceInsets = () =>
+                panel.evaluate((el) => {
+                    const panes = el.querySelector('.nuke-md-panes')!.getBoundingClientRect();
+                    // Measure the caret viewport. Monaco's outer box also includes theme padding.
+                    const editor = el.querySelector('.monaco-editor .overflow-guard')!.getBoundingClientRect();
+                    const top = editor.top - panes.top;
+                    const bottom = panes.bottom - editor.bottom;
+                    return top >= 7 && Math.abs(bottom - top) <= 1 && editor.width >= panes.width - 26 && editor.right <= panes.right - 7;
+                });
+            await expect.poll(sourceInsets).toBe(true);
+            await panel.locator('.monaco-editor').click();
             await page.keyboard.type('Study data');
+            await expect.poll(sourceInsets).toBe(true);
+            await panel.getByRole('button', { name: 'Markdown preview' }).click();
+            await panel.locator('.monaco-editor').click();
             await page.keyboard.press('ControlOrMeta+a');
             await bold.click();
             await expect(panel.locator('.nuke-md-preview strong')).toHaveText('Study data');
@@ -770,6 +1053,7 @@ test.describe('notebook workbench integrated redesign', () => {
             await captureEvidenceScreenshot(page, testInfo, 'workbench-equations');
             await panel.getByRole('button', { name: 'Markdown preview' }).click();
             await expect(panel.locator('.nuke-md-preview')).toHaveCount(0);
+            await expect.poll(sourceInsets).toBe(true);
             await panel.getByRole('button', { name: 'Markdown preview' }).click();
             await page.setViewportSize({ width: 520, height: 800 });
             await expect

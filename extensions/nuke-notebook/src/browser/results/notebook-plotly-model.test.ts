@@ -36,6 +36,7 @@ import {
     safePlotlyConfig
 } from './notebook-plotly-model';
 import type { NormalizedPlotlyFigure } from './notebook-plotly-model';
+import { cadQueryMesh } from './notebook-cadquery-mesh';
 
 function typedArrayBase64(values: number[], dtype: 'f8' | 'f4' | 'i1' | 'i2' | 'i4' | 'u1' | 'u2' | 'u4', bigEndian = false): string {
     const sizes: Record<string, number> = { f8: 8, f4: 4, i1: 1, i2: 2, i4: 4, u1: 1, u2: 2, u4: 4 };
@@ -912,6 +913,30 @@ describe('Plotly normalization: real Express and graph_objects shapes', () => {
         );
         expectFail({ data: [{ type: 'scatter', x: [1], y: [1], error_y: { type: 'data', array: [-1] } }] }, 'negative');
         expectFail({ data: [{ type: 'scatter', x: [1], y: [1], error_y: { type: 'percent', value: 5, array: [1] } }] }, 'only valid');
+    });
+
+    it('joins validated CadQuery parts with local index offsets and sRGB colors only for native solid meshes', () => {
+        const red = {
+            type: 'mesh3d',
+            name: 'Part 1',
+            color: '#ff0000',
+            x: [0, 1, 0],
+            y: [0, 0, 1],
+            z: [0, 0, 0],
+            i: [0],
+            j: [1],
+            k: [2]
+        };
+        const blue = { ...red, name: 'Part 2', color: '#0000ff', z: [2, 2, 2] };
+        const layout = { title: { text: 'CadQuery' }, scene: { aspectmode: 'data' } };
+        const mesh = cadQueryMesh(expectOk({ data: [red, blue], layout }));
+        expect(mesh?.indices).toEqual(Uint32Array.of(0, 1, 2, 3, 4, 5));
+        expect(mesh?.bounds.max).toEqual([1, 1, 2]);
+        expect(mesh?.vertexColors).toEqual(Uint8Array.of(255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 255));
+        expect(cadQueryMesh(expectOk({ data: [red] }))).toBeUndefined();
+        for (const other of [{ visible: false }, { opacity: 0.2 }, { color: 'green' }, { intensity: [1, 2, 3] }]) {
+            expect(cadQueryMesh(expectOk({ data: [red, { ...blue, ...other }], layout }))).toBeUndefined();
+        }
     });
 
     it('normalizes 3D scatter, surface and mesh3d with static bounded scenes', () => {

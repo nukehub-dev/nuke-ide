@@ -59,6 +59,8 @@ export interface NormalizedMeshField {
 }
 
 export interface NormalizedMesh {
+    /** Derived from validated solid-color traces only, never read from mesh JSON. */
+    readonly vertexColors?: Uint8Array;
     readonly schemaVersion: typeof NUKE_MESH_SCHEMA_VERSION;
     readonly positions: Float32Array;
     readonly indices: Uint32Array;

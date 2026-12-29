@@ -43,6 +43,8 @@ import { AnimationPlaybackController, type AnimationSpeed } from './notebook-ani
 import type { NormalizedPlotlyFigure, NormalizedPlotlyFrame, NormalizedPlotlyTrace } from './notebook-plotly-model';
 import { NotebookPlotlyView, type NotebookPlotlyViewApi, type PlotlyViewStatus } from './notebook-plotly-view';
 import { NotebookImageView } from './notebook-image-viewer';
+import { cadQueryMesh } from './notebook-cadquery-mesh';
+import { NotebookMeshView } from './notebook-mesh-view';
 import './notebook-plotly-host.css';
 
 export interface NotebookPlotlyHostProps {
@@ -232,6 +234,7 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
     const slotRef = React.useRef<NotebookSceneSlot | undefined>(undefined);
     const rafRef = React.useRef<number | undefined>(undefined);
     const rootRef = React.useRef<HTMLDivElement>(null);
+    const inlineHeight = React.useRef(0);
     const maximizeTriggerRef = React.useRef<HTMLElement | null>(null);
     const revisionKey = `${identityKey ?? figure.revision}:${figure.revision}`;
     const onNoticeRef = React.useRef(onNotice);
@@ -357,6 +360,7 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
         }
         maximizeTriggerRef.current =
             typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        inlineHeight.current = rootRef.current?.getBoundingClientRect().height ?? 0;
         setMaximized(true);
     }, [closeMaximized, maximized]);
 
@@ -364,6 +368,23 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
         enabled: maximized,
         onEscape: closeMaximized
     });
+
+    // Promote the existing plot to the browser's top layer. Reparenting a React
+    // portal here would rebuild the WebGL scene and discard the user's camera.
+    React.useLayoutEffect(() => {
+        const host = maximizedDialogRef.current;
+        if (!maximized || !host?.showPopover || !host.isConnected) {
+            return;
+        }
+        host.setAttribute('popover', 'manual');
+        host.showPopover();
+        return () => {
+            if (host.matches(':popover-open')) {
+                host.hidePopover();
+            }
+            host.removeAttribute('popover');
+        };
+    }, [maximized, maximizedDialogRef]);
 
     // Frame playback loop (monotonic time; explicit gesture only).
     React.useEffect(() => {
@@ -431,13 +452,16 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
     }, [figure.is3d, requiresActivation, sceneOwnerKey, sceneRegistry]);
 
     const returnToPoster = React.useCallback(() => {
+        if (maximized) {
+            closeMaximized();
+        }
         timeline?.controller.pause();
         apiRef.current?.purge();
         apiRef.current = undefined;
         releaseSlot();
         setActivated(false);
         setStatus('loading');
-    }, [releaseSlot, timeline]);
+    }, [closeMaximized, maximized, releaseSlot, timeline]);
 
     const exportPng = React.useCallback(async () => {
         const api = apiRef.current;
@@ -512,7 +536,9 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
     const titleText = title ?? figure.title ?? 'Plotly figure';
     const kindLabel = figure.is3d ? '3D Plotly figure' : hasFrames ? `Plotly animation · ${frames.length} frames` : 'Plotly figure';
 
-    const body = (
+    const hasProvider = sceneRegistry?.hasProvider;
+    const mesh = React.useMemo(() => (hasProvider ? cadQueryMesh(figure) : undefined), [figure, hasProvider]);
+    const renderBody = (openVisualizer?: () => void) => (
         <div
             className={[
                 'nuke-notebook-plotly-host',
@@ -532,6 +558,14 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
                     <span className="nuke-notebook-plotly-host-kind">{kindLabel}</span>
                 </div>
                 <div className="nuke-notebook-plotly-host-actions" role="group" aria-label="Plotly view actions">
+                    {openVisualizer && (
+                        <PlotlyActionButton
+                            label="View with Visualizer"
+                            tooltip="Inspect the mesh here with Nuke Visualizer’s camera presets"
+                            icon="codicon codicon-package"
+                            onClick={openVisualizer}
+                        />
+                    )}
                     {requiresActivation && !activated && (
                         <PlotlyActionButton
                             label={figure.is3d ? 'Interact in 3D' : 'Interact'}
@@ -602,8 +636,14 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
                         <PlotlyActionButton
                             label="Show in Results"
                             tooltip="Show in Results"
-                            icon="codicon codicon-graph-line"
-                            onClick={onShowInResults}
+                            icon="codicon codicon-nuke-notebook-results"
+                            onClick={() => {
+                                if (maximized) {
+                                    maximizeTriggerRef.current = null;
+                                    setMaximized(false);
+                                }
+                                onShowInResults();
+                            }}
                         />
                     )}
                 </div>
@@ -818,13 +858,29 @@ export const NotebookPlotlyHost: React.FC<NotebookPlotlyHostProps> = ({
 
     const isMaximized = maximized && typeof document !== 'undefined' && !!document.body;
     return (
-        <div
-            ref={isMaximized ? maximizedDialogRef : undefined}
-            className={isMaximized ? 'nuke-notebook-plotly-maximized-backdrop' : 'nuke-notebook-plotly-host-frame'}
-            {...(isMaximized ? { role: 'dialog', 'aria-modal': true, 'aria-label': `${titleText} full view` } : {})}
-        >
-            {body}
-        </div>
+        <>
+            {isMaximized && <div aria-hidden="true" style={{ height: inlineHeight.current }} />}
+            <div
+                ref={isMaximized ? maximizedDialogRef : undefined}
+                className={isMaximized ? 'nuke-notebook-plotly-maximized-backdrop' : 'nuke-notebook-plotly-host-frame'}
+                {...(isMaximized ? { role: 'dialog', 'aria-modal': true, 'aria-label': `${titleText} full view` } : {})}
+            >
+                {mesh && !activated && !maximized ? (
+                    <NotebookMeshView
+                        mesh={mesh}
+                        identityKey={revisionKey}
+                        title="CadQuery · Visualizer"
+                        registry={sceneRegistry}
+                        ownerKey={sceneOwnerKey}
+                        onNotice={onNotice}
+                        filenameBase={filenameBase}
+                        renderPoster={renderBody}
+                    />
+                ) : (
+                    renderBody()
+                )}
+            </div>
+        </>
     );
 };
 
