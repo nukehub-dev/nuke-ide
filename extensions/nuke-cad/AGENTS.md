@@ -194,7 +194,7 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   `ViewCube`/`ViewBadge` below the toolbar, theme-adaptive colors), worker-parsed
   tessellation with content-keyed reuse that rebuilds invalidate, single-authority
   shading, visual-only section, measure (distance/angle/radius + pinnable `measurements`
-  block), saved named views (`views` block + camera API), per-solid explode, hidden-set picking filters,
+  block), saved named views (`views` block + camera API), grouped explode, hidden-set picking filters,
   overlapping-face Select Other (context-menu candidate popover + Alt+click cycling), and a
   display-only world-origin triad with a master `nukeCad.showOriginAxes` switch plus per-axis
   `nukeCad.showOriginX/Y/Z` visibility (Model Outline Origin section; only rendered with a loaded model).
@@ -212,7 +212,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   linework/results via `CadDocumentStore.documentEpoch` before refreshing the new document.
 - Ribbon captions open section menus. Fit the action row to the available pane width,
   keeping captions readable at every density. See `docs/dev/viewport-outline.md`.
-- Explode groups solids by instance/body and separates centered shells vertically.
+- Explode keeps instances and bodies together. Cache a bounds-checked full spread per direction and scale it with the slider.
+  Measurement annotations follow both factor and direction. See `docs/dev/viewport-outline.md`.
 - Empty assemblies start compact. Keep Add Instance visible and respect manual expansion within a document.
   See `docs/dev/viewport-outline.md`.
 - Per-body appearance overrides (`BodyDef.appearance`: `color` `#rrggbb` + `opacity` 0–1,
@@ -321,7 +322,7 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   Tessellation solids carry optional topological `vertices` (flat XYZ, 1-based local ids; `BUILDER_VERSION = 3`);
   legacy payloads disable Vertex with a reason. See `docs/dev/viewport-outline.md` and `docs/dev/backend-pipeline.md`.
 - Exploded-view measurements are policy-driven (`explode-measure.ts`): a viewport-only capture-factor map classifies
-  assembled vs exploded readings, warns with **Reset Explode**, clears pending picks on factor change and blocks
+  assembled vs exploded readings, warns with **Reset Explode**, clears pending picks on view changes and blocks
   pinning temporary exploded readings; saved measurement coordinates are untouched. See `docs/dev/viewport-outline.md`.
 - Record recent models only on accepted opens and saves. Claim the shared open generation before resolving a row,
   keep other rows available until acceptance, and confirm Python scripts on every attempt, including Retry.

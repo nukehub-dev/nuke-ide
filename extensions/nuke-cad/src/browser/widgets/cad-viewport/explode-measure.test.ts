@@ -70,30 +70,30 @@ describe('explode factor normalization', () => {
 
 describe('capture map helpers', () => {
     it('records captures immutably and clamps the factor', () => {
-        const empty = new Map<string, number>();
+        const empty = new Map();
         const next = withExplodeCapture(empty, 'm1', 0.5);
         expect(empty.has('m1')).toBe(false);
-        expect(next.get('m1')).toBe(0.5);
-        expect(withExplodeCapture(empty, 'm2', 7).get('m2')).toBe(1);
+        expect(next.get('m1')?.factor).toBe(0.5);
+        expect(withExplodeCapture(empty, 'm2', 7).get('m2')?.factor).toBe(1);
     });
     it('seeds assembled captures without overwriting live ones', () => {
         const captures = withExplodeCapture(new Map(), 'live', 0.8);
         const seeded = withAssembledCaptures(captures, ['live', 'saved']);
-        expect(seeded.get('live')).toBe(0.8);
-        expect(seeded.get('saved')).toBe(0);
+        expect(seeded.get('live')?.factor).toBe(0.8);
+        expect(seeded.get('saved')?.factor).toBe(0);
         expect(captures.has('saved')).toBe(false);
     });
     it('removes and prunes captures for deleted readings', () => {
         const captures = new Map([
-            ['a', 0],
-            ['b', 0.5],
-            ['c', 1]
+            ['a', { factor: 0 }],
+            ['b', { factor: 0.5 }],
+            ['c', { factor: 1 }]
         ]);
         expect(withoutExplodeCapture(captures, 'b').has('b')).toBe(false);
         expect(pruneExplodeCaptures(captures, ['a', 'c'])).toEqual(
             new Map([
-                ['a', 0],
-                ['c', 1]
+                ['a', { factor: 0 }],
+                ['c', { factor: 1 }]
             ])
         );
     });
@@ -130,6 +130,14 @@ describe('classification and pinning', () => {
         // An exploded reading never becomes pinnable just by returning to 0%.
         expect(canPinMeasurement(withExplodeCapture(captures, 'at-zero-now', 0), 'at-zero-now')).toBe(true);
         expect(canPinMeasurement(captures, 'exploded')).toBe(false);
+    });
+    it('restores an annotation only on the captured axis, except at zero', () => {
+        const x = withExplodeCapture(captures, 'm', 1, [1, 0, 0]);
+        expect(isMeasurementAnnotationVisible(x, 'm', 1, [1, 0, 0])).toBe(true);
+        expect(isMeasurementAnnotationVisible(x, 'm', 1, [0, 1, 0])).toBe(false);
+        expect(isMeasurementAnnotationVisible(x, 'm', 1)).toBe(false);
+        expect(isMeasurementAnnotationVisible(x, 'saved', 0, [0, 1, 0])).toBe(true);
+        expect(classifyMeasurementExplode(x, 'm', 1).canPin).toBe(false);
     });
     it('shows canvas annotations only at the capture factor', () => {
         expect(isMeasurementAnnotationVisible(captures, 'saved', 0)).toBe(true);
@@ -170,7 +178,7 @@ describe('warning and transitions', () => {
         expect(EXPLODE_MEASURE_VIEW_CHANGED_TEXT).toBe('View changed. Pick the first point again.');
     });
     it('covers the 0 -> 50 -> 100 -> 0 slider journey', () => {
-        let captures = withExplodeCapture(new Map<string, number>(), 'pinned', 0);
+        let captures = withExplodeCapture(new Map(), 'pinned', 0);
         expect(isMeasurementAnnotationVisible(captures, 'pinned', 0.5)).toBe(false);
         captures = withExplodeCapture(captures, 'temporary', 0.5);
         // Mid-angle slider move at 100% clears pending and hides the 50% annotation.

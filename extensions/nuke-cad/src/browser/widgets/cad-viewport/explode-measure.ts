@@ -38,12 +38,12 @@
  * multi-point picks so points from two transforms never combine. Factors
  * are compared with the renderer's own normalization
  * ({@link clampExplodeFactor} plus `EXPLODE_EPSILON` equality), so a slider
- * return to the same percentage counts as the same factor.
+ * return to the same percentage and direction restores a reading.
  *
  * @module nuke-cad/browser/widgets/cad-viewport
  */
 
-import { clampExplodeFactor, EXPLODE_EPSILON } from './explode-view';
+import { clampExplodeFactor, EXPLODE_EPSILON, explodeDirectionLabel, sameExplodeDirection, type ExplodeDirection } from './explode-view';
 
 /** Factor equality epsilon, shared with the explode renderer's degenerate-direction epsilon. */
 export const EXPLODE_MEASURE_EPSILON = EXPLODE_EPSILON;
@@ -64,8 +64,12 @@ export const EXPLODE_MEASURE_PIN_DISABLED_REASON =
 /** Status text after pending picks are cleared by an explode change. */
 export const EXPLODE_MEASURE_VIEW_CHANGED_TEXT = 'View changed. Pick the first point again.';
 
-/** Measurement id → normalized explode factor at capture. Session state only; never serialized. */
-export type ExplodeCaptureFactors = ReadonlyMap<string, number>;
+/** Normalized spread and direction at capture. Session state only; never serialized. */
+interface ExplodeCapture {
+    readonly factor: number;
+    readonly direction?: ExplodeDirection;
+}
+export type ExplodeCaptureFactors = ReadonlyMap<string, ExplodeCapture>;
 
 /** Whether a reading was captured assembled (factor 0) or in an exploded view. */
 export type MeasurementExplodeState = 'assembled' | 'exploded';
@@ -95,9 +99,14 @@ export function formatExplodePercent(factor: number): string {
  * the input is never mutated. Call this for every newly completed 3D
  * reading with the slider factor at capture time.
  */
-export function withExplodeCapture(captures: ExplodeCaptureFactors, id: string, factor: number): Map<string, number> {
+export function withExplodeCapture(
+    captures: ExplodeCaptureFactors,
+    id: string,
+    factor: number,
+    direction?: ExplodeDirection
+): Map<string, ExplodeCapture> {
     const next = new Map(captures);
-    next.set(id, normalizeExplodeFactor(factor));
+    next.set(id, { factor: normalizeExplodeFactor(factor), direction });
     return next;
 }
 
@@ -105,27 +114,27 @@ export function withExplodeCapture(captures: ExplodeCaptureFactors, id: string, 
  * Seed capture factor 0 for readings restored from the saved block.
  * Existing entries win, so a restored id never overwrites a live capture.
  */
-export function withAssembledCaptures(captures: ExplodeCaptureFactors, ids: Iterable<string>): Map<string, number> {
+export function withAssembledCaptures(captures: ExplodeCaptureFactors, ids: Iterable<string>): Map<string, ExplodeCapture> {
     const next = new Map(captures);
     for (const id of ids) {
         if (!next.has(id)) {
-            next.set(id, 0);
+            next.set(id, { factor: 0 });
         }
     }
     return next;
 }
 
 /** Drop one reading's capture entry (delete/clear paths). Returns a new map. */
-export function withoutExplodeCapture(captures: ExplodeCaptureFactors, id: string): Map<string, number> {
+export function withoutExplodeCapture(captures: ExplodeCaptureFactors, id: string): Map<string, ExplodeCapture> {
     const next = new Map(captures);
     next.delete(id);
     return next;
 }
 
 /** Keep only the captures of still-live reading ids. Returns a new map. */
-export function pruneExplodeCaptures(captures: ExplodeCaptureFactors, liveIds: Iterable<string>): Map<string, number> {
+export function pruneExplodeCaptures(captures: ExplodeCaptureFactors, liveIds: Iterable<string>): Map<string, ExplodeCapture> {
     const live = new Set(liveIds);
-    const next = new Map<string, number>();
+    const next = new Map<string, ExplodeCapture>();
     for (const [id, factor] of captures) {
         if (live.has(id)) {
             next.set(id, factor);
@@ -159,25 +168,28 @@ export interface ExplodeMeasurementClassification {
 export function classifyMeasurementExplode(
     captures: ExplodeCaptureFactors,
     id: string,
-    currentFactor: number
+    currentFactor: number,
+    direction?: ExplodeDirection
 ): ExplodeMeasurementClassification {
-    const captureFactor = normalizeExplodeFactor(captures.get(id) ?? 0);
+    const captureFactor = normalizeExplodeFactor(captures.get(id)?.factor ?? 0);
     const exploded = isExplodedFactor(captureFactor);
+    const axis = captures.get(id)?.direction;
+    const suffix = axis ? ', ' + explodeDirectionLabel(axis) : '';
     return {
         state: exploded ? 'exploded' : 'assembled',
         captureFactor,
-        matchesCurrentFactor: explodeFactorsEqual(captureFactor, currentFactor),
+        matchesCurrentFactor: isMeasurementAnnotationVisible(captures, id, currentFactor, direction),
         canPin: !exploded,
         displayText: exploded ? EXPLODE_MEASURE_EXPLODED_LABEL : EXPLODE_MEASURE_ASSEMBLED_LABEL,
         detailText: exploded
-            ? `${EXPLODE_MEASURE_EXPLODED_LABEL} (${formatExplodePercent(captureFactor)})`
+            ? `${EXPLODE_MEASURE_EXPLODED_LABEL} (${formatExplodePercent(captureFactor)}${suffix})`
             : EXPLODE_MEASURE_ASSEMBLED_LABEL
     };
 }
 
 /** True when a reading may pin: assembled captures only, never exploded-view readings. */
 export function canPinMeasurement(captures: ExplodeCaptureFactors, id: string): boolean {
-    return !isExplodedFactor(captures.get(id) ?? 0);
+    return !isExplodedFactor(captures.get(id)?.factor ?? 0);
 }
 
 /** Disabled-pin reason for an exploded reading; undefined when pinning is allowed. */
@@ -188,12 +200,21 @@ export function explodePinDisabledReason(captures: ExplodeCaptureFactors, id: st
 /**
  * Canvas annotation visibility: a reading's segments/labels track the
  * positions they were measured at, so they render only while the slider
- * sits at the capture factor. List rows stay visible at every factor (with
+ * sits at the capture factor and direction. List rows stay visible at every factor (with
  * their display caption); only the canvas annotation is suppressed at a
  * different factor.
  */
-export function isMeasurementAnnotationVisible(captures: ExplodeCaptureFactors, id: string, currentFactor: number): boolean {
-    return explodeFactorsEqual(captures.get(id) ?? 0, currentFactor);
+export function isMeasurementAnnotationVisible(
+    captures: ExplodeCaptureFactors,
+    id: string,
+    currentFactor: number,
+    direction?: ExplodeDirection
+): boolean {
+    const capture = captures.get(id);
+    return (
+        explodeFactorsEqual(capture?.factor ?? 0, currentFactor) &&
+        (!isExplodedFactor(currentFactor) || sameExplodeDirection(capture?.direction, direction))
+    );
 }
 
 /** True when the exploded warning should show: factor above zero with visible readings or the tool open. */

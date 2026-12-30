@@ -118,6 +118,7 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-cad: Saves, model opens and template creation preserve edits made while those operations are in progress.
 - nuke-cad: Recovery keeps the latest draft when an older copy is saved or discarded.
 - nuke-cad: Headless FESTIM and region selection commands report errors without opening dialogs. Escape closes the repair menu.
+- nuke-cad: Explode separates nested bodies at 100% and lets you choose an axis or a custom direction.
 - nuke-cad: Large STEP files open with a more suitable display tolerance. Interrupted builds explain possible memory pressure.
 - nuke-core: Conda and uv package installs use the chosen interpreter even when the workspace uses another environment.
 - nuke-core: Python package checks keep the IDE responsive at startup and preserve your selected environment.

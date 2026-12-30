@@ -4662,6 +4662,30 @@
     width: 90px;
 }
 
+.cad-viewport-explode-picker {
+    gap: 8px;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.cad-viewport-explode-picker .cad-viewport-section-row {
+    display: flex;
+    gap: 8px;
+}
+
+.cad-viewport-explode-picker .cad-viewport-section-axis {
+    flex: 1;
+    font-size: inherit;
+}
+
+.cad-viewport-explode-picker input {
+    width: 56px;
+    margin-left: 4px;
+    padding: 3px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    border: 1px solid var(--theia-input-border, var(--theia-panel-border));
+}
+
 .cad-viewport-explode-label,
 .cad-viewport-explode-value {
     min-width: 30px;

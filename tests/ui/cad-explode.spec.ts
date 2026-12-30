@@ -33,6 +33,7 @@ test('explode slider displaces solids and reassembles at zero', async ({ page })
     // would otherwise make the pixel comparison flaky; drop both before the
     // first capture and blur after the reassembly.
     await dismissNotifications(page);
+    await page.mouse.move(5, 5);
     await page.waitForTimeout(250);
 
     // Drive the real slider with the keyboard: End = 100%. Solids move, so
@@ -44,6 +45,25 @@ test('explode slider displaces solids and reassembles at zero', async ({ page })
     await page.waitForTimeout(250);
     const exploded = await viewport.screenshot();
     expect(exploded.equals(before), 'exploded view must re-render the canvas').toBe(false);
+
+    const picker = viewport.getByRole('form', { name: 'Explode direction' });
+    const direction = (name: string) => viewport.getByRole('button', { name: `Explode direction: ${name}` });
+    await direction('Auto').click();
+    for (const name of ['X', 'Y', 'Z']) {
+        await picker.getByRole('button', { name, exact: true }).click();
+        await expect(slider).toHaveValue('100');
+        await direction(name).click();
+    }
+    const apply = picker.getByRole('button', { name: 'Apply vector' });
+    await picker.getByRole('spinbutton', { name: 'Z' }).fill('0');
+    await expect(apply).toBeDisabled();
+    await picker.getByRole('spinbutton', { name: 'X' }).fill('1');
+    await picker.getByRole('spinbutton', { name: 'Y' }).fill('-2');
+    await apply.click();
+    await direction('Custom').click();
+    await picker.getByRole('button', { name: 'Auto' }).click();
+    await page.mouse.move(5, 5);
+    await slider.focus();
 
     // Back to zero (Home): the assembled model renders identically again.
     await page.keyboard.press('Home');

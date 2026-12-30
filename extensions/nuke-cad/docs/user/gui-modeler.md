@@ -319,9 +319,9 @@ it opens it in the CAD viewport by default.
   measurements use their original positions, with **Reset Explode** beside the
   warning and in the Measurements panel. Readings taken while exploded keep
   the exploded-view label and original explode percentage, are hidden on canvas
-  at a different factor, and cannot be pinned; moving the slider during a
-  multi-point pick clears the pending points and asks you to pick the first
-  point again. Label and popover values follow the
+  at a different percentage or direction, and cannot be pinned. Changing the
+  spread during a multi-point pick clears the pending points and asks you
+  to pick the first point again. Label and popover values follow the
   Model Outline's **Document** section **Precision** row (default 2 length /
   1 angle decimal place, trimmed).
 - **Section plane** (bottom bar): slices the model open along an X,
@@ -337,20 +337,21 @@ it opens it in the CAD viewport by default.
   to exit. The shading and section popovers share one slot: opening one
   closes the other, and picking a mode, pressing `Esc`, or clicking the
   canvas closes it.
-- **Explode view** (bottom bar): the **Explode** slider (0–100%)
-  moves every solid away from the model center along the direction to its
-  own centroid, so a fused multi-part body (for example a circular pattern)
-  separates into its solids — faces and edge lines move together. Travel is
-  capped at 0.35× the model diagonal at 100% so large assemblies stay
-  framed; press `F` to refit while exploded. Explode is
-  a viewport-only transform: it is never saved into the document, resets to
-  0 when the model reloads or rebuilds, and picking keeps working on
-  displaced solids. Measurements already on screen keep their original
-  world positions — they are **not** re-anchored to moved solids — so set
-  the slider back to 0 before reading measurements taken on the assembled
-  model. Use **Reset Explode** on the warning strip, in the Measurements panel
-  or in the context menu to return to the assembled view; measurements and
-  their values are preserved.
+- **Explode view** (bottom bar) spreads assembly instances or bodies apart.
+  Solids in the same instance or body move together with their edges. Solids
+  without either assignment move individually.
+  - Drag the slider to **100%** for full separation. **Auto** keeps a radial
+    arrangement where possible and makes room for overlapping layers. Press
+    `F` to refit and rotate the view if one body obscures another.
+  - Open **Explode** beside the slider to choose **Auto**, **X**, **Y** or
+    **Z**. For another direction, enter three components under **Custom vector**
+    and choose **Apply vector**. At least one component must be nonzero.
+  - Return the slider to **0%** to reassemble the model. Explode is
+    a viewport-only transform. Reloading or rebuilding restores **Auto**
+    at **0%**. Picking follows displaced solids. Return to **0%** to see
+    measurements made on the assembled model. **Reset Explode** also
+    reassembles the model from the warning strip, the Measurements panel
+    or the context menu. It preserves every reading.
 - **Canvas background** (`nukeCad.viewportBackground` setting): `theme`
   (default, follows the active Theia theme), `dark`, `light`, or `gradient`.
 - **Origin axes** (Model Outline → **Origin**): the viewport draws the
