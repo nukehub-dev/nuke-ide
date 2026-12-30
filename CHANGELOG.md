@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-NukeIDE now includes Notebook Workbench and Nuke Python. Run standard `.ipynb` notebooks locally, inspect images, Plotly figures,
-tables, animations and 3D meshes, and opt into supported live widgets. CAD adds guided sketching, feature previews and local recovery.
+## [0.5.0] - 2026-12-30
+
+NukeIDE 0.5.0 introduces native Notebook Workbench and Nuke Python with scientific rendering and opt-in live widgets, plus
+CAD guided sketching, local recovery, CadQuery previews and directed explode views.
 
 **Upgrading from 0.4.0**
 
@@ -85,6 +87,7 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-cad: Section cuts limit picking, box selection and measurement to visible geometry.
 - nuke-cad: Exit Isolation restores the previous visibility settings. Show All clears isolation.
 - nuke-cad: Exploded measurements are temporary and cannot be pinned. Reset Explode restores normal measurements.
+- nuke-cad: Explode separates crowded and nested bodies at 100% and adds Auto, X, Y, Z and custom direction choices.
 - nuke-cad: Switching models or closing a viewport prompts you to resolve unsaved work and active edits.
 - nuke-core: Plugin downloads verify built-ins before replacement and leave running IDE sessions and private projects untouched.
 - nuke-core: Nuke Tools places Notebook and Python after NukeAI and explains prerequisites on unavailable workflow rows.
@@ -118,7 +121,6 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-cad: Saves, model opens and template creation preserve edits made while those operations are in progress.
 - nuke-cad: Recovery keeps the latest draft when an older copy is saved or discarded.
 - nuke-cad: Headless FESTIM and region selection commands report errors without opening dialogs. Escape closes the repair menu.
-- nuke-cad: Explode separates nested bodies at 100% and lets you choose an axis or a custom direction.
 - nuke-cad: Large STEP files open with a more suitable display tolerance. Interrupted builds explain possible memory pressure.
 - nuke-core: Conda and uv package installs use the chosen interpreter even when the workspace uses another environment.
 - nuke-core: Python package checks keep the IDE responsive at startup and preserve your selected environment.

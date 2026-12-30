@@ -625,7 +625,7 @@ export class PythonLanguageServerService {
                     'initialize',
                     {
                         processId: process.pid,
-                        clientInfo: { name: 'Nuke Python', version: '0.4.0' },
+                        clientInfo: { name: 'Nuke Python', version: '0.5.0' },
                         rootUri: folderUri,
                         workspaceFolders,
                         capabilities: {
