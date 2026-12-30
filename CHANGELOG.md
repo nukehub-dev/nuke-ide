@@ -107,6 +107,7 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - festim-studio: FESTIM dashboard empty-state actions keep accessible names and tooltips when compact labels are hidden.
 - nuke-ai: Bundled desktop skills load without triggering a misleading large-workspace warning.
 - nuke-cad: Editing a feature preserves existing body names. Rejected features leave no temporary body or undo entry.
+- nuke-cad: New Document stays available with an open model and confirms before replacing unsaved or active work.
 - nuke-cad: Recent models include new templates and examples. A delayed open can no longer replace a newer selection.
 - nuke-cad: Retrying a recent Python model asks for confirmation again. Removing a pending entry cancels its open.
 - nuke-cad: Clearing recent commands also clears Repeat. Cancelling the file picker lets an existing model load finish.
@@ -134,6 +135,8 @@ tables, animations and 3D meshes, and opt into supported live widgets. CAD adds 
 - nuke-notebook: New notebooks stay untitled until saved. Save As protects newer edits and detects competing file changes.
 - nuke-notebook: Save As identifies recovery copies when a conflict prevents restoring the original file.
 - nuke-notebook: Saved analysis cells keep their source information when you reopen a notebook in NukeIDE or JupyterLab.
+- nuke-notebook: Opening the Notebook Results dock renders existing outputs and pinned results immediately.
+- nuke-notebook: Results comparison charts stack the title above the y-axis label instead of overlapping it.
 - nuke-notebook: Duplicating a cell clears its outputs and count. Conversions that would lose attachments or outputs are blocked.
 - nuke-notebook: Reopening after discarding edits restores the saved file. Large notebooks respond faster during runs and scrolling.
 - nuke-notebook: Keyboard focus returns to the correct editor after closing a menu or pane, including in split views.

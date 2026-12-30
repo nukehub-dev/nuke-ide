@@ -1348,6 +1348,9 @@ export class NotebookResultsWidget extends ReactWidget {
             void this.resolveTrust();
         }
         this.refreshFromActiveNotebook();
+        // Render the React root on first open; the dock may be shown before any
+        // results-service event fires.
+        this.update();
     }
 
     protected async resolveTrust(): Promise<void> {

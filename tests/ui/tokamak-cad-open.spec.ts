@@ -441,7 +441,7 @@ test('Q shortcut bar opens in document mode and closes on Escape', async ({ page
     const shortcutBar = viewport.locator('.cad-shortcut-bar').first();
     await expect(shortcutBar).toBeVisible({ timeout: 10_000 });
     // Document-mode bar exposes feature creation actions (Pad is disabled without a sketch).
-    await expect(shortcutBar.locator('button .codicon-new-file').first()).toBeVisible();
+    await expect(shortcutBar.locator('button:has(.codicon-new-file)').first()).toBeEnabled();
     await expect(shortcutBar.locator('button .codicon-nuke-cad-sketch').first()).toBeVisible();
     const padButton = shortcutBar.locator('button:has(.codicon-nuke-cad-pad)').first();
     await expect(padButton).toBeDisabled();

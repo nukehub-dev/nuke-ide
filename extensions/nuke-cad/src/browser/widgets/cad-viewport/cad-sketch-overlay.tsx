@@ -7147,13 +7147,10 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
                     </button>
                 </Tooltip>
             )}
-            <Tooltip
-                content={documentStore.hasDocument ? `New Document: ${CAD_COMMAND_REASONS.documentOpen}` : 'New Document'}
-                position="bottom"
-            >
+            <Tooltip content="New Document" position="bottom">
                 <button
                     className="theia-button secondary cad-shortcut-bar-button"
-                    disabled={onNewDocument === undefined || documentStore.hasDocument}
+                    disabled={onNewDocument === undefined}
                     onClick={() => execute(() => onNewDocument?.())}
                 >
                     <span className="codicon codicon-new-file" />
