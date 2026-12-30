@@ -100,7 +100,8 @@ test('exploded-view readings warn, stay temporary, cannot pin, clear mid-pick an
     const save = toolbar.getByRole('button', { name: /^Save Document/ }).first();
     await expect(save).toBeEnabled();
     await save.click();
-    await expect.poll(() => savedDocument(target).measurements?.length ?? 0, { timeout: 30_000 }).toBe(1);
+    // Retry parsing as well as the assertion while the save replaces the document.
+    await expect(() => expect(savedDocument(target).measurements).toHaveLength(1)).toPass({ timeout: 30_000 });
 
     // Explode to 50%: warning + reset, values unchanged, assembled overlay hidden.
     const slider = viewport.locator('.cad-viewport-explode input[type=range]').first();

@@ -305,10 +305,20 @@ import {
     type MeasureViewState
 } from './measure-tool';
 import { edgeRadius } from './radius-fit';
-import { clampExplodeFactor, planGroupedExplodeOffsets, type ExplodeGroupCentroid } from './explode-view';
+import {
+    clampExplodeFactor,
+    planGroupedExplodeOffsets,
+    collectExplodeGroups,
+    explodeDirectionLabel,
+    normalizeExplodeDirection,
+    sameExplodeDirection,
+    type ExplodeDirection,
+    type ExplodePoint3D
+} from './explode-view';
 import {
     EXPLODE_MEASURE_PIN_DISABLED_REASON,
     EXPLODE_MEASURE_WARNING,
+    EXPLODE_MEASURE_VIEW_CHANGED_TEXT,
     canPinMeasurement,
     classifyMeasurementExplode,
     explodeMeasureTransition,
@@ -6845,8 +6855,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const [controller, setController] = React.useState<SketchModeController | undefined>();
     const [shadingMode, setShadingMode] = React.useState<ShadingMode>('shaded');
     const [ghostOpacity, setGhostOpacity] = React.useState(DEFAULT_GHOST_OPACITY);
-    /** Single bottom-bar popover: the shading, section and select cards share one anchor slot. */
-    const [openPopover, setOpenPopover] = React.useState<'shading' | 'section' | 'select' | undefined>(undefined);
+    /** Single bottom-bar popover: the shading, section, explode and select cards share one anchor slot. */
+    const [openPopover, setOpenPopover] = React.useState<'shading' | 'section' | 'select' | 'explode' | undefined>(undefined);
     const [sectionAxis, setSectionAxis] = React.useState<SectionAxis>('z');
     const [sectionFlip, setSectionFlip] = React.useState(false);
     const [sectionFraction, setSectionFraction] = React.useState(DEFAULT_SECTION_FRACTION);
@@ -6859,6 +6869,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const [measureVertex, setMeasureVertex] = React.useState<MeasurePoint3D | undefined>();
     const [measureListOpen, setMeasureListOpen] = React.useState(false);
     const [explodeFactor, setExplodeFactor] = React.useState(0);
+    const [explodeDirection, setExplodeDirection] = React.useState<ExplodeDirection>();
+    const explodeDirectionRef = React.useRef<ExplodeDirection>(undefined);
+    explodeDirectionRef.current = explodeDirection;
     /** Viewport-only capture factors (measurement id → explode factor at capture); never serialized. */
     const [measureCaptures, setMeasureCaptures] = React.useState<ExplodeCaptureFactors>(() => new Map());
     const measureCapturesRef = React.useRef<ExplodeCaptureFactors>(measureCaptures);
@@ -6983,7 +6996,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         setViewportBackground?: (style: ViewportBackgroundStyle) => void;
         setNavigationStyle?: (style: NavigationStyle) => void;
         setSection?: (section?: SectionState) => void;
-        setExplodeFactor?: (factor: number) => void;
+        setExplodeFactor?: (factor: number, direction: ExplodeDirection) => void;
         setOriginAxes?: (axes: OriginAxesVisibility, suppressed?: boolean) => void;
         updateMeasureState?: (state: MeasureViewState) => void;
         setMeasurementDecimals?: (decimals: MeasurementDecimals) => void;
@@ -7087,6 +7100,16 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         [clearMeasurePendings]
     );
 
+    const changeExplodeDirection = (next: ExplodeDirection): void => {
+        setOpenPopover(undefined);
+        if (sameExplodeDirection(next, explodeDirection)) return;
+        if (explodeFactor > 0 && (measurePendingRef.current || measureVertexRef.current)) {
+            clearMeasurePendings();
+            setMeasureViewNotice(EXPLODE_MEASURE_VIEW_CHANGED_TEXT);
+        }
+        setExplodeDirection(next);
+    };
+
     // Read at click time without becoming a dependency of handleMeasurePoint:
     // the capture mode decides which lifecycle bucket a segment lands in.
     const sketchModeRef = React.useRef<MeasureKind>('model3d');
@@ -7116,7 +7139,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 if (Number.isFinite(measureAngle(a, b, point))) {
                     const angle = createMeasureAngle(nextMeasureId(), 'model3d', a, b, point);
                     setMeasurements((prev) => [...prev, angle]);
-                    setMeasureCaptures((prev) => withExplodeCapture(prev, angle.id, explodeFactorRef.current));
+                    setMeasureCaptures((prev) => withExplodeCapture(prev, angle.id, explodeFactorRef.current, explodeDirectionRef.current));
                 }
                 return;
             }
@@ -7130,7 +7153,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             const segment = createMeasureSegment(nextMeasureId(), sketchModeRef.current, pending, point);
             setMeasurements((prev) => [...prev, segment]);
             if (segment.kind === 'model3d') {
-                setMeasureCaptures((prev) => withExplodeCapture(prev, segment.id, explodeFactorRef.current));
+                setMeasureCaptures((prev) => withExplodeCapture(prev, segment.id, explodeFactorRef.current, explodeDirectionRef.current));
             }
         },
         [clearMeasurePendings]
@@ -7140,7 +7163,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         setMeasureViewNotice(undefined);
         const measurement = createMeasureRadius(nextMeasureId(), center, radius);
         setMeasurements((prev) => [...prev, measurement]);
-        setMeasureCaptures((prev) => withExplodeCapture(prev, measurement.id, explodeFactorRef.current));
+        setMeasureCaptures((prev) => withExplodeCapture(prev, measurement.id, explodeFactorRef.current, explodeDirectionRef.current));
     }, []);
 
     const handleMeasureToolChange = React.useCallback(
@@ -7243,7 +7266,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         // reading captured at a different explode factor stays in the list
         // (with its caption) but its misleading annotation is suppressed.
         const visibleMeasurements = measurements.filter(
-            (entry) => entry.kind !== 'model3d' || isMeasurementAnnotationVisible(measureCaptures, entry.id, explodeFactor)
+            (entry) =>
+                entry.kind !== 'model3d' || isMeasurementAnnotationVisible(measureCaptures, entry.id, explodeFactor, explodeDirection)
         );
         viewportApi.current.updateMeasureState?.({
             active: measureActive,
@@ -7260,6 +7284,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         measurements,
         measureCaptures,
         explodeFactor,
+        explodeDirection,
         measurePending,
         measureVertex,
         controller
@@ -7305,6 +7330,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         );
         setMeasureViewNotice(undefined);
         changeExplodeFactor(0);
+        setExplodeDirection(undefined);
         // The document is read (not subscribed) here: a pin/unpin commit must
         // not re-run this effect, or it would wipe the unpinned session list.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -7598,8 +7624,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     }, [props.sectionActive, sectionAxis, sectionFlip, sectionFraction, controller]);
 
     React.useEffect(() => {
-        viewportApi.current.setExplodeFactor?.(explodeFactor);
-    }, [explodeFactor, controller]);
+        viewportApi.current.setExplodeFactor?.(explodeFactor, explodeDirection);
+    }, [explodeFactor, explodeDirection, controller]);
 
     React.useEffect(() => {
         viewportApi.current.setDimensionHandle?.(dimensionHandleDescriptor);
@@ -8482,24 +8508,35 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                         </button>
                     </Tooltip>
                     <span className="cad-viewport-nav-divider" />
-                    <Tooltip
-                        content="Explode view — moves bodies/instances outward from the model center; centered shells separate vertically (viewport only)"
-                        position="left"
-                    >
-                        <label className="cad-viewport-explode">
-                            <span className="cad-viewport-explode-label">Explode</span>
+                    <div className="cad-viewport-explode">
+                        <Tooltip content="Choose explode direction" position="left">
+                            <button
+                                className="theia-button secondary cad-viewport-nav-button cad-viewport-explode-label"
+                                aria-label={`Explode direction: ${explodeDirectionLabel(explodeDirection)}`}
+                                aria-expanded={openPopover === 'explode'}
+                                onClick={() => setOpenPopover(openPopover === 'explode' ? undefined : 'explode')}
+                            >
+                                Explode{explodeDirection ? ' ' + explodeDirectionLabel(explodeDirection) : ''}
+                                <span className="codicon codicon-chevron-down" aria-hidden="true" />
+                            </button>
+                        </Tooltip>
+                        <Tooltip content="Spread bodies apart in the viewport. Press F to refit." position="left">
                             <input
                                 type="range"
                                 min={0}
                                 max={100}
                                 step={1}
+                                aria-label="Explode"
                                 value={Math.round(explodeFactor * 100)}
                                 onChange={(event) => changeExplodeFactor(Number(event.target.value) / 100)}
                             />
-                            <span className="cad-viewport-explode-value">{Math.round(explodeFactor * 100)}%</span>
-                        </label>
-                    </Tooltip>
+                        </Tooltip>
+                        <span className="cad-viewport-explode-value">{Math.round(explodeFactor * 100)}%</span>
+                    </div>
                 </ViewerNavBar>
+                {openPopover === 'explode' && (
+                    <ExplodeDirectionPicker direction={explodeDirection} onChoose={changeExplodeDirection} onClose={handleClosePopover} />
+                )}
                 {openPopover === 'select' && (
                     <div
                         className="cad-viewport-popover cad-viewport-nav-popover cad-viewport-select-popover"
@@ -8666,6 +8703,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             angleDecimals={props.angleDecimals}
             pinnedIds={new Set((props.documentStore.document?.measurements ?? []).map((saved) => saved.id))}
             canPin={measureMode === 'model3d' && props.documentStore.hasDocument}
+            explodeDirection={explodeDirection}
             captures={measureCaptures}
             explodeFactor={explodeFactor}
             showExplodeWarning={isExplodedFactor(explodeFactor)}
@@ -8939,6 +8977,7 @@ interface MeasureListPopoverProps {
     readonly canPin: boolean;
     /** Viewport-only capture factors (measurement id → explode factor at capture). */
     readonly captures: ExplodeCaptureFactors;
+    readonly explodeDirection: ExplodeDirection;
     /** Current normalized explode factor. */
     readonly explodeFactor: number;
     /** Show the exploded-position warning and its reset action in the panel. */
@@ -9021,7 +9060,12 @@ function MeasureListPopover(props: MeasureListPopoverProps): React.ReactElement 
             ) : (
                 <div className="cad-measure-list">
                     {props.measurements.map((measurement) => {
-                        const classification = classifyMeasurementExplode(props.captures, measurement.id, props.explodeFactor);
+                        const classification = classifyMeasurementExplode(
+                            props.captures,
+                            measurement.id,
+                            props.explodeFactor,
+                            props.explodeDirection
+                        );
                         const showMeta = classification.state === 'exploded' || !classification.matchesCurrentFactor;
                         return (
                             <div key={measurement.id} className="cad-measure-row">
@@ -9131,7 +9175,7 @@ interface ViewportApi {
     readonly setNavigationStyle: (style: NavigationStyle) => void;
     readonly setColorByMaterial: (enabled: boolean) => void;
     readonly setSection: (section?: SectionState) => void;
-    readonly setExplodeFactor: (factor: number) => void;
+    readonly setExplodeFactor: (factor: number, direction: ExplodeDirection) => void;
     readonly snapView: (direction: readonly [number, number, number]) => void;
     readonly updateMeasureState: (state: MeasureViewState) => void;
     readonly setMeasurementDecimals: (decimals: MeasurementDecimals) => void;
@@ -9456,11 +9500,13 @@ function initViewport(
     let sectionKey = 'off';
     let poseRevision = 0;
     const retainedBoundsCache = new RetainedBoundsCache();
-    // Explode view: per-solid, transform-only viewport state. Offsets are
+    // Explode view: grouped, transform-only viewport state. Offsets are
     // re-planned from the new payload after every buildModel; never document
     // state, never geometry edits (the reuse pool is untouched).
     let explodeFactor = 0;
-    let explodeGroups: ExplodeGroupCentroid[] | undefined;
+    let explodeDirection: ExplodeDirection;
+    let explodeOffsets: Map<string, ExplodePoint3D> | undefined;
+    let explodeGroups: ReturnType<typeof collectExplodeGroups>['groups'] | undefined;
     let explodeSolidGroup: Map<number, string> | undefined;
     /** Last pointer position inside the container, used to anchor the Q shortcut bar. */
     let lastPointerPosition = { x: container.clientWidth / 2, y: container.clientHeight / 2 };
@@ -11278,45 +11324,6 @@ function initViewport(
     };
 
     /**
-     * Vertex-average centroid per explode unit: assembly instance when
-     * present, else body, else solid. Grouping keeps a multi-solid body or an
-     * instance together; the stable document order drives the vertical
-     * fallback for centered full-360 shells.
-     */
-    const computeExplodeGroups = (data: TessData): { groups: ExplodeGroupCentroid[]; solidGroup: Map<number, string> } => {
-        const sums = new Map<string, [number, number, number, number]>();
-        const solidGroup = new Map<number, string>();
-        for (const face of data.faces) {
-            const id = face.instanceId ?? face.bodyId ?? `solid:${face.solidId}`;
-            solidGroup.set(face.solidId, id);
-            let entry = sums.get(id);
-            if (entry === undefined) {
-                entry = [0, 0, 0, 0];
-                sums.set(id, entry);
-            }
-            for (let i = 0; i < face.positions.length; i += 3) {
-                entry[0] += face.positions[i];
-                entry[1] += face.positions[i + 1];
-                entry[2] += face.positions[i + 2];
-            }
-            entry[3] += face.positions.length / 3;
-        }
-        const order = new Map<string, number>();
-        const document = documentStore.document;
-        document?.assembly?.instances.forEach((instance, index) => order.set(instance.id, index));
-        document?.bodies.forEach((body, index) => order.set(body.id, index));
-        const groups: ExplodeGroupCentroid[] = [];
-        for (const [id, entry] of sums) {
-            groups.push({
-                id,
-                centroid: entry[3] > 0 ? [entry[0] / entry[3], entry[1] / entry[3], entry[2] / entry[3]] : [0, 0, 0],
-                order: order.get(id) ?? 0
-            });
-        }
-        return { groups, solidGroup };
-    };
-
-    /**
      * Apply the explode offsets as object positions (faces AND the edge lines
      * of the same solid move together; document-level curve lines carry no
      * solid id and stay pinned at the origin so reused pooled state can never
@@ -11341,20 +11348,25 @@ function initViewport(
             return;
         }
         if (explodeGroups === undefined || explodeSolidGroup === undefined) {
-            const computed = computeExplodeGroups(currentTessData);
+            const order = new Map<string, number>();
+            const document = documentStore.document;
+            document?.assembly?.instances.forEach((instance, index) => order.set(instance.id, index));
+            document?.bodies.forEach((body, index) => order.set(body.id, index));
+            const computed = collectExplodeGroups(currentTessData.faces, order);
             explodeGroups = computed.groups;
             explodeSolidGroup = computed.solidGroup;
         }
-        const offsets = planGroupedExplodeOffsets(explodeGroups, currentTessData.boundingBox, explodeFactor);
+        explodeOffsets ??= planGroupedExplodeOffsets(explodeGroups, currentTessData.boundingBox, 1, explodeDirection);
+        const offsets = explodeOffsets;
         for (const mesh of meshes) {
             const key = mesh.userData.instanceId ?? mesh.userData.bodyId ?? `solid:${mesh.userData.solidId}`;
             const offset = offsets.get(key);
-            mesh.position.set(offset?.[0] ?? 0, offset?.[1] ?? 0, offset?.[2] ?? 0);
+            mesh.position.set(offset?.[0] ?? 0, offset?.[1] ?? 0, offset?.[2] ?? 0).multiplyScalar(explodeFactor);
         }
         for (const line of edgeLines) {
             const key = explodeSolidGroup.get(line.userData.solidId as number);
             const offset = key !== undefined ? offsets.get(key) : undefined;
-            line.position.set(offset?.[0] ?? 0, offset?.[1] ?? 0, offset?.[2] ?? 0);
+            line.position.set(offset?.[0] ?? 0, offset?.[1] ?? 0, offset?.[2] ?? 0).multiplyScalar(explodeFactor);
         }
         for (const line of curveLines) {
             line.position.set(0, 0, 0);
@@ -11409,6 +11421,7 @@ function initViewport(
             previousTessData = undefined;
             disposePooledMeshes();
             disposeBodyAppearanceMaterials();
+            explodeOffsets = undefined;
             explodeGroups = undefined;
             explodeSolidGroup = undefined;
             applyOriginAxesLength(5);
@@ -11511,6 +11524,7 @@ function initViewport(
             modelGroup.add(line);
             curveLines.push(line);
         }
+        explodeOffsets = undefined;
         explodeGroups = undefined;
         explodeSolidGroup = undefined;
         applyExplode();
@@ -13690,8 +13704,13 @@ function initViewport(
         setViewportBackground,
         setNavigationStyle,
         setSection,
-        setExplodeFactor: (factor) => {
+        setExplodeFactor: (factor, direction) => {
             const next = clampExplodeFactor(factor);
+            if (direction !== explodeDirection) {
+                explodeDirection = direction;
+                explodeOffsets = undefined;
+                if (explodeFactor > 0) measureHover = undefined;
+            }
             if (next !== explodeFactor) {
                 // A view transform change invalidates hover feedback over the
                 // old positions; pending picks are cleared by the React host.
@@ -13854,4 +13873,73 @@ function buildCurveLine(curve: ParsedTessCurve, material: THREE.LineBasicMateria
 function readThemeColor(element: HTMLElement, variable: string, fallback: string): string {
     const value = getComputedStyle(element).getPropertyValue(variable).trim();
     return value || fallback;
+}
+
+function ExplodeDirectionPicker({
+    direction,
+    onChoose,
+    onClose
+}: {
+    direction: ExplodeDirection;
+    onChoose: (direction: ExplodeDirection) => void;
+    onClose: () => void;
+}): React.ReactElement {
+    const [values, setValues] = React.useState(() => (direction ?? [1, 0, 0]).map((v) => String(v)));
+    const custom = values.every((v) => v.trim() !== '')
+        ? normalizeExplodeDirection([Number(values[0]), Number(values[1]), Number(values[2])])
+        : undefined;
+    const choices: ExplodeDirection[] = [undefined, [1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    return (
+        <form
+            className="cad-viewport-popover cad-viewport-explode-picker"
+            aria-label="Explode direction"
+            onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    onClose();
+                }
+            }}
+            onSubmit={(event) => {
+                event.preventDefault();
+                if (custom) onChoose(custom);
+            }}
+        >
+            <strong>Explode direction</strong>
+            <div className="cad-viewport-section-row">
+                {choices.map((axis) => {
+                    const label = explodeDirectionLabel(axis);
+                    const active = explodeDirectionLabel(direction) === label;
+                    return (
+                        <button
+                            type="button"
+                            key={label}
+                            aria-pressed={active}
+                            className={`cad-viewport-section-axis${active ? ' active' : ''}`}
+                            onClick={() => onChoose(axis)}
+                        >
+                            {label}
+                        </button>
+                    );
+                })}
+            </div>
+            <span>Custom vector</span>
+            <div className="cad-viewport-section-row">
+                {values.map((value, i) => (
+                    <label key={i}>
+                        {'XYZ'[i]}
+                        <input
+                            type="number"
+                            step="any"
+                            value={value}
+                            onChange={(event) => setValues(values.map((v, j) => (j === i ? event.target.value : v)))}
+                        />
+                    </label>
+                ))}
+            </div>
+            {!custom && <span role="status">Enter a nonzero direction.</span>}
+            <button type="submit" className="theia-button" disabled={!custom}>
+                Apply vector
+            </button>
+        </form>
+    );
 }

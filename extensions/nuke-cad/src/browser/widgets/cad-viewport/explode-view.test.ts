@@ -28,6 +28,9 @@
 import { describe, expect, it } from 'vitest';
 import {
     clampExplodeFactor,
+    collectExplodeGroups,
+    normalizeExplodeDirection,
+    type ExplodePoint3D,
     EXPLODE_CENTERED_SPAN,
     EXPLODE_MAX_SPAN,
     explodeBoxCenterDiagonal,
@@ -154,5 +157,90 @@ describe('explode-view', () => {
             1
         );
         expect(offsets.get('vessel')).toEqual([0, 0, 0]);
+    });
+});
+
+describe('group clearance', () => {
+    const box = { min: [-6, -1, -10], max: [6, 1, 10] };
+    const groups = [1, 0.9, 0.8, 0.6, 0.95].map((w, i) => ({
+        id: String(i),
+        order: i,
+        centroid: [-1 - i, 0, 0] as const,
+        bounds: { min: [-5 * w, -w, -9 * w], max: [5 * w, w, 9 * w] }
+    }));
+
+    it('separates nested layers with parallel radial directions by their combined thin axis', () => {
+        const full = planGroupedExplodeOffsets([...groups].reverse(), box, 1);
+        const half = planGroupedExplodeOffsets(groups, box, 0.5);
+        const assembled = planGroupedExplodeOffsets(groups, box, 0);
+        let previous = -Infinity;
+        for (const { id, bounds } of groups) {
+            const [x, y, z] = full.get(id)!;
+            expect(Math.abs(x) + Math.abs(z)).toBe(0);
+            expect(bounds.min[1] + y).toBeGreaterThan(previous);
+            previous = bounds.max[1] + y;
+            expect(half.get(id)![1]).toBeCloseTo(y / 2, 12);
+            expect(assembled.get(id)).toEqual([0, 0, 0]);
+        }
+    });
+    it('uses the union of every face in an instance, body or fallback solid', () => {
+        const face = (solidId: number, x: number, bodyId?: string, instanceId?: string) => ({
+            solidId,
+            bodyId,
+            instanceId,
+            positions: new Float32Array([x, 1, 2, x + 1, 3, 4])
+        });
+        const { groups, solidGroup } = collectExplodeGroups(
+            [face(1, 2, 'a', 'one'), face(2, -4, 'b', 'one'), face(3, 6, 'a'), face(4, 0)],
+            new Map([['one', 7]])
+        );
+        expect(groups.map((g) => g.id)).toEqual(['one', 'a', 'solid:4']);
+        expect(solidGroup.get(2)).toBe('one');
+        expect(groups[0]).toMatchObject({ order: 7, centroid: [-0.5, 2, 3], bounds: { min: [-4, 1, 2], max: [3, 3, 4] } });
+    });
+    it('projects all box corners onto the requested vector, including negative components', () => {
+        for (const vector of [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+            [-1, 3, -2]
+        ] as const) {
+            const axis = normalizeExplodeDirection(vector)!;
+            const offsets = planGroupedExplodeOffsets(groups, box, 1, vector);
+            let previous = -Infinity;
+            for (const g of groups) {
+                const delta = offsets.get(g.id)!;
+                const center = delta.reduce((s, v, i) => s + v * axis[i], 0);
+                const half = g.bounds.max.reduce((s, v, i) => s + v * Math.abs(axis[i]), 0);
+                expect(center - half).toBeGreaterThan(previous);
+                previous = center + half;
+                delta.forEach((v, i) => expect(v).toBeCloseTo(center * axis[i], 10));
+            }
+        }
+        expect(normalizeExplodeDirection([0, 0, 0])).toBeUndefined();
+        expect(normalizeExplodeDirection([NaN, 2, 3])).toBeUndefined();
+    });
+    it('preserves clear radial positions and resolves chains of crowded groups in a sparse assembly', () => {
+        const unit = (x: number, i: number) => ({
+            id: String(i),
+            order: i,
+            centroid: [x, 0, 0] as ExplodePoint3D,
+            bounds: { min: [x - 1, -1, -1], max: [x + 1, 1, 1] }
+        });
+        const clear = [-4, 4].map(unit);
+        const radial = planGroupedExplodeOffsets(clear, box, 1);
+        expect(radial.get('0')).toEqual(explodeOffset(clear[0].centroid, [0, 0, 0], explodeBoxCenterDiagonal(box).diagonal, 1));
+        const crowded = [-4, 1, 1.2, 1.5, 3.1].map(unit);
+        const full = planGroupedExplodeOffsets(crowded, box, 1);
+        for (const a of crowded)
+            for (const b of crowded.slice(a.order + 1)) {
+                expect(
+                    a.bounds.max.some(
+                        (v, i) =>
+                            v + full.get(a.id)![i] < b.bounds.min[i] + full.get(b.id)![i] ||
+                            b.bounds.max[i] + full.get(b.id)![i] < a.bounds.min[i] + full.get(a.id)![i]
+                    )
+                ).toBe(true);
+            }
     });
 });
