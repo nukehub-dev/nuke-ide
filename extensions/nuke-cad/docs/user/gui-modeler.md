@@ -40,7 +40,9 @@ optional each time you start a blank model.
 ### Choosing a starting point
 
 1. Run **New CAD Document** from the Command Palette or the Nuke Tools sidebar
-   (`CAD → Geometry`).
+   (`CAD → Geometry`). It stays available while another CAD document is open;
+   choosing a replacement asks before discarding unsaved changes or leaving a
+   live sketch or feature dialog, and cancelling leaves the current model intact.
    When no CAD document is active, the welcome card lists up to five **Recent
    models** below New Document, Open and Import (newest first, scoped to the
    current workspace). Each row shows the filename, parent path and format;

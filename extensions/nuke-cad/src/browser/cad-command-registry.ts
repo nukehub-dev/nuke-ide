@@ -136,7 +136,6 @@ export interface CadCommandSpec {
 
 /** User-facing explanations, kept in one place so every surface stays consistent. */
 export const CAD_COMMAND_REASONS = {
-    documentOpen: 'A document is already open.',
     noUnsavedChanges: 'No unsaved changes.',
     nothingToUndo: 'Nothing to undo.',
     nothingToRedo: 'Nothing to redo.',
@@ -207,8 +206,7 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
         icon: 'codicon-new-file',
         group: 'document',
         requiresHandler: 'onNewDocument',
-        isEnabled: (context) => !context.hasDocument,
-        disabledReason: (context) => (context.hasDocument ? CAD_COMMAND_REASONS.documentOpen : undefined),
+        isEnabled: alwaysEnabled,
         run: (handlers) => handlers.onNewDocument?.()
     },
     {

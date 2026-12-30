@@ -106,6 +106,21 @@ describe('NotebookChartSvg', () => {
         expect(zoomInControl).not.toContain('aria-disabled');
     });
 
+    it('stacks the chart title above the y-axis label without overlapping the plot', () => {
+        const html = renderToStaticMarkup(React.createElement(NotebookChartSvg, { chart: chart() }));
+        const titleTag = html.match(/<text[^>]*class="nuke-notebook-chart-title"[^>]*>/)?.[0] ?? '';
+        const yLabelTag = html.match(/<text[^>]*class="nuke-notebook-chart-label"[^>]*>/)?.[0] ?? '';
+        const plotGridTag = html.match(/<line[^>]*class="nuke-notebook-chart-grid"[^>]*>/)?.[0] ?? '';
+        const titleY = Number(/\by="([^"]+)"/.exec(titleTag)?.[1]);
+        const yLabelY = Number(/\by="([^"]+)"/.exec(yLabelTag)?.[1]);
+        const plotTop = Number(/\by1="([^"]+)"/.exec(plotGridTag)?.[1]);
+        expect(Number.isFinite(titleY)).toBe(true);
+        expect(Number.isFinite(yLabelY)).toBe(true);
+        expect(Number.isFinite(plotTop)).toBe(true);
+        expect(yLabelY - titleY).toBeGreaterThanOrEqual(18);
+        expect(plotTop - yLabelY).toBeGreaterThanOrEqual(12);
+    });
+
     it('keeps every numeric grouped bar inside the plot area', () => {
         const grouped: ParsedChart = {
             kind: 'chart',

@@ -202,7 +202,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Reopening the viewport restores the state manager's model + tessellation (or rebuilds
   a saved document from cache) in `onAfterAttach`; the empty-document card must never
   cover an active document. The same hook re-reveals Feature Tree + Model Outline, and
-  New Document clears the old model/tokens before installing (no background restore).
+  New Document stays available with an open model: it confirms dirty/live replacement,
+  then clears the old model/tokens before installing (no background restore).
 - The viewport context menu appends the neutral `cad.viewport` context-action group. The same commands sit with CAD prompts in
   one `NukeAskAiMenu` beside Search. Missing commands are omitted and command preflights own missing-state warnings.
   See `nuke-core/docs/dev/context-actions.md`.

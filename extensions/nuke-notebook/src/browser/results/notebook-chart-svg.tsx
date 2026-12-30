@@ -198,9 +198,22 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
     }, []);
 
     const chartWidth = Math.max(220, width);
+    const showTitle = !hideTitle && Boolean(chart.title);
+    const titleY = 18;
+    const yTitleY = showTitle ? titleY + 20 : compact ? 18 : 22;
     const margins = compact
-        ? { left: 62, right: 18, top: chart.yTitle ? 30 : 18, bottom: chart.xTitle ? 46 : 32 }
-        : { left: 62, right: 18, top: chart.yTitle ? 34 : 24, bottom: chart.xTitle ? 50 : 34 };
+        ? {
+              left: 62,
+              right: 18,
+              top: chart.yTitle ? (showTitle ? yTitleY + 16 : 30) : showTitle ? 30 : 18,
+              bottom: chart.xTitle ? 46 : 32
+          }
+        : {
+              left: 62,
+              right: 18,
+              top: chart.yTitle ? (showTitle ? yTitleY + 16 : 34) : showTitle ? 28 : 24,
+              bottom: chart.xTitle ? 50 : 34
+          };
     const plotWidth = Math.max(60, chartWidth - margins.left - margins.right);
     const plotHeight = Math.max(60, height - margins.top - margins.bottom);
     const left = margins.left;
@@ -895,13 +908,13 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
                                     </g>
                                 )}
                             </g>
-                            {!hideTitle && chart.title && (
-                                <text x={left} y={18} className="nuke-notebook-chart-title">
+                            {showTitle && (
+                                <text x={left} y={titleY} className="nuke-notebook-chart-title">
                                     {chart.title}
                                 </text>
                             )}
                             {chart.yTitle && (
-                                <text x={left} y={top - 12} className="nuke-notebook-chart-label">
+                                <text x={left} y={yTitleY} className="nuke-notebook-chart-label">
                                     {chart.yTitle}
                                 </text>
                             )}

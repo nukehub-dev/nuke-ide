@@ -178,13 +178,13 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
     await selectFirstSketch(page);
 
     // Seven sections, one caret menu each. The fixture has bodies, three
-    // sketches, and one curve, so every command except the four document
-    // history actions is enabled — plus Multi-Transform, which needs two
+    // sketches, and one curve, so every command except the three inactive
+    // document actions is enabled — plus Multi-Transform, which needs two
     // pattern/mirror features on one body and the fixture has none.
     await expect(toolbar.locator('.nuke-ribbon-section')).toHaveCount(7);
     const documentRows = await readRibbonMenu(page, toolbar, 'Document');
     expect(documentRows).toEqual([
-        { label: 'New Document', disabled: true, reason: 'A document is already open.' },
+        { label: 'New Document', disabled: false, reason: null },
         { label: 'Save Document', disabled: true, reason: 'No unsaved changes.' },
         { label: 'Undo (Ctrl+Z)', disabled: true, reason: 'Nothing to undo.' },
         { label: 'Redo (Ctrl+Shift+Z / Ctrl+Y)', disabled: true, reason: 'Nothing to redo.' },
@@ -278,6 +278,13 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
         await runPromotedOrMenuCommand(page, toolbar, group, command);
         await expectFeatureDialogThenCancel(page, title);
     }
+
+    // New Document stays usable while a model is open; cancelling leaves it untouched.
+    await runRibbonCommand(page, toolbar, 'Document', 'New Document');
+    const newDocumentPicker = page.locator('.cad-template-picker').first();
+    await expect(newDocumentPicker).toBeVisible({ timeout: 10_000 });
+    await newDocumentPicker.locator('.cad-template-picker-actions button', { hasText: 'Cancel' }).click();
+    await expect(newDocumentPicker).toBeHidden();
 
     // New Sketch opens the datum picker; cancelling leaves the document alone.
     await runPromotedOrMenuCommand(page, toolbar, 'Sketch', 'New Sketch');

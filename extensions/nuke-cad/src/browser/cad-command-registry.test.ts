@@ -200,7 +200,8 @@ describe('buildCadCommands', () => {
                 onCreateW7xShapeStudy: vi.fn()
             })
         );
-        expect(disabledReason(commands, 'newDocument', ctx)).toBe('A document is already open.');
+        expect(command(commands, 'newDocument').isEnabled(ctx)).toBe(true);
+        expect(disabledReason(commands, 'newDocument', ctx)).toBeUndefined();
         expect(disabledReason(commands, 'saveDocument', ctx)).toBe('No unsaved changes.');
         expect(disabledReason(commands, 'undo', ctx)).toBe('Nothing to undo.');
         expect(disabledReason(commands, 'redo', ctx)).toBe('Nothing to redo.');
@@ -215,6 +216,13 @@ describe('buildCadCommands', () => {
         expect(command(commands, 'redo').isEnabled(ctx)).toBe(true);
         expect(command(commands, 'newDocument').disabledReason?.(ctx)).toBeUndefined();
         expect(command(commands, 'saveDocument').disabledReason?.(ctx)).toBeUndefined();
+    });
+
+    it('keeps New Document available while a document is open', () => {
+        const ctx = context({ hasDocument: true });
+        const commands = buildCadCommands(ctx, handlers({ onNewDocument: vi.fn() }));
+        expect(command(commands, 'newDocument').isEnabled(ctx)).toBe(true);
+        expect(disabledReason(commands, 'newDocument', ctx)).toBeUndefined();
     });
 
     it('explains sketch-dependent additive commands', () => {
