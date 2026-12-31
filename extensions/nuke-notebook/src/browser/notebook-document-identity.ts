@@ -82,6 +82,18 @@ interface ModelIdentityState {
 
 export type CellStaleReason = 'removed' | 'edited';
 
+export type SourceVersionSnapshotFailureReason = 'invalid-handle' | 'duplicate-handle' | 'missing-handle' | 'disposed-handle';
+
+/** Detached, immutable source-version view captured from one model synchronization. */
+export interface SourceVersionSnapshot {
+    readonly documentRevision: number;
+    getCellSourceVersion(handle: number): number | undefined;
+}
+
+export type SourceVersionSnapshotResult =
+    | ({ readonly ok: true } & SourceVersionSnapshot)
+    | { readonly ok: false; readonly reason: SourceVersionSnapshotFailureReason; readonly handle?: number };
+
 let nextModelId = 0;
 
 const modelStates = new WeakMap<object, ModelIdentityState>();
@@ -232,6 +244,71 @@ export class NotebookDocumentIdentityTracker {
     }
 
     /**
+     * Capture the current monotonic document revision and a detached source
+     * version for each requested handle using one model synchronization.
+     *
+     * Missing, duplicate, invalid or removed/disposed handles fail closed with
+     * a controlled integrity result. The returned snapshot owns its copied
+     * version lookup and never exposes or share the tracker's mutable state;
+     * callers must capture a fresh snapshot for every read across awaits.
+     */
+    captureSourceVersions(model: NotebookModelIdentityLike, handles: readonly number[]): SourceVersionSnapshotResult {
+        const state = getState(model);
+        const previouslyTracked = new Set<number>();
+        for (const handle of handles) {
+            if (isValidCellHandle(handle) && state.cells.has(handle)) {
+                previouslyTracked.add(handle);
+            }
+        }
+        this.syncModelSources(model);
+        const requested = new Set<number>();
+        for (const handle of handles) {
+            if (!isValidCellHandle(handle)) {
+                return Object.freeze({ ok: false, reason: 'invalid-handle' as const, handle });
+            }
+            if (requested.has(handle)) {
+                return Object.freeze({ ok: false, reason: 'duplicate-handle' as const, handle });
+            }
+            requested.add(handle);
+        }
+        const liveCounts = new Map<number, number>();
+        for (const cell of model.cells) {
+            const handle = cell.handle;
+            if (!requested.has(handle)) {
+                continue;
+            }
+            liveCounts.set(handle, (liveCounts.get(handle) ?? 0) + 1);
+        }
+        const versions = new Map<number, number>();
+        for (const handle of requested) {
+            const liveCount = liveCounts.get(handle) ?? 0;
+            if (liveCount > 1) {
+                return Object.freeze({ ok: false, reason: 'duplicate-handle' as const, handle });
+            }
+            const entry = state.cells.get(handle);
+            if (liveCount !== 1 || !entry) {
+                return Object.freeze({
+                    ok: false,
+                    reason: (previouslyTracked.has(handle) ? 'disposed-handle' : 'missing-handle') as SourceVersionSnapshotFailureReason,
+                    handle
+                });
+            }
+            versions.set(handle, entry.version);
+        }
+        const revision = state.revision;
+        return Object.freeze({
+            ok: true as const,
+            documentRevision: revision,
+            getCellSourceVersion(handle: number): number | undefined {
+                if (!isValidCellHandle(handle)) {
+                    return undefined;
+                }
+                return versions.get(handle);
+            }
+        });
+    }
+
+    /**
      * Apply raw `NotebookModel.onDidChangeContent` events. Output/metadata
      * events never bump source versions; content, language and structural
      * changes do. Source edits are also reconciled from current cell text so
@@ -346,6 +423,10 @@ export class NotebookDocumentIdentityTracker {
 
 /** Shared tracker used by the standalone helpers. */
 export const notebookDocumentIdentity = new NotebookDocumentIdentityTracker();
+
+function isValidCellHandle(handle: number): boolean {
+    return Number.isSafeInteger(handle) && handle >= 0;
+}
 
 function findCellByHandle(model: NotebookModelIdentityLike, handle: number): NotebookCellIdentityLike | undefined {
     return model.cells.find((cell) => cell.handle === handle);

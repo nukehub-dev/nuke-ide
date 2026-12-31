@@ -22,6 +22,7 @@ The Base Visualizer renders 3D geometry and scientific datasets with **native in
 | XDMF field export   | `.xdmf`, `.xmf`                                          | Mesh + field data with an HDF5 companion; auto-converted to VTK           |
 | VTKHDF field export | `.vtkhdf`                                                | Multi-block field export (one block per subdomain); auto-converted to VTK |
 | VTX field export    | `.bp`                                                    | ADIOS2 field export directory; auto-converted to VTK                      |
+| VMEC equilibrium    | `wout.nc`, `wout_case.nc`, `wout.case.nc`                | Read-only symmetric equilibrium boundary, linked sections and profiles    |
 
 Temporal field exports additionally offer **Playback** in the field viewer
 header, and every field export offers **Probe**; see
@@ -332,7 +333,9 @@ The checklist button on the native viewer bottom bar opens **Mesh quality**.
 Pick `Aspect ratio`, `Area`, `Min angle`, or `Volume`; the viewer runs the
 headless `base.mesh-quality` command, writes `mesh_quality_<metric>` as a cell
 array, and opens the result in a new viewer tab ready for Color by. This needs
-`vtk` in the active Python environment and a surface/tetrahedral mesh.
+`vtk` in the active Python environment and a surface/tetrahedral mesh. Existing
+quality files are never overwritten: a new `<file>.quality-2.<ext>` (and so on)
+name is chosen when `<file>.quality.<ext>` already exists.
 
 ### Axes grid
 
@@ -359,10 +362,11 @@ the whole grid — restore with the full extent.
 Drag to orbit, use the wheel to zoom, and right-drag to pan. The labeled **ViewCube** snaps to a standard
 orientation when you click a face or knob, and the bottom bar offers **ISO**, **T**, **F**, **R**, **Fit view**, and
 zoom. Viewer Settings → **View** adds explicit X/Y/Z axis snaps. On narrow editor panels the bottom-bar
-buttons wrap into a second row instead of running off the left edge. Resizing the canvas (for example,
-opening Viewer Settings) automatically re-fits the dataset — but only while the camera still sits at the
-last fit: once you orbit, zoom, pan, snap, or restore a saved view, resizing leaves your camera exactly
-where you put it until you fit again.
+buttons wrap into a second row instead of running off the left edge. **Fit view** projects the full bounding
+box into the visible canvas with a small margin and clears the bottom toolbar, including volume and voxel
+extents. Resizing the canvas (for example, opening Viewer Settings) automatically re-fits the dataset — but
+only while the camera still sits at the last fit: once you orbit, zoom, pan, snap, or restore a saved view,
+resizing leaves your camera exactly where you put it until you fit again.
 
 ### Background
 
@@ -392,11 +396,16 @@ carry the current step — `<dataset>-<written time>-<timestamp>.<ext>` for run
 fields and `<dataset>-step-<n>-<timestamp>.<ext>` for the time-series viewer.
 
 The native viewer's bottom-bar menu also has a **Dataset** section with **CSV**
-and **VTK** buttons. They run the headless `base.export` command on the loaded
-dataset and download the result. This needs `vtk` in the active Python
-environment; a missing dependency shows an error instead of a partial file.
-Run fields playback keeps that native bottom bar, Dataset section included;
-the time-series viewer's header menu offers the screenshot export only.
+and **VTK** buttons when the loaded representation is a file-backed dataset
+with dataset export available. They run the headless `base.export` command in a
+private staging location and download the result, so existing files beside the
+dataset are never overwritten or removed. This needs `vtk` in the active Python
+environment; a missing dependency shows an error instead of a partial file. The
+export trigger is labelled **Export screenshot or dataset** when Dataset actions
+are present and **Export screenshot options** on image-only viewers such as the
+symmetric VMEC equilibrium viewer. Run fields playback keeps that native bottom
+bar, Dataset section included; the time-series viewer's header menu offers the
+screenshot export only.
 
 ---
 
@@ -669,6 +678,59 @@ Display settings (color-by, shading, clip) stay in the **Viewer Settings** sideb
 
 ---
 
+## Symmetric VMEC Equilibria
+
+Opening a file whose basename matches `wout*.nc` (`wout.nc`, `wout_case.nc`, `wout.case.nc`, case-insensitive;
+ordinary `.nc` files keep their existing handlers) opens a read-only equilibrium viewer without installing or
+running a solver. It needs **netCDF4**, **NumPy** and **VTK** in the active Python environment
+(`conda install -c conda-forge netcdf4 numpy vtk`); no SciPy, VMEC++ or OpenMC package is required. The source
+file is never modified and no sidecars are created beside it.
+
+- **3D boundary** — A teal surface shows the plasma boundary. The gold ring and angle badge mark the physical cut.
+  The solid color is a display setting. The header lists the source, field periods and radial level count.
+  A diagnostic warning appears if the VMEC status is unknown or nonzero, or the stored residual exceeds the reported tolerance.
+  The screenshot action captures the 3D canvas only.
+- **Toroidal angle φ** — Use the slider below the viewport, type degrees and press Enter, or choose one of five
+  shortcuts spaced a quarter period apart. Arrow keys step between samples. Home and End on the slider jump to
+  the endpoints. Escape cancels an edit. Values snap to the nearest of 72 steps from 0° through `360° / nfp`.
+  The last step repeats the first R–Z shape at the physical end of the period. The camera stays in place.
+- **R–Z cross-section** — Click a curve or select a level button to highlight a flux surface. The dot marks
+  poloidal angle θ = 0° on that curve. Read R and Z in metres below the buttons or expand **Section coordinates**
+  for all levels at 0°, 90°, 180° and 270°. Both axes use the same fixed scale across cuts.
+  The reader chooses the nearest non-axis rows to normalized toroidal flux `s` = 0.0625, 0.25, 0.5625 and 1,
+  preferring the lower row on ties and combining duplicates. The outermost level is the boundary.
+- **Radial profiles** — Selecting a level also marks the corresponding stored row on the rotational transform
+  (`iotaf`, dimensionless) and pressure (`presf`, Pa) charts. Each chart shows the value at that level and
+  uses its own vertical scale. Expand its values to inspect the full grid. Missing or malformed profiles show
+  as unavailable. Only full-grid values are used.
+- **Available actions:** The equilibrium viewer keeps image capture, **Reload** from the original NetCDF,
+  view navigation/zoom/**Fit view**, clip/shading controls and Viewer Settings. Dataset CSV/VTK export,
+  Mesh quality, Find Data, Probe and Dataset Inspector are omitted because the displayed boundary is a
+  derived display-only surface with no source point/cell arrays. The export button is labelled
+  **Export screenshot options**.
+- **Limits:** symmetric equilibria only (`lasym__logical__` false); fixed 72 angles per field period and 120
+  poloidal samples; accepted geometry modes require finite integer `m`, `n` with `n` divisible by `nfp`,
+  `|m| < 60` and `|n/nfp| < 36`; `3 <= ns <= 4096`, `1 <= nfp <= 12`, at most 4096 modes and 2,000,000
+  coefficients per geometry array, source ≤128 MiB, snapshot JSON ≤4 MiB and derivative VTP ≤32 MiB.
+  Unsupported files, missing packages, malformed data or high-order modes fail inside the tab with guidance and
+  **Retry**; no partial geometry or stale chart is shown. The derivative VTP is an atomically written,
+  content-keyed private cache artifact and is never used as the tab identity or reopened as the source.
+
+![Equilibrium viewer showing a three-period symmetric VMEC boundary, section controls, equal-axis R–Z contours and rotational transform and pressure profiles](images/wout-viewer.png)
+
+_The ring marks the 30° cut. At level 3 (s = 0.5), the fixture has rotational transform 0.75 and pressure 50,000 Pa._
+
+![Narrow equilibrium viewer layout with stacked controls and full 3D viewport](images/wout-viewer-narrow.png)
+
+_Narrow editors place the analysis below the viewport and angle controls. Scroll to inspect the profiles and tables._
+
+![Unsupported asymmetric VMEC file with an in-tab error and Retry button](images/wout-viewer-error.png)
+
+_Unsupported files fail inside the tab with actionable guidance and **Retry**; no stale geometry or chart is shown._
+
+Field coloring, solver runs, camera path authoring, export workflows and console integration are outside this
+viewer's scope. **Screenshot** captures the 3D viewport only; the controls and charts remain live in the pane.
+
 ## Headless Analysis Commands (advanced)
 
 The base backend also exposes analysis commands for scripts and automation:
@@ -683,6 +745,7 @@ python server.py base.convert-gmsh --file mesh.msh
 python server.py base.convert-xdmf --file fields.xdmf
 python server.py base.xdmf-series --file fields.xdmf --max-steps 50 --max-points 5000
 python server.py base.xdmf-probe --file fields.xdmf --points "[[0.5,0.5,0.5],[1,0,0]]" --arrays H,T
+python server.py base.wout --file wout.nc
 ```
 
 - `base.describe` returns min/Q1/median/Q3/max/mean/std/count for one point or
@@ -690,11 +753,13 @@ python server.py base.xdmf-probe --file fields.xdmf --points "[[0.5,0.5,0.5],[1,
 - `base.integrate` returns the integral and mean of a scalar array over cell
   volumes or surface areas (use `--surface` for area integration).
 - `base.mesh-quality` writes the same dataset with a quality cell array
-  (`area`, `min-angle`, `aspect`, or `volume`) for color-by in the viewer.
+  (`area`, `min-angle`, `aspect`, or `volume`) for color-by in the viewer and
+  refuses to overwrite an existing output path.
 - `base.export` writes CSV (one row per point/cell tuple), VTK, or glTF; use
   `--array cell:flux` to export one array and `--block N` to restrict a
-  block/volume. glTF is available only when the installed VTK provides the
-  writer.
+  block/volume. It refuses an existing output path; `--stage` writes to a fresh
+  private temporary directory instead and returns its path and staging
+  directory. glTF is available only when the installed VTK provides the writer.
 - `base.probe` samples one array at `--points "x,y,z;…"` or along a `--path`
   polyline (`--samples N`); it returns values plus a `dataRange`.
 - `base.convert-gmsh` imports an existing Gmsh `.msh` mesh and writes ASCII
@@ -711,6 +776,13 @@ python server.py base.xdmf-probe --file fields.xdmf --points "[[0.5,0.5,0.5],[1,
   narrows the selection. Each point reads its nearest mesh node, the payload
   reports `findings` (skipped cell arrays, VTX latest-step limitation), and
   step values stay `null` when a sample is missing or non-finite.
+- `base.wout --file <path>` reads one symmetric VMEC equilibrium read-only and
+  prints one bounded JSON snapshot on stdout (`version`, backend-owned `vtkPath`,
+  `nfp`, `ns`, `periodDeg`, `ierFlag`, `levels`, `anglesPerPeriod`, `thetaCount`,
+  flattened `rz` buffer, optional full-grid `profiles` and `warnings`) while
+  writing the neutral boundary VTP into the private content-keyed cache. No
+  output-path argument or arbitrary command is accepted; failures emit one JSON
+  error on stderr and exit 1 without a traceback or partial geometry.
 
 All print one JSON object and exit non-zero with `{"error": …}` on bad input;
 heavy VTK imports are lazy, so the commands fail cleanly when `vtk` is not
@@ -731,11 +803,12 @@ Conversion commands (STEP, DAGMC, and Gmsh) time out based on file size:
 
 ## Troubleshooting
 
-| Symptom                                          | Likely Cause           | Fix                                                                                      |
-| ------------------------------------------------ | ---------------------- | ---------------------------------------------------------------------------------------- |
-| "Loading..." forever / conversion never finishes | Python/`vtk` missing   | Run health check, install missing packages                                               |
-| "Conversion failed" for .h5m                     | DAGMC packages missing | Install `pydagmc` and `moab` (`pymoab`), plus `vtk`; use the health check install action |
-| Blank 3D view after loading                      | Conversion crashed     | Check **Nuke Visualizer** output channel for Python errors                               |
-| Widget shows "No Visualization Loaded"           | No file selected       | Click a supported file or use Browse                                                     |
+| Symptom                                          | Likely Cause                                    | Fix                                                                                                                    |
+| ------------------------------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| "Loading..." forever / conversion never finishes | Python/`vtk` missing                            | Run health check, install missing packages                                                                             |
+| "Conversion failed" for .h5m                     | DAGMC packages missing                          | Install `pydagmc` and `moab` (`pymoab`), plus `vtk`; use the health check install action                               |
+| VMEC `wout*.nc` error in tab                     | Missing package, asymmetric or unsupported file | Install `netCDF4`, `numpy` and `vtk`; use only symmetric files within the documented mode/order limits, then **Retry** |
+| Blank 3D view after loading                      | Conversion crashed                              | Check **Nuke Visualizer** output channel for Python errors                                                             |
+| Widget shows "No Visualization Loaded"           | No file selected                                | Click a supported file or use Browse                                                                                   |
 
 See the full [Troubleshooting Guide](troubleshooting.md) for more.

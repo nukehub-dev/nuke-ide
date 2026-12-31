@@ -105,6 +105,24 @@
       "description": "Native viewer with the Viewer Settings sidebar open."
     },
     {
+      "id": "visualizer-wout",
+      "file": "extensions/nuke-visualizer/docs/user/images/wout-viewer.png",
+      "title": "VMEC equilibrium viewer",
+      "description": "Symmetric three-period VMEC equilibrium with the linked 3D boundary, section controls, equal-axis R–Z contours and rotational-transform and pressure profiles."
+    },
+    {
+      "id": "visualizer-wout-narrow",
+      "file": "extensions/nuke-visualizer/docs/user/images/wout-viewer-narrow.png",
+      "title": "VMEC equilibrium viewer narrow layout",
+      "description": "Narrow equilibrium viewer with stacked controls and the full 3D viewport still accessible."
+    },
+    {
+      "id": "visualizer-wout-error",
+      "file": "extensions/nuke-visualizer/docs/user/images/wout-viewer-error.png",
+      "title": "VMEC equilibrium viewer error state",
+      "description": "Unsupported asymmetric VMEC file with in-tab guidance and Retry without stale geometry."
+    },
+    {
       "id": "openmc-material-form",
       "file": "extensions/openmc-studio/docs/user/images/material-form.png",
       "title": "OpenMC material editor",

@@ -208,6 +208,43 @@ describe('RuntimeStatusBanner markup and accessibility', () => {
         expect(html).not.toContain('disabled=""');
     });
 
+    it('renders sweep progress and graceful stop in the run strip with pending-stop announcement', () => {
+        const runningSweep = {
+            running: true,
+            stopRequested: false,
+            parameterLabel: 'Thickness',
+            parameterName: 'thickness',
+            unit: 'cm',
+            currentRun: 1,
+            totalRuns: 3,
+            currentValue: '25'
+        };
+        const running = renderBanner({
+            selectedKernel: { label: 'study-py', implementsInterrupt: true },
+            sessionState: fakeSessionState(),
+            sweep: runningSweep
+        });
+        expect(running).toContain('Sweep 1 of 3 · Thickness 25 cm');
+        expect(running).toContain('aria-label="Stop after current run"');
+        expect(running).toContain('data-nuke-runtime-action="stop-sweep"');
+        expect(running).toContain('aria-label="Interrupt"');
+        expect(running).toContain('aria-label="Jump to Running"');
+        expect(running).not.toContain(' title=');
+
+        const stopping = renderBanner(
+            {
+                selectedKernel: { label: 'study-py', implementsInterrupt: true },
+                sessionState: fakeSessionState(),
+                sweep: { ...runningSweep, stopRequested: true }
+            },
+            { announcement: { id: 2, text: 'Stopping after the current run…' } }
+        );
+        expect(stopping).toContain('Stopping after the current run…');
+        expect(stopping).toContain('role="status"');
+        expect(stopping).toContain('aria-label="Interrupt"');
+        expect(stopping).not.toContain('aria-label="Stop after current run"');
+    });
+
     it('renders failed-cell summary, traceback actions and escapes plain-text traceback', () => {
         const cells = [
             cell(1, 'a = 1'),
@@ -343,6 +380,48 @@ describe('WorkbenchNotebookRuntimeStatus integration surface', () => {
         const replaced = renderToStaticMarkup(React.createElement(WorkbenchNotebookRuntimeStatus, props));
         expect(replaced).not.toContain('Running Cell 2');
         expect(replaced).not.toContain('Notebook runtime status');
+    });
+
+    it('reads sweep progress and pending-stop state from the editor sweep controller', () => {
+        const sweepController = {
+            state: {
+                parameterKey: 'param-cell:thickness',
+                valuesText: '25, 30, 35',
+                pinOutputs: true,
+                running: true,
+                stopRequested: false,
+                results: [],
+                parameterLabel: 'Thickness',
+                parameterName: 'thickness',
+                unit: 'cm',
+                currentRun: 1,
+                totalRuns: 3,
+                currentValue: '25'
+            },
+            subscribe: () => ({ dispose: () => undefined }),
+            stopAfterCurrentRun: vi.fn()
+        };
+        const running = renderToStaticMarkup(
+            React.createElement(WorkbenchNotebookRuntimeStatus, {
+                ...fakeProps(),
+                parameterSweep: sweepController as unknown as WorkbenchNotebookRuntimeStatusProps['parameterSweep']
+            })
+        );
+        expect(running).toContain('Sweep 1 of 3 · Thickness 25 cm');
+        expect(running).toContain('aria-label="Stop after current run"');
+        expect(running).toContain('aria-label="Interrupt"');
+
+        const stopping = renderToStaticMarkup(
+            React.createElement(WorkbenchNotebookRuntimeStatus, {
+                ...fakeProps(),
+                parameterSweep: {
+                    ...sweepController,
+                    state: { ...sweepController.state, stopRequested: true }
+                } as unknown as WorkbenchNotebookRuntimeStatusProps['parameterSweep']
+            })
+        );
+        expect(stopping).toContain('Stopping after the current run…');
+        expect(stopping).not.toContain('aria-label="Stop after current run"');
     });
 
     it('renders failed-cell summaries and navigation with traceback actions', () => {

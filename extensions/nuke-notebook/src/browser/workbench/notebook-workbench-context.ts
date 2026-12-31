@@ -61,7 +61,11 @@ import { NOTEBOOK_COMMANDS } from '../../common/notebook-commands';
 import { WorkbenchLayoutController } from './layout/notebook-workbench-layout-controller';
 import type { WorkbenchInspectorTab, WorkbenchPaneId } from './layout/notebook-workbench-layout-model';
 import { NotebookWorkbenchRegistry } from './notebook-workbench-registry';
-import { NotebookDocumentIdentityTracker, type NotebookModelIdentityLike } from '../notebook-document-identity';
+import {
+    NotebookDocumentIdentityTracker,
+    type NotebookModelIdentityLike,
+    type SourceVersionSnapshotResult
+} from '../notebook-document-identity';
 import { NotebookParameterSweepController } from './inspector/notebook-workbench-parameter-sweep';
 import {
     canOpenNotebookArtifactInVisualizer,
@@ -206,8 +210,7 @@ export class NotebookWorkbenchContext {
         getSessionService: () => this.sessionService,
         isWorkspaceTrusted: () => this.isWorkspaceTrusted(),
         getDocumentKey: () => this.getDocumentKey(),
-        getDocumentRevision: (model) => this.getDocumentRevision(model),
-        getCellSourceVersion: (model, handle) => this.getCellSourceVersion(model, handle),
+        captureSourceVersions: (model, handles) => this.captureSourceVersions(model, handles),
         listOutputs: (model, options) => this.resultsService.listOutputs(model as never, options),
         pinOutput: (record, overrides) => this.pinOutput(record, overrides)
     });
@@ -676,6 +679,14 @@ export class NotebookWorkbenchContext {
         return this.documentIdentity.getCellSourceVersion(model as unknown as NotebookModelIdentityLike, handle);
     }
 
+    /** Capture one detached per-model source-version view for the persistent sweep host. */
+    captureSourceVersions(model: NotebookModel, handles: readonly number[]): SourceVersionSnapshotResult {
+        if (this.disposed || this.modelRef !== model) {
+            return Object.freeze({ ok: false, reason: 'disposed-handle' as const });
+        }
+        return this.documentIdentity.captureSourceVersions(model as unknown as NotebookModelIdentityLike, handles);
+    }
+
     getEditorWidget(): NotebookEditorWidget | undefined {
         const model = this.modelRef;
         if (!model) {
@@ -784,10 +795,14 @@ export class NotebookWorkbenchContext {
 
     pinOutput(record: NotebookOutputRecord, overrides: PinOutputOverrides = {}): PinResult {
         const targetDisplayName = overrides.targetDisplayName ?? this.getTargetDisplayName();
-        return this.resultsService.pinOutput(record, {
-            ...overrides,
-            ...(targetDisplayName ? { targetDisplayName } : {})
-        });
+        return this.resultsService.pinOutput(
+            record,
+            {
+                ...overrides,
+                ...(targetDisplayName ? { targetDisplayName } : {})
+            },
+            { workspaceTrusted: this.isWorkspaceTrusted() }
+        );
     }
 
     unpinOutput(pinId: string): boolean {

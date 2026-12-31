@@ -45,10 +45,25 @@ import {
     EXODUS_REQUIREMENTS,
     GMSH_REQUIREMENTS,
     STEP_REQUIREMENTS,
+    WOUT_REQUIREMENTS,
     XDMF_REQUIREMENTS
 } from '../common/base-visualizer-protocol';
+import {
+    WOUT_MAX_JSON_BYTES,
+    WOUT_MAX_SOURCE_BYTES,
+    WOUT_MAX_VTK_PATH_LENGTH,
+    WOUT_MAX_VTP_BYTES,
+    WoutSnapshot,
+    parseWoutSnapshotJson
+} from '../common/wout-protocol';
 import { NukeCoreBackendService, NukeCoreBackendServiceInterface } from 'nuke-core/lib/common';
 import { PythonCommandHelper } from './services/python-command-helper';
+
+const WOUT_TIMEOUT_MS = 120_000;
+const WOUT_MAX_BUFFER_BYTES = WOUT_MAX_JSON_BYTES + 4 * 1024 * 1024;
+const WOUT_ARTIFACT_NAME = /^wout_[0-9a-f]{64}\.vtp$/;
+const WOUT_ERROR_TEXT_LIMIT = 1000;
+const WOUT_FALLBACK_TEXT_LIMIT = 300;
 
 /**
  * Node.js backend implementation of the base visualizer RPC service.
@@ -393,6 +408,301 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         }
 
         throw new Error(`XDMF conversion completed but could not find output VTK file: ${vtkPath}`);
+    }
+
+    /**
+     * Convert one symmetric VMEC equilibrium into the v1 snapshot plus its
+     * validated backend-owned boundary VTP. Uses the dedicated WOUT
+     * requirements (netCDF4/numpy/vtk) and validates every path, source
+     * identity and artifact before publishing the decoded snapshot.
+     */
+    async loadWout(filePath: string): Promise<WoutSnapshot> {
+        if (typeof filePath !== 'string' || filePath.length === 0) {
+            throw new Error('WOUT input path must be a non-empty string');
+        }
+        if (filePath.length > WOUT_MAX_VTK_PATH_LENGTH) {
+            throw new Error(`WOUT input path exceeds ${WOUT_MAX_VTK_PATH_LENGTH} characters`);
+        }
+        if (filePath.includes('\0')) {
+            throw new Error('WOUT input path must not contain NUL bytes');
+        }
+        if (!path.isAbsolute(filePath)) {
+            throw new Error('WOUT input path must be absolute');
+        }
+        const sourceStat = this.validateWoutSource(filePath);
+        this.log(`Starting WOUT conversion: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+        let pythonInfo: { command: string; warning?: string };
+        try {
+            pythonInfo = await this.pythonHelper.detectPython(WOUT_REQUIREMENTS);
+        } catch (error) {
+            const message = this.clipWoutMessage(error instanceof Error ? error.message : String(error));
+            this.errorLog(`[WOUT] Python detection failed: ${message}`);
+            throw new Error(message);
+        }
+        this.log(`[WOUT] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.wout', '--file', filePath];
+        this.log(`[WOUT] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        let execResult: { status: number | null; stdout: string; stderr: string };
+        try {
+            execResult = await this.pythonHelper.executeScript(serverScript, args, {
+                requirements: WOUT_REQUIREMENTS,
+                timeout: WOUT_TIMEOUT_MS,
+                maxBuffer: WOUT_MAX_BUFFER_BYTES
+            });
+        } catch (error) {
+            const message = this.clipWoutMessage(error instanceof Error ? error.message : String(error));
+            const controlled = `WOUT conversion failed to start: ${message}`;
+            this.errorLog(`[WOUT] FAILED: ${controlled}`);
+            throw new Error(controlled);
+        }
+
+        const stdout = execResult.stdout ?? '';
+        const stderr = execResult.stderr ?? '';
+        if (execResult.status !== 0) {
+            const message = this.woutErrorMessage(stdout, stderr, execResult.status);
+            this.errorLog(`[WOUT] FAILED with status ${execResult.status}: ${message}`);
+            throw new Error(message);
+        }
+
+        try {
+            this.assertWoutSourceUnchanged(filePath, sourceStat);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.errorLog(`[WOUT] FAILED: ${message}`);
+            throw new Error(message);
+        }
+
+        let snapshot: WoutSnapshot;
+        try {
+            snapshot = parseWoutSnapshotJson(stdout);
+        } catch (error) {
+            const detail = this.clipWoutMessage(error instanceof Error ? error.message : String(error));
+            const message = `Invalid WOUT conversion output: ${detail}`;
+            this.errorLog(`[WOUT] FAILED: ${message}`);
+            throw new Error(message);
+        }
+
+        try {
+            this.validateWoutArtifactPath(snapshot.vtkPath);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const controlled = this.clipWoutMessage(message);
+            this.errorLog(`[WOUT] FAILED: ${controlled}`);
+            throw new Error(controlled);
+        }
+
+        this.log(`[WOUT] Success: ${snapshot.vtkPath}`);
+        return snapshot;
+    }
+
+    /** Validate the source path and return its pre-conversion stat identity. */
+    private validateWoutSource(filePath: string): fs.Stats {
+        let stat: fs.Stats;
+        try {
+            stat = fs.statSync(filePath);
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException | undefined)?.code;
+            if (code === 'ENOENT') {
+                throw new Error(`WOUT input file not found: ${filePath}`);
+            }
+            if (code === 'EACCES' || code === 'EPERM') {
+                throw new Error(`WOUT input file is not readable: ${filePath}`);
+            }
+            throw new Error(`Cannot stat WOUT input file: ${filePath}`);
+        }
+        if (!stat.isFile()) {
+            throw new Error(`WOUT input is not a regular file: ${filePath}`);
+        }
+        if (stat.size <= 0) {
+            throw new Error(`WOUT input file is empty: ${filePath}`);
+        }
+        if (stat.size > WOUT_MAX_SOURCE_BYTES) {
+            throw new Error(`WOUT input file exceeds the ${WOUT_MAX_SOURCE_BYTES / (1024 * 1024)} MiB limit: ${filePath}`);
+        }
+        return stat;
+    }
+
+    /** Require the source file identity (inode/device/size/mtime) to be unchanged. */
+    private assertWoutSourceUnchanged(filePath: string, before: fs.Stats): void {
+        let after: fs.Stats;
+        try {
+            after = fs.statSync(filePath);
+        } catch {
+            throw new Error(`WOUT input file changed during conversion: ${filePath}`);
+        }
+        if (
+            !after.isFile() ||
+            after.dev !== before.dev ||
+            after.ino !== before.ino ||
+            after.size !== before.size ||
+            after.mtimeMs !== before.mtimeMs
+        ) {
+            throw new Error(`WOUT input file changed during conversion: ${filePath}`);
+        }
+    }
+
+    /** Bound cleaned error text so malformed output or tracebacks cannot flood logs. */
+    private clipWoutMessage(message: string, limit = WOUT_ERROR_TEXT_LIMIT): string {
+        const cleaned = String(message ?? '')
+            .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+            .trim();
+        return cleaned.length > limit ? `${cleaned.slice(0, limit)}…` : cleaned;
+    }
+
+    /** Parse one `{"error": "..."}` payload from a stream, if present. */
+    private parseWoutErrorPayload(text: string): string | undefined {
+        const trimmed = String(text ?? '').trim();
+        if (!trimmed) {
+            return undefined;
+        }
+        const parseObject = (candidate: string): string | undefined => {
+            try {
+                const payload = JSON.parse(candidate) as unknown;
+                if (
+                    typeof payload === 'object' &&
+                    payload !== null &&
+                    !Array.isArray(payload) &&
+                    typeof (payload as { error?: unknown }).error === 'string'
+                ) {
+                    const message = this.clipWoutMessage((payload as { error: string }).error);
+                    if (message) {
+                        return message;
+                    }
+                }
+            } catch {
+                // Not a JSON object — caller will try the next candidate.
+            }
+            return undefined;
+        };
+        const whole = parseObject(trimmed);
+        if (whole !== undefined) {
+            return whole;
+        }
+        for (const line of trimmed.split(/\r?\n/)) {
+            const candidate = line.trim();
+            if (!candidate.startsWith('{')) {
+                continue;
+            }
+            const parsed = parseObject(candidate);
+            if (parsed !== undefined) {
+                return parsed;
+            }
+        }
+        return undefined;
+    }
+
+    /** Build a bounded controlled error message for a failed WOUT command. */
+    private woutErrorMessage(stdout: string, stderr: string, status: number | null): string {
+        for (const stream of [stderr, stdout]) {
+            const parsed = this.parseWoutErrorPayload(stream);
+            if (parsed !== undefined) {
+                return parsed;
+            }
+        }
+        const raw = `${stderr || ''}\n${stdout || ''}`;
+        const nonEmpty = raw
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0);
+        let summary = '';
+        if (nonEmpty.some((line) => /^Traceback \(most recent call last\):$/i.test(line))) {
+            summary = nonEmpty[nonEmpty.length - 1] ?? '';
+        } else {
+            summary = nonEmpty.join(' ');
+        }
+        const collapsed = summary.replace(/\s+/g, ' ').trim();
+        const bounded = collapsed.length > WOUT_FALLBACK_TEXT_LIMIT ? `${collapsed.slice(0, WOUT_FALLBACK_TEXT_LIMIT)}…` : collapsed;
+        if (status === null) {
+            return bounded
+                ? `WOUT conversion failed with status null (timed out or cancelled): ${bounded}`
+                : 'WOUT conversion failed with status null (timed out or cancelled)';
+        }
+        return bounded ? `WOUT conversion failed with status ${status}: ${bounded}` : `WOUT conversion failed with status ${status}`;
+    }
+
+    /** Validate the backend-owned derivative VTP path and file bounds. */
+    private validateWoutArtifactPath(vtkPath: string): void {
+        if (typeof vtkPath !== 'string' || vtkPath.length === 0) {
+            throw new Error('WOUT derivative path must be a non-empty string');
+        }
+        if (vtkPath.length > WOUT_MAX_VTK_PATH_LENGTH) {
+            throw new Error(`WOUT derivative path exceeds ${WOUT_MAX_VTK_PATH_LENGTH} characters`);
+        }
+        if (vtkPath.includes('\0')) {
+            throw new Error('WOUT derivative path must not contain NUL bytes');
+        }
+        if (!path.isAbsolute(vtkPath)) {
+            throw new Error('WOUT derivative path must be absolute');
+        }
+        if (vtkPath.split(/[\\/]/).includes('..')) {
+            throw new Error('WOUT derivative path must not contain traversal segments');
+        }
+        if (vtkPath.endsWith('/') || vtkPath.endsWith(path.sep)) {
+            throw new Error('WOUT derivative path must name a file');
+        }
+        const base = path.basename(vtkPath);
+        if (!WOUT_ARTIFACT_NAME.test(base)) {
+            throw new Error(`WOUT derivative basename is not a valid content-keyed artifact: ${base}`);
+        }
+        const artifactDir = path.dirname(vtkPath);
+        const expectedRoot = path.join(os.tmpdir(), 'nuke-visualizer');
+        const expectedDir = path.join(expectedRoot, 'wout');
+        for (const dir of [expectedRoot, expectedDir, artifactDir]) {
+            let dirStat: fs.Stats;
+            try {
+                dirStat = fs.lstatSync(dir);
+            } catch {
+                throw new Error(`WOUT private artifact directory is missing: ${dir}`);
+            }
+            if (dirStat.isSymbolicLink()) {
+                throw new Error(`WOUT private artifact directory must not be a symlink: ${dir}`);
+            }
+            if (!dirStat.isDirectory()) {
+                throw new Error(`WOUT private artifact path is not a directory: ${dir}`);
+            }
+        }
+        let expectedReal: string;
+        let actualReal: string;
+        try {
+            expectedReal = fs.realpathSync(expectedDir);
+            actualReal = fs.realpathSync(artifactDir);
+        } catch {
+            throw new Error(`WOUT private artifact directory cannot be resolved: ${artifactDir}`);
+        }
+        if (actualReal !== expectedReal) {
+            throw new Error('WOUT derivative path is outside the private artifact directory');
+        }
+        let targetStat: fs.Stats;
+        try {
+            targetStat = fs.lstatSync(vtkPath);
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException | undefined)?.code;
+            if (code === 'ENOENT') {
+                throw new Error(`WOUT derivative VTP not found: ${vtkPath}`);
+            }
+            throw new Error(`WOUT derivative VTP cannot be read: ${vtkPath}`);
+        }
+        if (targetStat.isSymbolicLink()) {
+            throw new Error(`WOUT derivative VTP must not be a symlink: ${vtkPath}`);
+        }
+        if (!targetStat.isFile()) {
+            throw new Error(`WOUT derivative VTP is not a regular file: ${vtkPath}`);
+        }
+        try {
+            fs.accessSync(vtkPath, fs.constants.R_OK);
+        } catch {
+            throw new Error(`WOUT derivative VTP is not readable: ${vtkPath}`);
+        }
+        if (targetStat.size <= 0) {
+            throw new Error(`WOUT derivative VTP is empty: ${vtkPath}`);
+        }
+        if (targetStat.size > WOUT_MAX_VTP_BYTES) {
+            throw new Error(`WOUT derivative VTP exceeds the ${WOUT_MAX_VTP_BYTES / (1024 * 1024)} MiB limit: ${vtkPath}`);
+        }
     }
 
     async getDagmcInfo(filePath: string): Promise<DagmcModelInfo> {

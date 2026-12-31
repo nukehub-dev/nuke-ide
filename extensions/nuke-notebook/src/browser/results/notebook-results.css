@@ -45,6 +45,7 @@
 }
 
 .nuke-notebook-results-context-value {
+    display: block;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -619,15 +620,6 @@
     pointer-events: none;
 }
 
-.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-0,
-.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-1,
-.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-2,
-.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-3,
-.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-4,
-.nuke-notebook-chart-hover-point.nuke-notebook-chart-series-5 {
-    fill: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
-}
-
 .nuke-notebook-chart-tooltip {
     position: absolute;
     z-index: 5;
@@ -699,16 +691,37 @@
 .nuke-notebook-chart-bar {
     opacity: 0.8;
     stroke: none;
+    fill: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
 }
 
 .nuke-notebook-chart-series {
     stroke-width: 2;
     fill: none;
+    stroke: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
 }
 
+/* Trace lines are strokes only: never let a palette rule close a trace into a filled polygon. */
+polyline.nuke-notebook-chart-series,
+line.nuke-notebook-chart-series {
+    fill: none;
+    stroke: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+/* Bars and point markers are filled with their own series color. */
+rect.nuke-notebook-chart-series,
 circle.nuke-notebook-chart-series {
+    fill: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
     stroke: none;
-    fill: var(--theia-charts-blue, #3794ff);
+}
+
+circle.nuke-notebook-chart-series.nuke-notebook-chart-hover-point {
+    fill: var(--nuke-wb-series, var(--theia-charts-blue, #3794ff));
+    stroke: var(--theia-editor-background, var(--theia-background));
+    stroke-width: 1.5;
+    pointer-events: none;
 }
 
 .nuke-notebook-chart-heat-cell {
@@ -719,38 +732,26 @@ circle.nuke-notebook-chart-series {
 
 .nuke-notebook-chart-series-0 {
     --nuke-wb-series: var(--theia-charts-blue, #3794ff);
-    stroke: var(--nuke-wb-series);
-    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-1 {
     --nuke-wb-series: var(--theia-charts-orange, #d18616);
-    stroke: var(--nuke-wb-series);
-    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-2 {
     --nuke-wb-series: var(--theia-charts-green, #388a34);
-    stroke: var(--nuke-wb-series);
-    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-3 {
     --nuke-wb-series: var(--theia-charts-purple, #b180d7);
-    stroke: var(--nuke-wb-series);
-    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-4 {
     --nuke-wb-series: var(--theia-charts-red, #e51400);
-    stroke: var(--nuke-wb-series);
-    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-series-5 {
     --nuke-wb-series: var(--theia-charts-yellow, #e5ba00);
-    stroke: var(--nuke-wb-series);
-    fill: var(--nuke-wb-series);
 }
 
 .nuke-notebook-chart-legend {
@@ -948,6 +949,34 @@ circle.nuke-notebook-chart-series {
     white-space: normal;
 }
 
+.nuke-notebook-table-compact-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    min-width: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 0.9em;
+}
+
+.nuke-notebook-results .nuke-notebook-table-view.compact-columns:not(.expanded-columns) .nuke-notebook-table {
+    width: 100%;
+    table-layout: fixed;
+}
+
+.nuke-notebook-results .nuke-notebook-table-view.compact-columns:not(.expanded-columns) .nuke-notebook-table th,
+.nuke-notebook-results .nuke-notebook-table-view.compact-columns:not(.expanded-columns) .nuke-notebook-table td {
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-results .nuke-notebook-table-view.compact-columns:not(.expanded-columns) .nuke-notebook-table th:first-child,
+.nuke-notebook-results .nuke-notebook-table-view.compact-columns:not(.expanded-columns) .nuke-notebook-table td:first-child {
+    width: 28%;
+}
+
 /* Pins */
 
 .nuke-notebook-pin-metadata {
@@ -1035,6 +1064,30 @@ circle.nuke-notebook-chart-series {
     flex-direction: column;
     gap: 8px;
     min-width: 0;
+}
+
+.nuke-notebook-comparison-applied {
+    margin: 0;
+    color: var(--theia-foreground);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-notebook-comparison-stale {
+    margin: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--theia-inputValidation-warningBorder, var(--theia-panel-border));
+    border-radius: 4px;
+    background: var(--theia-inputValidation-warningBackground, transparent);
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+/* Keep the status region mounted for assistive technology while it is empty. */
+.nuke-notebook-comparison-stale:empty {
+    margin: 0;
+    padding: 0;
+    border: 0;
 }
 
 .nuke-notebook-comparison-note {
@@ -1154,8 +1207,34 @@ circle.nuke-notebook-chart-series {
         gap: 7px;
     }
     .nuke-notebook-output-item {
-        padding: 6px 7px;
-        gap: 7px;
+        grid-template-columns: auto minmax(0, 1fr);
+        padding: 7px 8px;
+        gap: 3px 7px;
+        align-items: start;
+    }
+
+    .nuke-result-type.codicon {
+        margin-top: 2px;
+        font-size: 16px;
+    }
+
+    .nuke-result-origin {
+        grid-column: 2;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 6px;
+        justify-content: space-between;
+        color: var(--result-muted);
+        text-align: left;
+        font-size: 12px;
+    }
+
+    .nuke-result-origin span:last-child {
+        font: inherit;
+    }
+
+    .nuke-notebook-output-list {
+        max-height: max(76px, 35%);
     }
     .nuke-notebook-card-header .nuke-notebook-preview-actions {
         gap: 0;
@@ -1163,6 +1242,15 @@ circle.nuke-notebook-chart-series {
     .nuke-notebook-side-by-side,
     .nuke-notebook-pin-metadata {
         grid-template-columns: 1fr;
+    }
+    .nuke-notebook-results .nuke-notebook-comparison {
+        gap: 6px;
+    }
+    .nuke-notebook-results .nuke-notebook-comparison-series {
+        font-size: 0.9em;
+    }
+    .nuke-notebook-results .nuke-notebook-table-toolbar {
+        gap: 4px 6px;
     }
 }
 

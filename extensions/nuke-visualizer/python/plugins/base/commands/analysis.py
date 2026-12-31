@@ -37,6 +37,35 @@ from plugins.base.lib.analysis import (
     mesh_quality_tets,
     mesh_quality_triangles,
 )
+from plugins.base.lib.export import (
+    ExportError as _ExportError,
+)
+from plugins.base.lib.export import (
+    claim_new_output as _claim_new_output_raw,
+)
+from plugins.base.lib.export import (
+    ensure_output_available as _ensure_output_available_raw,
+)
+from plugins.base.lib.export import (
+    remove_owned_output as _remove_owned_output,
+)
+
+
+def _ensure_output_available(path):
+    """Reject an existing output path before reading or writing any data."""
+    try:
+        _ensure_output_available_raw(path)
+    except _ExportError as exc:
+        raise AnalysisError(str(exc)) from None
+
+
+def _claim_new_output(path):
+    """Exclusively claim a new output path for this mesh-quality operation."""
+    try:
+        _claim_new_output_raw(path)
+    except _ExportError as exc:
+        raise AnalysisError(str(exc)) from None
+
 
 #: Input suffixes accepted by the analysis commands (VTK XML + legacy).
 VTK_SUFFIXES = (".vtk", ".vtp", ".vtu", ".vti", ".vtr", ".vts")
@@ -508,8 +537,7 @@ def _set_cell_array(vtk, numpy_support, dataset, name, values):
 
 
 def _write_dataset(vtk, dataset, output, suffix):
-    """Write the dataset with the writer matching its class and output suffix."""
-    os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
+    """Write the dataset to a new output path without overwriting existing files."""
     if suffix == ".vtk":
         writer = vtk.vtkGenericDataObjectWriter()
     else:
@@ -520,11 +548,16 @@ def _write_dataset(vtk, dataset, output, suffix):
                 f"got {dataset.GetClassName()} (use .vtk for a legacy export)"
             )
         writer = getattr(vtk, writer_name)()
-    writer.SetFileName(output)
-    writer.SetInputData(dataset)
-    writer.Write()
-    if not os.path.isfile(output):
-        raise AnalysisError(f"Failed to write output VTK file: {output}")
+    _claim_new_output(output)
+    try:
+        writer.SetFileName(output)
+        writer.SetInputData(dataset)
+        writer.Write()
+        if not os.path.isfile(output) or os.path.getsize(output) <= 0:
+            raise AnalysisError(f"Failed to write output VTK file: {output}")
+    except Exception:
+        _remove_owned_output(output)
+        raise
 
 
 def _finite_range(values):
@@ -612,6 +645,7 @@ def cmd_mesh_quality(args):
     try:
         _require_file(args.file)
         suffix = _require_output_path(args.output)
+        _ensure_output_available(args.output)
         vtk, numpy_support, dataset = _read_dataset(args.file)
         values = _metric_values(vtk, numpy_support, dataset, args.metric)
         array_name = _metric_array_name(args.metric)

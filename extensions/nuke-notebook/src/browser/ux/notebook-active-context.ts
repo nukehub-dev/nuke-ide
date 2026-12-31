@@ -119,6 +119,9 @@ export async function resolveNotebookContextFromWidget(
     if (!model && widget.ready) {
         try {
             const ready = await widget.ready;
+            if ((widget as { isDisposed?: boolean }).isDisposed === true) {
+                return undefined;
+            }
             if (isNotebookModelLike(ready)) {
                 model = ready;
             }
@@ -189,7 +192,15 @@ export async function resolveSelectedNotebookContext(
     if (!widget) {
         return undefined;
     }
-    return resolveNotebookContextFromWidget(widget, lookup);
+    const context = await resolveNotebookContextFromWidget(widget, lookup);
+    if (!context) {
+        return undefined;
+    }
+    // Re-check after any pending ready wait: a switch or close must fail safely.
+    if (widget.isDisposed === true || resolveSelectedNotebookWidget(shell) !== widget) {
+        return undefined;
+    }
+    return context;
 }
 
 /** Return the selected cell handle from a context, when one is selected. */

@@ -48,9 +48,11 @@ import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import type { URI } from '@theia/core/lib/common/uri';
 import { NotebookEditorWidget } from '@theia/notebook/lib/browser/notebook-editor-widget';
+import { extractCellId } from '../notebook-document-identity';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { NotebookSessionService } from '../notebook-session-service';
+import { resolveSelectedNotebookWidget } from '../ux/notebook-active-context';
 import { serializeTableCsv, tableColumnKey } from './notebook-chart-table';
 import type { ParsedChart, ParsedTable, TableColumn } from './notebook-chart-table';
 import { NotebookChartPanel, NotebookChartSvg } from './notebook-chart-svg';
@@ -74,16 +76,22 @@ import { NotebookResultsService, canonicalBundleFromData, outputLocation, result
 import { passiveProjectionKey, selectSafeOutputAlternative } from '../../common/notebook-trust-policy';
 import type { SafeImageOutputProjection, SafeOutputProjection } from '../../common/notebook-trust-policy';
 import type { CanonicalOutputBundle } from './notebook-results-service';
-import type { NotebookResultsTab } from './notebook-results-widget-model';
+import type { ComparisonMappingSnapshot, NotebookResultsTab } from './notebook-results-widget-model';
 import {
+    EMPTY_COMPARISON_MAPPING,
     NOTEBOOK_RESULTS_WIDGET_ID,
     NOTEBOOK_RESULTS_WIDGET_LABEL,
     buildPinCsv,
+    compareItemOptionLabel,
+    comparisonSelectionDiverged,
     describeOutputForNotice,
     resultRowContent,
+    resultSourceLabel,
     describePinForNotice,
     mirrorLiveWidgetOutputs,
     formatAxes,
+    formatComparisonAppliedLabel,
+    formatComparisonChartExportTitle,
     formatPinnedAt,
     formatPinSource,
     resultRefKey,
@@ -102,6 +110,8 @@ export interface CompareItemView {
     readonly key: string;
     readonly ref: ResultItemRef;
     readonly label: string;
+    readonly runLabel?: string;
+    readonly sourceCellLabel?: string;
     readonly mime: string;
     readonly projection?: ResultOutputProjection;
 }
@@ -167,10 +177,7 @@ function buildDifferenceChart(comparison: ResultComparison, mode: 'signed' | 're
     const values = mode === 'signed' ? aligned.signed : aligned.relative;
     const xTitle = baseline.axes?.x ?? latest.axes?.x;
     const units = baseline.units;
-    const label =
-        mode === 'signed'
-            ? `Signed difference (latest - baseline)${units ? ` [${units}]` : ''}`
-            : 'Relative difference (latest - baseline) / |baseline|';
+    const label = mode === 'signed' ? `Latest - baseline${units ? ` [${units}]` : ''}` : 'Relative change';
     return {
         kind: 'chart',
         traces: [
@@ -184,7 +191,6 @@ function buildDifferenceChart(comparison: ResultComparison, mode: 'signed' | 're
             }
         ],
         ...(xTitle ? { xTitle } : {}),
-        yTitle: mode === 'signed' ? 'Signed difference' : 'Relative difference',
         title: mode === 'signed' ? 'Signed difference' : 'Relative difference',
         shortened: baseline.shortened === true || latest.shortened === true,
         warnings: []
@@ -589,7 +595,7 @@ interface NotebookResultsPanelProps {
         columns: readonly TableColumn[],
         options: { spreadsheetSafe: boolean }
     ) => void | Promise<void>;
-    readonly onCompare: (baseline: ResultItemRef, latest: ResultItemRef, options?: ComparisonOptions) => void;
+    readonly onCompare: (baseline: ResultItemRef, latest: ResultItemRef, options?: ComparisonOptions) => boolean | void;
     readonly onNotice: (message: string, kind: 'info' | 'warning') => void;
 }
 
@@ -603,10 +609,19 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
     const [listVisible, setListVisible] = React.useState(true);
     const [baselineKey, setBaselineKey] = React.useState('');
     const [latestKey, setLatestKey] = React.useState('');
-    const [baselineX, setBaselineX] = React.useState('');
-    const [baselineY, setBaselineY] = React.useState('');
-    const [latestX, setLatestX] = React.useState('');
-    const [latestY, setLatestY] = React.useState('');
+    const [seriesMappings, setSeriesMappings] = React.useState<Record<string, { x: string; y: string }>>({});
+    const pendingCompareRef = React.useRef<
+        | {
+              readonly pairKey: string;
+              readonly previousRequest: ResultComparisonRequest | undefined;
+              readonly mapping: ComparisonMappingSnapshot;
+          }
+        | undefined
+    >(undefined);
+    const [appliedMappingState, setAppliedMappingState] = React.useState<{
+        readonly request?: ResultComparisonRequest;
+        readonly mapping: ComparisonMappingSnapshot;
+    }>({ mapping: EMPTY_COMPARISON_MAPPING });
     const handledFocus = React.useRef<number | undefined>(undefined);
 
     const selectedOutput = props.outputs.find((output) => outputIdentityKey(output) === selectedOutputKey) ?? props.outputs[0];
@@ -626,8 +641,36 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
     }, [props.focusedOutputKey, props.focusToken, props.outputs]);
     const baselineItem = props.compareItems.find((item) => item.key === baselineKey);
     const latestItem = props.compareItems.find((item) => item.key === latestKey);
+    const mappingFor = (key: string): { readonly x: string; readonly y: string } => seriesMappings[key] ?? { x: '', y: '' };
+    const baselineMapping = mappingFor(baselineKey);
+    const latestMapping = mappingFor(latestKey);
+    const setMappingValue = (key: string, axis: 'x' | 'y', value: string): void => {
+        if (!key) {
+            return;
+        }
+        setSeriesMappings((previous) => {
+            const current = previous[key] ?? { x: '', y: '' };
+            return { ...previous, [key]: { ...current, [axis]: value } };
+        });
+    };
+    const currentMapping: ComparisonMappingSnapshot = {
+        baselineX: baselineMapping.x,
+        baselineY: baselineMapping.y,
+        latestX: latestMapping.x,
+        latestY: latestMapping.y
+    };
+    const compareLabelCounts = new Map<string, number>();
+    for (const item of props.compareItems) {
+        const normalized = item.label.replace(/\s+/g, ' ').trim().toLowerCase();
+        compareLabelCounts.set(normalized, (compareLabelCounts.get(normalized) ?? 0) + 1);
+    }
+    const compareOptionLabels = new Map<string, string>();
+    for (const item of props.compareItems) {
+        const normalized = item.label.replace(/\s+/g, ' ').trim().toLowerCase();
+        compareOptionLabels.set(item.key, compareItemOptionLabel(item, { duplicateLabel: (compareLabelCounts.get(normalized) ?? 0) > 1 }));
+    }
 
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         if (props.comparison) {
             setTab('compare');
             setBaselineKey(resultRefKey(props.comparison.baseline));
@@ -675,12 +718,61 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
         });
     }, [compareKeysSignature, props.comparison]);
 
-    React.useEffect(() => {
-        setBaselineX('');
-        setBaselineY('');
-        setLatestX('');
-        setLatestY('');
-    }, [baselineKey, latestKey]);
+    const appliedBaselineKey = props.comparison ? resultRefKey(props.comparison.baseline) : '';
+    const appliedLatestKey = props.comparison ? resultRefKey(props.comparison.latest) : '';
+    const comparisonPairKey = props.comparison ? `${appliedBaselineKey}|${appliedLatestKey}` : '';
+    const pendingCompare = pendingCompareRef.current;
+    const appliedMapping =
+        props.comparison &&
+        pendingCompare &&
+        pendingCompare.previousRequest !== props.comparison &&
+        pendingCompare.pairKey === comparisonPairKey
+            ? pendingCompare.mapping
+            : appliedMappingState.request === props.comparison
+              ? appliedMappingState.mapping
+              : EMPTY_COMPARISON_MAPPING;
+    const selectionChanged =
+        props.comparison !== undefined &&
+        comparisonSelectionDiverged({
+            appliedBaselineKey,
+            appliedLatestKey,
+            baselineKey,
+            latestKey,
+            appliedMapping,
+            currentMapping
+        });
+
+    React.useLayoutEffect(() => {
+        const comparison = props.comparison;
+        if (!comparison) {
+            pendingCompareRef.current = undefined;
+            setAppliedMappingState((previous) =>
+                previous.request === undefined && previous.mapping === EMPTY_COMPARISON_MAPPING
+                    ? previous
+                    : { mapping: EMPTY_COMPARISON_MAPPING }
+            );
+            return;
+        }
+        const pairKey = `${resultRefKey(comparison.baseline)}|${resultRefKey(comparison.latest)}`;
+        const pending = pendingCompareRef.current;
+        if (pending && pending.previousRequest !== comparison && pending.pairKey === pairKey) {
+            pendingCompareRef.current = undefined;
+            setAppliedMappingState((previous) =>
+                previous.request === comparison && previous.mapping === pending.mapping
+                    ? previous
+                    : { request: comparison, mapping: pending.mapping }
+            );
+            return;
+        }
+        if (appliedMappingState.request !== comparison) {
+            pendingCompareRef.current = undefined;
+            setAppliedMappingState((previous) =>
+                previous.request === comparison && previous.mapping === EMPTY_COMPARISON_MAPPING
+                    ? previous
+                    : { request: comparison, mapping: EMPTY_COMPARISON_MAPPING }
+            );
+        }
+    }, [props.comparison, appliedMappingState.request]);
 
     const viewModeFor = (key: string): 'chart' | 'table' => displayModes[key] ?? 'chart';
     const setViewModeFor = (key: string, mode: 'chart' | 'table'): void => {
@@ -692,7 +784,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
               kind: 'output',
               documentKey: selectedOutput.documentKey,
               cellHandle: selectedOutput.cellHandle,
-              outputId: selectedOutput.outputId
+              outputId: selectedOutput.outputId,
+              identity: selectedOutput.identity
           }
         : undefined;
     const runCompare = (): void => {
@@ -705,16 +798,27 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
             return;
         }
         const options: { baselineSeries?: { xColumn: string; yColumn: string }; latestSeries?: { xColumn: string; yColumn: string } } = {};
-        if (baselineItem.projection?.kind === 'table' && baselineX && baselineY) {
-            options.baselineSeries = { xColumn: baselineX, yColumn: baselineY };
+        if (baselineItem.projection?.kind === 'table' && baselineMapping.x && baselineMapping.y) {
+            options.baselineSeries = { xColumn: baselineMapping.x, yColumn: baselineMapping.y };
         }
-        if (latestItem.projection?.kind === 'table' && latestX && latestY) {
-            options.latestSeries = { xColumn: latestX, yColumn: latestY };
+        if (latestItem.projection?.kind === 'table' && latestMapping.x && latestMapping.y) {
+            options.latestSeries = { xColumn: latestMapping.x, yColumn: latestMapping.y };
         }
-        props.onCompare(baselineItem.ref, latestItem.ref, Object.keys(options).length > 0 ? options : undefined);
+        pendingCompareRef.current = {
+            pairKey: `${baselineItem.key}|${latestItem.key}`,
+            previousRequest: props.comparison,
+            mapping: currentMapping
+        };
+        const accepted = props.onCompare(baselineItem.ref, latestItem.ref, Object.keys(options).length > 0 ? options : undefined);
+        if (accepted === false) {
+            pendingCompareRef.current = undefined;
+        }
     };
 
     const comparison = props.comparison;
+    const appliedPairLabel = comparison
+        ? formatComparisonAppliedLabel(comparison.result.baseline.label, comparison.result.latest.label)
+        : undefined;
     const compatible = comparison?.result.compatible === true;
     const differenceChart = comparison && compatible ? buildDifferenceChart(comparison.result, differenceMode) : undefined;
     const overlayChart = comparison && compatible ? buildOverlayChart(comparison.result) : undefined;
@@ -743,6 +847,10 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
         { key: 'compare', text: 'Compare' }
     ] as const;
     const selectedLocation = selectedOutput && outputLocation(selectedOutput);
+    const contextLabel =
+        tab === 'pins'
+            ? (resultSourceLabel(selectedPin?.pin.sourceLabel) ?? 'Pinned results')
+            : props.activeNotebookLabel || 'No active notebook';
     const hasList = tab === 'live' ? props.outputs.length > 0 : tab === 'pins' && props.pins.length > 0;
 
     return (
@@ -750,12 +858,12 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
             <header className="nuke-notebook-results-header">
                 <div className="nuke-notebook-results-context">
                     <span aria-hidden="true" className="codicon codicon-notebook" />
-                    <Tooltip content={props.activeNotebookLabel || 'No active notebook'} position="bottom">
-                        <span className="nuke-notebook-results-context-value">{props.activeNotebookLabel || 'No active notebook'}</span>
+                    <Tooltip content={contextLabel} position="bottom">
+                        <span className="nuke-notebook-results-context-value">{contextLabel}</span>
                     </Tooltip>
                     {hasList && (
                         <ResultAction
-                            icon={listVisible ? 'collapse-all' : 'expand-all'}
+                            icon={listVisible ? 'chevron-up' : 'chevron-down'}
                             label={listVisible ? 'Hide result list' : 'Show result list'}
                             onClick={() => setListVisible((value) => !value)}
                         />
@@ -1018,7 +1126,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     >
                                         {props.compareItems.map((item) => (
                                             <option key={item.key} value={item.key}>
-                                                {item.ref.kind === 'pin' ? 'Pin' : 'Output'}: {item.label} ·{' '}
+                                                {item.ref.kind === 'pin' ? 'Pin' : 'Output'}:{' '}
+                                                {compareOptionLabels.get(item.key) ?? item.label} ·{' '}
                                                 {compareItemProjectionLabel(item.projection)}
                                             </option>
                                         ))}
@@ -1033,7 +1142,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     >
                                         {props.compareItems.map((item) => (
                                             <option key={item.key} value={item.key}>
-                                                {item.ref.kind === 'pin' ? 'Pin' : 'Output'}: {item.label} ·{' '}
+                                                {item.ref.kind === 'pin' ? 'Pin' : 'Output'}:{' '}
+                                                {compareOptionLabels.get(item.key) ?? item.label} ·{' '}
                                                 {compareItemProjectionLabel(item.projection)}
                                             </option>
                                         ))}
@@ -1048,8 +1158,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     <span>Baseline x column</span>
                                     <select
                                         aria-label="Baseline x column"
-                                        value={baselineX}
-                                        onChange={(event) => setBaselineX(event.target.value)}
+                                        value={baselineMapping.x}
+                                        onChange={(event) => setMappingValue(baselineKey, 'x', event.target.value)}
                                     >
                                         <option value="">Choose x column</option>
                                         {baselineItem.projection.table.columns.map((column) => (
@@ -1061,8 +1171,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     <span>Baseline y column</span>
                                     <select
                                         aria-label="Baseline y column"
-                                        value={baselineY}
-                                        onChange={(event) => setBaselineY(event.target.value)}
+                                        value={baselineMapping.y}
+                                        onChange={(event) => setMappingValue(baselineKey, 'y', event.target.value)}
                                     >
                                         <option value="">Choose y column</option>
                                         {baselineItem.projection.table.columns.map((column) => (
@@ -1078,8 +1188,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     <span>Latest x column</span>
                                     <select
                                         aria-label="Latest x column"
-                                        value={latestX}
-                                        onChange={(event) => setLatestX(event.target.value)}
+                                        value={latestMapping.x}
+                                        onChange={(event) => setMappingValue(latestKey, 'x', event.target.value)}
                                     >
                                         <option value="">Choose x column</option>
                                         {latestItem.projection.table.columns.map((column) => (
@@ -1091,8 +1201,8 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     <span>Latest y column</span>
                                     <select
                                         aria-label="Latest y column"
-                                        value={latestY}
-                                        onChange={(event) => setLatestY(event.target.value)}
+                                        value={latestMapping.y}
+                                        onChange={(event) => setMappingValue(latestKey, 'y', event.target.value)}
                                     >
                                         <option value="">Choose y column</option>
                                         {latestItem.projection.table.columns.map((column) => (
@@ -1103,8 +1213,12 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                     </select>
                                 </div>
                             )}
+                            <p className="nuke-notebook-comparison-stale" role="status" aria-live="polite" aria-atomic="true">
+                                {comparison && selectionChanged ? 'Selection changed. Compare selected to update.' : null}
+                            </p>
                             {comparison && (
                                 <div className="nuke-notebook-comparison" aria-label="Comparison result">
+                                    {appliedPairLabel && <p className="nuke-notebook-comparison-applied">{appliedPairLabel}</p>}
                                     {comparison.result.compatible ? (
                                         <>
                                             <p className="nuke-notebook-comparison-note" role="note">
@@ -1144,7 +1258,16 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                             {overlayChart && (
                                                 <div className="nuke-notebook-comparison-chart">
                                                     <h3>Overlay (line styles distinguish baseline and latest)</h3>
-                                                    <NotebookChartSvg chart={overlayChart} onNotice={props.onNotice} />
+                                                    <NotebookChartSvg
+                                                        chart={overlayChart}
+                                                        hideTitle
+                                                        exportTitle={formatComparisonChartExportTitle(
+                                                            'Overlay comparison',
+                                                            comparison.result.baseline.label,
+                                                            comparison.result.latest.label
+                                                        )}
+                                                        onNotice={props.onNotice}
+                                                    />
                                                 </div>
                                             )}
                                             {differenceChart && (
@@ -1154,7 +1277,17 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                                             ? 'Signed difference (latest - baseline)'
                                                             : 'Relative difference (latest - baseline) / |baseline|'}
                                                     </h3>
-                                                    <NotebookChartSvg chart={differenceChart} onNotice={props.onNotice} />
+                                                    <NotebookChartSvg
+                                                        chart={differenceChart}
+                                                        hideTitle
+                                                        hideLegend
+                                                        exportTitle={formatComparisonChartExportTitle(
+                                                            differenceMode === 'signed' ? 'Signed difference' : 'Relative difference',
+                                                            comparison.result.baseline.label,
+                                                            comparison.result.latest.label
+                                                        )}
+                                                        onNotice={props.onNotice}
+                                                    />
                                                     {differenceMode === 'relative' && (
                                                         <p className="nuke-notebook-status-note">
                                                             Relative denominator: absolute baseline value. Zero and non-finite baselines are
@@ -1185,6 +1318,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                                                         table={alignedTable}
                                                         identityKey="comparison-aligned"
                                                         caption="Aligned comparison data"
+                                                        leadingColumnKey={differenceMode}
                                                         onNotice={props.onNotice}
                                                     />
                                                 </details>
@@ -1326,18 +1460,8 @@ export class NotebookResultsWidget extends ReactWidget {
         if (this.shell?.onDidChangeCurrentWidget) {
             this.toDispose.push(
                 this.shell.onDidChangeCurrentWidget(() => {
-                    const widget = this.shell.currentWidget;
-                    if (widget instanceof NotebookEditorWidget && this.isUsableEditor(widget)) {
-                        this.lastNotebookEditor = widget;
-                        this.refreshFromActiveNotebook();
-                        this.update();
-                    } else {
-                        this.pruneStaleEditorReferences();
-                        if (this.activeEditor === undefined && this.activeModel === undefined) {
-                            this.refreshFromActiveNotebook();
-                            this.update();
-                        }
-                    }
+                    this.refreshFromActiveNotebook();
+                    this.update();
                 })
             );
         }
@@ -1370,6 +1494,22 @@ export class NotebookResultsWidget extends ReactWidget {
         return !!editor && !editor.isDisposed && !!editor.model;
     }
 
+    protected isModelLive(model: NotebookEditorWidget['model'] | undefined): boolean {
+        if (!model) {
+            return false;
+        }
+        const service = this.resultsService as unknown as { isModelLive?: (candidate: unknown) => boolean };
+        try {
+            if (typeof service.isModelLive === 'function') {
+                return service.isModelLive(model) === true;
+            }
+        } catch {
+            return false;
+        }
+        const candidate = model as unknown as { isDisposed?: unknown; cells?: unknown; uri?: unknown };
+        return candidate.isDisposed !== true && Array.isArray(candidate.cells) && !!candidate.uri;
+    }
+
     protected pruneStaleEditorReferences(): void {
         if (this.lastNotebookEditor && !this.isUsableEditor(this.lastNotebookEditor)) {
             this.lastNotebookEditor = undefined;
@@ -1389,16 +1529,21 @@ export class NotebookResultsWidget extends ReactWidget {
 
     protected resolveActiveNotebook(): { model?: NotebookEditorWidget['model']; editor?: NotebookEditorWidget } {
         this.pruneStaleEditorReferences();
-        const current = this.shell?.currentWidget;
-        if (current instanceof NotebookEditorWidget && this.isUsableEditor(current)) {
-            this.lastNotebookEditor = current;
-            return { model: current.model, editor: current };
+        const selected = resolveSelectedNotebookWidget(this.shell as Parameters<typeof resolveSelectedNotebookWidget>[0]);
+        if (selected instanceof NotebookEditorWidget && this.isUsableEditor(selected) && this.isModelLive(selected.model)) {
+            const editor = selected;
+            this.lastNotebookEditor = editor;
+            return { model: editor.model, editor };
         }
-        const serviceModel = this.resultsService.getActiveNotebookModel?.() as NotebookEditorWidget['model'] | undefined;
-        if (serviceModel) {
-            return { model: serviceModel, editor: this.lastNotebookEditor };
+        // Retain the dock's displayed notebook only while that model remains live.
+        if (this.activeModel && this.isModelLive(this.activeModel)) {
+            const retainedEditor =
+                this.activeEditor && this.isUsableEditor(this.activeEditor) && this.activeEditor.model === this.activeModel
+                    ? this.activeEditor
+                    : undefined;
+            return { model: this.activeModel, ...(retainedEditor ? { editor: retainedEditor } : {}) };
         }
-        if (this.isUsableEditor(this.lastNotebookEditor)) {
+        if (this.isUsableEditor(this.lastNotebookEditor) && this.isModelLive(this.lastNotebookEditor.model)) {
             return { model: this.lastNotebookEditor.model, editor: this.lastNotebookEditor };
         }
         return {};
@@ -1418,14 +1563,16 @@ export class NotebookResultsWidget extends ReactWidget {
             if (model) {
                 this.attachModelListeners(model);
             }
-        } else if (editor) {
+        } else if (editor && editor !== this.activeEditor) {
             this.activeEditor = editor;
+        } else if (!model) {
+            this.activeEditor = undefined;
         }
-        if (this.activeModel) {
+        if (this.activeModel && this.isModelLive(this.activeModel)) {
             this.outputs = this.resultsService.listOutputs(this.activeModel as any, { workspaceTrusted: this.workspaceTrusted });
             this.attachCellListeners(this.activeModel);
         } else {
-            this.outputs = this.resultsService.getActiveOutputs({ workspaceTrusted: this.workspaceTrusted });
+            this.outputs = [];
         }
     }
 
@@ -1507,12 +1654,24 @@ export class NotebookResultsWidget extends ReactWidget {
         super.dispose();
     }
 
-    protected targetDisplayName(): string | undefined {
-        if (!this.activeModel || !this.sessionService) {
+    protected documentKeyForModel(model: NotebookEditorWidget['model'] | undefined): string | undefined {
+        if (!model) {
             return undefined;
         }
         try {
-            return this.sessionService.getSessionState?.(this.activeModel.uri)?.target?.displayName;
+            const getDocumentKey = this.resultsService.getDocumentKey;
+            return typeof getDocumentKey === 'function' ? getDocumentKey.call(this.resultsService, model as never) : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    protected targetDisplayName(model: NotebookEditorWidget['model'] | undefined = this.activeModel): string | undefined {
+        if (!model || !this.sessionService) {
+            return undefined;
+        }
+        try {
+            return this.sessionService.getSessionState?.(model.uri)?.target?.displayName;
         } catch {
             return undefined;
         }
@@ -1527,8 +1686,11 @@ export class NotebookResultsWidget extends ReactWidget {
     }
 
     protected pinOutput(output: NotebookOutputRecord): void {
-        const targetDisplayName = this.targetDisplayName();
-        const result = this.resultsService.pinOutput(output, targetDisplayName ? { targetDisplayName } : {});
+        const model = this.activeModel && this.documentKeyForModel(this.activeModel) === output.documentKey ? this.activeModel : undefined;
+        const targetDisplayName = this.targetDisplayName(model);
+        const result = this.resultsService.pinOutput(output, targetDisplayName ? { targetDisplayName } : {}, {
+            workspaceTrusted: this.workspaceTrusted
+        });
         if (!result.ok) {
             this.notice(result.message, 'warning');
         } else {
@@ -1538,21 +1700,41 @@ export class NotebookResultsWidget extends ReactWidget {
 
     protected unpinOutput(pinId: string): void {
         const pin = this.resultsService.getPin(pinId);
+        if (!pin) {
+            this.notice('The selected pin is no longer available.', 'warning');
+            return;
+        }
         let description = 'pinned result';
-        if (pin) {
-            try {
-                description = describePinForNotice(pin, this.resultsService.projectPin(pin));
-            } catch {
-                description = describePinForNotice(pin);
-            }
+        try {
+            description = describePinForNotice(pin, this.resultsService.projectPin(pin));
+        } catch {
+            description = describePinForNotice(pin);
         }
         if (this.resultsService.unpinOutput(pinId)) {
             this.pinProjectionCache.delete(pinId);
             this.notice(`Unpinned ${description}. The notebook was not modified.`, 'info');
+        } else {
+            this.notice('The selected pin is no longer available.', 'warning');
         }
     }
 
     protected async copyText(ref: ResultItemRef): Promise<void> {
+        if (ref.kind === 'pin') {
+            if (!this.resultsService.getPin(ref.pinId)) {
+                this.notice('The selected pin is no longer available.', 'warning');
+                return;
+            }
+        } else {
+            const resolveComparable = this.resultsService.resolveComparableItem;
+            const resolved =
+                typeof resolveComparable === 'function'
+                    ? resolveComparable.call(this.resultsService, ref)
+                    : this.resultsService.getCopyTextForRef(ref);
+            if (!resolved) {
+                this.notice('This output changed. Choose it again.', 'warning');
+                return;
+            }
+        }
         const copy = this.resultsService.getCopyTextForRef(ref);
         if (!copy) {
             this.notice('This result has no safe plain-text preview to copy.', 'warning');
@@ -1571,24 +1753,38 @@ export class NotebookResultsWidget extends ReactWidget {
     }
 
     protected focusSourceCell(source: PinnedResult['source']): void {
-        const candidates: Array<NotebookEditorWidget | undefined> = [this.activeEditor, this.lastNotebookEditor];
+        const selected = resolveSelectedNotebookWidget(this.shell as Parameters<typeof resolveSelectedNotebookWidget>[0]);
+        const candidates: Array<NotebookEditorWidget | undefined> = [
+            selected && selected instanceof NotebookEditorWidget ? selected : undefined,
+            this.activeEditor,
+            this.lastNotebookEditor
+        ];
+        const visited = new Set<NotebookEditorWidget>();
         for (const editor of candidates) {
-            const model = editor?.model;
-            if (!editor || !model) {
+            if (!editor || visited.has(editor)) {
                 continue;
             }
-            let documentKey: string | undefined;
-            try {
-                documentKey = this.resultsService.getDocumentKey(model as any);
-            } catch {
-                documentKey = undefined;
+            visited.add(editor);
+            const model = editor.model;
+            if (!this.isUsableEditor(editor) || !model || !this.isModelLive(model)) {
+                continue;
             }
+            const documentKey = this.documentKeyForModel(model);
             if (documentKey !== source.documentKey) {
                 continue;
             }
-            const cell = model.cells.find((candidate) => candidate.handle === source.cellHandle);
+            const handleMatches = model.cells.filter((candidate) => candidate.handle === source.cellHandle);
+            const cell =
+                source.cellId !== undefined
+                    ? handleMatches.find((candidate) => extractCellId(candidate as never) === source.cellId)
+                    : handleMatches[0];
             if (!cell) {
-                this.notice('The source cell is no longer present in this notebook.', 'warning');
+                this.notice(
+                    handleMatches.length > 0
+                        ? 'The source cell changed in this notebook.'
+                        : 'The source cell is no longer present in this notebook.',
+                    'warning'
+                );
                 return;
             }
             void this.shell.activateWidget(editor.id);
@@ -1702,6 +1898,8 @@ export class NotebookResultsWidget extends ReactWidget {
                 key: resultRefKey(ref),
                 ref,
                 label: pin.label,
+                ...(pin.runLabel ? { runLabel: pin.runLabel } : {}),
+                ...(pin.sourceCellLabel ? { sourceCellLabel: pin.sourceCellLabel } : {}),
                 mime: pin.mime,
                 projection: this.resultsService.projectRef(ref, { workspaceTrusted: this.workspaceTrusted })
             });
@@ -1711,7 +1909,8 @@ export class NotebookResultsWidget extends ReactWidget {
                 kind: 'output',
                 documentKey: output.documentKey,
                 cellHandle: output.cellHandle,
-                outputId: output.outputId
+                outputId: output.outputId,
+                identity: output.identity
             };
             items.push({
                 key: resultRefKey(ref),
@@ -1762,7 +1961,7 @@ export class NotebookResultsWidget extends ReactWidget {
                 {...(this.resultsService.getCurrentComparison() ? { comparison: this.resultsService.getCurrentComparison() } : {})}
                 workspaceTrusted={this.workspaceTrusted}
                 sceneRegistry={this.sceneRegistry}
-                sceneOwnerKey={this.resultsService.getActiveDocumentKey() ?? 'results'}
+                sceneOwnerKey={this.documentKeyForModel(this.activeModel) ?? this.resultsService.getActiveDocumentKey() ?? 'results'}
                 onPinOutput={(output) => this.pinOutput(output)}
                 onUnpin={(pinId) => this.unpinOutput(pinId)}
                 onCopyText={(ref) => void this.copyText(ref)}
@@ -1773,7 +1972,9 @@ export class NotebookResultsWidget extends ReactWidget {
                     const result = this.resultsService.compareRefs(baseline, latest, options ?? {});
                     if (!result.ok) {
                         this.notice(result.message, 'warning');
+                        return false;
                     }
+                    return true;
                 }}
                 onNotice={(message, kind) => this.notice(message, kind)}
             />

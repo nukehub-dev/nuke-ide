@@ -387,6 +387,25 @@ def test_mesh_quality_bad_output_suffix(tmp_path, capsys):
     assert "Unsupported output suffix" in _stderr_error(capsys)
 
 
+def test_mesh_quality_refuses_existing_output_without_touching_it(tmp_path, capsys):
+    """An existing quality dataset is never overwritten, even before vtk is imported."""
+    source = tmp_path / "mesh.vtk"
+    source.write_text("fake source")
+    output = tmp_path / "mesh.quality.vtp"
+    original = b"existing quality bytes\n"
+    output.write_bytes(original)
+
+    args = _parse(
+        analysis_cmds.cmd_mesh_quality,
+        ["--file", str(source), "--output", str(output), "--metric", "area"],
+    )
+    rc = analysis_cmds.cmd_mesh_quality(args)
+
+    assert rc == 1
+    assert "already exists" in _stderr_error(capsys).lower()
+    assert output.read_bytes() == original
+
+
 def test_analysis_commands_report_missing_vtk(tmp_path, monkeypatch, capsys):
     """A missing vtk dependency surfaces as a JSON error, never a traceback."""
     fake = tmp_path / "mesh.vtk"

@@ -35,6 +35,7 @@ import {
     attachRuntimeEvents,
     buildRuntimePresentation,
     extractCellFailure,
+    formatRuntimeSweepProgress,
     readWorkspaceTrustFromContext,
     redactInterpreterPaths,
     resolveRuntimeActionArgs,
@@ -314,6 +315,60 @@ describe('activity presentation', () => {
         expect(bare.actions).toEqual([]);
         expect(bare.title).toBe('Running');
         expect(bare.detail).toBeUndefined();
+    });
+
+    it('shows sweep progress and graceful stop in the run strip while keeping kernel Interrupt', () => {
+        const sweep = {
+            running: true,
+            stopRequested: false,
+            parameterLabel: 'Thickness',
+            parameterName: 'thickness',
+            unit: 'cm',
+            currentRun: 1,
+            totalRuns: 3,
+            currentValue: '25'
+        };
+        expect(formatRuntimeSweepProgress(sweep)).toBe('Sweep 1 of 3 · Thickness 25 cm');
+        expect(formatRuntimeSweepProgress({ ...sweep, unit: undefined })).toBe('Sweep 1 of 3 · Thickness 25');
+
+        const running = build({
+            ...liveSelected,
+            sweep,
+            sessionState: sessionState({
+                status: 'busy',
+                session: { sessionId: 's1', generation: 1 },
+                activeCellHandles: [2]
+            })
+        });
+        expect(running.state).toBe('running');
+        expect(running.visible).toBe(true);
+        expect(running.title).toBe('Sweep 1 of 3 · Thickness 25 cm');
+        expect(running.detail).toContain('Running Cell 2');
+        expect(running.actions.map((action) => action.label)).toEqual(['Jump to Running', 'Stop after current run', 'Interrupt']);
+        expect(running.actions.find((action) => action.label === 'Stop after current run')?.localAction).toBe('stop-sweep');
+        expect(running.actions.find((action) => action.label === 'Interrupt')?.commandId).toBe(RUNTIME_COMMANDS.interrupt);
+        expect(running.sweep).toMatchObject({ running: true, stopRequested: false, progressText: 'Sweep 1 of 3 · Thickness 25 cm' });
+
+        const stopping = build({
+            ...liveSelected,
+            sweep: { ...sweep, stopRequested: true },
+            sessionState: sessionState({
+                status: 'busy',
+                session: { sessionId: 's1', generation: 1 },
+                activeCellHandles: [2]
+            })
+        });
+        expect(stopping.title).toBe('Sweep 1 of 3 · Thickness 25 cm');
+        expect(stopping.detail).toContain('Stopping after the current run…');
+        expect(stopping.actions.map((action) => action.label)).toEqual(['Jump to Running', 'Interrupt']);
+        expect(stopping.actions.some((action) => action.localAction === 'stop-sweep')).toBe(false);
+        expect(stopping.announcement).toEqual({ key: 'sweep-stopping', text: 'Stopping after the current run…' });
+
+        const withoutActivity = build({ ...liveSelected, sweep });
+        expect(withoutActivity.state).toBe('running');
+        expect(withoutActivity.visible).toBe(true);
+        expect(withoutActivity.title).toBe('Sweep 1 of 3 · Thickness 25 cm');
+        expect(withoutActivity.actions.map((action) => action.label)).toEqual(['Stop after current run']);
     });
 
     it('uses deterministic queue progress only when the snapshot is known', () => {
@@ -1237,6 +1292,14 @@ describe('RuntimeAnnouncementTracker', () => {
         const stopped = presentation({ state: 'idle', visible: false, sessionStatus: 'stopped' });
         expect(tracker.next(stopped)).toBe('Notebook session stopped.');
         expect(tracker.next(stopped)).toBeUndefined();
+
+        const stoppingSweep = presentation({
+            state: 'running',
+            visible: true,
+            announcement: { key: 'sweep-stopping', text: 'Stopping after the current run…' }
+        });
+        expect(tracker.next(stoppingSweep)).toBe('Stopping after the current run…');
+        expect(tracker.next(stoppingSweep)).toBeUndefined();
     });
 
     it('does not announce normal completion or repeated streaming renders', () => {

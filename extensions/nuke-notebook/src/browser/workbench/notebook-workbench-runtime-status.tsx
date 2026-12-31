@@ -47,6 +47,7 @@ import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/noteb
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NotebookSessionService } from '../notebook-session-service';
 import type { NotebookKernelController } from '../kernel/kernel-controller';
+import type { NotebookParameterSweepController } from './inspector/notebook-workbench-parameter-sweep';
 import {
     RUNTIME_EXECUTION_STATE_EXECUTING,
     NotebookRuntimeTracker,
@@ -84,6 +85,7 @@ export interface WorkbenchNotebookRuntimeStatusProps {
     readonly executionStateService?: NotebookExecutionStateService;
     readonly notebookService?: NotebookService;
     readonly messageService?: MessageService;
+    readonly parameterSweep?: NotebookParameterSweepController;
 }
 
 export interface RuntimeStatusAnnouncement {
@@ -410,6 +412,19 @@ const RuntimeStatusContent: React.FC<WorkbenchNotebookRuntimeStatusProps> = (pro
         props.notebookService
     ]);
 
+    React.useEffect(() => {
+        const controller = props.parameterSweep;
+        if (!controller) {
+            return undefined;
+        }
+        const subscription = controller.subscribe(() => {
+            if (!disposedRef.current) {
+                setRevision((value) => value + 1);
+            }
+        });
+        return () => subscription.dispose();
+    }, [props.parameterSweep]);
+
     const selectedKernel = safeSelectedKernel(props.notebookKernelService, notebookModel);
     const suggestedKernel = selectedKernel ? undefined : safeSuggestedKernel(props.notebookKernelService, notebookModel);
     const controller = props.kernelController as unknown as ControllerSurface | undefined;
@@ -459,6 +474,7 @@ const RuntimeStatusContent: React.FC<WorkbenchNotebookRuntimeStatusProps> = (pro
         ...(skipped ? { skippedCellCount: skipped.count } : {}),
         canRefreshProvider,
         tracebackExpanded,
+        ...(props.parameterSweep ? { sweep: props.parameterSweep.state } : {}),
         isCommandAvailable
     });
 
@@ -533,6 +549,10 @@ const RuntimeStatusContent: React.FC<WorkbenchNotebookRuntimeStatusProps> = (pro
         }
         if (actionDescriptor.localAction === 'refresh-provider') {
             void refreshProvider();
+            return;
+        }
+        if (actionDescriptor.localAction === 'stop-sweep') {
+            props.parameterSweep?.stopAfterCurrentRun();
             return;
         }
         if (!actionDescriptor.commandId) {

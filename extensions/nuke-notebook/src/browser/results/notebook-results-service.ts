@@ -151,41 +151,42 @@ export function outputPayloadRevision(items: readonly CanonicalOutputItem[], met
     return `${first.toString(16).padStart(8, '0')}${second.toString(16).padStart(8, '0')}`;
 }
 
-function identityMatchesRecord(
+function sameOptionalIdentityField<T>(left: T | undefined, right: T | undefined): boolean {
+    return (left === undefined) === (right === undefined) && left === right;
+}
+
+/** Strict live output identity match: every present/absent optional field must agree. */
+export function outputIdentityMatchesRecord(
     record: { readonly identity?: ResultOutputIdentity; readonly cellHandle: number; readonly outputId: string },
     identity: ResultOutputIdentity
 ): boolean {
     if (!record.identity) {
-        return record.cellHandle === identity.cellHandle && record.outputId === identity.outputId;
+        return false;
     }
     if (
         record.identity.documentKey !== identity.documentKey ||
         record.identity.cellHandle !== identity.cellHandle ||
-        record.identity.outputId !== identity.outputId
+        record.identity.outputId !== identity.outputId ||
+        record.cellHandle !== identity.cellHandle ||
+        record.outputId !== identity.outputId
     ) {
         return false;
     }
-    if (
-        identity.payloadRevision !== undefined &&
-        record.identity.payloadRevision !== undefined &&
-        identity.payloadRevision !== record.identity.payloadRevision
-    ) {
-        return false;
-    }
-    if (identity.revision !== undefined && record.identity.revision !== undefined && identity.revision !== record.identity.revision) {
-        return false;
-    }
-    if (identity.runId !== undefined && record.identity.runId !== undefined && identity.runId !== record.identity.runId) {
-        return false;
-    }
-    if (
-        identity.executionGeneration !== undefined &&
-        record.identity.executionGeneration !== undefined &&
-        identity.executionGeneration !== record.identity.executionGeneration
-    ) {
-        return false;
-    }
-    return true;
+    return (
+        sameOptionalIdentityField(record.identity.cellId, identity.cellId) &&
+        sameOptionalIdentityField(record.identity.runId, identity.runId) &&
+        sameOptionalIdentityField(record.identity.executionGeneration, identity.executionGeneration) &&
+        sameOptionalIdentityField(record.identity.revision, identity.revision) &&
+        sameOptionalIdentityField(record.identity.payloadRevision, identity.payloadRevision)
+    );
+}
+
+function findUniqueOutputRecord(
+    records: readonly NotebookOutputRecord[],
+    identity: ResultOutputIdentity
+): NotebookOutputRecord | undefined {
+    const matches = records.filter((candidate) => outputIdentityMatchesRecord(candidate, identity));
+    return matches.length === 1 ? matches[0] : undefined;
 }
 
 export interface ChartOutputProjection {
@@ -264,6 +265,8 @@ export interface NotebookOutputRecord {
     /** One-based position for cells with multiple results. Only used in UI labels. */
     readonly outputPosition?: number;
     readonly cellLabel: string;
+    /** Safe root-relative notebook display label; never an absolute path. */
+    readonly sourceLabel?: string;
     readonly cellKind: number;
     readonly outputType?: string;
     readonly executionCount?: number;
@@ -294,6 +297,8 @@ export interface ResultItemRefOutput {
     readonly documentKey: string;
     readonly cellHandle: number;
     readonly outputId: string;
+    /** Full captured identity used to reject stale live selections after async waits. */
+    readonly identity?: ResultOutputIdentity;
 }
 
 export type ResultItemRef = ResultItemRefPin | ResultItemRefOutput;
@@ -366,6 +371,8 @@ export interface PinOutputOverrides {
     readonly pinId?: string;
     readonly label?: string;
     readonly pinnedAt?: number;
+    readonly sourceLabel?: string;
+    readonly sourceCellLabel?: string;
     readonly targetDisplayName?: string;
     readonly field?: string;
     readonly axes?: { x?: string; y?: string };
@@ -1319,6 +1326,7 @@ export class NotebookResultsService implements Disposable {
     protected readonly workspaceTrustedOverride?: boolean;
     protected readonly disposables = new DisposableCollection();
     protected readonly outputsByDocument = new Map<string, NotebookOutputRecord[]>();
+    protected readonly modelsByDocument = new Map<string, ModelLike>();
     protected readonly modelDocumentKeys = new WeakMap<object, string>();
     protected readonly modelDisposeSubscriptions = new Map<object, Disposable>();
     protected readonly removedModels = new WeakSet<object>();
@@ -1369,6 +1377,7 @@ export class NotebookResultsService implements Disposable {
         }
         this.modelDisposeSubscriptions.clear();
         this.outputsByDocument.clear();
+        this.modelsByDocument.clear();
         this.activeModel = undefined;
         this.activeDocumentKey = undefined;
         this.currentComparison = undefined;
@@ -1457,18 +1466,113 @@ export class NotebookResultsService implements Disposable {
         return key;
     }
 
+    /** Safe root-relative notebook label for picker/pin display; never an absolute path. */
+    protected notebookSourceLabel(uri: { toString(): string } | undefined): string | undefined {
+        let uriText: string | undefined;
+        try {
+            uriText = uri?.toString?.();
+        } catch {
+            return undefined;
+        }
+        if (!uriText) {
+            return undefined;
+        }
+        const normalize = (value: string): string => value.split(/[?#]/, 1)[0].replace(/\\/g, '/').replace(/\/+$/, '');
+        const safeRelative = (value: string): string | undefined => {
+            const decoded = (() => {
+                try {
+                    return decodeURIComponent(value);
+                } catch {
+                    return value;
+                }
+            })();
+            const segments = decoded.split('/').filter((segment) => segment.length > 0 && segment !== '.');
+            if (segments.length === 0 || segments.some((segment) => segment === '..')) {
+                return undefined;
+            }
+            const joined = segments.join('/');
+            return joined.length > 0 ? joined.slice(0, 160) : undefined;
+        };
+        const rootTexts: string[] = [];
+        const workspaceResource = this.workspaceService?.workspace?.resource?.toString?.();
+        if (typeof workspaceResource === 'string' && workspaceResource.length > 0) {
+            rootTexts.push(workspaceResource);
+        }
+        for (const root of this.workspaceService?.tryGetRoots?.() ?? []) {
+            const text = root?.resource?.toString?.();
+            if (typeof text === 'string' && text.length > 0 && !rootTexts.includes(text)) {
+                rootTexts.push(text);
+            }
+        }
+        const normalizedUri = normalize(uriText);
+        const normalizedRoots = rootTexts
+            .map(normalize)
+            .filter((root) => root.length > 0)
+            .sort((left, right) => right.length - left.length);
+        for (const normalizedRoot of normalizedRoots) {
+            if (normalizedUri.startsWith(`${normalizedRoot}/`)) {
+                const relative = safeRelative(normalizedUri.slice(normalizedRoot.length + 1));
+                if (relative) {
+                    return relative;
+                }
+            }
+        }
+        // Fallback: basename only, so no directory or absolute path is exposed.
+        const withoutScheme = normalizedUri.includes('://')
+            ? normalizedUri.slice(normalizedUri.indexOf('://') + 3)
+            : normalizedUri.includes(':')
+              ? normalizedUri.slice(normalizedUri.indexOf(':') + 1)
+              : normalizedUri;
+        const base = withoutScheme
+            .split('/')
+            .filter((segment) => segment.length > 0)
+            .pop();
+        if (!base) {
+            return undefined;
+        }
+        const cleaned = (() => {
+            try {
+                return decodeURIComponent(base);
+            } catch {
+                return base;
+            }
+        })();
+        return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned.slice(0, 120) : undefined;
+    }
+
+    /** True when a model object still represents a live, non-removed notebook. */
+    isModelLive(model: unknown): boolean {
+        if (!model || typeof model !== 'object' || this.disposed || this.removedModels.has(model)) {
+            return false;
+        }
+        const candidate = model as { isDisposed?: unknown; uri?: unknown; cells?: unknown };
+        if (candidate.isDisposed === true) {
+            return false;
+        }
+        const uri = candidate.uri as { toString?: unknown } | undefined;
+        return Array.isArray(candidate.cells) && !!uri && typeof uri.toString === 'function';
+    }
+
     /**
      * Read all outputs for a model into cloned records and passive projections.
      * Never mutates the model, cells, outputs or metadata.
      */
     listOutputs(model: ModelLike, options: { workspaceTrusted?: boolean } = {}): NotebookOutputRecord[] {
-        if (!model || !Array.isArray(model.cells) || this.disposed || this.removedModels.has(model)) {
+        if (
+            !model ||
+            !Array.isArray(model.cells) ||
+            this.disposed ||
+            this.removedModels.has(model) ||
+            (model as { isDisposed?: unknown }).isDisposed === true
+        ) {
             return [];
         }
         const workspaceTrusted = options.workspaceTrusted ?? this.getWorkspaceTrusted();
         const identityModel = model as unknown as NotebookModelIdentityLike;
         this.identity.syncModelSources(identityModel);
         const documentKey = this.getDocumentKey(identityModel);
+        this.modelsByDocument.set(documentKey, model);
+        const sourceLabel = this.notebookSourceLabel(model.uri);
         this.trackModelDispose(model);
         const records: NotebookOutputRecord[] = [];
         model.cells.forEach((cell, cellIndex) => {
@@ -1518,6 +1622,7 @@ export class NotebookResultsService implements Disposable {
                     cellIndex,
                     ...(multipleOutputs ? { outputPosition: outputIndex + 1 } : {}),
                     cellLabel,
+                    ...(sourceLabel ? { sourceLabel } : {}),
                     cellKind: typeof cell.cellKind === 'number' ? cell.cellKind : 0,
                     ...(bundle.outputType ? { outputType: bundle.outputType } : {}),
                     ...(executionCount !== undefined ? { executionCount } : {}),
@@ -1537,7 +1642,7 @@ export class NotebookResultsService implements Disposable {
 
     /** Refresh and retain the active notebook's outputs for commands and the results dock. */
     setActiveNotebook(model: ModelLike | undefined, options: { workspaceTrusted?: boolean } = {}): NotebookOutputRecord[] {
-        const activeModel = model && !this.removedModels.has(model) && !this.disposed ? model : undefined;
+        const activeModel = model && this.isModelLive(model) ? model : undefined;
         this.activeModel = activeModel;
         if (!activeModel) {
             this.activeDocumentKey = undefined;
@@ -1576,10 +1681,53 @@ export class NotebookResultsService implements Disposable {
         outputId: string,
         options: { workspaceTrusted?: boolean } = {}
     ): NotebookOutputRecord | undefined {
+        if (!this.isModelLive(model)) {
+            return undefined;
+        }
         const outputs = this.listOutputs(model, options);
         const documentKey = this.getDocumentKey(model as unknown as NotebookModelIdentityLike);
         const current = this.outputsByDocument.get(documentKey) ?? outputs;
-        return current.find((output) => output.cellHandle === cellHandle && output.outputId === outputId);
+        const matches = current.filter((output) => output.cellHandle === cellHandle && output.outputId === outputId);
+        return matches.length === 1 ? matches[0] : undefined;
+    }
+
+    /**
+     * Refresh one live model's listing under the requested/current trust and
+     * require exactly one strict identity match.
+     */
+    resolveOutputForModel(
+        model: ModelLike,
+        identity: ResultOutputIdentity,
+        options: { workspaceTrusted?: boolean } = {}
+    ): NotebookOutputRecord | undefined {
+        if (!this.isModelLive(model)) {
+            return undefined;
+        }
+        let documentKey: string;
+        try {
+            documentKey = this.getDocumentKey(model as unknown as NotebookModelIdentityLike);
+        } catch {
+            return undefined;
+        }
+        if (documentKey !== identity.documentKey) {
+            return undefined;
+        }
+        const records = this.listOutputs(model, {
+            workspaceTrusted: options.workspaceTrusted ?? this.getWorkspaceTrusted()
+        });
+        return findUniqueOutputRecord(records, identity);
+    }
+
+    /** Refresh the live model associated with an identity and match it strictly. */
+    resolveCurrentOutput(identity: ResultOutputIdentity, options: { workspaceTrusted?: boolean } = {}): NotebookOutputRecord | undefined {
+        if (this.disposed || !identity || typeof identity.documentKey !== 'string') {
+            return undefined;
+        }
+        const model = this.modelsByDocument.get(identity.documentKey);
+        if (!model || !this.isModelLive(model)) {
+            return undefined;
+        }
+        return this.resolveOutputForModel(model, identity, options);
     }
 
     /**
@@ -1591,30 +1739,29 @@ export class NotebookResultsService implements Disposable {
         if (!records) {
             return undefined;
         }
-        const record = records.find((candidate) => identityMatchesRecord(candidate, identity));
+        const record = findUniqueOutputRecord(records, identity);
         return record?.projection;
     }
 
-    /** True when an output identity still matches a listed current output. */
+    /** True when an output identity strictly matches a uniquely listed current output. */
     isIdentityCurrent(identity: ResultOutputIdentity): boolean {
         const records = this.outputsByDocument.get(identity.documentKey);
         if (!records) {
             return false;
         }
-        return records.some((candidate) => identityMatchesRecord(candidate, identity));
+        return findUniqueOutputRecord(records, identity) !== undefined;
     }
 
     /**
-     * Ask the results dock to select one currently listed output. Stale or
-     * unknown identities are rejected instead of focusing a replacement run.
+     * Ask the results dock to select one currently live output. The listing is
+     * refreshed from the live model before matching, so stale identities or
+     * replacement runs reusing an output id are rejected.
      */
-    requestOutputFocus(identity: ResultOutputIdentity): boolean {
-        if (this.disposed || !this.isIdentityCurrent(identity)) {
+    requestOutputFocus(identity: ResultOutputIdentity, options: { workspaceTrusted?: boolean } = {}): boolean {
+        if (this.disposed) {
             return false;
         }
-        const record = (this.outputsByDocument.get(identity.documentKey) ?? []).find((candidate) =>
-            identityMatchesRecord(candidate, identity)
-        );
+        const record = this.resolveCurrentOutput(identity, options);
         if (!record) {
             return false;
         }
@@ -1631,6 +1778,13 @@ export class NotebookResultsService implements Disposable {
         this.detachModelDispose(model);
         const key = this.modelDocumentKeys.get(model) ?? `${this.workspaceId()}::${getModelId(model)}`;
         this.modelDocumentKeys.delete(model);
+        this.modelsByDocument.delete(key);
+        for (const [documentKey, candidate] of Array.from(this.modelsByDocument.entries())) {
+            if (candidate === model) {
+                this.modelsByDocument.delete(documentKey);
+                this.outputsByDocument.delete(documentKey);
+            }
+        }
         this.pinStore.detachSource(key);
         this.outputsByDocument.delete(key);
         if (this.activeDocumentKey === key || this.activeModel === model) {
@@ -1664,6 +1818,12 @@ export class NotebookResultsService implements Disposable {
         const label = (overrides.label ?? this.inferPinLabel(output)).trim().slice(0, RESULTS_LIMITS.maxPinLabelLength);
         const pinId = overrides.pinId ?? `pin-${this.now()}-${Math.random().toString(36).slice(2, 10)}`;
         const source = { ...output.identity };
+        const requestedSourceCellLabel =
+            typeof overrides.sourceCellLabel === 'string' && overrides.sourceCellLabel.trim().length > 0
+                ? overrides.sourceCellLabel
+                : output.cellLabel;
+        const sourceCellLabel =
+            typeof requestedSourceCellLabel === 'string' ? requestedSourceCellLabel.trim().slice(0, RESULTS_LIMITS.maxPinLabelLength) : '';
         const pinData: CanonicalOutputBundle = canonicalizeOutputBundle(
             output.bundle.items,
             output.bundle.metadata,
@@ -1674,6 +1834,8 @@ export class NotebookResultsService implements Disposable {
             label,
             pinnedAt: overrides.pinnedAt ?? this.now(),
             source,
+            ...((overrides.sourceLabel ?? output.sourceLabel) ? { sourceLabel: overrides.sourceLabel ?? output.sourceLabel } : {}),
+            ...(sourceCellLabel ? { sourceCellLabel } : {}),
             ...(overrides.targetDisplayName ? { targetDisplayName: overrides.targetDisplayName } : {}),
             ...(output.runLabel ? { runLabel: output.runLabel } : {}),
             outputId: output.outputId,
@@ -1694,27 +1856,38 @@ export class NotebookResultsService implements Disposable {
         };
     }
 
-    /** Freeze one output in the in-memory pin store. Capacity errors are explicit. */
-    pinOutput(output: NotebookOutputRecord, overrides: PinOutputOverrides = {}): PinResult {
-        const result = this.pinStore.pin(this.createPinInput(output, overrides));
+    /** Freeze one output in the in-memory pin store after fresh identity revalidation. Capacity errors are explicit. */
+    pinOutput(output: NotebookOutputRecord, overrides: PinOutputOverrides = {}, options: { workspaceTrusted?: boolean } = {}): PinResult {
+        const fresh = this.resolveCurrentOutput(output?.identity, {
+            workspaceTrusted: options.workspaceTrusted ?? this.getWorkspaceTrusted()
+        });
+        if (!fresh) {
+            return { ok: false, reason: 'invalid', message: 'This output changed. Choose it again.' };
+        }
+        const result = this.pinStore.pin(this.createPinInput(fresh, overrides));
         if (result.ok) {
             this.emitChanged();
         }
         return result;
     }
 
-    /** Pin a listed output only when its identity is still current. */
-    pinOutputByIdentity(identity: ResultOutputIdentity, overrides: PinOutputOverrides = {}): PinResult {
-        const records = this.outputsByDocument.get(identity.documentKey) ?? [];
-        const record = records.find((candidate) => identityMatchesRecord(candidate, identity));
-        if (!record) {
-            return {
-                ok: false,
-                reason: 'invalid',
-                message: 'The selected output is no longer current; refresh the results view and pin again.'
-            };
+    /** Refresh the live listing before checking identity, then pin the fresh record. */
+    pinOutputByIdentity(
+        identity: ResultOutputIdentity,
+        overrides: PinOutputOverrides = {},
+        options: { workspaceTrusted?: boolean } = {}
+    ): PinResult {
+        const fresh = this.resolveCurrentOutput(identity, {
+            workspaceTrusted: options.workspaceTrusted ?? this.getWorkspaceTrusted()
+        });
+        if (!fresh) {
+            return { ok: false, reason: 'invalid', message: 'This output changed. Choose it again.' };
         }
-        return this.pinOutput(record, overrides);
+        const result = this.pinStore.pin(this.createPinInput(fresh, overrides));
+        if (result.ok) {
+            this.emitChanged();
+        }
+        return result;
     }
 
     listPins(): readonly PinnedResult[] {
@@ -1761,7 +1934,7 @@ export class NotebookResultsService implements Disposable {
     // Comparable items, series extraction, copy text and comparisons
     // -------------------------------------------------------------------------
 
-    listComparableItems(documentKey?: string): ComparableResultItem[] {
+    listComparableItems(documentKey?: string, options: { readonly includeOutputs?: boolean } = {}): ComparableResultItem[] {
         const items: ComparableResultItem[] = [];
         for (const pin of this.pinStore.list()) {
             items.push({
@@ -1772,6 +1945,9 @@ export class NotebookResultsService implements Disposable {
                 source: pin.source as ResultOutputIdentity,
                 hints: hintsFromPin(pin)
             });
+        }
+        if (options.includeOutputs === false) {
+            return items;
         }
         const documents = documentKey
             ? [documentKey]
@@ -1785,7 +1961,8 @@ export class NotebookResultsService implements Disposable {
                         kind: 'output',
                         documentKey: output.documentKey,
                         cellHandle: output.cellHandle,
-                        outputId: output.outputId
+                        outputId: output.outputId,
+                        identity: output.identity
                     },
                     label: this.inferPinLabel(output),
                     mime: output.primaryMime,
@@ -1798,7 +1975,11 @@ export class NotebookResultsService implements Disposable {
         return items;
     }
 
-    resolveComparableItem(ref: ResultItemRef): ComparableResultItem | undefined {
+    /**
+     * Resolve a pin or live output ref. Frozen pins remain usable regardless of
+     * reruns; live output refs refresh the live model and match strictly.
+     */
+    resolveComparableItem(ref: ResultItemRef, options: { workspaceTrusted?: boolean } = {}): ComparableResultItem | undefined {
         if (ref.kind === 'pin') {
             const pin = this.pinStore.get(ref.pinId);
             if (!pin) {
@@ -1813,9 +1994,43 @@ export class NotebookResultsService implements Disposable {
                 hints: hintsFromPin(pin)
             };
         }
-        const record = (this.outputsByDocument.get(ref.documentKey) ?? []).find(
+        const model = this.modelsByDocument.get(ref.documentKey);
+        if (!model || !this.isModelLive(model)) {
+            return undefined;
+        }
+        // A legacy ref without an explicit identity remains bound to the identity
+        // from the last listing so a replacement reusing the output id is stale.
+        const previousListings = this.outputsByDocument.get(ref.documentKey) ?? [];
+        const previousMatches = previousListings.filter(
             (candidate) => candidate.cellHandle === ref.cellHandle && candidate.outputId === ref.outputId
         );
+        const expectedIdentity = ref.identity ?? (previousMatches.length === 1 ? previousMatches[0].identity : undefined);
+        const records = this.listOutputs(model, {
+            workspaceTrusted: options.workspaceTrusted ?? this.getWorkspaceTrusted()
+        });
+        if (expectedIdentity) {
+            if (
+                expectedIdentity.documentKey !== ref.documentKey ||
+                expectedIdentity.cellHandle !== ref.cellHandle ||
+                expectedIdentity.outputId !== ref.outputId
+            ) {
+                return undefined;
+            }
+            const record = findUniqueOutputRecord(records, expectedIdentity);
+            if (!record) {
+                return undefined;
+            }
+            return {
+                ref,
+                label: this.inferPinLabel(record),
+                mime: record.primaryMime,
+                data: record.bundle,
+                source: record.identity,
+                metadata: record.bundle.metadata
+            };
+        }
+        const matches = records.filter((candidate) => candidate.cellHandle === ref.cellHandle && candidate.outputId === ref.outputId);
+        const record = matches.length === 1 ? matches[0] : undefined;
         if (!record) {
             return undefined;
         }
@@ -1920,13 +2135,28 @@ export class NotebookResultsService implements Disposable {
 
     /** Compare two current pins/outputs and publish the request to the results dock. */
     compareRefs(baseline: ResultItemRef, latest: ResultItemRef, options: ComparisonOptions = {}): CompareRefsResult {
-        const baselineItem = this.resolveComparableItem(baseline);
+        const resolveOptions = { workspaceTrusted: options.workspaceTrusted };
+        const baselineItem = this.resolveComparableItem(baseline, resolveOptions);
         if (!baselineItem) {
-            return { ok: false, reason: 'missing', message: 'The baseline output is no longer available. List the current outputs again.' };
+            return {
+                ok: false,
+                reason: 'missing',
+                message:
+                    baseline.kind === 'pin'
+                        ? 'The baseline pin is no longer available. Choose another pin.'
+                        : 'This output changed. Choose it again.'
+            };
         }
-        const latestItem = this.resolveComparableItem(latest);
+        const latestItem = this.resolveComparableItem(latest, resolveOptions);
         if (!latestItem) {
-            return { ok: false, reason: 'missing', message: 'The latest output is no longer available. List the current outputs again.' };
+            return {
+                ok: false,
+                reason: 'missing',
+                message:
+                    latest.kind === 'pin'
+                        ? 'The latest pin is no longer available. Choose another pin.'
+                        : 'This output changed. Choose it again.'
+            };
         }
         const result = this.compareItems(baselineItem, latestItem, options);
         const request: ResultComparisonRequest = { baseline, latest, result };

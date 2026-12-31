@@ -27,3 +27,4 @@
 
 export * from './base-visualizer-protocol';
 export * from './openmc-protocol';
+export * from './wout-protocol';

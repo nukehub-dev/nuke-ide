@@ -41,7 +41,7 @@ import {
     extractCopyTextFromBundle,
     NotebookResultsService
 } from './notebook-results-service';
-import type { NotebookResultsServiceOptions } from './notebook-results-service';
+import type { NotebookResultsServiceOptions, ResultOutputIdentity } from './notebook-results-service';
 
 interface FakeOutput {
     outputId: string;
@@ -144,7 +144,7 @@ function makeService(options: NotebookResultsServiceOptions = {}) {
         notebookService as any,
         makeWorkspace() as any,
         { currentWorkspaceTrust: true, getWorkspaceTrust: async () => true } as any,
-        { workspaceTrusted: true, now: () => 1_700_000_000_000, ...options }
+        { now: () => 1_700_000_000_000, ...options }
     );
     return { service, notebookService };
 }
@@ -214,6 +214,8 @@ describe('NotebookResultsService projections and pins', () => {
         expect(service.createPinInput(outputs[0]).label).toBe('Cell 1 · Output 1 · Run 4');
         expect(service.createPinInput(outputs[1]).label).toBe('Cell 1 · Output 2 · Run 4');
         expect(service.createPinInput(outputs[2]).label).toBe('Cell 2 · Run 5');
+        expect(service.createPinInput(outputs[0]).sourceCellLabel).toBe(outputs[0].cellLabel);
+        expect(service.createPinInput(outputs[0]).source).toEqual(outputs[0].identity);
         expect(outputs[0].bundle.items.map((item) => item.mime)).toEqual(['text/plain', 'application/vnd.plotly.v1+json']);
         expect(outputs[1].projection).toMatchObject({
             kind: 'placeholder',
@@ -514,6 +516,261 @@ describe('NotebookResultsService explicit comparison', () => {
         expect(mapped.aligned?.signedMasked).toEqual([{ index: 1, reason: 'non-finite input' }]);
         expect(mapped.baseline.series?.units).toBe('n/cm2-s');
         expect(mapped.baseline.series?.quantity).toBe('flux');
+    });
+});
+
+describe('NotebookResultsService strict live identity and freshness', () => {
+    const STALE = 'This output changed. Choose it again.';
+
+    function makeRunModel() {
+        return makeModel([
+            makeCell(1, [plotlyOutput('out-1', [1, 2, 3])], {
+                internalMetadata: { executionOrder: 4, executionId: 'run-1' },
+                id: 'cell-1'
+            })
+        ]);
+    }
+
+    it('requires exact optional-field values and presence when matching live output identity', () => {
+        const model = makeRunModel();
+        const { service } = makeService();
+        const listed = service.listOutputs(model as any);
+        const identity = listed[0].identity;
+        expect(identity).toMatchObject({
+            cellId: 'cell-1',
+            runId: 'run-1',
+            executionGeneration: 4,
+            outputId: 'out-1'
+        });
+        expect(typeof identity.revision).toBe('number');
+        expect(typeof identity.payloadRevision).toBe('string');
+        expect(service.isIdentityCurrent({ ...identity, cellId: 'different-cell' })).toBe(false);
+        for (const key of ['cellId', 'runId', 'executionGeneration', 'revision', 'payloadRevision'] as const) {
+            const missing = { ...identity } as Record<string, unknown>;
+            delete missing[key];
+            expect(service.isIdentityCurrent(missing as unknown as ResultOutputIdentity)).toBe(false);
+        }
+        expect(service.isIdentityCurrent({ ...identity, payloadRevision: `${identity.payloadRevision}-other` })).toBe(false);
+
+        // Removing a present optional field from the live record is also a different identity.
+        model.cells[0].internalMetadata = { executionOrder: 4 };
+        const relisted = service.listOutputs(model as any);
+        expect(relisted[0].identity.runId).toBeUndefined();
+        expect(service.isIdentityCurrent(identity)).toBe(false);
+    });
+
+    it('refreshes live records in pinOutput and pinOutputByIdentity before pinning', () => {
+        const model = makeRunModel();
+        const pinStore = new ResultPinStore();
+        const pinSpy = vi.spyOn(pinStore, 'pin');
+        const { service } = makeService({ pinStore });
+        const listed = service.listOutputs(model as any);
+        const oldRecord = listed[0];
+        const oldIdentity = { ...oldRecord.identity };
+        model.cells[0].outputs = [plotlyOutput('out-1', [90, 91, 92])];
+
+        const stalePin = service.pinOutput(oldRecord);
+        expect(stalePin).toMatchObject({ ok: false, reason: 'invalid' });
+        if (!stalePin.ok) {
+            expect(stalePin.message).toBe(STALE);
+        }
+        expect(pinSpy).not.toHaveBeenCalled();
+
+        const staleByIdentity = service.pinOutputByIdentity(oldIdentity);
+        expect(staleByIdentity).toMatchObject({ ok: false, reason: 'invalid' });
+        if (!staleByIdentity.ok) {
+            expect(staleByIdentity.message).toBe(STALE);
+        }
+        expect(pinSpy).not.toHaveBeenCalled();
+
+        const fresh = service.listOutputs(model as any)[0];
+        expect(fresh.identity.payloadRevision).not.toBe(oldIdentity.payloadRevision);
+        expect(service.pinOutputByIdentity(fresh.identity).ok).toBe(true);
+        expect(pinSpy).toHaveBeenCalledTimes(1);
+        const pins = service.listPins();
+        expect(pins).toHaveLength(1);
+        expect((pins[0].data as any).items[1].data).toContain('90');
+        expect(pins[0].source.cellId).toBe('cell-1');
+        expect(pins[0].source.runId).toBe('run-1');
+        expect(pins[0].source.payloadRevision).toBe(fresh.identity.payloadRevision);
+    });
+
+    it('captures the user-facing cell label when pinning and allows a bounded explicit source label override', () => {
+        const model = makeRunModel();
+        const { service } = makeService();
+        const listed = service.listOutputs(model as any);
+        expect(listed[0].cellLabel).toBe('Cell 1 (cell-1)');
+        const input = service.createPinInput(listed[0]);
+        expect(input.sourceCellLabel).toBe('Cell 1 (cell-1)');
+        expect(input.source).toEqual(listed[0].identity);
+
+        const overridden = service.pinOutput(listed[0], { sourceCellLabel: 'Cell 3 (exec-cell)' });
+        expect(overridden.ok).toBe(true);
+        if (!overridden.ok) {
+            return;
+        }
+        expect(overridden.pin.sourceCellLabel).toBe('Cell 3 (exec-cell)');
+        expect(overridden.pin.source).toEqual(listed[0].identity);
+        expect(overridden.pin.source.cellHandle).toBe(1);
+    });
+
+    it('refreshes before checking requestOutputFocus and rejects disposed or removed models', () => {
+        const model = makeRunModel();
+        const { service, notebookService } = makeService();
+        const listed = service.listOutputs(model as any);
+        const oldIdentity = { ...listed[0].identity };
+        const focused: string[] = [];
+        service.onDidRequestOutputFocus((identity) => focused.push(identity.payloadRevision ?? ''));
+        model.cells[0].outputs = [plotlyOutput('out-1', [77, 78, 79])];
+        // No explicit relist: requestOutputFocus must re-list from the live model.
+        expect(service.requestOutputFocus(oldIdentity)).toBe(false);
+        expect(focused).toEqual([]);
+        const fresh = service.listOutputs(model as any)[0];
+        expect(service.requestOutputFocus(fresh.identity)).toBe(true);
+        expect(focused).toEqual([fresh.identity.payloadRevision]);
+
+        notebookService.remove(model);
+        expect(service.requestOutputFocus(fresh.identity)).toBe(false);
+        expect(focused).toHaveLength(1);
+        expect(service.pinOutputByIdentity(fresh.identity)).toMatchObject({ ok: false, reason: 'invalid' });
+        expect(service.pinOutput(listed[0])).toMatchObject({ ok: false, reason: 'invalid' });
+    });
+
+    it('re-lists with the latest workspace trust after trust loss', async () => {
+        const trustState = { trusted: true };
+        const model = makeRunModel();
+        const service = new NotebookResultsService(
+            makeNotebookService() as any,
+            makeWorkspace() as any,
+            {
+                get currentWorkspaceTrust() {
+                    return trustState.trusted;
+                },
+                getWorkspaceTrust: async () => trustState.trusted
+            } as any,
+            { now: () => 1_700_000_000_000 }
+        );
+        const listed = service.listOutputs(model as any);
+        const trustedPin = service.pinOutputByIdentity(listed[0].identity);
+        expect(trustedPin.ok).toBe(true);
+        expect(trustedPin.ok && trustedPin.pin.quantity).toBeDefined();
+        const explicitUntrustedPin = service.pinOutputByIdentity(listed[0].identity, {}, { workspaceTrusted: false });
+        expect(explicitUntrustedPin.ok).toBe(true);
+        expect(explicitUntrustedPin.ok && explicitUntrustedPin.pin.quantity).toBeUndefined();
+        trustState.trusted = false;
+        const untrustedPin = service.pinOutputByIdentity(listed[0].identity);
+        expect(untrustedPin.ok).toBe(true);
+        if (untrustedPin.ok && trustedPin.ok) {
+            expect(untrustedPin.pin.pinId).not.toBe(trustedPin.pin.pinId);
+            expect(untrustedPin.pin.quantity).toBeUndefined();
+            expect(untrustedPin.pin.units).toBeUndefined();
+        }
+    });
+
+    it('keeps frozen, detached and legacy pins usable while rejecting stale live refs', () => {
+        const model = makeRunModel();
+        const { service, notebookService } = makeService();
+        const listed = service.listOutputs(model as any);
+        const pinned = service.pinOutput(listed[0], { label: 'Frozen baseline' });
+        expect(pinned.ok).toBe(true);
+        if (!pinned.ok) {
+            return;
+        }
+        // Rerun the same output id with changed bytes: frozen pin stays usable.
+        model.cells[0].outputs = [plotlyOutput('out-1', [50, 51, 52])];
+        const pinnedProjection = service.projectPin(service.getPin(pinned.pin.pinId)!);
+        expect((pinnedProjection as any).chart.traces[0].y).toEqual([1, 2, 3]);
+        expect(service.getCopyTextForRef({ kind: 'pin', pinId: pinned.pin.pinId })).toBeTruthy();
+
+        const legacyPin = service.pinStoreRef.pin({
+            pinId: 'legacy-pin',
+            label: 'Cell 7 (old) · Run 2 · application/vnd.plotly.v1+json',
+            pinnedAt: 1,
+            source: { documentKey: listed[0].documentKey, cellHandle: 1, outputId: 'out-1' },
+            outputId: 'out-1',
+            mime: 'application/vnd.plotly.v1+json',
+            data: pinned.pin.data as any
+        });
+        expect(legacyPin.ok).toBe(true);
+        expect(service.resolveComparableItem({ kind: 'pin', pinId: 'legacy-pin' })).toBeDefined();
+        expect(service.getCopyTextForRef({ kind: 'pin', pinId: 'legacy-pin' })).toBeTruthy();
+
+        const staleOutputRef = {
+            kind: 'output' as const,
+            documentKey: listed[0].documentKey,
+            cellHandle: listed[0].cellHandle,
+            outputId: listed[0].outputId,
+            identity: listed[0].identity
+        };
+        expect(service.resolveComparableItem(staleOutputRef)).toBeUndefined();
+        expect(service.getCopyTextForRef(staleOutputRef)).toBeUndefined();
+        const fresh = service.listOutputs(model as any)[0];
+        const freshRef = {
+            kind: 'output' as const,
+            documentKey: fresh.documentKey,
+            cellHandle: fresh.cellHandle,
+            outputId: fresh.outputId,
+            identity: fresh.identity
+        };
+        expect(service.resolveComparableItem(freshRef)).toBeDefined();
+        expect(service.getCopyTextForRef(freshRef)).toBeTruthy();
+
+        // Detached pins survive model removal and can still be compared/copied.
+        notebookService.remove(model);
+        expect(service.getPin(pinned.pin.pinId)?.detached).toBe(true);
+        expect(service.getCopyTextForRef({ kind: 'pin', pinId: pinned.pin.pinId })).toBeTruthy();
+        expect(service.getCopyTextForRef({ kind: 'pin', pinId: 'missing-pin' })).toBeUndefined();
+        expect(service.resolveComparableItem({ kind: 'pin', pinId: 'missing-pin' })).toBeUndefined();
+        const result = service.compareRefs({ kind: 'pin', pinId: pinned.pin.pinId }, { kind: 'pin', pinId: 'legacy-pin' });
+        expect(result.ok).toBe(true);
+    });
+
+    it('preserves the previous comparison on failed compare and clears it when a referenced pin is removed', () => {
+        const model = makeRunModel();
+        const { service } = makeService();
+        const listed = service.listOutputs(model as any);
+        const pinA = service.pinOutput(listed[0], { label: 'A' });
+        expect(pinA.ok).toBe(true);
+        if (!pinA.ok) {
+            return;
+        }
+        const legacy = service.pinStoreRef.pin({
+            pinId: 'pin-b',
+            label: 'B',
+            pinnedAt: 1,
+            source: { documentKey: 'other', cellHandle: 2, outputId: 'out' },
+            outputId: 'out',
+            mime: 'application/vnd.plotly.v1+json',
+            data: pinA.pin.data
+        });
+        expect(legacy.ok).toBe(true);
+        const baseline = service.compareRefs({ kind: 'pin', pinId: pinA.pin.pinId }, { kind: 'pin', pinId: 'pin-b' });
+        expect(baseline.ok).toBe(true);
+        const prior = service.getCurrentComparison();
+        const comparisonEvents: unknown[] = [];
+        service.onDidChangeComparison((value) => comparisonEvents.push(value));
+
+        model.cells[0].outputs = [plotlyOutput('out-1', [9, 9, 9])];
+        const stale = service.compareRefs(
+            {
+                kind: 'output',
+                documentKey: listed[0].documentKey,
+                cellHandle: listed[0].cellHandle,
+                outputId: listed[0].outputId,
+                identity: listed[0].identity
+            },
+            { kind: 'pin', pinId: 'pin-b' }
+        );
+        expect(stale).toMatchObject({ ok: false, reason: 'missing' });
+        if (!stale.ok) {
+            expect(stale.message).toBe(STALE);
+        }
+        expect(service.getCurrentComparison()).toBe(prior);
+        expect(comparisonEvents).toEqual([]);
+
+        expect(service.unpinOutput('pin-b')).toBe(true);
+        expect(service.getCurrentComparison()).toBeUndefined();
+        expect(comparisonEvents).toEqual([undefined]);
     });
 });
 

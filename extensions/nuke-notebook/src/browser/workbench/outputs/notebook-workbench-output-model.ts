@@ -253,9 +253,18 @@ export interface OutputResultsHost {
  * Route an output to the existing Results dock, revalidating current identity
  * through the stock command and falling back to the dock-only route.
  */
-export async function showOutputInResults(host: OutputResultsHost, cellHandle: number, outputId: string): Promise<boolean> {
+export async function showOutputInResults(
+    host: OutputResultsHost,
+    cellHandle: number,
+    outputId: string,
+    identity?: import('../../results/notebook-results-service').ResultOutputIdentity
+): Promise<boolean> {
     try {
-        await host.commandRegistry.executeCommand(WORKBENCH_CELL_COMMANDS.showOutputInResults, { cellHandle, outputId });
+        await host.commandRegistry.executeCommand(WORKBENCH_CELL_COMMANDS.showOutputInResults, {
+            ...(identity ?? {}),
+            cellHandle,
+            outputId
+        });
         return true;
     } catch {
         try {

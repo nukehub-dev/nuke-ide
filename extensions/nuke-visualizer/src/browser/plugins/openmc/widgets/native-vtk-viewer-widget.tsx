@@ -83,7 +83,9 @@ import {
     createOrbitControls,
     standardViewDirection,
     type BoundsCorner,
-    type OrbitControlsHandle
+    type FitBoundsOptions,
+    type OrbitControlsHandle,
+    type OrbitFitInsets
 } from '../../../viewer-core/orbit-controls';
 import {
     addMeasurePoint,
@@ -135,7 +137,12 @@ import {
     downloadScreenshotDataUrl,
     type ScreenshotOptions
 } from '../../../viewer-core/canvas-screenshot';
-import { ViewerExportMenu } from './viewer-export-menu';
+import {
+    ViewerExportMenu,
+    computeViewerActionCapabilities,
+    countUsableViewerArrays,
+    type ViewerActionCapabilities
+} from './viewer-export-menu';
 import { FindDataDialog, type FindDataAssociation } from './find-data-dialog';
 import { ProbeDialog } from './probe-dialog';
 import {
@@ -237,7 +244,7 @@ import {
 } from '../../../viewer-core/comparison-session';
 import { OpenMCVtkArrayInfo } from '../../../../common/openmc-protocol';
 import { VisualizerBackendService } from '../../../../common/base-visualizer-protocol';
-import { WorkspaceService } from '@theia/workspace/lib/browser';
+import { OpenerService } from '@theia/core/lib/browser/opener-service';
 import { ViewerQualityMenu, type MeshQualityMetric } from './viewer-quality-menu';
 import { DATASET_INSPECTOR_COMMAND_ID, VIEWER_SETTINGS_COMMAND_ID } from '../../../commands/panel-commands';
 import {
@@ -463,8 +470,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     @inject(VisualizerBackendService)
     protected readonly visualizerBackend!: VisualizerBackendService;
 
-    @inject(WorkspaceService)
-    protected readonly workspaceService!: WorkspaceService;
+    @inject(OpenerService)
+    protected readonly openerService!: OpenerService;
 
     @inject(MessageService)
     protected readonly messageService!: MessageService;
@@ -2453,7 +2460,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
 
     /** Find Data dialog overlay (transient; never document state). */
     protected renderFindData(): React.ReactNode {
-        if (!this.findDataOpen || !this.model) {
+        if (!this.findDataOpen || !this.model || !this.viewerActionCapabilities().findData) {
             return undefined;
         }
         return (
@@ -2474,7 +2481,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      * `base.probe` run (converted tally tabs have no file URI).
      */
     protected renderProbe(): React.ReactNode {
-        if (!this.probeDialogOpen || !this.model) {
+        if (!this.probeDialogOpen || !this.model || !this.viewerActionCapabilities().probe) {
             return undefined;
         }
         const model = this.model;
@@ -2551,7 +2558,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
 
     /** Open the probe tool for a recipe step; an already-open dialog stays open. */
     openProbeTool(): void {
-        if (!this.probeDialogOpen) {
+        if (!this.probeDialogOpen && this.viewerActionCapabilities().probe) {
             this.toggleProbe();
         }
     }
@@ -2563,6 +2570,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
 
     /** Open/close the probe dialog from the nav trigger; closing disarms picking. */
     private toggleProbe(): void {
+        if (!this.viewerActionCapabilities().probe) {
+            return;
+        }
         this.probeDialogOpen = !this.probeDialogOpen;
         if (this.probeDialogOpen) {
             // Probe and Find Data share the top-right overlay slot; a bottom
@@ -3453,6 +3463,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.enforceComparisonSharedRange();
     }
 
+    /** Actions valid for the loaded representation (overridden by derived viewers such as VMEC). */
+    protected viewerActionCapabilities(): ViewerActionCapabilities {
+        return computeViewerActionCapabilities({
+            hasModel: this.model !== undefined,
+            hasFileUri: this.fileUri !== undefined,
+            fileBackedDataset: true,
+            usableArrayCount: countUsableViewerArrays(this.model)
+        });
+    }
+
     /** Download a screenshot of the current canvas (one-click PNG by default). */
     saveScreenshot(options: ScreenshotOptions = {}): void {
         if (!this.renderer || !this.scene || !this.camera || !this.model) {
@@ -3466,15 +3486,20 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         });
     }
 
-    /** Export the loaded dataset through the headless `base.export` command. */
+    /** Export the loaded dataset via a private staging path owned by this operation. */
     async exportData(format: 'csv' | 'vtk'): Promise<void> {
         const uri = this.fileUri;
         if (!uri) {
             return;
         }
+        if (!this.viewerActionCapabilities().datasetExport) {
+            this.messageService.warn('Dataset export is not available for this viewer.');
+            return;
+        }
         const source = uri.path.fsPath();
         const extension = format === 'csv' ? '.csv' : uri.path.ext || '.vtk';
-        const output = `${source}.viewer-export${extension}`;
+        const exportName = `${uri.path.base}.export${extension}`;
+        let staged: { path?: string; stagingDir?: string } | undefined;
         try {
             const result = await this.visualizerBackend.runBaseCommand('base.export', [
                 '--file',
@@ -3482,49 +3507,119 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 '--format',
                 format,
                 '--output',
-                output
+                exportName,
+                '--stage'
             ]);
-            const exported = (result as { path?: string }).path ?? output;
-            const exportedUri = new URI(exported);
-            const content = await this.fileService.read(exportedUri);
+            staged = result as { path?: string; stagingDir?: string };
+            if (typeof staged.path !== 'string' || staged.path.length === 0) {
+                throw new Error('Export did not return a staged file path.');
+            }
+            const content = await this.fileService.read(new URI(staged.path));
             const blob = new Blob([content.value.toString()], { type: format === 'csv' ? 'text/csv' : 'text/plain' });
-            const anchor = document.createElement('a');
-            anchor.href = URL.createObjectURL(blob);
-            anchor.download = `${uri.path.base}.export${extension}`;
-            anchor.click();
-            URL.revokeObjectURL(anchor.href);
+            const url = URL.createObjectURL(blob);
             try {
-                await this.fileService.delete(exportedUri, { useTrash: false });
-            } catch {
-                // Best-effort cleanup; a failed delete must not hide the export.
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = exportName;
+                anchor.click();
+            } finally {
+                URL.revokeObjectURL(url);
             }
         } catch (error) {
             this.messageService.error(error instanceof Error ? error.message : String(error));
+        } finally {
+            await this.cleanupStagedExport(staged);
         }
     }
 
-    /** Run `base.mesh-quality`, then open the metric dataset in a new viewer tab. */
+    /** Delete only the staged file and private directory returned by this export call. */
+    protected async cleanupStagedExport(staged: { path?: string; stagingDir?: string } | undefined): Promise<void> {
+        if (!staged) {
+            return;
+        }
+        if (typeof staged.path === 'string' && staged.path.length > 0) {
+            try {
+                await this.fileService.delete(new URI(staged.path), { useTrash: false });
+            } catch {
+                // Cleanup is best effort and must never hide the export result.
+            }
+        }
+        if (typeof staged.stagingDir === 'string' && staged.stagingDir.length > 0) {
+            try {
+                await this.fileService.delete(new URI(staged.stagingDir), { useTrash: false, recursive: true });
+            } catch {
+                // Preserve any unrelated path if the private directory could not be removed.
+            }
+        }
+    }
+
+    /** Choose a quality output suffix matching the backing VTK dataset type. */
+    protected meshQualityExtension(uri: URI): string {
+        const suffix = uri.path.ext.toLowerCase();
+        if (['.vtk', '.vtp', '.vtu', '.vti', '.vtr', '.vts'].includes(suffix)) {
+            return suffix;
+        }
+        return this.model?.family === 'polydata' ? '.vtp' : '.vtu';
+    }
+
+    /** Next unused persistent quality path so an existing sibling is never overwritten. */
+    protected async nextAvailableMeshQualityPath(source: string, extension: string): Promise<string> {
+        try {
+            const base = `${source}.quality${extension}`;
+            if (!(await this.fileService.exists(new URI(base)))) {
+                return base;
+            }
+            for (let index = 2; index <= 100; index++) {
+                const candidate = `${source}.quality-${index}${extension}`;
+                if (!(await this.fileService.exists(new URI(candidate)))) {
+                    return candidate;
+                }
+            }
+        } catch {
+            // Fall through to a timestamped unique path if existence probes fail.
+        }
+        return `${source}.quality-${Date.now()}${extension}`;
+    }
+
+    /** Run `base.mesh-quality` to a new unique path, then open the metric dataset in a new tab. */
     async applyMeshQuality(metric: MeshQualityMetric): Promise<void> {
         const uri = this.fileUri;
         if (!uri) {
             return;
         }
+        if (!this.viewerActionCapabilities().meshQuality) {
+            this.messageService.warn('Mesh quality is not available for this viewer.');
+            return;
+        }
         const source = uri.path.fsPath();
-        const extension = this.model?.family === 'polydata' ? '.vtp' : '.vtu';
-        const output = `${source}.quality${extension}`;
-        try {
-            const result = await this.visualizerBackend.runBaseCommand('base.mesh-quality', [
-                '--file',
-                source,
-                '--output',
-                output,
-                '--metric',
-                metric
-            ]);
-            const path = (result as { path?: string }).path ?? output;
-            await this.workspaceService.open(new URI(path));
-        } catch (error) {
-            this.messageService.error(error instanceof Error ? error.message : String(error));
+        const extension = this.meshQualityExtension(uri);
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const output =
+                attempt === 0
+                    ? await this.nextAvailableMeshQualityPath(source, extension)
+                    : `${source}.quality-${Date.now()}-${attempt}${extension}`;
+            try {
+                const result = await this.visualizerBackend.runBaseCommand('base.mesh-quality', [
+                    '--file',
+                    source,
+                    '--output',
+                    output,
+                    '--metric',
+                    metric
+                ]);
+                const path = (result as { path?: string }).path ?? output;
+                const outputUri = new URI(path);
+                const opener = await this.openerService.getOpener(outputUri);
+                await opener.open(outputUri);
+                return;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                if (attempt < 2 && /already exists/i.test(message)) {
+                    continue;
+                }
+                this.messageService.error(message);
+                return;
+            }
         }
     }
 
@@ -3671,6 +3766,46 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // Widen by the underlay holder when present (overlay mode frames
         // tally voxels and ghost geometry together); empty holders expand
         // to nothing.
+        // Voxel blocks/image data use cell centers as model positions; include
+        // their full cell extents so corners are not cropped by half a cell.
+        if (model.gridAxes) {
+            const ranges = model.gridAxes.map((axis) => {
+                let min = Number.POSITIVE_INFINITY;
+                let max = Number.NEGATIVE_INFINITY;
+                for (let index = 0; index < axis.length; index++) {
+                    const value = axis[index];
+                    if (!Number.isFinite(value)) {
+                        continue;
+                    }
+                    if (value < min) min = value;
+                    if (value > max) max = value;
+                }
+                return Number.isFinite(min) && Number.isFinite(max) ? [min, max] : undefined;
+            });
+            const [xRange, yRange, zRange] = ranges;
+            if (xRange && yRange && zRange) {
+                for (const x of xRange) {
+                    for (const y of yRange) {
+                        for (const z of zRange) {
+                            box.expandByPoint(new THREE.Vector3(x, y, z));
+                        }
+                    }
+                }
+            }
+        }
+        if (this.voxelLayout) {
+            const { centers, sizes } = this.voxelLayout;
+            for (let index = 0; index + 2 < centers.length && index + 2 < sizes.length; index += 3) {
+                const sx = sizes[index];
+                const sy = sizes[index + 1];
+                const sz = sizes[index + 2];
+                if (!(sx > 0) || !(sy > 0) || !(sz > 0)) {
+                    continue;
+                }
+                box.expandByPoint(new THREE.Vector3(centers[index] - sx / 2, centers[index + 1] - sy / 2, centers[index + 2] - sz / 2));
+                box.expandByPoint(new THREE.Vector3(centers[index] + sx / 2, centers[index + 1] + sy / 2, centers[index + 2] + sz / 2));
+            }
+        }
         const underlay = this.dataGroup?.getObjectByName(UNDERLAY_GROUP_NAME);
         if (underlay) {
             box.expandByObject(underlay);
@@ -3716,11 +3851,34 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         return this.fitBox(box);
     }
 
+    /** Overlay/inset fractions measured from the canvas and bottom toolbar. */
+    protected fitBoundsOptions(): FitBoundsOptions {
+        let bottomInset: number | undefined;
+        const host = this.host;
+        const nav = this.navBarElement;
+        if (host && nav) {
+            const hostRect = host.getBoundingClientRect();
+            const navRect = nav.getBoundingClientRect();
+            if (hostRect.width > 0 && hostRect.height > 0 && navRect.height > 0) {
+                const overlap = Math.max(0, Math.min(hostRect.bottom, navRect.bottom) - Math.max(hostRect.top, navRect.top));
+                if (overlap > 0) {
+                    bottomInset = Math.min(0.4, overlap / hostRect.height);
+                }
+            }
+        }
+        const insets: Partial<OrbitFitInsets> | undefined = bottomInset !== undefined ? { bottom: bottomInset } : undefined;
+        return {
+            aspect: this.camera?.aspect,
+            fovDegrees: this.camera?.fov,
+            ...(insets ? { insets } : {})
+        };
+    }
+
     private fitBox(box: THREE.Box3): boolean {
         if (box.isEmpty() || !this.camera || !this.orbitControls) {
             return false;
         }
-        this.orbitControls.fitBounds([box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]);
+        this.orbitControls.fitBounds([box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z], this.fitBoundsOptions());
         // Mirror the orbit target for link publishes (fit is the only
         // widget-driven target change; a local pan re-anchors on the next fit).
         this.linkTarget = box.getCenter(new THREE.Vector3()).toArray();
@@ -3805,6 +3963,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      */
     protected renderNavCluster(): React.ReactNode {
         const disabled = this.isLoading || !this.model;
+        const capabilities = this.viewerActionCapabilities();
         return (
             <>
                 <ViewerNavBar
@@ -3831,28 +3990,38 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                         disabled={disabled || this.cameraLinkKey() === undefined}
                         onToggle={() => this.toggleCameraLink()}
                     />
-                    <FindDataTrigger
-                        active={this.findDataSelection !== undefined}
-                        disabled={disabled}
-                        onClick={() => {
-                            this.findDataOpen = !this.findDataOpen;
-                            if (this.findDataOpen) {
-                                // Probe and Find Data share the top-right overlay slot.
-                                this.closeProbe();
-                                this.openNavPopover = undefined;
-                            }
-                            this.update();
-                        }}
-                    />
-                    <ProbeTrigger active={this.probeDialogOpen} disabled={disabled} onClick={() => this.toggleProbe()} />
-                    <ViewerQualityMenu
-                        disabled={disabled || this.fileUri === undefined}
-                        onApply={(metric) => void this.applyMeshQuality(metric)}
-                    />
+                    {capabilities.findData && (
+                        <FindDataTrigger
+                            active={this.findDataSelection !== undefined}
+                            disabled={disabled}
+                            onClick={() => {
+                                this.findDataOpen = !this.findDataOpen;
+                                if (this.findDataOpen) {
+                                    // Probe and Find Data share the top-right overlay slot.
+                                    this.closeProbe();
+                                    this.openNavPopover = undefined;
+                                }
+                                this.update();
+                            }}
+                        />
+                    )}
+                    {capabilities.probe && (
+                        <ProbeTrigger active={this.probeDialogOpen} disabled={disabled} onClick={() => this.toggleProbe()} />
+                    )}
+                    {capabilities.meshQuality && (
+                        <ViewerQualityMenu
+                            disabled={disabled || this.fileUri === undefined}
+                            onApply={(metric) => void this.applyMeshQuality(metric)}
+                        />
+                    )}
                     <ViewerPanelActions
                         disabled={disabled}
                         onOpenSettings={() => void this.commands.executeCommand(VIEWER_SETTINGS_COMMAND_ID)}
-                        onOpenDatasetInspector={() => void this.commands.executeCommand(DATASET_INSPECTOR_COMMAND_ID)}
+                        onOpenDatasetInspector={
+                            capabilities.datasetInspector
+                                ? () => void this.commands.executeCommand(DATASET_INSPECTOR_COMMAND_ID)
+                                : undefined
+                        }
                     />
                     <ViewerFileActions
                         disabled={disabled}
@@ -3863,7 +4032,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                                 disabled={disabled}
                                 onExport={(options) => this.saveScreenshot(options)}
                                 onCopy={(options) => void this.copyScreenshot(options)}
-                                onExportData={(format) => void this.exportData(format)}
+                                onExportData={capabilities.datasetExport ? (format) => void this.exportData(format) : undefined}
                             />
                         }
                     />
@@ -4817,7 +4986,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // while the camera still sits at the last fit pose; the handle clears
         // that eligibility on any navigation, so this never fights the user
         // or a restored saved view.
-        this.orbitControls?.refitFittedBounds();
+        this.orbitControls?.refitFittedBounds(this.fitBoundsOptions());
         this.renderScene();
     }
 
@@ -4955,7 +5124,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         this.recolor();
         this.rebuildAxesGridLines();
+        this.onDataGroupRebuilt();
     }
+
+    /**
+     * Lifecycle seam for subclasses that keep overlay groups under
+     * `dataGroup`: runs after every scene rebuild (new dataset, replacement
+     * or detach/reattach). Recreate disposed overlay objects here and call
+     * `reapplyClip()` if they must follow the dataset clip planes.
+     */
+    protected onDataGroupRebuilt(): void {}
 
     /**
      * Optional scene underlay (e.g. ghosted CSG boxes behind tally voxels):
@@ -5545,8 +5723,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // smooth raycast material ignores plane chunks (no-op there); its
         // CPU box-section follows through applyVolumeClipBox.
         this.dataGroup.traverse((child) => {
-            if (child instanceof THREE.Points || child instanceof THREE.LineSegments || child instanceof THREE.Mesh) {
-                (child.material as THREE.Material).clippingPlanes = planes;
+            // Three.js addon meshes can come from the ESM build across the CommonJS boundary.
+            if (child instanceof THREE.Points || child instanceof THREE.LineSegments || (child as THREE.Mesh).isMesh) {
+                ((child as THREE.Mesh).material as THREE.Material).clippingPlanes = planes;
             }
         });
         // Scene-level isosurface shells follow the same clip planes.
@@ -6555,7 +6734,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.renderScene();
     }
 
-    private describeModel(): string {
+    protected describeModel(): string {
         const model = this.model;
         if (!model) {
             return this.isLoading ? this.statusMessage : 'No dataset loaded';

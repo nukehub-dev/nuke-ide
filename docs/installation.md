@@ -35,7 +35,7 @@ reports them as required or optional:
 | `ipython<9`                                                         | yes      | Script-mode introspection helpers                                       |
 | `cadquery`                                                          | optional | CadQuery script support (not bundled; install separately)               |
 | `meshio`                                                            | optional | CalculiX/VTK mesh export                                                |
-| `netCDF4`                                                           | optional | ExodusII mesh export                                                    |
+| `netCDF4`                                                           | optional | ExodusII/XDMF readers and symmetric VMEC `wout*.nc` equilibria          |
 | `scipy`                                                             | optional | Voronoi seeds for the 2D microstructure generator                       |
 | `shapely >= 2.0,<3`                                                 | optional | Polygon clipping/shrinking for the 2D microstructure generator          |
 | `moab` + `h5py`                                                     | optional | DAGMC `.h5m` export (`moab` wheels are on the index below)              |

@@ -152,6 +152,52 @@ describe('notebook-active-context', () => {
         expect(resolveSelectedNotebookWidget(shell)).toBe(otherNotebook);
     });
 
+    it('refuses a pending ready model that resolves after the widget is disposed or the main selection changes', async () => {
+        const uri = new URI('file:///workspace/pending.ipynb');
+        const model = createModel(uri);
+        let resolveReady!: (value: unknown) => void;
+        const pending = new Promise((resolve) => {
+            resolveReady = resolve;
+        });
+        const widget: {
+            id: string;
+            ready: Promise<unknown>;
+            isDisposed?: boolean;
+            viewModel: { setSelectedCell: () => void };
+            getResourceUri: () => URI;
+        } = {
+            id: 'notebook:file:///workspace/pending.ipynb',
+            ready: pending,
+            viewModel: { setSelectedCell: () => undefined },
+            getResourceUri: () => uri
+        };
+        const shell = {
+            getCurrentWidget: (area: string) => (area === 'main' ? widget : undefined)
+        };
+        const resolved = resolveSelectedNotebookContext(shell);
+        widget.isDisposed = true;
+        resolveReady(model);
+        expect(await resolved).toBeUndefined();
+
+        let resolveSwitchReady!: (value: unknown) => void;
+        const pendingSwitch = new Promise((resolve) => {
+            resolveSwitchReady = resolve;
+        });
+        const first = {
+            id: 'notebook:first',
+            ready: pendingSwitch,
+            viewModel: { setSelectedCell: () => undefined },
+            getResourceUri: () => uri
+        };
+        const second = { id: 'notebook:second', model: createModel(uri), getResourceUri: () => uri };
+        let current: unknown = first;
+        const switchingShell = { getCurrentWidget: (area: string) => (area === 'main' ? current : undefined) };
+        const switched = resolveSelectedNotebookContext(switchingShell);
+        current = second;
+        resolveSwitchReady(model);
+        expect(await switched).toBeUndefined();
+    });
+
     it('falls back to currentWidget for legacy shells without a main selection and keeps split ids distinct', () => {
         const uri = new URI('file:///workspace/same-name.ipynb');
         const first = { id: 'notebook:file:///workspace/a/same-name.ipynb', model: createModel(uri), getResourceUri: () => uri };

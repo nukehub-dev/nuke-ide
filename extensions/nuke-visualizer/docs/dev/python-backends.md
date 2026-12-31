@@ -180,6 +180,7 @@ python server.py base.convert-dagmc --file /path/to/model.h5m
 python server.py base.convert-gmsh --file /path/to/mesh.msh
 python server.py base.convert-xdmf --file /path/to/fields.xdmf
 python server.py base.xdmf-series --file /path/to/fields.xdmf --max-steps 50
+python server.py base.wout --file /path/to/wout.nc
 ```
 
 `server.py` auto-discovers plugins, builds argparse from registered commands, and routes to the handler.
@@ -422,7 +423,7 @@ const result = await this.pythonHelper.executeScriptJson<{
 - CLI commands → `python/plugins/<plugin>/commands/`
 - Unified entry point → `python/server.py`
 
-Converter libs follow the hardened pattern (`DagmcError`/`StepError`/`GmshMeshError`, `find_spec` probes, lazy loaders, validators before heavy imports): `plugins/base/lib/dagmc.py`, `step.py`, and `gmsh_mesh.py` (cached DAGMC, CAD, and Gmsh conversion), `plugins/base/lib/exodus_series.py` (`base.exodus-series`), `plugins/base/lib/xdmf.py` (`base.convert-xdmf` and `base.xdmf-series`, `XdmfError`, meshio/h5py/vtk probes, hash-cached legacy ASCII VTK plus the shared-shape series extractor), and `plugins/openmc/lib/geometry_viz.py` + `slice_viz.py` (`openmc.geometry-mesh` / `openmc.geometry-slice-vtk`).
+Converter libs follow the hardened pattern (`DagmcError`/`StepError`/`GmshMeshError`, `find_spec` probes, lazy loaders, validators before heavy imports): `plugins/base/lib/dagmc.py`, `step.py`, and `gmsh_mesh.py` (cached DAGMC, CAD, and Gmsh conversion), `plugins/base/lib/exodus_series.py` (`base.exodus-series`), `plugins/base/lib/xdmf.py` (`base.convert-xdmf` and `base.xdmf-series`, `XdmfError`, meshio/h5py/vtk probes, hash-cached legacy ASCII VTK plus the shared-shape series extractor), `plugins/base/lib/wout.py` (`base.wout`, `WoutError`, lazy netCDF4/VTK with NumPy-only numeric helpers, symmetric-only validation and private atomic content-keyed boundary VTP), and `plugins/openmc/lib/geometry_viz.py` + `slice_viz.py` (`openmc.geometry-mesh` / `openmc.geometry-slice-vtk`). `base.export` and `base.mesh-quality` share `lib/export.py` no-clobber helpers: `ensure_output_available` rejects existing paths, `claim_new_output` claims a new file with `O_EXCL`, `write_new_text_file` uses exclusive creation and removes only its own partial output, and `base.export --stage` creates a private `nuke-visualizer-export-*` directory and removes it on failure.
 
 ---
 

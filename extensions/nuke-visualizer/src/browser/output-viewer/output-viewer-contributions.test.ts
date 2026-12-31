@@ -49,6 +49,7 @@ import {
     isVtkhdfFileName,
     isVtxFileName,
     isWeightWindowsFileName,
+    isWoutFileName,
     isXdmfFileName
 } from './output-file-patterns';
 
@@ -175,6 +176,21 @@ describe('output file patterns', () => {
         expect(isVtxFileName('fields.xdmf')).toBe(false);
         expect(isVtxFileName('fields.bp.bak')).toBe(false);
     });
+
+    it('matches symmetric VMEC wout NetCDF files only', () => {
+        expect(isWoutFileName('wout.nc')).toBe(true);
+        expect(isWoutFileName('wout_case.nc')).toBe(true);
+        expect(isWoutFileName('wout.case.nc')).toBe(true);
+        expect(isWoutFileName('WOUT_THREE_PERIOD.NC')).toBe(true);
+        expect(isWoutFileName('wout_three_period.nc.bak')).toBe(false);
+        expect(isWoutFileName('wout_.nc')).toBe(false);
+        expect(isWoutFileName('fields.nc')).toBe(false);
+        expect(isWoutFileName('not_wout.nc')).toBe(false);
+        expect(isWoutFileName('wout.vtp')).toBe(false);
+        expect(isWoutFileName('wout.xdmf')).toBe(false);
+        expect(isWoutFileName('wout.vtkhdf')).toBe(false);
+        expect(isWoutFileName('statepoint.100.h5')).toBe(false);
+    });
 });
 
 describe('output viewer routing', () => {
@@ -206,5 +222,61 @@ describe('output viewer routing', () => {
         for (const name of ['statepoint.100.h5', 'statepoint.h5', 'source.h5', 'depletion_results.h5']) {
             expect(selectOutputViewer(new URI(`file:///run/${name}`), allContributions)).toBeUndefined();
         }
+    });
+
+    it('routes wout NetCDF names above generic viewers without claiming other NetCDF files', () => {
+        const WOUT_CLAIM_SCORE = 1150;
+        const woutContribution: OutputViewerContribution = {
+            id: 'wout-viewer',
+            label: 'VMEC Equilibrium Viewer',
+            priority: 100,
+            canHandle: (uri) => (isWoutFileName(uri.path.base) ? WOUT_CLAIM_SCORE : 0),
+            open: async () => undefined
+        };
+        const genericNetcdf: OutputViewerContribution = {
+            id: 'generic-netcdf',
+            label: 'Generic NetCDF',
+            priority: 100,
+            canHandle: (uri) => (uri.path.base.toLowerCase().endsWith('.nc') ? 200 : 0),
+            open: async () => undefined
+        };
+        const xdmfContribution: OutputViewerContribution = {
+            id: 'xdmf-viewer',
+            label: 'XDMF Viewer',
+            priority: 100,
+            canHandle: (uri) => (isXdmfFileName(uri.path.base) ? 1100 : 0),
+            open: async () => undefined
+        };
+        const vtkhdfContribution: OutputViewerContribution = {
+            id: 'vtkhdf-viewer',
+            label: 'VTKHDF Viewer',
+            priority: 100,
+            canHandle: (uri) => (isVtkhdfFileName(uri.path.base) ? 1100 : 0),
+            open: async () => undefined
+        };
+        const full = [...allContributions, genericNetcdf, xdmfContribution, vtkhdfContribution, woutContribution];
+        const cases = [
+            ['wout.nc', woutContribution],
+            ['wout_case.nc', woutContribution],
+            ['wout.case.nc', woutContribution],
+            ['WOUT_THREE_PERIOD.NC', woutContribution],
+            ['wout.nc.bak', undefined],
+            ['fields.nc', genericNetcdf],
+            ['not_wout.nc', genericNetcdf],
+            ['wout.vtp', undefined],
+            ['wout.xdmf', xdmfContribution],
+            ['fields.xdmf', xdmfContribution],
+            ['fields.vtkhdf', vtkhdfContribution],
+            ['fields.bp', undefined],
+            ['statepoint.100.h5', undefined]
+        ] as const;
+        for (const [name, expected] of cases) {
+            expect(selectOutputViewer(new URI(`file:///run/${name}`), full), name).toBe(expected);
+        }
+        // A wout name that looks like another format follows the basename pattern, not a derivative extension.
+        expect(selectOutputViewer(new URI('file:///run/wout.vtp'), [woutContribution])).toBeUndefined();
+        expect(woutContribution.canHandle(new URI('file:///run/tracks.h5'))).toBe(0);
+        expect(woutContribution.canHandle(new URI('file:///run/wout_case.nc'))).toBeGreaterThan(1100);
+        expect(selectOutputViewer(new URI('file:///run/wout_three_period.nc'), [genericNetcdf, woutContribution])).toBe(woutContribution);
     });
 });

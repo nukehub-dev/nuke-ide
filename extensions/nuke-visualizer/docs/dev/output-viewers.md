@@ -24,7 +24,7 @@ interface OutputViewerContribution {
 
 - Filename matching lives in `src/browser/output-viewer/output-file-patterns.ts` — one place to add a new recognized pattern.
 - Both open handlers consult the registry **first**: `VisualizerOpenHandler` ("Open in Nuke Visualizer") and the OpenMC plugin's `OpenMCContribution` ("OpenMC Files"). Double-clicking a recognized file therefore routes automatically — there is no manual "Open as" step (except random ray results, whose plain `.vtk`/`.h5` names are not distinctive; those open via the `openmc.open-random-ray-results` command).
-- Built-in contributions: tracks, collision tracks, weight windows, particle restart (a React summary — no 3D conversion), voxel plots (`*voxel*.h5`, `plot_*.h5` → random-ray results widget), `summary.h5` (→ geometry 3D view), and XDMF/VTKHDF/VTX field exports (`*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp` → native VTK viewer, see below).
+- Built-in contributions: tracks, collision tracks, weight windows, particle restart (a React summary — no 3D conversion), voxel plots (`*voxel*.h5`, `plot_*.h5` → random-ray results widget), `summary.h5` (→ geometry 3D view), XDMF/VTKHDF/VTX field exports (`*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp` → native VTK viewer, see below), and symmetric VMEC equilibria (`wout*.nc` → linked equilibrium viewer, see below).
 
 To add a viewer: add a pattern, implement the contribution, bind it with `bind(OutputViewerContribution).to(...).inSingletonScope()`.
 
@@ -196,6 +196,56 @@ native viewer and the DAGMC viewer both implement the `ComparisonViewHost` surfa
 Field-series hosts request quantity-aware sharing. Their range key includes the source quantity identity and the active vector component. The bus supplies a range only when all panes provide the same key and a usable range. A missing frame or an incompatible selection clears the union. Paired series match physical times in seconds while preserving original written labels and expose the source-supplied `orderedMeshId` as a cell correspondence check for the same visible regions and time.
 
 A paired header offers **Show difference** when both displayed frames share one unambiguous physical write, the same visible region IDs, quantity and component count, and the same non-empty `orderedMeshId`. Each pane supplies its own vector component control. Difference requires matching explicit components. The viewer subtracts the reference cell array from the current array using the provider's lossless values. The derived scalar uses a zero-centered `[-maxAbs, +maxAbs]` range or `[-1, 1]` for a zero difference. The current pane's badge includes the quantity, selected component, unit, time, and regions. **Hide difference** or a change to the selection, source, or comparison restores the original frame and color settings.
+
+### Symmetric VMEC Equilibria (`wout*.nc`)
+
+`WoutViewerContribution` claims only basenames matching `/^wout(?:[_.][^/]+)?\.nc$/i` (case-insensitive
+`wout.nc`, `wout_case.nc`, `wout.case.nc`) at a score above the generic opener; other `.nc` files, VTP/XDMF/VTKHDF
+and statepoints keep their existing handlers. The contribution opens `WoutViewerWidget` per source URI
+(`wout-viewer-widget:<path>`) immediately and uses `openSource` to show pending status and call the typed
+`VisualizerBackendService.loadWout(filePath)` RPC (`base.wout --file <path>` with the dedicated
+`WOUT_REQUIREMENTS` group: required netCDF4, numpy, vtk). Source data is read-only; the derivative VTP is a
+private atomic content-keyed cache artifact validated by Node against `<tmp>/nuke-visualizer/wout/` and never
+becomes the tab identity or reload source.
+
+`src/common/wout-protocol.ts` owns the v1 `WoutSnapshot` schema and `decodeWoutSnapshot`/`parseWoutSnapshotJson`
+bounds: ≤4 MiB JSON, 72 angles per field period, 120 poloidal samples, 2–4 levels (largest at boundary row
+`s = 1`), flattened `[angle][theta][level][R,Z]` `rz`, monotone full-grid `profiles.s` 0→1, optional full-grid
+`iotaf`/`presf` only, bounded warnings and a finite `ierFlag` or null. Node rejects wrong schema, mixed logs,
+non-finite data, bad source identity and invalid/unsafe derivative paths before publishing. Python rejects
+asymmetric files, invalid dimensions/masks/non-finite required samples, unsupported modes (`n % nfp`,
+`|m| < 60`, `|n/nfp| < 36`), oversized declarations and non-positive radii, and emits one JSON error on stderr.
+Levels are chosen once in Python from the supplied normalized flux grid `s = phi / phi[-1]` nearest `0.0625`,
+`0.25`, `0.5625` and `1`, excluding the axis, lower index on ties and deduplicating; UI renders the returned true
+`s` values/indices.
+
+`WoutViewerWidget` overrides `viewerActionCapabilities()` to disable `datasetExport`, `meshQuality`, `findData`, `probe`
+and `datasetInspector`: the derived VTP is display-only with no source arrays, while image capture, Reload from the
+original NetCDF, view controls and Viewer Settings stay available. `WoutViewerWidget` extends `NativeVtkViewerWidget`, keeps the source URI and a monotonic load generation through
+the `loadWout` → `readVtkText` (bounded native budget) → `parseNativeVtk` awaits, and installs only a successful
+current parse; base `setVtkText` swallows parse errors so the widget does not use it for loading. Reload converts
+the original NetCDF again, and disposal/supersession/source changes invalidate pending work, geometry, profiles and
+markers together; failures stay in-tab with Retry and no stale chart. Angle state is local per editor: `k` steps
+`0..72` sample `k % 72` and physical azimuth `k * periodDeg / 72`, so `k = 72` repeats the R–Z contours at the new
+azimuth for `nfp > 1` while retaining the end marker. Movement uses precomputed `rz` only (zero RPC during
+scrubbing), fixed equal-metre R/Z limits, closed contour paths, level `s` labels/focus readouts and a bounded
+coordinate table. The table converts quarter-turn sample indices to degrees using the periodic theta count.
+Use the selected level’s full-grid `index` to mark the profile row. Memoize profiles across angle changes
+and mount each full table only when expanded. Missing profiles have an explicit unavailable state.
+
+The boundary marker uses two screen-space `LineSegments2` strokes sharing one geometry under `dataGroup` with `userData.role =
+'derived-overlay'` so existing probe/measure/statistics paths exclude it, positioned in the same boundary
+transform and physical azimuth. `NativeVtkViewerWidget.onDataGroupRebuilt()` is the lifecycle seam called after
+every scene build/replacement/reattach; the widget recreates the marker there and calls `reapplyClip()` so clip
+planes and orbit/camera state survive angle, profile, layout and pane-width changes. Geometry/materials are
+disposed on replacement/disposal; no field coloring, solver work, camera spin or fake field labels are added.
+
+The 3D view owns the angle slider, degree field and five quarter-period stops. The inspector contains
+status, warnings, equal-axis contours and profiles. Container queries in `wout-viewer.css` stack the inspector
+below the viewport at editor widths up to 740 px and stack plots up to 605 px. Controls are real labels/buttons using the shared `Tooltip` (no native `title`), expose
+`.wout-viewer`, `.wout-source-name`, `.wout-status`, `.wout-warning`, slider `Section angle`, spinbutton
+`Section angle in degrees`, `.wout-section-label`, `.wout-marker-readout`, `.wout-contour-chart` with
+`.wout-contour-curve` paths, and `.wout-profiles`; screenshots state that they capture the 3D viewport.
 
 ### The Color-By Contract
 
@@ -385,10 +435,19 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   temporarily resized renderer (`captureRendererScreenshot`), and downloads/copies the data URL. Formats are the
   closed PNG/JPEG/WebP set at 1×/2×/4× (no SVG/PDF path exists). The props-only `viewer-export-menu.tsx` sits in
   `ViewerFileActions` on the native bottom bar (inherited by the field-series viewer), the DAGMC/geometry bars, and
-  the Exodus header (`placement="below"`); the one-click PNG path stays.
-  `base.export` (Python) writes CSV/VTK/glTF for the CLI and automation path; the native viewer's Dataset CSV/VTK
-  buttons call it through `VisualizerBackendService.runBaseCommand` and download the temporary result. The mesh-quality
-  popover uses the same runner for `base.mesh-quality` and opens the returned `.vtp`/`.vtu` through `WorkspaceService`.
+  the Exodus header (`placement="below"`); the one-click PNG path stays. It labels the trigger/dialog through
+  `viewerExportMenuCopy`: **Export screenshot or dataset** when `onExportData` is offered and **Export screenshot
+  options** on image-only viewers; Escape dismisses the popover in capture phase and returns focus to the trigger.
+  `viewerExportMenuCopy` and `computeViewerActionCapabilities`/`countUsableViewerArrays` gate dataset export, mesh
+  quality, Find Data, Probe and Dataset Inspector on a file-backed model with usable arrays.
+  `base.export` (Python) writes CSV/VTK/glTF for the CLI and automation path, refuses existing outputs and claims
+  new files exclusively; `--stage` writes inside a fresh private `nuke-visualizer-export-*` directory and returns
+  `path` plus `stagingDir`. The native viewer's Dataset CSV/VTK buttons call `base.export --stage` through
+  `VisualizerBackendService.runBaseCommand`, download the staged file, and remove only the returned staged file
+  and directory in cleanup, never targeting sibling files. The mesh-quality popover chooses the next unused
+  `<file>.quality[-N].<vtk-ext>` path (existing files are never overwritten), calls `base.mesh-quality` (which also
+  refuses existing outputs) and opens the returned dataset through `OpenerService.getOpener`, not
+  `WorkspaceService.open`.
 
 ### Find Data, Axes Grid, Saved Views
 
@@ -408,14 +467,15 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   `orbit-controls.ts` exposes `getPose`/`setPose` for the camera half.
 - **Resize refit** — the orbit handle records the pose + bounds of its last `fitBounds` call.
   `NativeVtkViewerWidget.resizeRenderer` (the `ResizeObserver`/`onResize` funnel) calls
-  `refitFittedBounds()`, which re-frames those bounds at the new camera aspect only while the current
-  pose still equals the fitted pose within `ORBIT_POSE_EPSILON` (relative, `orbitPosesEqual`). A gesture
+  `refitFittedBounds(fitBoundsOptions())`, which re-frames those bounds at the new camera aspect only while the
+  current pose still equals the fitted pose within `ORBIT_POSE_EPSILON` (relative, `orbitPosesEqual`). A gesture
   ending away from the fitted pose, `setViewDirection`/`zoomBy` (nav-bar/ViewCube snaps, linked-pane
   drives), and `setPose` (saved-view restore) all clear eligibility until the next explicit fit, so a
-  resize never fights navigation or restores. The fit distance itself is aspect-aware:
-  `fitDistanceForRadius(radius, aspect, fov)` preserves the legacy `ORBIT_FIT_FACTOR` distance at
-  aspect >= 1 and scales it by the limiting (horizontal) FOV below that — the legacy formula ignored
-  aspect, so a plain re-fit after a panel shrink would have re-applied the identical distance.
+  resize never fights navigation or restores. Fitting uses `fitDistanceForBounds(min, max, direction, options)`
+  which projects all eight bounding-box corners through the real perspective frustum with a 5% margin and optional
+  normalized overlay insets; `NativeVtkViewerWidget.fitBoundsOptions()` measures the bottom toolbar overlap and
+  `fitView` widens the box by grid-axis/voxel cell extents before fitting. The legacy
+  `fitDistanceForRadius(radius, aspect, fov)` remains exported for compatibility.
 
 ---
 

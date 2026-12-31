@@ -1,0 +1,641 @@
+/* ============================================================================
+   VMEC equilibrium viewer (wout*.nc)
+   Theme-token layout: 3D viewport + right panel with section controls,
+   fixed-scale contours, profiles and status/warnings. No raw file markup.
+   ============================================================================ */
+
+.wout-viewer,
+.wout-viewer * {
+    box-sizing: border-box;
+}
+
+.wout-viewer {
+    container: wout / inline-size;
+    --wout-muted: var(--theia-descriptionForeground);
+    --wout-line: var(--theia-panel-border);
+    --wout-active: color-mix(in srgb, var(--theia-focusBorder) 10%, transparent);
+    color: var(--theia-foreground);
+    background: var(--theia-editor-background);
+    min-width: 0;
+    overflow: hidden;
+}
+
+.wout-viewer button,
+.wout-viewer input,
+.wout-viewer summary {
+    font-family: var(--theia-ui-font-family);
+}
+
+.wout-layout {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: row;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.wout-viewport {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}
+
+.wout-viewport .openmc-output-viewer-viewarea {
+    min-width: 0;
+}
+
+.wout-side-panel {
+    display: flex;
+    flex: 0 0 clamp(318px, 35%, 410px);
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    max-width: 55%;
+    scrollbar-width: thin;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 14px 16px;
+    border-left: 1px solid var(--theia-panel-border);
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    gap: 10px;
+}
+
+.wout-panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 10px;
+}
+
+.wout-panel-header {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--wout-line);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+}
+
+.wout-source-name {
+    display: block;
+    max-width: 100%;
+    color: var(--theia-foreground);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.wout-status {
+    display: block;
+    max-width: 100%;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.wout-warning {
+    max-width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-inputValidation-warningBorder, var(--theia-panel-border));
+    border-radius: 3px;
+    color: var(--theia-foreground);
+    background: var(--theia-inputValidation-warningBackground, transparent);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.wout-warning-diagnostic {
+    border-color: var(--theia-inputValidation-errorBorder, var(--theia-errorForeground));
+    background: var(--theia-inputValidation-errorBackground, transparent);
+    font-weight: 600;
+}
+
+.wout-side-panel h2,
+.wout-side-panel h3 {
+    margin: 0;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px;
+    color: var(--theia-foreground);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.wout-side-panel h2 span,
+.wout-side-panel h3 strong {
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+}
+
+.wout-side-panel h3 {
+    font-size: 12px;
+}
+
+.wout-contour-panel,
+.wout-profiles {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+
+.wout-marker-readout {
+    position: absolute;
+    inset: 12px auto auto 12px;
+    z-index: 10;
+}
+
+.wout-marker-readout .nuke-view-badge {
+    position: static;
+    display: flex;
+    max-width: none;
+    padding: 5px 9px;
+    align-items: center;
+    color: var(--theia-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.wout-marker-readout .nuke-view-badge::before {
+    content: '';
+    width: 9px;
+    height: 9px;
+    border: 1px solid #17313b;
+    background: #ffc44d;
+    border-radius: 50%;
+    margin-right: 6px;
+}
+
+.wout-section-controls {
+    flex: none;
+    padding: 12px 22px 10px;
+    border-top: 1px solid var(--wout-line);
+    background: var(--theia-sideBar-background);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.wout-angle-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 18px;
+}
+
+.wout-field-label {
+    font-weight: 600;
+}
+
+.wout-angle-field-number {
+    grid-area: 1 / 2 / 4 / 3;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    border: 1px solid var(--theia-input-border, var(--wout-line));
+    border-radius: 4px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    font-size: 15px;
+}
+
+.wout-angle-number {
+    width: 68px;
+    min-width: 0;
+    padding: 6px 0;
+    color: inherit;
+    font: inherit;
+    background: transparent;
+    border: none;
+}
+
+.wout-angle-slider {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    grid-area: 2 / 1;
+    cursor: pointer;
+    accent-color: var(--theia-focusBorder);
+}
+
+.wout-angle-stops {
+    display: flex;
+    grid-area: 3 / 1;
+    justify-content: space-between;
+    margin: 0 -7px;
+}
+
+.wout-angle-stops button {
+    padding: 3px 7px;
+    border: 0;
+    background: transparent;
+    color: var(--wout-muted);
+    font: inherit;
+    cursor: pointer;
+    border-radius: 3px;
+}
+
+.wout-angle-stops button[aria-pressed='true'] {
+    color: var(--theia-foreground);
+    font-weight: 600;
+    background: var(--wout-active);
+}
+
+.wout-angle-stops button:hover,
+.wout-level-button:hover,
+.wout-viewer summary:hover {
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
+}
+
+.wout-viewer :is(input, button, summary):focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.wout-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+.wout-profiles p,
+.wout-screenshot-note {
+    margin: 0;
+    color: var(--wout-muted);
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.wout-contour-chart,
+.wout-profile-chart {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+}
+
+.wout-sample {
+    stroke: var(--theia-editor-background);
+    stroke-width: 1.8;
+    pointer-events: none;
+}
+
+.wout-chart-plot-bg {
+    fill: var(--theia-editor-background);
+    stroke: var(--theia-panel-border);
+    stroke-width: 1;
+}
+
+.wout-chart-grid {
+    stroke: var(--theia-panel-border);
+    stroke-width: 1;
+    opacity: 0.75;
+}
+
+.wout-chart-axis {
+    stroke: var(--theia-foreground);
+    stroke-width: 1;
+}
+
+.wout-chart-tick {
+    stroke: var(--theia-foreground);
+    stroke-width: 1;
+}
+
+.wout-chart-tick-label {
+    fill: var(--theia-foreground);
+    font-size: 12px;
+    font-family: var(--theia-ui-font-family);
+}
+
+.wout-axis-label {
+    fill: var(--theia-foreground);
+    font-size: 12px;
+    font-weight: 600;
+    font-family: var(--theia-ui-font-family);
+}
+
+.wout-contour-curve {
+    cursor: pointer;
+    vector-effect: non-scaling-stroke;
+}
+
+.wout-level-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    min-width: 0;
+}
+
+.wout-level-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    width: 100%;
+    padding: 6px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 3px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+}
+
+.wout-level-button[aria-pressed='true'] {
+    border-color: var(--theia-focusBorder);
+    background: var(--wout-active);
+}
+
+.wout-level-swatch {
+    flex: 0 0 auto;
+}
+
+.wout-level-readout {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.wout-coordinates-details,
+.wout-profile-details {
+    min-width: 0;
+    color: var(--theia-foreground);
+    font-size: 12px;
+}
+
+.wout-coordinates-details summary,
+.wout-profile-details summary {
+    cursor: pointer;
+    padding: 4px 0;
+    color: var(--wout-muted);
+}
+
+.wout-table-scroll {
+    max-width: 100%;
+    margin-top: 4px;
+    max-height: 210px;
+    overflow: auto;
+    scrollbar-width: thin;
+}
+
+.wout-coordinates-table,
+.wout-profile-table {
+    width: 100%;
+    border-collapse: collapse;
+    color: var(--theia-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.wout-coordinates-table th,
+.wout-coordinates-table td,
+.wout-profile-table th,
+.wout-profile-table td {
+    padding: 4px;
+    border-bottom: 1px solid var(--theia-panel-border);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.wout-coordinates-table th:first-child,
+.wout-coordinates-table td:first-child,
+.wout-profile-table th:first-child,
+.wout-profile-table td:first-child {
+    text-align: left;
+}
+
+.wout-table-scroll tr[aria-current='true'] {
+    background: var(--wout-active);
+}
+
+.wout-table-scroll th {
+    position: sticky;
+    top: 0;
+    background: var(--theia-sideBar-background);
+}
+
+.wout-profiles,
+.wout-profile-section + .wout-profile-section {
+    padding-top: 12px;
+    border-top: 1px solid var(--wout-line);
+}
+
+.wout-profile-section h3 {
+    margin-bottom: 6px;
+}
+
+.wout-profile-unit {
+    color: var(--theia-descriptionForeground);
+    font-weight: 400;
+}
+
+.wout-profile-unavailable {
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px dashed var(--theia-panel-border);
+    border-radius: 3px;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+}
+
+.wout-screenshot-note {
+    padding-top: 4px;
+    border-top: 1px solid var(--theia-panel-border);
+    color: var(--theia-descriptionForeground);
+}
+
+.wout-error-layout {
+    flex: 1;
+    display: flex;
+    overflow: auto;
+    padding: 20px;
+}
+
+.wout-viewer .wout-error {
+    margin: auto;
+    flex: 0 1 470px;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 18px;
+    background: var(--theia-editorWidget-background);
+    border: 1px solid var(--wout-line);
+    border-radius: 6px;
+    color: var(--theia-foreground);
+    line-height: 1.5;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.wout-error > .codicon {
+    color: var(--theia-errorForeground);
+    font-size: 20px;
+}
+
+.wout-error h2 {
+    font-size: 15px;
+    margin: 0 0 4px;
+}
+
+.wout-error .wout-source-name {
+    color: var(--wout-muted);
+    font-weight: 400;
+}
+
+.wout-error .wout-retry {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+}
+
+@container wout (max-width: 740px) {
+    .wout-layout {
+        flex-direction: column;
+        overflow-y: auto;
+    }
+
+    .wout-viewport {
+        flex: 0 0 clamp(320px, 52%, 480px);
+    }
+
+    .wout-side-panel {
+        flex: none;
+        width: 100%;
+        max-width: 100%;
+        overflow: visible;
+        border-left: none;
+        border-top: 1px solid var(--wout-line);
+    }
+
+    /* Let the toolbar wrap below the canvas without obscuring the boundary. */
+    .wout-viewport .openmc-output-viewer-viewarea > div:has(> .nuke-viewer-nav-bar) {
+        flex-direction: column;
+    }
+
+    .wout-viewport .nuke-viewer-nav-bar {
+        position: relative;
+        inset: auto;
+        align-self: flex-end;
+        margin: 0 8px 8px;
+        flex: none;
+    }
+
+    .wout-panel {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 10px 20px;
+    }
+
+    .wout-panel-header,
+    .wout-warning {
+        grid-column: 1 / -1;
+    }
+
+    .wout-panel-header {
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 6px;
+    }
+
+    .wout-profiles {
+        align-content: start;
+        padding-top: 0;
+        border: 0;
+    }
+}
+
+@container wout (max-width: 605px) {
+    .wout-panel {
+        display: flex;
+    }
+
+    .wout-contour-chart,
+    .wout-profile-chart {
+        max-width: 380px;
+        margin: auto;
+    }
+
+    .wout-profiles {
+        padding-top: 12px;
+        border-top: 1px solid var(--wout-line);
+    }
+}
+
+@container wout (max-width: 365px) {
+    .wout-angle-row {
+        gap: 4px;
+    }
+
+    .wout-section-controls {
+        padding: 8px 12px;
+    }
+
+    .wout-angle-field-number {
+        grid-area: 1 / 2;
+    }
+
+    .wout-angle-slider,
+    .wout-angle-stops {
+        grid-column: 1 / -1;
+    }
+
+    .wout-angle-stops {
+        margin: 0;
+    }
+
+    .wout-angle-stops button {
+        padding-inline: 3px;
+    }
+
+    .wout-viewport {
+        flex-basis: 380px;
+    }
+}
+
+@media (forced-colors: active) {
+    .wout-source-name,
+    .wout-status,
+    .wout-section-label,
+    .wout-marker-readout,
+    .wout-level-readout,
+    .wout-chart-tick-label,
+    .wout-axis-label {
+        color: CanvasText;
+        fill: CanvasText;
+    }
+
+    .wout-contour-curve,
+    .wout-profile-curve {
+        stroke: CanvasText;
+    }
+
+    .wout-level-button,
+    .wout-angle-number,
+    .wout-error {
+        border-color: CanvasText;
+    }
+}

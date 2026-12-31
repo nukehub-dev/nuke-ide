@@ -46,6 +46,8 @@ import {
     describeActiveTableCell,
     formatTableCellDisplay,
     isTableCellSelected,
+    mapTableSelectionColumns,
+    planTableColumns,
     prepareTableView,
     resolveTableGridKey,
     serializeTableSelection,
@@ -76,6 +78,11 @@ export interface NotebookTableViewProps {
     readonly identityKey?: string;
     readonly caption?: string;
     readonly compact?: boolean;
+    /**
+     * When set, narrow containers lead with the index/x column and this
+     * selected metric, with an explicit expand/collapse action for other columns.
+     */
+    readonly leadingColumnKey?: string;
     readonly sourceLabel?: string;
     readonly onExportCsv?: (
         rows: readonly Record<string, unknown>[],
@@ -97,6 +104,9 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
     const [exportScope, setExportScope] = React.useState<TableExportScope>('visible');
     const [plotX, setPlotX] = React.useState('');
     const [plotY, setPlotY] = React.useState('');
+    const [containerWidth, setContainerWidth] = React.useState<number | undefined>(undefined);
+    const [compactExpanded, setCompactExpanded] = React.useState(false);
+    const rootRef = React.useRef<HTMLDivElement | null>(null);
     const tableRef = React.useRef<HTMLTableElement | null>(null);
     const gridId = React.useId();
     const scopeId = React.useId();
@@ -108,8 +118,37 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
         ...(sortColumn ? { sortColumn, sortDirection } : { sortDirection })
     };
     const view = React.useMemo(() => prepareTableView(table, options), [table, search, sortColumn, sortDirection]);
+    const columnPlan = planTableColumns(view.columns, {
+        ...(props.leadingColumnKey ? { leadingColumnKey: props.leadingColumnKey } : {}),
+        ...(containerWidth !== undefined ? { width: containerWidth } : {}),
+        expanded: compactExpanded
+    });
+    const displayColumns = columnPlan.visibleColumns;
     const rowCount = view.rows.length;
-    const columnCount = view.columns.length;
+    const columnCount = displayColumns.length;
+
+    React.useEffect(() => {
+        const element = rootRef.current;
+        if (!element || typeof ResizeObserver === 'undefined') {
+            return undefined;
+        }
+        const applyWidth = (width: number): void => {
+            if (!Number.isFinite(width) || width <= 0) {
+                return;
+            }
+            const bounded = Math.floor(width);
+            setContainerWidth((previous) => (previous === bounded ? previous : bounded));
+        };
+        applyWidth(element.getBoundingClientRect().width);
+        const observer = new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (entry) {
+                applyWidth(entry.contentRect.width);
+            }
+        });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
 
     React.useEffect(() => {
         setSelection((previous) => {
@@ -148,6 +187,7 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
         setExportScope('visible');
         setPlotX('');
         setPlotY('');
+        setCompactExpanded(false);
     }, [identityKey, table.columns.length, table.totalRows]);
 
     const toggleSort = (columnKey: string): void => {
@@ -164,7 +204,7 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
             onNotice?.('No table cells are selected to copy.', 'warning');
             return;
         }
-        const text = serializeTableSelection(view.columns, view.rows, selection);
+        const text = serializeTableSelection(displayColumns, view.rows, selection);
         if (await writeClipboardText(text)) {
             onNotice?.('Copied selected table cells as tab-separated text.', 'info');
         } else {
@@ -218,7 +258,7 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
         }
         if (resolution.action === 'activate') {
             const address = resolution.address;
-            const detail = address ? describeActiveTableCell(view.columns, view.rows, { anchor: address, focus: address }) : undefined;
+            const detail = address ? describeActiveTableCell(displayColumns, view.rows, { anchor: address, focus: address }) : undefined;
             if (detail) {
                 onReturnToCell?.(detail);
             }
@@ -227,14 +267,17 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
 
     const source = describeTableSource(table, sourceLabel);
     const summaryText = `${describeTableSummary(table, view)} · Source: ${source.label}`;
-    const activeCell = describeActiveTableCell(view.columns, view.rows, selection);
+    const activeCell = describeActiveTableCell(displayColumns, view.rows, selection);
     const activeCellId = activeCell ? `${gridId}-cell-${activeCell.row}-${activeCell.column}` : undefined;
     const firstIndexColumn = view.columns.find((column) => column.isIndex) ?? view.columns[0];
     const stickyIndexKey = firstIndexColumn ? tableColumnKey(firstIndexColumn) : undefined;
 
-    const exportOptions = availableTableExportScopes(table, view, selection);
+    // Export scopes always operate on the complete aligned/full table, mapping
+    // any compact column selection back to its source column.
+    const exportSelection = mapTableSelectionColumns(selection, displayColumns, view.columns);
+    const exportOptions = availableTableExportScopes(table, view, exportSelection);
     const effectiveExportScope = resolveTableExportScope(exportOptions, exportScope);
-    const exportData = effectiveExportScope ? selectTableExportData(table, view, selection, effectiveExportScope) : undefined;
+    const exportData = effectiveExportScope ? selectTableExportData(table, view, exportSelection, effectiveExportScope) : undefined;
 
     const plotColumns = getTablePlotColumns(table);
     const showPlotControls = !!onPlotPreview && plotColumns.length >= 2;
@@ -286,9 +329,11 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
 
     return (
         <div
-            className={`nuke-notebook-table-view${props.compact ? ' compact' : ''}${source.liveSnapshot ? ' live-snapshot' : ''}`}
+            ref={rootRef}
+            className={`nuke-notebook-table-view${props.compact ? ' compact' : ''}${source.liveSnapshot ? ' live-snapshot' : ''}${columnPlan.compact ? ' compact-columns' : ''}${columnPlan.compact && compactExpanded ? ' expanded-columns' : ''}`}
             data-identity={identityKey ?? ''}
             data-table-source={source.kind}
+            data-column-layout={columnPlan.compact ? (compactExpanded ? 'expanded' : 'compact') : 'full'}
         >
             <div className="nuke-notebook-table-toolbar">
                 <label className="nuke-notebook-table-search">
@@ -416,7 +461,29 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
                     </span>
                 </div>
             )}
-            <div className="nuke-notebook-table-scroll">
+            {columnPlan.compact && (
+                <div className="nuke-notebook-table-compact-bar">
+                    <span className="nuke-notebook-table-compact-note">
+                        {columnPlan.canExpand
+                            ? compactExpanded
+                                ? 'Showing all columns.'
+                                : 'Compact view leads with x and the selected metric.'
+                            : 'Compact table columns.'}
+                    </span>
+                    {columnPlan.canExpand && (
+                        <button
+                            type="button"
+                            className="nuke-notebook-link-button"
+                            aria-expanded={compactExpanded}
+                            aria-controls={`${gridId}-scroll`}
+                            onClick={() => setCompactExpanded((value) => !value)}
+                        >
+                            {compactExpanded ? 'Collapse table' : 'Expand table'}
+                        </button>
+                    )}
+                </div>
+            )}
+            <div className="nuke-notebook-table-scroll" id={`${gridId}-scroll`}>
                 <table
                     ref={tableRef}
                     className="nuke-notebook-table"
@@ -425,21 +492,22 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
                     aria-label={caption ?? 'Notebook output table'}
                     aria-describedby={`${scopeId} ${summaryId} ${focusId}`}
                     aria-rowcount={view.rows.length + 1}
-                    aria-colcount={view.columns.length}
+                    aria-colcount={columnCount}
                     aria-activedescendant={activeCellId}
                     onKeyDown={handleGridKeyDown}
                 >
                     <thead>
                         <tr>
-                            {view.columns.map((column, columnIndex) => {
+                            {displayColumns.map((column, columnIndex) => {
                                 const columnKey = tableColumnKey(column);
                                 const sorted = view.sortColumn === columnKey;
                                 const ariaSort = sorted ? (sortDirection === 'desc' ? 'descending' : 'ascending') : 'none';
                                 const label = columnLabel(column, columnIndex);
                                 const duplicate = duplicateLabel(column);
+                                const fullIndex = view.columns.findIndex((entry) => tableColumnKey(entry) === columnKey);
                                 const sortable = !column.precisionLimited;
                                 const sortAriaLabel = sortable
-                                    ? `Sort by ${label}${duplicate ? `, column ${columnIndex + 1}` : ''}${sorted ? `, currently ${sortDirection === 'desc' ? 'descending' : 'ascending'}` : ''}`
+                                    ? `Sort by ${label}${duplicate ? `, column ${(fullIndex >= 0 ? fullIndex : columnIndex) + 1}` : ''}${sorted ? `, currently ${sortDirection === 'desc' ? 'descending' : 'ascending'}` : ''}`
                                     : `Sort by ${label} is unavailable: ${column.numericUnavailableReason ?? 'numeric precision is unavailable.'}`;
                                 return (
                                     <th
@@ -469,14 +537,14 @@ export function NotebookTableView(props: NotebookTableViewProps): React.ReactEle
                     <tbody>
                         {view.rows.length === 0 ? (
                             <tr>
-                                <td colSpan={Math.max(1, view.columns.length)} className="nuke-notebook-table-empty">
+                                <td colSpan={Math.max(1, columnCount)} className="nuke-notebook-table-empty">
                                     {view.search ? `No preview rows match "${view.search}".` : 'No preview rows are available.'}
                                 </td>
                             </tr>
                         ) : (
                             view.rows.map((row, rowIndex) => (
                                 <tr key={`row-${rowIndex}`} aria-rowindex={rowIndex + 2}>
-                                    {view.columns.map((column, columnIndex) => {
+                                    {displayColumns.map((column, columnIndex) => {
                                         const columnKey = tableColumnKey(column);
                                         const value = readTableCell(row, column);
                                         const selected = isTableCellSelected(selection, rowIndex, columnIndex);

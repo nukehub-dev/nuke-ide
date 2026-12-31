@@ -61,8 +61,11 @@ import * as THREE from 'three';
 /** One corner of an axis-aligned bounding box, as a plain triple. */
 export type BoundsCorner = readonly [number, number, number];
 
-/** Multiplier applied to the bounding-sphere radius for fit distances. */
+/** Legacy multiplier applied to the bounding-sphere radius (kept for API compatibility). */
 export const ORBIT_FIT_FACTOR = 2.2;
+
+/** Default symmetric margin (fraction of each viewport dimension) for projected-corner fits. */
+export const ORBIT_FIT_MARGIN = 0.05;
 
 /** Damping inertia applied to orbit gestures (three.js default, kept explicit so the feel is pinned). */
 export const ORBIT_DAMPING_FACTOR = 0.05;
@@ -155,6 +158,211 @@ export function fitDistanceForRadius(radius: number, aspect = 1, fovDegrees = OR
     return Math.max(radius / desiredSin, ORBIT_MIN_DISTANCE);
 }
 
+/** Normalized unusable edge fractions of the canvas (overlays such as the bottom toolbar). */
+export interface OrbitFitInsets {
+    readonly left: number;
+    readonly right: number;
+    readonly top: number;
+    readonly bottom: number;
+}
+
+/** Options for fitting bounds to the actual perspective frustum. */
+export interface FitBoundsOptions {
+    readonly aspect?: number;
+    readonly fovDegrees?: number;
+    /** Symmetric breathing room applied on every side (fraction of the canvas, default 0.05). */
+    readonly margin?: number;
+    /** Unusable normalized edge fractions (toolbar/overlay safe area). */
+    readonly insets?: Partial<OrbitFitInsets>;
+}
+
+export interface ProjectedNdcBounds {
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minY: number;
+    readonly maxY: number;
+}
+
+type Vec3 = readonly [number, number, number];
+
+function normalizeDirection(direction: BoundsCorner | undefined): [number, number, number] {
+    const raw = direction ?? ORBIT_DEFAULT_DIRECTION;
+    if (!raw.every((value) => Number.isFinite(value))) {
+        return [ORBIT_DEFAULT_DIRECTION[0], ORBIT_DEFAULT_DIRECTION[1], ORBIT_DEFAULT_DIRECTION[2]];
+    }
+    const length = Math.hypot(raw[0], raw[1], raw[2]);
+    if (!(length > 1e-12)) {
+        return [ORBIT_DEFAULT_DIRECTION[0], ORBIT_DEFAULT_DIRECTION[1], ORBIT_DEFAULT_DIRECTION[2]];
+    }
+    return [raw[0] / length, raw[1] / length, raw[2] / length];
+}
+
+function cross3(left: Vec3, right: Vec3): [number, number, number] {
+    return [left[1] * right[2] - left[2] * right[1], left[2] * right[0] - left[0] * right[2], left[0] * right[1] - left[1] * right[0]];
+}
+
+function normalize3(vector: Vec3): [number, number, number] | undefined {
+    const length = Math.hypot(vector[0], vector[1], vector[2]);
+    if (!(length > 1e-12)) {
+        return undefined;
+    }
+    return [vector[0] / length, vector[1] / length, vector[2] / length];
+}
+
+/** Camera right/up basis for an eye direction (eye - target), matching three.js lookAt. */
+function cameraFitBasis(direction: Vec3): {
+    readonly right: [number, number, number];
+    readonly up: [number, number, number];
+} {
+    let upHint: Vec3 = [0, 1, 0];
+    let right = normalize3(cross3(upHint, direction));
+    if (!right) {
+        upHint = Math.abs(direction[2]) < 0.999 ? [0, 0, 1] : [1, 0, 0];
+        right = normalize3(cross3(upHint, direction)) ?? [1, 0, 0];
+    }
+    const up = normalize3(cross3(direction, right)) ?? [0, 1, 0];
+    return { right, up };
+}
+
+function normalizedViewportBounds(options: FitBoundsOptions): {
+    readonly aspect: number;
+    readonly fovDegrees: number;
+    readonly tanV: number;
+    readonly tanH: number;
+    readonly xMin: number;
+    readonly xMax: number;
+    readonly yMin: number;
+    readonly yMax: number;
+} {
+    const aspect = options.aspect !== undefined && Number.isFinite(options.aspect) && options.aspect > 0 ? options.aspect : 1;
+    const fovDegrees =
+        options.fovDegrees !== undefined && Number.isFinite(options.fovDegrees) && options.fovDegrees > 0 && options.fovDegrees < 180
+            ? options.fovDegrees
+            : ORBIT_DEFAULT_FOV_DEGREES;
+    const margin =
+        options.margin !== undefined && Number.isFinite(options.margin) ? Math.min(0.4, Math.max(0, options.margin)) : ORBIT_FIT_MARGIN;
+    const inset = (value: number | undefined): number =>
+        value !== undefined && Number.isFinite(value) ? Math.min(0.45, Math.max(0, value)) : 0;
+    let left = inset(options.insets?.left) + margin;
+    let right = inset(options.insets?.right) + margin;
+    let top = inset(options.insets?.top) + margin;
+    let bottom = inset(options.insets?.bottom) + margin;
+    if (left + right >= 0.98) {
+        const scale = 0.98 / (left + right);
+        left *= scale;
+        right *= scale;
+    }
+    if (top + bottom >= 0.98) {
+        const scale = 0.98 / (top + bottom);
+        top *= scale;
+        bottom *= scale;
+    }
+    const halfVertical = (fovDegrees * Math.PI) / 360;
+    const tanV = Math.tan(halfVertical);
+    return {
+        aspect,
+        fovDegrees,
+        tanV,
+        tanH: tanV * aspect,
+        xMin: -1 + 2 * left,
+        xMax: 1 - 2 * right,
+        yMin: -1 + 2 * bottom,
+        yMax: 1 - 2 * top
+    };
+}
+
+function boundsCorners(min: BoundsCorner, max: BoundsCorner): Vec3[] {
+    const corners: Vec3[] = [];
+    for (const x of [min[0], max[0]]) {
+        for (const y of [min[1], max[1]]) {
+            for (const z of [min[2], max[2]]) {
+                corners.push([x, y, z]);
+            }
+        }
+    }
+    return corners;
+}
+
+/**
+ * Fit distance for a box using actual perspective projection of all eight
+ * corners, the limiting aspect/FOV, a margin and optional overlay insets.
+ * Unlike the legacy bounding-sphere factor, this guarantees every box corner
+ * projects inside the safe area (and therefore any geometry contained in the
+ * box, including curved/toroidal surfaces bounded by it).
+ */
+export function fitDistanceForBounds(
+    min: BoundsCorner,
+    max: BoundsCorner,
+    direction: BoundsCorner = ORBIT_DEFAULT_DIRECTION,
+    options: FitBoundsOptions = {}
+): number {
+    if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) {
+        return ORBIT_MIN_DISTANCE;
+    }
+    const ndc = normalizedViewportBounds(options);
+    const dir = normalizeDirection(direction);
+    const { right, up } = cameraFitBasis(dir);
+    const center = boundsCenter(min, max);
+    const radius = boundsRadius(min, max);
+    let required = 0;
+    let maxTowardCamera = 0;
+    for (const corner of boundsCorners(min, max)) {
+        const rel: Vec3 = [corner[0] - center[0], corner[1] - center[1], corner[2] - center[2]];
+        const x = rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2];
+        const y = rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2];
+        const towardCamera = rel[0] * dir[0] + rel[1] * dir[1] + rel[2] * dir[2];
+        if (towardCamera > maxTowardCamera) {
+            maxTowardCamera = towardCamera;
+        }
+        if (Math.abs(x) > 1e-12) {
+            const bound = x > 0 ? ndc.xMax : -ndc.xMin;
+            if (bound > 1e-6) {
+                required = Math.max(required, towardCamera + Math.abs(x) / (bound * ndc.tanH));
+            }
+        }
+        if (Math.abs(y) > 1e-12) {
+            const bound = y > 0 ? ndc.yMax : -ndc.yMin;
+            if (bound > 1e-6) {
+                required = Math.max(required, towardCamera + Math.abs(y) / (bound * ndc.tanV));
+            }
+        }
+    }
+    const frontFloor = maxTowardCamera + Math.max(ORBIT_MIN_DISTANCE, radius * 0.25);
+    return Math.max(required, frontFloor, ORBIT_MIN_DISTANCE);
+}
+
+/** Project the eight bounds corners into normalized device coordinates (for tests/diagnostics). */
+export function projectBoundsToNdc(
+    min: BoundsCorner,
+    max: BoundsCorner,
+    direction: BoundsCorner,
+    distance: number,
+    options: Pick<FitBoundsOptions, 'aspect' | 'fovDegrees'> = {}
+): ProjectedNdcBounds {
+    const ndc = normalizedViewportBounds(options);
+    const dir = normalizeDirection(direction);
+    const { right, up } = cameraFitBasis(dir);
+    const center = boundsCenter(min, max);
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const corner of boundsCorners(min, max)) {
+        const rel: Vec3 = [corner[0] - center[0], corner[1] - center[1], corner[2] - center[2]];
+        const x = rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2];
+        const y = rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2];
+        const towardCamera = rel[0] * dir[0] + rel[1] * dir[1] + rel[2] * dir[2];
+        const depth = Math.max(distance - towardCamera, 1e-12);
+        const px = x / (depth * ndc.tanH);
+        const py = y / (depth * ndc.tanV);
+        minX = Math.min(minX, px);
+        maxX = Math.max(maxX, px);
+        minY = Math.min(minY, py);
+        maxY = Math.max(maxY, py);
+    }
+    return { minX, maxX, minY, maxY };
+}
+
 /** Callbacks for a managed OrbitControls instance. */
 export interface OrbitControlsCallbacks {
     /** Render-on-demand repaint, invoked on every controls change. */
@@ -220,8 +428,8 @@ export function orbitPosesEqual(a: OrbitControlsPose, b: OrbitControlsPose, epsi
 }
 
 export interface OrbitControlsHandle {
-    /** Frame `min`/`max` bounds: sets the target and distance, keeping the current view direction. */
-    fitBounds: (min: BoundsCorner, max: BoundsCorner) => void;
+    /** Frame `min`/`max` bounds: sets the target and projected-corner distance, keeping the current direction. */
+    fitBounds: (min: BoundsCorner, max: BoundsCorner, options?: FitBoundsOptions) => void;
     /** Snap the camera to a view direction, keeping the target and distance. */
     setViewDirection: (direction: BoundsCorner) => void;
     /** Dolly toward (`factor` < 1) or away (`factor` > 1) from the target. */
@@ -237,8 +445,9 @@ export interface OrbitControlsHandle {
      * {@link ORBIT_POSE_EPSILON}); any intervening orbit/zoom/pan gesture,
      * `setViewDirection`/`zoomBy` snap, or `setPose` restore clears that
      * eligibility until the next explicit fit. Returns whether it refit.
+     * Resize callers may pass updated inset/aspect options.
      */
-    refitFittedBounds: () => boolean;
+    refitFittedBounds: (options?: FitBoundsOptions) => boolean;
     /**
      * Enable/disable gesture input (canvas picking gestures such as slice-plane
      * drags disable orbit for their duration so the two never fight).
@@ -376,6 +585,7 @@ export async function createOrbitControls(
     // clears it permanently until the next explicit fit.
     let fittedPose: OrbitControlsPose | undefined;
     let fittedBounds: { readonly min: BoundsCorner; readonly max: BoundsCorner } | undefined;
+    let fittedStyle: Pick<FitBoundsOptions, 'margin' | 'insets'> | undefined;
     const snapshotPose = (): OrbitControlsPose => ({
         position: [camera.position.x, camera.position.y, camera.position.z],
         target: [controls.target.x, controls.target.y, controls.target.z],
@@ -384,20 +594,34 @@ export async function createOrbitControls(
     const clearFittedBounds = (): void => {
         fittedPose = undefined;
         fittedBounds = undefined;
+        fittedStyle = undefined;
     };
-    const applyFitBounds = (min: BoundsCorner, max: BoundsCorner): void => {
+    const cloneFitStyle = (options: FitBoundsOptions | undefined): Pick<FitBoundsOptions, 'margin' | 'insets'> | undefined =>
+        options
+            ? {
+                  ...(options.margin !== undefined ? { margin: options.margin } : {}),
+                  ...(options.insets ? { insets: { ...options.insets } } : {})
+              }
+            : undefined;
+    const applyFitBounds = (min: BoundsCorner, max: BoundsCorner, style: Pick<FitBoundsOptions, 'margin' | 'insets'> | undefined): void => {
         const center = boundsCenter(min, max);
-        const distance = fitDistanceForRadius(boundsRadius(min, max), camera.aspect, camera.fov);
         const target = new THREE.Vector3(center[0], center[1], center[2]);
         const direction = camera.position.clone().sub(controls.target);
         if (direction.lengthSq() < 1e-12) {
             direction.set(ORBIT_DEFAULT_DIRECTION[0], ORBIT_DEFAULT_DIRECTION[1], ORBIT_DEFAULT_DIRECTION[2]);
         }
         direction.normalize();
+        const distance = fitDistanceForBounds(min, max, [direction.x, direction.y, direction.z], {
+            aspect: camera.aspect,
+            fovDegrees: camera.fov,
+            ...(style?.margin !== undefined ? { margin: style.margin } : {}),
+            ...(style?.insets ? { insets: style.insets } : {})
+        });
         controls.target.copy(target);
         camera.position.copy(target).addScaledVector(direction, distance);
         controls.update();
         fittedBounds = { min: [min[0], min[1], min[2]], max: [max[0], max[1], max[2]] };
+        fittedStyle = style;
         fittedPose = snapshotPose();
     };
     const handleEnd = (): void => {
@@ -410,11 +634,12 @@ export async function createOrbitControls(
     const suppressMenu = (event: Event): void => event.preventDefault();
     canvas.addEventListener('contextmenu', suppressMenu);
     return {
-        fitBounds: (min, max) => {
+        fitBounds: (min, max, options) => {
             if (disposed) {
                 return;
             }
-            applyFitBounds(min, max);
+            fittedStyle = cloneFitStyle(options);
+            applyFitBounds(min, max, fittedStyle);
         },
         setViewDirection: (direction) => {
             if (disposed) {
@@ -457,7 +682,7 @@ export async function createOrbitControls(
             camera.lookAt(controls.target);
             controls.update();
         },
-        refitFittedBounds: () => {
+        refitFittedBounds: (options) => {
             if (disposed || !fittedPose || !fittedBounds) {
                 return false;
             }
@@ -468,8 +693,9 @@ export async function createOrbitControls(
                 return false;
             }
             // Current direction equals the fitted direction, so the fit keeps
-            // it and only the aspect-aware distance moves.
-            applyFitBounds(fittedBounds.min, fittedBounds.max);
+            // it and only the projected distance moves for the new viewport.
+            const style = options !== undefined ? cloneFitStyle(options) : fittedStyle;
+            applyFitBounds(fittedBounds.min, fittedBounds.max, style);
             return true;
         },
         setEnabled: (enabled) => {

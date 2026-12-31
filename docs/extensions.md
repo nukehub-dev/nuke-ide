@@ -91,7 +91,7 @@ Advanced 3D and 2D visualization for nuclear engineering data.
 
 **Plugins:**
 
-- **Base Visualizer** — VTK, DAGMC (.h5m and multiblock `.vtm`), STEP/BREP, Gmsh (.msh), ExodusII time series, STL, PLY, and OBJ meshes
+- **Base Visualizer** — VTK, DAGMC (.h5m and multiblock `.vtm`), STEP/BREP, Gmsh (.msh), ExodusII time series, symmetric VMEC `wout*.nc` equilibria with linked sections/profiles, STL, PLY, and OBJ meshes
 - **OpenMC Plugin** — Statepoints (incl. IFP kinetics), tallies, cross-sections, depletion results, geometry, materials, nuclear data browsing, and output viewers for particle tracks, collision tracks, weight windows, and random ray results
 - Active-view context for NukeAI plus reviewed view recipes for color-by, camera, clip, probe, compare, and capture with one confirmation for file/capture steps
 - Optional local Three.js scene provider for portable inline notebook mesh previews without making Visualizer mandatory

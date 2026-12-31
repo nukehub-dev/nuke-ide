@@ -465,8 +465,8 @@ function WorkbenchOutputItemView({ context, record, outputIndex, outputCount, se
         }
     }, [context, record.cellHandle, record.outputId]);
     const onShowInResults = React.useCallback((): void => {
-        void showOutputInResults(context as unknown as OutputResultsHost, record.cellHandle, record.outputId);
-    }, [context, record.cellHandle, record.outputId]);
+        void showOutputInResults(context as unknown as OutputResultsHost, record.cellHandle, record.outputId, record.identity);
+    }, [context, record]);
     const onPin = React.useCallback((): void => {
         toggleOutputPin(context as unknown as OutputPinHost, record, pinnedPin);
     }, [context, record, pinnedPin]);

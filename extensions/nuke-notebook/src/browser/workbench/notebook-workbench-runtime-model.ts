@@ -177,7 +177,7 @@ export interface RuntimeActionDescriptor {
     readonly label: string;
     readonly tooltip: string;
     readonly commandId?: string;
-    readonly localAction?: 'refresh-provider' | 'toggle-traceback' | 'copy-traceback';
+    readonly localAction?: 'refresh-provider' | 'toggle-traceback' | 'copy-traceback' | 'stop-sweep';
     readonly targetHandle?: number;
     readonly variant?: 'primary' | 'default';
 }
@@ -246,6 +246,23 @@ export interface RuntimeAnnouncementDescriptor {
     readonly text: string;
 }
 
+export interface RuntimeSweepStateLike {
+    readonly running?: boolean;
+    readonly stopRequested?: boolean;
+    readonly parameterLabel?: string;
+    readonly parameterName?: string;
+    readonly unit?: string;
+    readonly currentRun?: number;
+    readonly totalRuns?: number;
+    readonly currentValue?: string;
+}
+
+export interface RuntimeSweepPresentation {
+    readonly running: boolean;
+    readonly stopRequested: boolean;
+    readonly progressText?: string;
+}
+
 export interface RuntimePresentation {
     readonly state: RuntimeStateKind;
     readonly visible: boolean;
@@ -264,6 +281,7 @@ export interface RuntimePresentation {
     readonly skippedCount?: number;
     readonly restriction?: RuntimeRestrictionPresentation;
     readonly idle?: RuntimeIdlePresentation;
+    readonly sweep?: RuntimeSweepPresentation;
     readonly announcement?: RuntimeAnnouncementDescriptor;
 }
 
@@ -283,6 +301,7 @@ export interface RuntimePresentationInput {
     readonly skippedCellCount?: number;
     readonly canRefreshProvider?: boolean;
     readonly tracebackExpanded?: boolean;
+    readonly sweep?: RuntimeSweepStateLike;
     readonly isCommandAvailable?: (commandId: string) => boolean;
 }
 
@@ -367,6 +386,29 @@ export function sanitizeTracebackText(value: unknown): string | undefined {
         text = `${marker}${text.slice(text.length - (RUNTIME_LIMITS.maxTracebackChars - marker.length))}`;
     }
     return text.trim().length > 0 ? text : undefined;
+}
+
+/** Format the compact sweep progress line shown in the persistent run strip. */
+export function formatRuntimeSweepProgress(sweep: RuntimeSweepStateLike | undefined): string | undefined {
+    if (!sweep || sweep.running !== true) {
+        return undefined;
+    }
+    const currentRun = asFiniteNumber(sweep.currentRun);
+    const totalRuns = asFiniteNumber(sweep.totalRuns);
+    if (currentRun === undefined || totalRuns === undefined || currentRun < 1 || totalRuns < 1 || currentRun > totalRuns) {
+        return undefined;
+    }
+    const rawLabel =
+        typeof sweep.parameterLabel === 'string' && sweep.parameterLabel.trim().length > 0
+            ? sweep.parameterLabel
+            : typeof sweep.parameterName === 'string' && sweep.parameterName.trim().length > 0
+              ? sweep.parameterName
+              : 'parameter';
+    const label = boundText(normalizedSingleLine(stripAnsiAndControl(rawLabel, false)), 80) || 'parameter';
+    const rawValue = typeof sweep.currentValue === 'string' ? sweep.currentValue.trim() : '';
+    const unit = typeof sweep.unit === 'string' ? sweep.unit.trim() : '';
+    const valuePart = rawValue ? `${rawValue}${unit ? ` ${unit}` : ''}` : '';
+    return boundText(`Sweep ${Math.trunc(currentRun)} of ${Math.trunc(totalRuns)} · ${label}${valuePart ? ` ${valuePart}` : ''}`, 180);
 }
 
 export function readRuntimeCellSource(cell: RuntimeCellLike): string {
@@ -1035,6 +1077,18 @@ function buildActivity(
 
 type RuntimePresentationBase = Omit<RuntimePresentation, 'state' | 'visible' | 'tone' | 'title' | 'detail' | 'actions' | 'icon'>;
 
+function buildSweepPresentation(sweep: RuntimeSweepStateLike | undefined): RuntimeSweepPresentation | undefined {
+    if (!sweep || sweep.running !== true) {
+        return undefined;
+    }
+    const progressText = formatRuntimeSweepProgress(sweep);
+    return {
+        running: true,
+        stopRequested: sweep.stopRequested === true,
+        ...(progressText ? { progressText } : {})
+    };
+}
+
 /** Build the complete runtime presentation from live, identity-checked inputs. Pure. */
 export function buildRuntimePresentation(input: RuntimePresentationInput): RuntimePresentation {
     const provider = input.providerState ?? 'ready';
@@ -1121,6 +1175,7 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
             ? { ...failure, skippedCount }
             : failure
         : undefined;
+    const sweep = buildSweepPresentation(input.sweep);
     const base: RuntimePresentationBase = {
         provider,
         target,
@@ -1131,6 +1186,7 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
         ...(stale ? { stale } : {}),
         ...(skippedCount && skippedCount > 0 ? { skippedCount } : {}),
         ...(restriction ? { restriction } : {}),
+        ...(sweep ? { sweep } : {}),
         idle
     };
 
@@ -1306,6 +1362,10 @@ export function buildRuntimePresentation(input: RuntimePresentationInput): Runti
         }
     }
 
+    if (base.sweep) {
+        return buildSweepOnlyPresentation(base);
+    }
+
     if (effectiveFailure) {
         return buildFailedCellPresentation(input, base, effectiveFailure);
     }
@@ -1425,9 +1485,31 @@ function interruptCommandAction(input: RuntimePresentationInput): RuntimeActionD
     return makeCommandAction(input, 'interrupt', RUNTIME_COMMANDS.interrupt, 'Interrupt', 'Interrupt Notebook', { variant: 'primary' });
 }
 
+function sweepStopAction(): RuntimeActionDescriptor {
+    return action('stop-sweep', 'Stop after current run', 'Stop after current run', { localAction: 'stop-sweep' });
+}
+
+function buildSweepOnlyPresentation(base: RuntimePresentationBase): RuntimePresentation {
+    const sweep = base.sweep!;
+    const stopRequested = sweep.stopRequested;
+    const progressText = sweep.progressText;
+    const actions = stopRequested ? [] : [sweepStopAction()];
+    return {
+        ...base,
+        state: 'running',
+        visible: true,
+        tone: 'progress',
+        title: progressText ?? 'Running sweep',
+        ...(stopRequested ? { detail: 'Stopping after the current run…' } : {}),
+        actions,
+        icon: 'codicon-play',
+        ...(stopRequested ? { announcement: { key: 'sweep-stopping', text: 'Stopping after the current run…' } } : {})
+    };
+}
+
 function buildRunningPresentation(
     input: RuntimePresentationInput,
-    base: Omit<RuntimePresentation, 'state' | 'visible' | 'tone' | 'title' | 'detail' | 'actions' | 'icon'>,
+    base: RuntimePresentationBase,
     activity: RuntimeActivityPresentation,
     liveSession: boolean
 ): RuntimePresentation {
@@ -1450,6 +1532,30 @@ function buildRunningPresentation(
     } else if (progress) {
         title = `Running ${progress}`;
     }
+    const runningDetail = detail;
+    const sweep = base.sweep;
+    if (sweep) {
+        const detailParts: string[] = [];
+        const cellDetail =
+            cellNumber !== undefined
+                ? `Running Cell ${cellNumber}`
+                : activity.activeCount > 1
+                  ? `Running ${activity.activeCount} cells`
+                  : runningDetail;
+        if (cellDetail) {
+            detailParts.push(cellDetail);
+        }
+        if (progress && cellDetail !== progress && !cellDetail?.includes(progress) && progress !== sweep.progressText) {
+            detailParts.push(progress);
+        }
+        if (sweep.stopRequested) {
+            detailParts.push('Stopping after the current run…');
+        }
+        if (sweep.progressText) {
+            title = sweep.progressText;
+        }
+        detail = detailParts.length > 0 ? detailParts.join(' · ') : runningDetail;
+    }
     const canInterrupt =
         liveSession &&
         activity.activeCount > 0 &&
@@ -1459,19 +1565,26 @@ function buildRunningPresentation(
         activity.activeHandle !== undefined
             ? makeCommandAction(input, 'jump-to-running', RUNTIME_COMMANDS.jumpToRunning, 'Jump to Running', 'Jump to Running')
             : undefined,
+        sweep && !sweep.stopRequested ? sweepStopAction() : undefined,
         canInterrupt ? interruptCommandAction(input) : undefined
     ]);
-    const announcement: RuntimeAnnouncementDescriptor | undefined =
+    const defaultAnnouncement: RuntimeAnnouncementDescriptor | undefined =
         activity.activeCount === 1 && activity.activeHandle !== undefined
             ? {
                   key: `started:${activity.activeHandle}`,
                   text: activity.activeCellNumber ? `Started Cell ${activity.activeCellNumber}.` : 'Started executing a cell.'
               }
             : undefined;
+    const announcement: RuntimeAnnouncementDescriptor | undefined =
+        sweep && sweep.stopRequested ? { key: 'sweep-stopping', text: 'Stopping after the current run…' } : defaultAnnouncement;
     // A bare "Running" row with no cell, progress or Jump action duplicates the
     // selector and adds noise; hide it while keeping the state/activity model.
     const usefulRunning =
-        actions.length > 0 || cellNumber !== undefined || (progress !== undefined && progress.length > 0) || activity.activeCount > 1;
+        actions.length > 0 ||
+        !!sweep ||
+        cellNumber !== undefined ||
+        (progress !== undefined && progress.length > 0) ||
+        activity.activeCount > 1;
     return {
         ...base,
         state: 'running',

@@ -223,10 +223,10 @@ export function describeProjectionDetail(projection: ResultOutputProjection): st
         case 'json':
             return boundText(projection.text, 200);
         case 'image':
-            return `PNG/JPEG · ${projection.width}×${projection.height} · ${projection.byteLength} bytes`;
+            return `${projection.width}×${projection.height} · ${projection.byteLength} bytes`;
         case 'animation':
             return boundText(
-                `${projection.animation.mime} · ${projection.animation.width}×${projection.animation.height} · ${projection.animation.frameCount} frames · ${(projection.animation.totalDurationMs / 1000).toFixed(3)} s`,
+                `${projection.animation.width}×${projection.animation.height} · ${projection.animation.frameCount} frames · ${(projection.animation.totalDurationMs / 1000).toFixed(3)} s`,
                 200
             );
         case 'plotly':
@@ -315,15 +315,259 @@ export function describePinForNotice(pin: PinnedResult, projection?: ResultOutpu
     return cell ? `pinned result from ${cell}` : 'pinned result';
 }
 
+export const RESULT_PICKER_LIMITS = {
+    maxTitle: 48,
+    maxDescription: 120,
+    maxPreview: 120,
+    maxDetail: 220
+} as const;
+
+export interface ResultPickerEntry {
+    readonly label: string;
+    readonly description: string;
+    readonly detail: string;
+    readonly preview?: string;
+}
+
+function pickerText(value: unknown, maxLength: number): string | undefined {
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    const cleaned = value
+        .replace(/[\u0000-\u001f\u007f]/g, ' ')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!cleaned) {
+        return undefined;
+    }
+    return cleaned.length > maxLength ? `${cleaned.slice(0, Math.max(0, maxLength - 3))}...` : cleaned;
+}
+
+function pickerCellNumberFromLabel(label: string | undefined): number | undefined {
+    if (typeof label !== 'string') {
+        return undefined;
+    }
+    const match = /\bCell\s+(\d+)\b/i.exec(label);
+    if (!match) {
+        return undefined;
+    }
+    const number = Number(match[1]);
+    return Number.isFinite(number) && number > 0 ? number : undefined;
+}
+
+export function resultSourceLabel(value: unknown): string | undefined {
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    let normalized = value.trim().replace(/\\/g, '/');
+    if (!normalized) {
+        return undefined;
+    }
+    if (normalized.startsWith('file://')) {
+        normalized = normalized.slice('file://'.length);
+    }
+    const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized);
+    const segments = normalized.split('/').filter((segment) => segment.length > 0);
+    if (segments.length === 0 || absolute || segments.includes('..')) {
+        const base = segments[segments.length - 1];
+        return base ? pickerText(base, 80) : undefined;
+    }
+    return pickerText(segments.join('/'), 80);
+}
+
+function pickerKindLabel(projection: ResultOutputProjection): string {
+    switch (projection.kind) {
+        case 'chart':
+        case 'plotly':
+            return 'Chart';
+        case 'table':
+            return 'Table';
+        case 'text':
+        case 'markdown':
+        case 'json':
+            return 'Text';
+        case 'image':
+            return 'Image';
+        case 'animation':
+            return 'Animation';
+        case 'mesh':
+            return 'Mesh';
+        case 'widget':
+            return 'Widget';
+        case 'placeholder':
+            return 'Output';
+    }
+}
+
+function pickerProjectionTitle(projection: ResultOutputProjection | undefined): string | undefined {
+    if (!projection) {
+        return undefined;
+    }
+    switch (projection.kind) {
+        case 'chart':
+            return pickerText(projection.chart.title, RESULT_PICKER_LIMITS.maxTitle);
+        case 'plotly':
+            return pickerText(projection.figure.title, RESULT_PICKER_LIMITS.maxTitle);
+        case 'mesh':
+            return pickerText(projection.mesh.name, RESULT_PICKER_LIMITS.maxTitle);
+        case 'widget':
+            return (
+                pickerText(projection.widget.description, RESULT_PICKER_LIMITS.maxTitle) ??
+                pickerText(projection.widget.modelName, RESULT_PICKER_LIMITS.maxTitle)
+            );
+        case 'table':
+            return pickerText(projection.table.source?.label, RESULT_PICKER_LIMITS.maxTitle);
+        default:
+            return undefined;
+    }
+}
+
+function pickerProjectionTechnicalDetail(projection: ResultOutputProjection): string | undefined {
+    switch (projection.kind) {
+        case 'chart': {
+            if (projection.chart.heatmap && projection.chart.traces.length === 0) {
+                return `${projection.chart.heatmap.z.length}×${projection.chart.heatmap.z[0]?.length ?? 0} heatmap`;
+            }
+            return `${projection.chart.traces.length} series`;
+        }
+        case 'table':
+            return `${projection.table.columns.length} columns · ${projection.table.totalRows} rows`;
+        case 'text':
+        case 'markdown':
+        case 'json':
+            return `${projection.byteLength} bytes`;
+        case 'image':
+            return `${projection.width}×${projection.height} px · ${projection.byteLength} bytes`;
+        case 'animation':
+            return `${projection.animation.width}×${projection.animation.height} · ${projection.animation.frameCount} frames`;
+        case 'plotly': {
+            const parts: string[] = [];
+            if (projection.figure.is3d) {
+                parts.push('3D');
+            }
+            if (projection.figure.hasFrames) {
+                parts.push(`${projection.figure.frameCount}-frame`);
+            }
+            parts.push(`${projection.figure.traceCount} traces`);
+            return parts.join(' · ');
+        }
+        case 'mesh':
+            return `${projection.mesh.vertexCount} vertices · ${projection.mesh.triangleCount} triangles`;
+        case 'widget':
+            return `${projection.widget.modelName} · saved state only`;
+        case 'placeholder':
+            return `preview unavailable (${projection.reason})`;
+    }
+}
+
+function pickerProjectionPreview(projection: ResultOutputProjection): string | undefined {
+    switch (projection.kind) {
+        case 'text':
+        case 'markdown':
+        case 'json':
+            return pickerText(projection.text, RESULT_PICKER_LIMITS.maxPreview);
+        case 'chart': {
+            const names = projection.chart.traces
+                .map((trace) => pickerText(trace.name, 32))
+                .filter((name): name is string => !!name)
+                .slice(0, 3);
+            return names.length > 0 ? pickerText(names.join(' · '), RESULT_PICKER_LIMITS.maxPreview) : undefined;
+        }
+        case 'table': {
+            const columns = projection.table.columns
+                .map((column) => pickerText(column.name, 28))
+                .filter((name): name is string => !!name)
+                .slice(0, 4);
+            return columns.length > 0 ? pickerText(columns.join(' · '), RESULT_PICKER_LIMITS.maxPreview) : undefined;
+        }
+        default:
+            return undefined;
+    }
+}
+
+function pickerMimeList(mimes: readonly string[], fallback?: string): string {
+    const unique: string[] = [];
+    for (const mime of [...mimes, ...(fallback ? [fallback] : [])]) {
+        if (typeof mime === 'string' && mime.trim().length > 0 && !unique.includes(mime)) {
+            unique.push(mime.trim());
+        }
+    }
+    return unique.join(', ') || 'unknown';
+}
+
+function pickerDetail(mimes: readonly string[], fallback: string | undefined, projection: ResultOutputProjection | undefined): string {
+    const parts = [`Formats: ${pickerMimeList(mimes, fallback)}`];
+    if (projection) {
+        const technical = pickerProjectionTechnicalDetail(projection);
+        if (technical) {
+            parts.push(technical);
+        }
+    }
+    return pickerText(parts.join(' · '), RESULT_PICKER_LIMITS.maxDetail) ?? 'Formats: unknown';
+}
+
+/** Pure presenter for one live notebook output in command pickers. */
+export function describeOutputPickerEntry(output: NotebookOutputRecord): ResultPickerEntry {
+    const projection = output.projection;
+    const kind = pickerKindLabel(projection);
+    const title = pickerProjectionTitle(projection);
+    const cellNumber =
+        Number.isFinite(output.cellIndex) && output.cellIndex >= 0 ? output.cellIndex + 1 : pickerCellNumberFromLabel(output.cellLabel);
+    const label = title ? `${title} · ${kind}` : cellNumber !== undefined ? `Cell ${cellNumber} · ${kind}` : kind;
+    const descriptionParts: string[] = [];
+    if (title && cellNumber !== undefined) {
+        descriptionParts.push(`Cell ${cellNumber}`);
+    }
+    if (typeof output.executionCount === 'number' && Number.isFinite(output.executionCount)) {
+        descriptionParts.push(`Run ${output.executionCount}`);
+    } else {
+        descriptionParts.push('Saved');
+    }
+    if (typeof output.outputPosition === 'number' && Number.isFinite(output.outputPosition) && output.outputPosition > 0) {
+        descriptionParts.push(`Output ${output.outputPosition}`);
+    }
+    const description = pickerText(descriptionParts.join(' · '), RESULT_PICKER_LIMITS.maxDescription) ?? 'Saved';
+    const preview = pickerProjectionPreview(projection);
+    return {
+        label: pickerText(label, 96) ?? label,
+        description,
+        detail: pickerDetail(output.mimeTypes, output.primaryMime, projection),
+        ...(preview ? { preview } : {})
+    };
+}
+
+/** Pure presenter for one frozen/legacy pin in command pickers. */
+export function describePinPickerEntry(pin: PinnedResult, projection?: ResultOutputProjection): ResultPickerEntry {
+    const title = pickerProjectionTitle(projection);
+    const cellNumber = pickerCellNumberFromLabel(pin.label);
+    const label = title ? `${title} · Pinned` : cellNumber !== undefined ? `Cell ${cellNumber} · Pinned` : 'Pinned result';
+    const source = resultSourceLabel(pin.sourceLabel);
+    const descriptionParts: string[] = [];
+    if (source) {
+        descriptionParts.push(source);
+    }
+    if (cellNumber !== undefined) {
+        descriptionParts.push(`Cell ${cellNumber}`);
+    }
+    if (descriptionParts.length === 0) {
+        descriptionParts.push('Pinned result');
+    }
+    const description = pickerText(descriptionParts.join(' · '), RESULT_PICKER_LIMITS.maxDescription) ?? 'Pinned result';
+    return {
+        label: pickerText(label, 96) ?? label,
+        description,
+        detail: pickerDetail([pin.mime], pin.mime, projection),
+        preview: 'Frozen at capture'
+    };
+}
+
 export function describeOutputRecord(output: NotebookOutputRecord): string {
-    const mime = output.primaryMime.length > 48 ? `${output.primaryMime.slice(0, 45)}...` : output.primaryMime;
-    return `${output.cellLabel} · ${output.runLabel ?? 'Saved output'} · ${describeOutputKind(output.projection)} · ${mime}`;
+    return describeOutputPickerEntry(output).label;
 }
 
 export function describeOutputRecordDetail(output: NotebookOutputRecord): string {
-    const mimeList = output.mimeTypes.length > 0 ? output.mimeTypes.join(', ') : 'unknown MIME';
-    const detail = describeProjectionDetail(output.projection);
-    return boundText(`Cell handle ${output.cellHandle} · ${mimeList}${detail ? ` · ${detail}` : ''}`, 240);
+    return describeOutputPickerEntry(output).detail;
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +597,144 @@ export interface TableViewModel {
     readonly sortColumnLabel?: string;
     readonly sortDirection?: TableSortDirection;
     readonly search: string;
+}
+
+/** Maximum width in CSS pixels where compact tables lead with the x and selected metric columns. */
+export const COMPACT_TABLE_WIDTH = 360;
+
+export interface TableColumnPlan {
+    readonly orderedColumns: readonly TableColumn[];
+    readonly visibleColumns: readonly TableColumn[];
+    readonly compact: boolean;
+    readonly canExpand: boolean;
+}
+
+/**
+ * Choose the visible table columns for a narrow container. Compact layouts
+ * lead with the index/x column and the selected metric, keep the remaining
+ * columns behind an explicit expand action, and leave wide layouts unchanged.
+ */
+export function planTableColumns(
+    columns: readonly TableColumn[],
+    options: { readonly leadingColumnKey?: string; readonly width?: number; readonly expanded?: boolean } = {}
+): TableColumnPlan {
+    const leadingKey = options.leadingColumnKey;
+    const leading = leadingKey ? columns.find((column) => tableColumnKey(column) === leadingKey || column.name === leadingKey) : undefined;
+    if (!leading || columns.length <= 1) {
+        return { orderedColumns: columns, visibleColumns: columns, compact: false, canExpand: false };
+    }
+    const indexColumn = columns.find((column) => column.isIndex) ?? columns[0];
+    const reordered: TableColumn[] = [];
+    if (indexColumn) {
+        reordered.push(indexColumn);
+    }
+    if (tableColumnKey(leading) !== (indexColumn ? tableColumnKey(indexColumn) : undefined)) {
+        reordered.push(leading);
+    }
+    for (const column of columns) {
+        if (!reordered.includes(column)) {
+            reordered.push(column);
+        }
+    }
+    const narrow = typeof options.width === 'number' && Number.isFinite(options.width) && options.width <= COMPACT_TABLE_WIDTH;
+    if (!narrow) {
+        return { orderedColumns: columns, visibleColumns: columns, compact: false, canExpand: false };
+    }
+    const collapsed = indexColumn
+        ? [indexColumn, ...(tableColumnKey(leading) !== tableColumnKey(indexColumn) ? [leading] : [])]
+        : [leading];
+    const canExpand = reordered.length > collapsed.length;
+    const visibleColumns = options.expanded === true && canExpand ? reordered : collapsed;
+    return { orderedColumns: reordered, visibleColumns, compact: true, canExpand };
+}
+
+/** Map a selection expressed over display columns back to the full table columns for export. */
+export function mapTableSelectionColumns(
+    selection: TableSelection | undefined,
+    fromColumns: readonly TableColumn[],
+    toColumns: readonly TableColumn[]
+): TableSelection | undefined {
+    if (!selection || fromColumns.length === 0 || toColumns.length === 0) {
+        return undefined;
+    }
+    const targetIndex = new Map(toColumns.map((column, index) => [tableColumnKey(column), index]));
+    const mapAddress = (address: TableCellAddress): TableCellAddress => {
+        const source = fromColumns[address.column];
+        const key = source ? tableColumnKey(source) : undefined;
+        const mapped = key !== undefined ? targetIndex.get(key) : undefined;
+        return {
+            row: address.row,
+            column: mapped ?? Math.min(toColumns.length - 1, Math.max(0, address.column))
+        };
+    };
+    return { anchor: mapAddress(selection.anchor), focus: mapAddress(selection.focus) };
+}
+
+export interface ComparisonMappingSnapshot {
+    readonly baselineX: string;
+    readonly baselineY: string;
+    readonly latestX: string;
+    readonly latestY: string;
+}
+
+export const EMPTY_COMPARISON_MAPPING: ComparisonMappingSnapshot = Object.freeze({
+    baselineX: '',
+    baselineY: '',
+    latestX: '',
+    latestY: ''
+});
+
+/** True when either selected result or any table column mapping differs from the applied comparison. */
+export function comparisonSelectionDiverged(input: {
+    readonly appliedBaselineKey: string;
+    readonly appliedLatestKey: string;
+    readonly baselineKey: string;
+    readonly latestKey: string;
+    readonly appliedMapping: ComparisonMappingSnapshot;
+    readonly currentMapping: ComparisonMappingSnapshot;
+}): boolean {
+    return (
+        input.baselineKey !== input.appliedBaselineKey ||
+        input.latestKey !== input.appliedLatestKey ||
+        input.currentMapping.baselineX !== input.appliedMapping.baselineX ||
+        input.currentMapping.baselineY !== input.appliedMapping.baselineY ||
+        input.currentMapping.latestX !== input.appliedMapping.latestX ||
+        input.currentMapping.latestY !== input.appliedMapping.latestY
+    );
+}
+
+/** Exact applied-pair label shown above comparison output. */
+export function formatComparisonAppliedLabel(baselineLabel: string, latestLabel: string): string {
+    const baseline = baselineLabel.trim() || 'Baseline';
+    const latest = latestLabel.trim() || 'Latest';
+    return `Displaying ${baseline} vs ${latest}`;
+}
+
+/** Export title band label that always carries the applied pair, independent of pending pickers. */
+export function formatComparisonChartExportTitle(chartTitle: string, baselineLabel: string, latestLabel: string): string {
+    const applied = formatComparisonAppliedLabel(baselineLabel, latestLabel);
+    const title = chartTitle.trim();
+    return title ? `${applied} · ${title}` : applied;
+}
+
+/** Distinguish repeated pin labels in compare options with captured run/source-cell labels. */
+export function compareItemOptionLabel(
+    item: { readonly label: string; readonly runLabel?: string; readonly sourceCellLabel?: string },
+    options: { readonly duplicateLabel?: boolean } = {}
+): string {
+    const base = item.label.replace(/\s+/g, ' ').trim() || 'Result';
+    const extras: string[] = [];
+    const add = (value: string | undefined): void => {
+        const cleaned = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+        if (cleaned && !base.includes(cleaned) && !extras.includes(cleaned)) {
+            extras.push(cleaned);
+        }
+    };
+    add(item.runLabel);
+    if (options.duplicateLabel === true || extras.length === 0) {
+        add(item.sourceCellLabel);
+    }
+    return extras.length > 0 ? `${base} · ${extras.join(' · ')}` : base;
 }
 
 /** Format a value for display/copy/CSV without losing numeric precision. */
@@ -1089,8 +1471,9 @@ export function formatPinnedAt(timestamp: number): string {
 }
 
 export function formatPinSource(pin: PinnedResult): string {
-    const cell = `Cell handle ${pin.source.cellHandle}${pin.source.cellId ? ' (' + pin.source.cellId + ')' : ''}`;
-    return `${cell} · output ${pin.source.outputId}`;
+    const captured = typeof pin.sourceCellLabel === 'string' ? pin.sourceCellLabel.replace(/\s+/g, ' ').trim() : '';
+    const cell = captured || (pin.source.cellId ? `Cell (${pin.source.cellId})` : undefined);
+    return cell ? `${cell} · output ${pin.source.outputId}` : `output ${pin.source.outputId}`;
 }
 
 /** Stable key for a pin or current-output reference used by compare pickers. */

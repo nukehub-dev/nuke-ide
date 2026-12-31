@@ -71,8 +71,9 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   restores editor options without mutating notebooks; duplicate clears outputs/execution state, lossy conversions fail
   closed, and inline Plot/Table/Pin honors trust/limits with inert Show in Results fallback.
 - Workbench charts stay local SVG with hover value readouts, linear/log-clamped zoom/pan/reset controls, bounded ticks
-  for zoomed log ranges, unclipped numeric grouped bars and explicit PNG image export carrying the visible title and
-  series legend (no server/plotting runtime); shared chart behavior and pure helpers live under `results/`. Notebook
+  for zoomed log ranges, unclipped numeric grouped bars, mark-scoped paint (lines unfilled; bars/markers own series
+  fill; padded marker clip) and explicit PNG export carrying the visible/applied-pair title (wrapped, not truncated)
+  and series legend (no server/plotting runtime); shared helpers live under `results/`. Notebook
   provenance inputs may offer verified **Open in Visualizer** only inside the workspace root containing that notebook
   and only through `NotebookArtifactService` single-use authorizations with fresh workspace fingerprints; unsaved/
   outside-workspace notebooks, missing/changed/unsupported destinations and other-root lookalikes fail closed.
@@ -80,16 +81,26 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   on navigation, keeps scroll-spy in-view rows distinct from selected-section Run Section targets (markers + footer note),
   hides/refuses Run Section when native execution is unavailable (Classic outline too), shows only reviewed
   provenance-declared inputs, and the inspector shows genuine session/result facts and shares the in-memory pin
-  store/comparison with Results. Show Output in Results and comparison routes revalidate current output identity before focusing.
+  store/comparison with Results. Results, Show Output in Results and comparison routes follow the selected main
+  notebook, refresh live listings and require a unique strict identity match (cell/run/revision/payload presence);
+  stale refusals keep prior state and pickers show human labels with MIME only in details.
+  Comparison views freeze the applied pair, announce picker/mapping divergence until reapplied/reverted, and keep
+  the applied pair in exported PNGs; narrow aligned tables lead with x + selected metric and expand explicitly.
+  The Pinned header uses the selected snapshot’s safe source label, including after detach; pin cards/pickers use
+  captured user-facing `sourceCellLabel` + run context and never expose internal cell handles as cell numbers.
 - Declared parameters live in `common/notebook-parameters.ts` as optional schema 1/2 metadata; validate exact schemas,
   unique non-keyword names/stable cell ids, source digests and one simple literal assignment (number, quoted choice or
   True/False), preserving integer/float types, step grids, values and options. Controls group by optional label, render
   numeric/log sliders, dropdowns and checkboxes, preview literal-only undoable edits without running, and make Run Section
   and bounded sweeps explicit actions. Sweep ownership is persistent per-editor context state: require the parameter
   assignment to be the first executable cell in its section, re-resolve live parameter and section handles after every edit,
-  snapshot ordered section cell identities/sources plus monotonic document/cell source revisions, and stop with no pins on
-  mid-run edits (including edit-then-restore)/moves/insertions/removals, stale notices, failed/skipped/cancelled outcomes or
-  model changes while preserving progress/cancellation across tab switches. Never scan plain notebooks or store mutable
+  snapshot ordered cell identities/sources plus monotonic document/cell revisions via one detached batch source-version
+  read per capture/check (≤3 syncs total), and stop with no new pins on any mid-run notebook source edit (including another
+  section or edit-then-restore)/moves/insertions/removals, stale notices or failed/skipped/cancelled outcomes while
+  preserving prior results and progress/cancellation across tab switches and inspector close. Show sweep progress
+  (`Sweep N of M · …`) and keyboard-reachable Stop after current run in the runtime strip beside kernel Interrupt,
+  announce pending stop, label retained rows Previous sweep after config edits, keep compact controls/validation/
+  actions together, and state the notebook-wide edit/undo help copy. Never scan plain notebooks or store mutable
   values. See `docs/dev/notebook-ux.md`.
 - The stock notebook Select Kernel command is owned by `NotebookKernelCommandOwner` and routed to the unified native
   environment picker; keep readiness, missing packages, location and Workspace/Other sections honest without starting kernels

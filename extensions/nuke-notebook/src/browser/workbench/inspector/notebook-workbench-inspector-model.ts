@@ -1113,6 +1113,27 @@ export interface CompareChoice {
     readonly group: 'pins' | 'outputs';
 }
 
+function escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Format a pin choice label with its captured run unless the label already names that run. */
+export function formatComparePinLabel(pin: PinnedResult): string {
+    const baseLabel = boundedText(pin.label, INSPECTOR_LIMITS.maxCompareLabelChars) ?? 'Pinned result';
+    const runLabel = boundedText(pin.runLabel, 48);
+    if (!runLabel) {
+        return baseLabel;
+    }
+    const runPattern = new RegExp(`(?:^|\\b)${escapeRegExp(runLabel)}(?:\\b|$)`, 'i');
+    if (runPattern.test(baseLabel)) {
+        return baseLabel;
+    }
+    const suffix = ` · ${runLabel}`;
+    const maxBaseLength = Math.max(12, INSPECTOR_LIMITS.maxCompareLabelChars - suffix.length);
+    const base = boundedText(pin.label, maxBaseLength) ?? 'Pinned result';
+    return `${base}${suffix}`;
+}
+
 export function buildCompareChoices(input: {
     readonly pins: readonly PinnedResult[];
     readonly outputs: readonly NotebookOutputRecord[];
@@ -1123,7 +1144,7 @@ export function buildCompareChoices(input: {
         choices.push({
             key: resultRefKey(ref),
             ref,
-            label: boundedText(pin.label, INSPECTOR_LIMITS.maxCompareLabelChars) ?? 'Pinned result',
+            label: formatComparePinLabel(pin),
             group: 'pins'
         });
     }
@@ -1132,7 +1153,8 @@ export function buildCompareChoices(input: {
             kind: 'output',
             documentKey: output.documentKey,
             cellHandle: output.cellHandle,
-            outputId: output.outputId
+            outputId: output.outputId,
+            identity: output.identity
         };
         choices.push({
             key: resultRefKey(ref),
@@ -1204,8 +1226,8 @@ export function buildInspectorPinView(input: {
 }): InspectorPinView {
     const { pin, projection } = input;
     const ref: ResultItemRef = { kind: 'pin', pinId: pin.pinId };
-    const cell = `Cell ${pin.source.cellHandle}${pin.source.cellId ? ` (${pin.source.cellId})` : ''}`;
-    const scopeParts = [cell, pin.runLabel, pin.targetDisplayName].filter(
+    const sourceCell = boundedText(pin.sourceCellLabel, 96);
+    const scopeParts = [sourceCell, pin.runLabel, pin.targetDisplayName].filter(
         (part): part is string => typeof part === 'string' && part.trim().length > 0
     );
     const detached = pin.detached || input.sourceCellExists === false;

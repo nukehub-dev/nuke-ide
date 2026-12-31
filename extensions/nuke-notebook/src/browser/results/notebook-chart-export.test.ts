@@ -25,7 +25,7 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
-import { planChartExportLayout } from './notebook-chart-export';
+import { chartExportFillValue, pickSeriesColor, planChartExportLayout } from './notebook-chart-export';
 
 describe('chart PNG export layout', () => {
     it('adds the inline title and a series legend below the chart', () => {
@@ -75,7 +75,87 @@ describe('chart PNG export layout', () => {
             expect(entry.textX + entry.label.length * 6).toBeLessThanOrEqual(280);
         }
         expect(layout.titleText!.length).toBeLessThanOrEqual(160);
-        expect(layout.titleText!.endsWith('…')).toBe(true);
+        expect(layout.titleLines!.length).toBeGreaterThan(1);
+        expect(layout.titleLines!.join(' ')).toBe(layout.titleText);
+        expect(layout.titleBandHeight).toBeGreaterThan(30);
         expect(layout.totalHeight).toBeGreaterThan(230);
+    });
+
+    it('uses an explicit export label as the title band while keeping the filename title', () => {
+        const layout = planChartExportLayout({
+            title: 'Overlay comparison',
+            exportLabel: 'Displaying Run 1 vs Run 2 · Overlay comparison',
+            width: 560,
+            height: 260,
+            includeTitle: true,
+            legend: [{ label: 'Run 1 (baseline)', seriesIndex: 0, marker: true }]
+        });
+        expect(layout.titleText).toBe('Displaying Run 1 vs Run 2 · Overlay comparison');
+        expect(layout.titleBandHeight).toBe(30);
+    });
+
+    it('wraps a long applied pair instead of truncating it in a narrow comparison export', () => {
+        const pair = 'Displaying Cell 1 · Run 1 · Baseline inventory vs Cell 2 · Run 2 · Updated inventory · Overlay comparison';
+        const layout = planChartExportLayout({
+            title: 'Overlay comparison',
+            exportLabel: pair,
+            width: 220,
+            height: 260,
+            includeTitle: true
+        });
+        expect(layout.titleText).toBe(pair);
+        expect(layout.titleLines!.length).toBeGreaterThan(2);
+        expect(layout.titleLines!.join(' ')).toBe(pair);
+        expect(layout.titleBandHeight).toBeGreaterThan(30);
+        expect(layout.totalHeight).toBeGreaterThan(260 + 30);
+    });
+});
+
+describe('chart export mark paint scoping', () => {
+    it('forces trace lines unfilled and keeps bar and marker series fills', () => {
+        expect(
+            chartExportFillValue(
+                'polyline',
+                ['nuke-notebook-chart-series', 'nuke-notebook-chart-series-1'],
+                'rgb(209, 134, 22)',
+                'rgb(209, 134, 22)'
+            )
+        ).toBe('none');
+        expect(
+            chartExportFillValue(
+                'line',
+                ['nuke-notebook-chart-series', 'nuke-notebook-chart-series-1'],
+                'rgb(209, 134, 22)',
+                'rgb(209, 134, 22)'
+            )
+        ).toBe('none');
+        expect(
+            chartExportFillValue(
+                'rect',
+                ['nuke-notebook-chart-series', 'nuke-notebook-chart-bar', 'nuke-notebook-chart-series-1'],
+                'rgb(209, 134, 22)',
+                'none'
+            )
+        ).toBe('rgb(209, 134, 22)');
+        expect(
+            chartExportFillValue('circle', ['nuke-notebook-chart-series', 'nuke-notebook-chart-series-2'], 'rgb(56, 138, 52)', 'none')
+        ).toBe('rgb(56, 138, 52)');
+        expect(chartExportFillValue('circle', ['nuke-notebook-chart-series'], 'none', 'rgb(56, 138, 52)')).toBe('rgb(56, 138, 52)');
+        expect(chartExportFillValue('rect', ['nuke-notebook-chart-plot-bg'], 'transparent', 'none')).toBe('none');
+    });
+
+    it('picks legend swatch colors from the matching mark type instead of a line fill', () => {
+        expect(pickSeriesColor([{ tagName: 'polyline', fill: 'rgb(209, 134, 22)', stroke: 'rgb(209, 134, 22)' }])).toBe(
+            'rgb(209, 134, 22)'
+        );
+        expect(pickSeriesColor([{ tagName: 'polyline', fill: 'rgb(1, 2, 3)', stroke: 'rgb(209, 134, 22)' }])).toBe('rgb(209, 134, 22)');
+        expect(
+            pickSeriesColor([
+                { tagName: 'rect', fill: 'rgb(209, 134, 22)', stroke: 'none' },
+                { tagName: 'polyline', fill: 'rgb(1, 2, 3)', stroke: 'rgb(1, 2, 3)' }
+            ])
+        ).toBe('rgb(209, 134, 22)');
+        expect(pickSeriesColor([{ tagName: 'circle', fill: 'rgb(56, 138, 52)', stroke: 'none' }])).toBe('rgb(56, 138, 52)');
+        expect(pickSeriesColor([])).toBeUndefined();
     });
 });

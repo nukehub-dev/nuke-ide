@@ -51,6 +51,8 @@ export interface ChartExportLegendItem {
 
 export interface ChartPngExportOptions {
     readonly title?: string;
+    /** Title-band wording override (for example the applied comparison pair); `title` still names the file. */
+    readonly exportLabel?: string;
     readonly width: number;
     readonly height: number;
     readonly background?: string;
@@ -74,6 +76,8 @@ export interface ChartExportLayout {
     readonly chartHeight: number;
     readonly totalHeight: number;
     readonly titleText?: string;
+    /** Wrapped title lines so long applied-pair labels stay complete in narrow exports. */
+    readonly titleLines?: readonly string[];
     readonly titleBandHeight: number;
     readonly legendBandHeight: number;
     readonly legend: readonly ChartExportLegendPlacement[];
@@ -82,6 +86,7 @@ export interface ChartExportLayout {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const EXPORT_PADDING = 16;
 const TITLE_BAND_HEIGHT = 30;
+const TITLE_LINE_HEIGHT = 18;
 const TITLE_FONT_SIZE = 14;
 const LEGEND_FONT_SIZE = 12;
 const LEGEND_ROW_HEIGHT = 21;
@@ -133,14 +138,47 @@ function truncateLabel(text: string, maxChars: number): string {
     return `${text.slice(0, maxChars - 1)}…`;
 }
 
+/** Word-wrap a normalized title; joining the lines with spaces restores the original text. */
+function wrapTitleLines(text: string, maxChars: number): string[] {
+    const lines: string[] = [];
+    let current = '';
+    for (const word of text.split(' ')) {
+        const candidate = current ? `${current} ${word}` : word;
+        if (candidate.length <= maxChars) {
+            current = candidate;
+            continue;
+        }
+        if (current) {
+            lines.push(current);
+            current = '';
+        }
+        if (word.length <= maxChars) {
+            current = word;
+            continue;
+        }
+        let remaining = word;
+        while (remaining.length > maxChars) {
+            lines.push(remaining.slice(0, maxChars));
+            remaining = remaining.slice(maxChars);
+        }
+        current = remaining;
+    }
+    if (current) {
+        lines.push(current);
+    }
+    return lines;
+}
+
 /** Compute the exported figure dimensions and legend/title placement before DOM assembly. */
 export function planChartExportLayout(options: ChartPngExportOptions): ChartExportLayout {
     const width = finitePositive(options.width, 560);
     const chartHeight = finitePositive(options.height, 260);
-    const rawTitle = options.includeTitle === true && typeof options.title === 'string' ? normalizeLabel(options.title) : '';
+    const titleSource = options.exportLabel !== undefined ? options.exportLabel : options.title;
+    const rawTitle = options.includeTitle === true && typeof titleSource === 'string' ? normalizeLabel(titleSource) : '';
     const maxTitleChars = Math.max(12, Math.floor(Math.max(80, width - EXPORT_PADDING * 2) / (TITLE_FONT_SIZE * 0.58)));
-    const titleText = rawTitle ? truncateLabel(rawTitle, Math.min(MAX_TITLE_LENGTH, maxTitleChars)) : undefined;
-    const titleBandHeight = titleText ? TITLE_BAND_HEIGHT : 0;
+    const titleText = rawTitle ? truncateLabel(rawTitle, MAX_TITLE_LENGTH) : undefined;
+    const titleLines = titleText ? wrapTitleLines(titleText, maxTitleChars) : undefined;
+    const titleBandHeight = titleLines ? Math.max(TITLE_BAND_HEIGHT, titleLines.length * TITLE_LINE_HEIGHT + 12) : 0;
     const contentWidth = Math.max(80, width - EXPORT_PADDING * 2);
     const maxLabelChars = Math.max(8, Math.floor((contentWidth - LEGEND_SWATCH_WIDTH - LEGEND_SWATCH_GAP) / (LEGEND_FONT_SIZE * 0.56)));
     const rawLegend = Array.isArray(options.legend)
@@ -178,6 +216,7 @@ export function planChartExportLayout(options: ChartPngExportOptions): ChartExpo
         chartHeight,
         totalHeight: titleBandHeight + chartHeight + legendBandHeight,
         ...(titleText ? { titleText } : {}),
+        ...(titleLines ? { titleLines } : {}),
         titleBandHeight,
         legendBandHeight,
         legend: placements
@@ -285,19 +324,65 @@ function resolveTextStyle(
     return { color: fallbackColor, fontFamily: FALLBACK_FONT_FAMILY };
 }
 
-function resolveSeriesColor(svg: SVGSVGElement, index: number): string {
-    const mark = svg.querySelector(`.nuke-notebook-chart-series-${index % 6}`);
-    const computed = safeComputedStyle(mark);
-    if (mark && computed) {
-        const tag = mark.tagName.toLowerCase();
-        const fill = validPaint(computed.fill);
-        const stroke = validPaint(computed.stroke);
-        const color = tag === 'rect' || tag === 'circle' ? (fill ?? stroke) : (stroke ?? fill);
-        if (color) {
-            return color;
+export interface ChartSeriesPaintSample {
+    readonly tagName: string;
+    readonly fill?: string;
+    readonly stroke?: string;
+}
+
+/** Choose a series swatch color from the mark geometry that actually carries paint. */
+export function pickSeriesColor(samples: readonly ChartSeriesPaintSample[]): string | undefined {
+    let strokeColor: string | undefined;
+    for (const sample of samples) {
+        const tag = sample.tagName.toLowerCase();
+        if (tag === 'rect' || tag === 'circle') {
+            const fill = validPaint(sample.fill);
+            if (fill) {
+                return fill;
+            }
+        } else if (tag === 'line' || tag === 'polyline' || tag === 'path') {
+            const stroke = validPaint(sample.stroke);
+            if (stroke && !strokeColor) {
+                strokeColor = stroke;
+            }
         }
     }
-    return FALLBACK_SERIES_PALETTE[index % FALLBACK_SERIES_PALETTE.length];
+    return strokeColor;
+}
+
+/**
+ * Resolve the fill inlined into an exported SVG. Trace lines are always
+ * unfilled, while bars and markers keep their own series fill (falling back to
+ * the stroke color only if the computed fill is unavailable).
+ */
+export function chartExportFillValue(
+    tagName: string,
+    classNames: readonly string[],
+    computedFill: string | undefined,
+    computedStroke: string | undefined
+): string {
+    const tag = tagName.toLowerCase();
+    const isSeries = classNames.includes('nuke-notebook-chart-series') || classNames.includes('nuke-notebook-chart-bar');
+    if (tag === 'polyline' || (tag === 'line' && classNames.includes('nuke-notebook-chart-series'))) {
+        return 'none';
+    }
+    if (isSeries && (tag === 'rect' || tag === 'circle')) {
+        return validPaint(computedFill) ?? validPaint(computedStroke) ?? 'none';
+    }
+    return validPaint(computedFill) ?? 'none';
+}
+
+function resolveSeriesColor(svg: SVGSVGElement, index: number): string {
+    const marks = Array.from(svg.querySelectorAll(`.nuke-notebook-chart-series-${index % 6}`));
+    const samples = marks.map((mark) => {
+        const computed = safeComputedStyle(mark);
+        return {
+            tagName: mark.tagName,
+            ...(computed?.fill !== undefined ? { fill: computed.fill } : {}),
+            ...(computed?.stroke !== undefined ? { stroke: computed.stroke } : {})
+        };
+    });
+    return pickSeriesColor(samples) ?? FALLBACK_SERIES_PALETTE[index % FALLBACK_SERIES_PALETTE.length];
 }
 
 function inlineComputedStyles(source: Element, target: Element): void {
@@ -305,7 +390,16 @@ function inlineComputedStyles(source: Element, target: Element): void {
         return;
     }
     const computed = getComputedStyle(source);
+    const tagName = source.tagName?.toLowerCase() ?? '';
+    const classNames = Array.from(source.classList ?? []);
     for (const property of EXPORT_STYLE_PROPERTIES) {
+        if (property === 'fill') {
+            target.style.setProperty(
+                'fill',
+                chartExportFillValue(tagName, classNames, computed.getPropertyValue('fill'), computed.getPropertyValue('stroke'))
+            );
+            continue;
+        }
         const value = computed.getPropertyValue(property);
         if (value) {
             target.style.setProperty(property, value);
@@ -376,17 +470,19 @@ export function buildExportableChartSvg(svg: SVGSVGElement, options: ChartPngExp
     }
     clone.appendChild(contentGroup);
 
-    if (layout.titleText) {
-        const title = documentRef.createElementNS(SVG_NS, 'text');
-        title.setAttribute('class', 'nuke-notebook-chart-export-title');
-        title.setAttribute('x', String(EXPORT_PADDING));
-        title.setAttribute('y', '20');
-        title.style.setProperty('fill', titleStyle.color);
-        title.style.setProperty('font-family', titleStyle.fontFamily);
-        title.style.setProperty('font-size', `${TITLE_FONT_SIZE}px`);
-        title.style.setProperty('font-weight', '650');
-        title.textContent = layout.titleText;
-        clone.appendChild(title);
+    if (layout.titleLines && layout.titleLines.length > 0) {
+        layout.titleLines.forEach((lineText, index) => {
+            const title = documentRef.createElementNS(SVG_NS, 'text');
+            title.setAttribute('class', 'nuke-notebook-chart-export-title');
+            title.setAttribute('x', String(EXPORT_PADDING));
+            title.setAttribute('y', String(20 + index * TITLE_LINE_HEIGHT));
+            title.style.setProperty('fill', titleStyle.color);
+            title.style.setProperty('font-family', titleStyle.fontFamily);
+            title.style.setProperty('font-size', `${TITLE_FONT_SIZE}px`);
+            title.style.setProperty('font-weight', '650');
+            title.textContent = lineText;
+            clone.appendChild(title);
+        });
     }
 
     if (layout.legend.length > 0) {

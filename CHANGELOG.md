@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- nuke-visualizer: Explore symmetric VMEC equilibria with 3D angle shortcuts, equal-scale R–Z cuts and linked radial profile values.
+
+### Changed
+
+- nuke-notebook: Comparison charts keep lines unfilled, label applied pairs in PNG exports, warn on pending edits and compact narrow tables.
+- nuke-notebook: Sweeps show progress/Stop in run strip, explain notebook-wide edit cancellation, Previous sweep rows and distinct pin runs.
+- nuke-notebook: Edits in any notebook section now stop a sweep with a notebook-scoped warning.
+- nuke-notebook: Narrow Results rows give previews more room and Pinned identifies the selected snapshot’s source notebook.
+- nuke-notebook: Pin cards use captured cell labels and runs distinguish repeated sweep values.
+- nuke-notebook: Result pickers show readable cell, run, output and result-kind labels with technical MIME values kept in details.
+- nuke-notebook: Source checks use one batch snapshot instead of rescanning per cell.
+- nuke-visualizer: Dataset exports never overwrite existing files, VMEC hides unsupported actions, and Fit view frames full geometry.
+
+### Fixed
+
+- nuke-notebook: Pin Output and Show Output in Results follow the selected main notebook from Nuke Tools, the Results dock or a terminal and refuse replaced or stale outputs.
+
 ## [0.5.0] - 2026-12-30
 
 NukeIDE 0.5.0 introduces native Notebook Workbench and Nuke Python with scientific rendering and opt-in live widgets, plus

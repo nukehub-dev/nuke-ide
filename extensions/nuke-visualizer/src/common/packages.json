@@ -51,6 +51,11 @@
     { "name": "numpy", "required": true, "condaSpec": "numpy" },
     { "name": "vtk", "required": true, "condaSpec": "vtk" }
   ],
+  "wout": [
+    { "name": "netCDF4", "required": true, "condaSpec": "netcdf4" },
+    { "name": "numpy", "required": true, "condaSpec": "numpy" },
+    { "name": "vtk", "required": true, "condaSpec": "vtk" }
+  ],
   "openmc": [
     {
       "name": "h5py",

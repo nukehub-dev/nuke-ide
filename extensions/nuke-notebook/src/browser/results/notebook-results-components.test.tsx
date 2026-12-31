@@ -26,6 +26,8 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('nuke-essentials/lib/theme/browser/components', () => ({
@@ -149,6 +151,49 @@ describe('NotebookChartSvg', () => {
         }
     });
 
+    it('pads the chart clip rectangle so edge markers stay visible', () => {
+        const html = renderToStaticMarkup(React.createElement(NotebookChartSvg, { chart: chart() }));
+        const clipRect = /<clipPath[^>]*>\s*<rect([^>]*)>/.exec(html)?.[1] ?? '';
+        const clipX = Number(/\bx="([^"]+)"/.exec(clipRect)?.[1]);
+        const clipY = Number(/\by="([^"]+)"/.exec(clipRect)?.[1]);
+        const clipWidth = Number(/\bwidth="([^"]+)"/.exec(clipRect)?.[1]);
+        const clipHeight = Number(/\bheight="([^"]+)"/.exec(clipRect)?.[1]);
+        const plotRect = /<rect[^>]*nuke-notebook-chart-plot-bg[^>]*>/.exec(html)?.[0] ?? '';
+        const plotX = Number(/\bx="([^"]+)"/.exec(plotRect)?.[1]);
+        const plotY = Number(/\by="([^"]+)"/.exec(plotRect)?.[1]);
+        const plotWidth = Number(/\bwidth="([^"]+)"/.exec(plotRect)?.[1]);
+        const plotHeight = Number(/\bheight="([^"]+)"/.exec(plotRect)?.[1]);
+        expect(clipX).toBeLessThan(plotX);
+        expect(clipY).toBeLessThan(plotY);
+        expect(clipX + clipWidth).toBeGreaterThan(plotX + plotWidth);
+        expect(clipY + clipHeight).toBeGreaterThan(plotY + plotHeight);
+        const circles = html.match(/<circle[^>]*nuke-notebook-chart-series[^>]*>/g) ?? [];
+        const plotCircles = circles.filter((circle) => {
+            const cx = Number(/\bcx="([^"]+)"/.exec(circle)?.[1]);
+            const cy = Number(/\bcy="([^"]+)"/.exec(circle)?.[1]);
+            return cx >= plotX - 8 && cx <= plotX + plotWidth + 8 && cy >= plotY - 8 && cy <= plotY + plotHeight + 8;
+        });
+        expect(plotCircles.length).toBeGreaterThan(0);
+        for (const circle of plotCircles) {
+            const cx = Number(/\bcx="([^"]+)"/.exec(circle)?.[1]);
+            const cy = Number(/\bcy="([^"]+)"/.exec(circle)?.[1]);
+            const radius = Number(/\br="([^"]+)"/.exec(circle)?.[1]);
+            expect(cx - radius).toBeGreaterThanOrEqual(clipX);
+            expect(cx + radius).toBeLessThanOrEqual(clipX + clipWidth);
+            expect(cy - radius).toBeGreaterThanOrEqual(clipY);
+            expect(cy + radius).toBeLessThanOrEqual(clipY + clipHeight);
+        }
+    });
+
+    it('can omit redundant comparison titles and legends while keeping accessible labels', () => {
+        const html = renderToStaticMarkup(React.createElement(NotebookChartSvg, { chart: chart(), hideTitle: true, hideLegend: true }));
+        expect(html).not.toContain('class="nuke-notebook-chart-title"');
+        expect(html).not.toContain('Chart legend');
+        expect(html).toContain('role="img"');
+        expect(html).toContain('aria-label="Flux profile:');
+        expect(html).toContain('Flux profile');
+    });
+
     it('keeps tick labels on logarithmic axes for a data range between powers of ten', () => {
         const logChart: ParsedChart = {
             kind: 'chart',
@@ -218,6 +263,24 @@ describe('NotebookChartSvg', () => {
 
         const heatmapPanel = renderToStaticMarkup(React.createElement(NotebookChartPanel, { chart: heatmap }));
         expect(heatmapPanel).not.toContain('Show data table');
+    });
+});
+
+describe('chart paint CSS contract', () => {
+    it('scopes series paint by mark type so lines stay unfilled while bars and markers use their series color', () => {
+        const css = fs.readFileSync(path.resolve(__dirname, 'notebook-results.css'), 'utf8');
+        for (let index = 0; index < 6; index += 1) {
+            const block = new RegExp(`\\.nuke-notebook-chart-series-${index}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+            expect(block).toContain('--nuke-wb-series:');
+            expect(block).not.toMatch(/\bfill\s*:/);
+            expect(block).not.toMatch(/\bstroke\s*:/);
+        }
+        expect(css).toMatch(/\.nuke-notebook-chart-series\s*\{[^}]*fill:\s*none/);
+        expect(css).toMatch(/polyline\.nuke-notebook-chart-series[^{]*\{[^}]*fill:\s*none/);
+        expect(css).toMatch(/circle\.nuke-notebook-chart-series[^{]*\{[^}]*fill:\s*var\(--nuke-wb-series/);
+        expect(css).toMatch(/\.nuke-notebook-chart-bar\s*\{[^}]*fill:\s*var\(--nuke-wb-series/);
+        expect(css).toMatch(/\.nuke-notebook-chart-hover-point[^{]*\{[^}]*fill:\s*var\(--nuke-wb-series/);
+        expect(css).toMatch(/\.nuke-notebook-chart-tooltip-swatch\s*\{[^}]*background:\s*var\(--nuke-wb-series/);
     });
 });
 

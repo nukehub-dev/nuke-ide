@@ -50,6 +50,66 @@ class ExportError(ValueError):
     """Raised for export helper failures (format, extension, shape, arrays)."""
 
 
+def ensure_output_available(path):
+    """Refuse to write over any existing file, directory or symlink."""
+    if os.path.lexists(path):
+        raise ExportError(f"Output already exists; refusing to overwrite: {path}")
+
+
+def claim_new_output(path):
+    """Exclusively create and own a new output path for a writer.
+
+    The caller must treat the created path as owned by this operation and
+    remove it with :func:`remove_owned_output` if writing fails.
+    """
+    ensure_output_available(path)
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError as exc:
+        raise ExportError(f"Could not create output directory for {path}: {exc}") from None
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    except FileExistsError:
+        raise ExportError(f"Output already exists; refusing to overwrite: {path}") from None
+    except OSError as exc:
+        raise ExportError(f"Could not create output {path}: {exc}") from None
+    os.close(handle)
+
+
+def remove_owned_output(path):
+    """Remove one output path owned by this operation (best effort)."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def write_new_text_file(path, text):
+    """Write UTF-8 text to a new path, never overwriting an existing file."""
+    ensure_output_available(path)
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError as exc:
+        raise ExportError(f"Could not create output directory for {path}: {exc}") from None
+    created = False
+    try:
+        with open(path, "x", encoding="utf-8", newline="") as handle:
+            created = True
+            handle.write(text)
+    except FileExistsError:
+        raise ExportError(f"Output already exists; refusing to overwrite: {path}") from None
+    except OSError as exc:
+        if created:
+            remove_owned_output(path)
+        raise ExportError(f"Failed to write output {path}: {exc}") from None
+    except Exception:
+        if created:
+            remove_owned_output(path)
+        raise
+
+
 def validate_export_format(format_name):
     """Return the normalized export format or raise :class:`ExportError`.
 

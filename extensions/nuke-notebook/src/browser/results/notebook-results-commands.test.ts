@@ -93,30 +93,49 @@ function plotly(ymin: number, ymax: number, yTitle = 'Flux [n/cm2-s]') {
     };
 }
 
-function setup(options: { pinStore?: ResultPinStore } = {}) {
+function setup(options: { pinStore?: ResultPinStore; notebookService?: unknown } = {}) {
     const notebookListeners: Array<(model: unknown) => void> = [];
     const notebookService = {
         onDidRemoveNotebookDocument: (listener: (model: unknown) => void) => {
             notebookListeners.push(listener);
             return { dispose: () => undefined };
-        }
+        },
+        getNotebookEditorModel: vi.fn(() => undefined),
+        ...(options.notebookService && typeof options.notebookService === 'object' ? options.notebookService : {})
     };
     const workspaceService = {
         workspace: { resource: { toString: () => 'file:///workspace/project' } },
         tryGetRoots: () => [{ resource: { toString: () => 'file:///workspace' } }]
     };
-    const trustService = { currentWorkspaceTrust: true, getWorkspaceTrust: async () => true };
+    const trustState = { trusted: true };
+    const trustService = {
+        get currentWorkspaceTrust() {
+            return trustState.trusted;
+        },
+        getWorkspaceTrust: async () => trustState.trusted
+    };
+    const pinStore = options.pinStore ?? new ResultPinStore();
     const resultsService = new NotebookResultsService(notebookService as any, workspaceService as any, trustService as any, {
-        workspaceTrusted: true,
         now: () => 1_700_000_000_000,
-        ...(options.pinStore ? { pinStore: options.pinStore } : {})
+        pinStore
     });
-    const editor = new NotebookEditorWidget() as NotebookEditorWidget & { model: any };
+    const editor = new NotebookEditorWidget() as NotebookEditorWidget & { model: any; viewModel?: any };
     const shell = {
         currentWidget: undefined as unknown,
-        addWidget: vi.fn(async () => undefined),
-        activateWidget: vi.fn(async () => undefined),
-        closeWidget: vi.fn(async () => undefined),
+        activeWidget: undefined as { id: string } | undefined,
+        mainWidget: undefined as unknown,
+        getCurrentWidget: vi.fn((area: 'main') => (area === 'main' ? shell.mainWidget : undefined)),
+        addWidget: vi.fn(async () => {
+            widget.isAttached = true;
+        }),
+        activateWidget: vi.fn(async (id: string) => {
+            shell.activeWidget = { id };
+        }),
+        closeWidget: vi.fn(async (id: string) => {
+            if (shell.activeWidget?.id === id) {
+                shell.activeWidget = undefined;
+            }
+        }),
         getAreaFor: vi.fn(() => 'right'),
         isExpanded: vi.fn(() => true)
     };
@@ -152,6 +171,7 @@ function setup(options: { pinStore?: ResultPinStore } = {}) {
     internals.trustService = trustService;
     internals.artifactService = artifactService;
     internals.clipboard = clipboard;
+    internals.notebookService = notebookService;
     const registered = new Map<string, { command: any; execute?: (...args: any[]) => any }>();
     contribution.registerCommands({
         registerCommand: (command: any, implementation?: any) => {
@@ -163,6 +183,9 @@ function setup(options: { pinStore?: ResultPinStore } = {}) {
         contribution,
         internals,
         resultsService,
+        pinStore,
+        trustState,
+        notebookService,
         editor,
         shell,
         widget,
@@ -177,8 +200,23 @@ function setup(options: { pinStore?: ResultPinStore } = {}) {
 
 function activeEditor(harness: ReturnType<typeof setup>, model: ReturnType<typeof makeModel>): NotebookEditorWidget {
     harness.editor.model = model;
+    harness.shell.mainWidget = harness.editor;
     harness.shell.currentWidget = harness.editor;
     return harness.editor;
+}
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+async function settle(): Promise<void> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
 describe('NotebookResultsCommandContribution registration', () => {
@@ -261,7 +299,7 @@ describe('NotebookResultsCommandContribution toggle and pin commands', () => {
             outputId: 'out-text'
         };
         expect(await show.execute!(stale)).toBe(false);
-        expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('no longer current'));
+        expect(harness.messageService.warn).toHaveBeenCalledWith('This output changed. Choose it again.');
         expect(focused).toHaveLength(1);
 
         // Cell-anchored requests filter to that cell's current outputs.
@@ -430,6 +468,419 @@ describe('NotebookResultsCommandContribution compare and copy commands', () => {
         const failed = await open.execute!(input);
         expect(failed).toMatchObject({ ok: false, reason: 'fingerprintChanged' });
         expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('artifact changed'));
+    });
+});
+
+describe('NotebookResultsCommandContribution selected-main routing and stale selections', () => {
+    const STALE = 'This output changed. Choose it again.';
+
+    it('routes palette commands from Tools, Results and terminal focus to the selected main notebook', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(11, 22)] });
+        activeEditor(harness, model);
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        const show = harness.registered.get(NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS)!;
+
+        for (const focused of [{ id: 'nuke-tools-sidebar' }, { id: 'nuke-results-panel-live' }, { id: 'terminal-1' }]) {
+            harness.shell.mainWidget = harness.editor;
+            harness.shell.currentWidget = focused;
+            harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => items[0]);
+            expect(await pin.execute!()).toBe(true);
+        }
+        expect(harness.resultsService.listPins()).toHaveLength(3);
+        expect((harness.resultsService.listPins()[0].data as any).items[0].data).toContain('11');
+        expect(model.applyEdits).not.toHaveBeenCalled();
+
+        harness.shell.currentWidget = { id: 'nuke-tools-sidebar' };
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => items[0]);
+        expect(await show.execute!()).toBe(true);
+        expect(harness.shell.activateWidget).toHaveBeenCalledWith('nuke-notebook-results');
+        expect(harness.artifactService.openArtifactRequest).not.toHaveBeenCalled();
+    });
+
+    it('offers a notebook for live actions when the selected main editor is not a notebook and never uses a stale focused cache', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2), plotly(3, 4)] });
+        activeEditor(harness, model);
+        const listed = harness.resultsService.listOutputs(model as any);
+        const pinA = harness.resultsService.pinOutput(listed[0], { label: 'Baseline' });
+        const pinB = harness.resultsService.pinOutput(listed[1], { label: 'Latest' });
+        expect(pinA.ok && pinB.ok).toBe(true);
+        if (!pinA.ok || !pinB.ok) {
+            return;
+        }
+        const pinSpy = vi.spyOn(harness.pinStore, 'pin');
+
+        harness.shell.mainWidget = { id: 'file:///workspace/script.py' };
+        harness.shell.currentWidget = harness.editor; // stale focused-editor cache
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        harness.quickPickService.show.mockClear();
+        expect(await pin.execute!()).toBe(false);
+        expect(harness.quickPickService.show).not.toHaveBeenCalled();
+        expect(pinSpy).not.toHaveBeenCalled();
+        expect(harness.messageService.info).toHaveBeenCalledWith(expect.stringMatching(/Open a notebook|Select a notebook/i));
+
+        // Frozen pin-to-pin comparison remains available without a selected notebook.
+        const compare = harness.registered.get(NOTEBOOK_COMMANDS.COMPARE_OUTPUTS)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            expect(items).toHaveLength(2);
+            return items.find((item) => item.value.kind === 'pin' && item.value.pinId === pinA.pin.pinId);
+        });
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) =>
+            items.find((item) => item.value.kind === 'pin' && item.value.pinId === pinB.pin.pinId)
+        );
+        expect(await compare.execute!()).toBe(true);
+        expect(harness.resultsService.getCurrentComparison()?.result.compatible).toBe(true);
+
+        const unpin = harness.registered.get(NOTEBOOK_COMMANDS.UNPIN_OUTPUT)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => items[0]);
+        expect(await unpin.execute!()).toBe(true);
+        expect(harness.resultsService.listPins()).toHaveLength(1);
+    });
+
+    it('closes an open Results dock even when the selected main editor is not a notebook', async () => {
+        const harness = setup();
+        activeEditor(harness, makeModel({ 1: [plotly(1, 2)] }));
+        const toggle = harness.registered.get(NOTEBOOK_COMMANDS.TOGGLE_RESULTS)!;
+        expect(await toggle.execute!()).toBe(true);
+        expect(harness.shell.addWidget).toHaveBeenCalledTimes(1);
+        harness.widget.isAttached = true;
+        harness.widget.isVisible = true;
+        harness.widgetManager.tryGetWidget.mockReturnValue(harness.widget);
+        harness.shell.mainWidget = { id: 'welcome-page' };
+        harness.shell.currentWidget = { id: 'welcome-page' };
+        expect(await toggle.execute!()).toBe(true);
+        expect(harness.shell.closeWidget).toHaveBeenCalledWith('nuke-notebook-results');
+    });
+
+    it('binds split and same-URI editor instances to the actual selected model', async () => {
+        const harness = setup();
+        const modelA = makeModel({ 1: [{ outputId: 'same-out', outputs: [textItem('text/plain', 'first-notebook')] }] });
+        const modelB = makeModel({ 1: [{ outputId: 'same-out', outputs: [textItem('text/plain', 'second-notebook')] }] });
+        modelB.uri = { toString: () => 'file:///workspace/demo.ipynb' };
+        const first = activeEditor(harness, modelA) as NotebookEditorWidget & { model: any };
+        first.id = 'notebook:file:///workspace/a/same.ipynb';
+        const second = new NotebookEditorWidget() as NotebookEditorWidget & { model: any };
+        second.id = 'notebook:file:///workspace/b/same.ipynb:1700000000000';
+        second.model = modelB;
+        harness.shell.mainWidget = second;
+        harness.shell.currentWidget = first; // earlier focused instance must not authorize the new one
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => items[0]);
+        expect(await pin.execute!()).toBe(true);
+        const pins = harness.resultsService.listPins();
+        expect(pins).toHaveLength(1);
+        expect((pins[0].data as any).items[0].data).toBe('second-notebook');
+        expect(pins[0].source.documentKey).toBe(harness.resultsService.getDocumentKey(modelB as any));
+        expect(pins[0].source.documentKey).not.toBe(harness.resultsService.getDocumentKey(modelA as any));
+    });
+
+    it('refuses an output replaced with the same output id and changed bytes while a pin picker is open', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2), plotly(3, 4)] });
+        activeEditor(harness, model);
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        const pinSpy = vi.spyOn(harness.pinStore, 'pin');
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            model.cells[0].outputs[0].outputs = [
+                textItem(
+                    'application/vnd.plotly.v1+json',
+                    JSON.stringify({ data: [{ name: 'Run', mode: 'lines', x: [1, 2], y: [90, 91] }], layout: {} })
+                )
+            ];
+            return items[0];
+        });
+        expect(await pin.execute!()).toBe(false);
+        expect(pinSpy).not.toHaveBeenCalled();
+        expect(harness.resultsService.listPins()).toHaveLength(0);
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+        expect(model.applyEdits).not.toHaveBeenCalled();
+    });
+
+    it('refuses a selection whose cell id changed while a picker is open', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        activeEditor(harness, model);
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        const pinSpy = vi.spyOn(harness.pinStore, 'pin');
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            model.cells[0].id = 'other-cell-id';
+            model.cells[0].metadata.id = 'other-cell-id';
+            return items[0];
+        });
+        expect(await pin.execute!()).toBe(false);
+        expect(pinSpy).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+    });
+
+    it('re-lists with the latest trust after a picker wait', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        activeEditor(harness, model);
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        const listSpy = vi.spyOn(harness.resultsService, 'listOutputs');
+        const picker = deferred<any>();
+        harness.quickPickService.show.mockImplementationOnce(() => picker.promise);
+        const pending = pin.execute!();
+        await settle();
+        expect(harness.quickPickService.show).toHaveBeenCalledTimes(1);
+        const items = harness.quickPickService.show.mock.calls[0][0] as any[];
+        harness.trustState.trusted = false;
+        picker.resolve(items[0]);
+        expect(await pending).toBe(true);
+        expect(listSpy.mock.calls.some((call) => call[1]?.workspaceTrusted === false)).toBe(true);
+        expect(harness.resultsService.listPins()).toHaveLength(1);
+    });
+
+    it('refuses Show Output in Results when the output changes while widget creation is delayed', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        activeEditor(harness, model);
+        const show = harness.registered.get(NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS)!;
+        const focused: string[] = [];
+        harness.resultsService.onDidRequestOutputFocus((identity) => focused.push(identity.outputId));
+        const selected = harness.resultsService.listOutputs(model as any)[0];
+        const delayed = deferred<any>();
+        harness.widgetManager.getOrCreateWidget.mockImplementationOnce(() => delayed.promise);
+        const pending = show.execute!({
+            documentKey: selected.documentKey,
+            cellHandle: selected.cellHandle,
+            outputId: selected.outputId,
+            cellId: selected.identity.cellId,
+            runId: selected.identity.runId,
+            executionGeneration: selected.identity.executionGeneration,
+            revision: selected.identity.revision,
+            payloadRevision: selected.identity.payloadRevision
+        });
+        await settle();
+        model.cells[0].outputs = [{ outputId: 'out-chart', outputs: [textItem('text/plain', 'changed')] }];
+        delayed.resolve(harness.widget);
+        expect(await pending).toBe(false);
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+        expect(focused).toEqual([]);
+        expect(harness.shell.activateWidget).not.toHaveBeenCalled();
+    });
+
+    it('re-lists and matches full identity after picker selection, never substituting a new value with the same output id', async () => {
+        const harness = setup();
+        const model = makeModel({
+            1: [plotly(1, 2), { outputId: 'out-text', outputs: [textItem('text/plain', 'old text')] }]
+        });
+        activeEditor(harness, model);
+        const show = harness.registered.get(NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS)!;
+        const focused: string[] = [];
+        harness.resultsService.onDidRequestOutputFocus((identity) => focused.push(`${identity.cellHandle}:${identity.outputId}`));
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            model.cells[0].outputs[1] = { outputId: 'out-text', outputs: [textItem('text/plain', 'new text')] };
+            return items[1];
+        });
+        expect(await show.execute!()).toBe(false);
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+        expect(focused).toEqual([]);
+        expect(harness.shell.activateWidget).not.toHaveBeenCalled();
+    });
+
+    it('refuses stale explicit Show Output identities with the exact stale selection message', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [{ outputId: 'out-text', outputs: [textItem('text/plain', 'plain result')] }] });
+        activeEditor(harness, model);
+        const show = harness.registered.get(NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS)!;
+        const focused: string[] = [];
+        harness.resultsService.onDidRequestOutputFocus((identity) => focused.push(identity.outputId));
+        expect(await show.execute!({ documentKey: 'old-document', cellHandle: 1, outputId: 'out-text' })).toBe(false);
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+        expect(focused).toEqual([]);
+    });
+
+    it('preserves the prior comparison when a live output changes during the second compare picker', async () => {
+        const harness = setup();
+        const model = makeModel({
+            1: [plotly(1, 2), { ...plotly(3, 4), outputId: 'out-chart-2' }]
+        });
+        activeEditor(harness, model);
+        const listed = harness.resultsService.listOutputs(model as any);
+        const pinA = harness.resultsService.pinOutput(listed[0], { label: 'Pin A' });
+        const pinB = harness.resultsService.pinOutput(listed[1], { label: 'Pin B' });
+        expect(pinA.ok && pinB.ok).toBe(true);
+        const prior = harness.resultsService.compareRefs(
+            { kind: 'pin', pinId: pinA.ok ? pinA.pin.pinId : '' },
+            { kind: 'pin', pinId: pinB.ok ? pinB.pin.pinId : '' }
+        );
+        expect(prior.ok).toBe(true);
+        const priorRequest = harness.resultsService.getCurrentComparison();
+        const compare = harness.registered.get(NOTEBOOK_COMMANDS.COMPARE_OUTPUTS)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) =>
+            items.find((item) => item.value.kind === 'output' && item.value.outputId === 'out-chart')
+        );
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            model.cells[0].outputs[0].outputs = [
+                textItem(
+                    'application/vnd.plotly.v1+json',
+                    JSON.stringify({ data: [{ name: 'Run', mode: 'lines', x: [1, 2], y: [70, 71] }], layout: {} })
+                )
+            ];
+            return items.find((item) => item.value.kind === 'output' && item.value.outputId === 'out-chart-2');
+        });
+        expect(await compare.execute!()).toBe(false);
+        expect(harness.resultsService.getCurrentComparison()).toBe(priorRequest);
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+    });
+
+    it('does not copy or alter clipboard when the picked live output changed', async () => {
+        const harness = setup();
+        const model = makeModel({
+            1: [{ outputId: 'out-text', outputs: [textItem('text/plain', 'old copy')] }]
+        });
+        activeEditor(harness, model);
+        const copy = harness.registered.get(NOTEBOOK_COMMANDS.COPY_OUTPUT_TEXT)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            model.cells[0].outputs = [{ outputId: 'out-text', outputs: [textItem('text/plain', 'new copy')] }];
+            return items.find((item) => item.value.kind === 'output');
+        });
+        expect(await copy.execute!()).toBe(false);
+        expect(harness.clipboard.writeText).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+    });
+
+    it('refuses to unpin a pin removed during the picker without calling the pin store twice', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        activeEditor(harness, model);
+        const listed = harness.resultsService.listOutputs(model as any);
+        const pinned = harness.resultsService.pinOutput(listed[0]);
+        expect(pinned.ok).toBe(true);
+        const pinId = pinned.ok ? pinned.pin.pinId : '';
+        const unpinSpy = vi.spyOn(harness.resultsService, 'unpinOutput');
+        const unpin = harness.registered.get(NOTEBOOK_COMMANDS.UNPIN_OUTPUT)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            harness.resultsService.unpinOutput(pinId);
+            return items[0];
+        });
+        expect(await unpin.execute!()).toBe(false);
+        expect(unpinSpy).toHaveBeenCalledTimes(1); // only the external removal
+        expect(harness.messageService.warn).toHaveBeenCalledWith(expect.stringContaining('no longer available'));
+    });
+
+    it('coalesces delayed widget creation and activation on double activation', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        activeEditor(harness, model);
+        const listed = harness.resultsService.listOutputs(model as any);
+        const selected = listed[0];
+        const input = {
+            documentKey: selected.documentKey,
+            cellHandle: selected.cellHandle,
+            outputId: selected.outputId,
+            cellId: selected.identity.cellId,
+            runId: selected.identity.runId,
+            executionGeneration: selected.identity.executionGeneration,
+            revision: selected.identity.revision,
+            payloadRevision: selected.identity.payloadRevision
+        };
+        const delayed = deferred<any>();
+        harness.widgetManager.getOrCreateWidget.mockImplementationOnce(() => delayed.promise);
+        const show = harness.registered.get(NOTEBOOK_COMMANDS.SHOW_OUTPUT_IN_RESULTS)!;
+        const first = show.execute!(input);
+        const second = show.execute!(input);
+        await settle();
+        expect(harness.widgetManager.getOrCreateWidget).toHaveBeenCalledTimes(1);
+        delayed.resolve(harness.widget);
+        expect(await Promise.all([first, second])).toEqual([true, true]);
+        expect(harness.shell.addWidget).toHaveBeenCalledTimes(1);
+        expect(harness.shell.activateWidget).toHaveBeenCalledTimes(1);
+        expect(model.applyEdits).not.toHaveBeenCalled();
+    });
+
+    it('fails safely for a pending ready promise that resolves after the selected main widget switched', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        const otherModel = makeModel({ 1: [plotly(5, 6)] });
+        const readyEditor = new NotebookEditorWidget() as NotebookEditorWidget & { model?: any; ready?: Promise<any> };
+        readyEditor.model = undefined;
+        const delayed = deferred<any>();
+        readyEditor.ready = delayed.promise;
+        harness.shell.mainWidget = readyEditor;
+        harness.shell.currentWidget = { id: 'nuke-tools-sidebar' };
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        const pending = pin.execute!();
+        await settle();
+        const otherEditor = new NotebookEditorWidget() as NotebookEditorWidget & { model: any };
+        otherEditor.id = 'notebook:other';
+        otherEditor.model = otherModel;
+        harness.shell.mainWidget = otherEditor;
+        delayed.resolve(model);
+        expect(await pending).toBe(false);
+        expect(harness.quickPickService.show).not.toHaveBeenCalled();
+        expect(harness.resultsService.listPins()).toHaveLength(0);
+    });
+
+    it('rejects shape-compatible placeholders as selected main widgets', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        harness.shell.mainWidget = {
+            id: 'notebook:placeholder',
+            model,
+            getResourceUri: () => ({ toString: () => 'file:///workspace/demo.ipynb' })
+        };
+        harness.shell.currentWidget = harness.shell.mainWidget;
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        expect(await pin.execute!()).toBe(false);
+        expect(harness.quickPickService.show).not.toHaveBeenCalled();
+        expect(harness.resultsService.listPins()).toHaveLength(0);
+    });
+
+    it('refuses a picker selection when the model is removed while the picker is open', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2)] });
+        activeEditor(harness, model);
+        const pinSpy = vi.spyOn(harness.pinStore, 'pin');
+        const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) => {
+            harness.resultsService.handleModelRemoved(model);
+            return items[0];
+        });
+        expect(await pin.execute!()).toBe(false);
+        expect(pinSpy).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+    });
+
+    it('does not publish or activate a comparison when the model is removed during widget creation', async () => {
+        const harness = setup();
+        const model = makeModel({ 1: [plotly(1, 2), { ...plotly(3, 4), outputId: 'out-chart-2' }] });
+        activeEditor(harness, model);
+        const compare = harness.registered.get(NOTEBOOK_COMMANDS.COMPARE_OUTPUTS)!;
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) =>
+            items.find((item) => item.value.outputId === 'out-chart')
+        );
+        harness.quickPickService.show.mockImplementationOnce(async (items: any[]) =>
+            items.find((item) => item.value.outputId === 'out-chart-2')
+        );
+        harness.widgetManager.getOrCreateWidget.mockImplementationOnce(async () => {
+            harness.resultsService.handleModelRemoved(model);
+            return harness.widget;
+        });
+        expect(await compare.execute!()).toBe(false);
+        expect(harness.resultsService.getCurrentComparison()).toBeUndefined();
+        expect(harness.shell.activateWidget).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith(STALE);
+    });
+
+    it('restores the invoker element when a picker is cancelled', async () => {
+        const harness = setup();
+        activeEditor(harness, makeModel({ 1: [plotly(1, 2)] }));
+        const focus = vi.fn();
+        const invoker = { isConnected: true, focus };
+        const originalDocument = (globalThis as any).document;
+        (globalThis as any).document = { activeElement: invoker };
+        try {
+            const pin = harness.registered.get(NOTEBOOK_COMMANDS.PIN_OUTPUT)!;
+            harness.quickPickService.show.mockResolvedValueOnce(undefined);
+            expect(await pin.execute!()).toBe(false);
+            expect(focus).toHaveBeenCalledTimes(1);
+            expect(harness.pinStore.list()).toHaveLength(0);
+        } finally {
+            (globalThis as any).document = originalDocument;
+        }
     });
 });
 
