@@ -1002,6 +1002,21 @@ circle.nuke-notebook-chart-series.nuke-notebook-chart-hover-point {
 }
 
 /* Compare */
+.nuke-notebook-compare-mode-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    border-bottom: 1px solid var(--result-line);
+    padding-bottom: 6px;
+}
+
+.nuke-notebook-reference-panel,
+.nuke-reference-panel-content {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
 
 .nuke-notebook-compare-pickers {
     display: flex;

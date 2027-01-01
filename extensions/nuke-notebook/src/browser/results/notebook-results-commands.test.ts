@@ -139,10 +139,16 @@ function setup(options: { pinStore?: ResultPinStore; notebookService?: unknown }
         getAreaFor: vi.fn(() => 'right'),
         isExpanded: vi.fn(() => true)
     };
-    const widget = { id: 'nuke-notebook-results', isAttached: false, isVisible: true };
+    const widget = {
+        id: 'nuke-notebook-results',
+        isAttached: false,
+        isVisible: true,
+        requestReferenceComparison: vi.fn(() => true),
+        requestOutputComparisonFocus: vi.fn(() => true)
+    };
     const widgetManager = {
         tryGetWidget: vi.fn(() => undefined as any),
-        getOrCreateWidget: vi.fn(async () => widget)
+        getOrCreateWidget: vi.fn(async (_id: string) => widget)
     };
     const quickPickService = { show: vi.fn() };
     const messageService = {
@@ -229,12 +235,43 @@ describe('NotebookResultsCommandContribution registration', () => {
                 NOTEBOOK_COMMANDS.PIN_OUTPUT,
                 NOTEBOOK_COMMANDS.UNPIN_OUTPUT,
                 NOTEBOOK_COMMANDS.COMPARE_OUTPUTS,
+                NOTEBOOK_COMMANDS.COMPARE_REFERENCE_DATA,
                 NOTEBOOK_COMMANDS.COPY_OUTPUT_TEXT,
                 NOTEBOOK_COMMANDS.OPEN_ARTIFACT
             ].sort()
         );
         expect(NotebookResultsCommands.TOGGLE_RESULTS.id).toBe(NOTEBOOK_COMMANDS.TOGGLE_RESULTS);
+        expect(NotebookResultsCommands.COMPARE_REFERENCE_DATA.id).toBe(NOTEBOOK_COMMANDS.COMPARE_REFERENCE_DATA);
+        expect(NotebookResultsCommands.COMPARE_REFERENCE_DATA.label).toBe('Compare Reference Data');
         expect(NotebookResultsCommands.OPEN_ARTIFACT.id).toBe(NOTEBOOK_COMMANDS.OPEN_ARTIFACT);
+    });
+
+    it('opens Reference from no notebook and honors repeat requests without creating notebook state', async () => {
+        const harness = setup();
+        const created = (await harness.widgetManager.getOrCreateWidget('nuke-notebook-results')) as any;
+        harness.widgetManager.getOrCreateWidget.mockClear();
+        const command = harness.registered.get(NOTEBOOK_COMMANDS.COMPARE_REFERENCE_DATA)!;
+        expect(command.command.label).toBe('Compare Reference Data');
+        expect(await command.execute!()).toBe(true);
+        expect(await command.execute!()).toBe(true);
+        expect(harness.shell.addWidget).toHaveBeenCalledTimes(1);
+        expect(harness.shell.activateWidget).toHaveBeenCalledWith('nuke-notebook-results');
+        expect(created.requestReferenceComparison).toHaveBeenCalledTimes(2);
+        expect(harness.messageService.info).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).not.toHaveBeenCalled();
+        // Reaching the command twice does not fabricate a notebook/output/pin.
+        expect(harness.shell.currentWidget).toBeUndefined();
+        expect(harness.resultsService.listPins()).toEqual([]);
+        expect(harness.resultsService.getCurrentComparison()).toBeUndefined();
+    });
+
+    it('reports failure when the Reference request cannot activate the results dock', async () => {
+        const harness = setup();
+        const created = (await harness.widgetManager.getOrCreateWidget('nuke-notebook-results')) as any;
+        created.requestReferenceComparison.mockReturnValueOnce(false);
+        const command = harness.registered.get(NOTEBOOK_COMMANDS.COMPARE_REFERENCE_DATA)!;
+        expect(await command.execute!()).toBe(false);
+        expect(harness.messageService.warn).toHaveBeenCalledWith('Notebook Results could not be opened. Try again.');
     });
 
     it('finds only a current NotebookEditorWidget with a model as active notebook', () => {

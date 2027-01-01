@@ -90,6 +90,11 @@ export namespace NotebookResultsCommands {
         label: 'Compare Outputs',
         category: 'Notebook'
     };
+    export const COMPARE_REFERENCE_DATA: Command = {
+        id: NOTEBOOK_COMMANDS.COMPARE_REFERENCE_DATA,
+        label: 'Compare Reference Data',
+        category: 'Notebook'
+    };
     export const COPY_OUTPUT_TEXT: Command = {
         id: NOTEBOOK_COMMANDS.COPY_OUTPUT_TEXT,
         label: 'Copy Output Text',
@@ -118,6 +123,10 @@ interface ResultsWidgetLike {
     readonly id: string;
     readonly isAttached?: boolean;
     readonly isVisible?: boolean;
+    /** Switch the Results dock to Compare → Reference with a fresh request token. */
+    requestReferenceComparison?(): boolean;
+    /** Switch a fresh ordinary comparison back to Compare → Outputs. */
+    requestOutputComparisonFocus?(): boolean;
 }
 
 type ResultsModel = Parameters<NotebookResultsService['listOutputs']>[0];
@@ -280,6 +289,9 @@ export class NotebookResultsCommandContribution implements CommandContribution {
         });
         commands.registerCommand(NotebookResultsCommands.COMPARE_OUTPUTS, {
             execute: () => this.compareOutputs()
+        });
+        commands.registerCommand(NotebookResultsCommands.COMPARE_REFERENCE_DATA, {
+            execute: () => this.compareReferenceData()
         });
         commands.registerCommand(NotebookResultsCommands.COPY_OUTPUT_TEXT, {
             execute: () => this.copyOutputText()
@@ -820,6 +832,31 @@ export class NotebookResultsCommandContribution implements CommandContribution {
         return ref.kind === 'pin' ? REMOVED_PIN_MESSAGE : STALE_OUTPUT_MESSAGE;
     }
 
+    /**
+     * Open or reveal the Results dock in Compare → Reference without requiring
+     * an open notebook, outputs, pins or a kernel. The dock owns the trust gate
+     * and the Reference session; this command only selects the mode.
+     */
+    async compareReferenceData(): Promise<boolean> {
+        const invoker = captureInvoker();
+        let widget: ResultsWidgetLike;
+        try {
+            widget = await this.ensureResultsWidget(true);
+        } catch {
+            await this.messageService.warn('Notebook Results could not be opened. Try again.');
+            restoreInvoker(invoker);
+            return false;
+        }
+        const requested = typeof widget.requestReferenceComparison === 'function' ? widget.requestReferenceComparison() : false;
+        if (!requested || widget.isAttached === false) {
+            await this.messageService.warn('Notebook Results could not be opened. Try again.');
+            restoreInvoker(invoker);
+            return false;
+        }
+        restoreInvoker(invoker);
+        return true;
+    }
+
     /** Compare two pins and/or current outputs; publishes the selection to the results dock. */
     async compareOutputs(): Promise<boolean> {
         const invoker = captureInvoker();
@@ -925,6 +962,9 @@ export class NotebookResultsCommandContribution implements CommandContribution {
                 baselineRef.kind === 'pin' || latestRef.kind === 'pin' ? REMOVED_PIN_MESSAGE : STALE_OUTPUT_MESSAGE
             );
             return false;
+        }
+        if (typeof widget.requestOutputComparisonFocus === 'function') {
+            widget.requestOutputComparisonFocus();
         }
         if (!compared.comparison.compatible) {
             const reasons = compared.comparison.reasons

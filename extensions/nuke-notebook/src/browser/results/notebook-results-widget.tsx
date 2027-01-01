@@ -50,12 +50,17 @@ import type { URI } from '@theia/core/lib/common/uri';
 import { NotebookEditorWidget } from '@theia/notebook/lib/browser/notebook-editor-widget';
 import { extractCellId } from '../notebook-document-identity';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
+import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { NotebookSessionService } from '../notebook-session-service';
 import { resolveSelectedNotebookWidget } from '../ux/notebook-active-context';
 import { serializeTableCsv, tableColumnKey } from './notebook-chart-table';
 import type { ParsedChart, ParsedTable, TableColumn } from './notebook-chart-table';
 import { NotebookChartPanel, NotebookChartSvg } from './notebook-chart-svg';
+import { ReferencePanel } from './reference/reference-panel';
+import { calculationOptionKey } from './reference/reference-setup';
+import { ReferenceSessionController } from './reference/reference-session';
+import type { ReferenceCalculationOption, ResolveCalculation } from './reference/reference-types';
 import { NotebookTableView } from './notebook-table-view';
 import { NotebookImageView } from './notebook-image-viewer';
 import { NotebookAnimationView } from './notebook-animation-view';
@@ -574,15 +579,26 @@ function ResultAction({
     );
 }
 
+export type ResultsCompareMode = 'outputs' | 'reference';
+
+export interface ResultsModeRequest {
+    readonly mode: ResultsCompareMode;
+    readonly token: number;
+}
+
 interface NotebookResultsPanelProps {
     readonly activeNotebookLabel?: string;
     readonly focusedOutputKey?: string;
     readonly focusToken?: number;
+    readonly modeRequest?: ResultsModeRequest;
     readonly outputs: readonly NotebookOutputRecord[];
     readonly pins: readonly PinnedPinView[];
     readonly compareItems: readonly CompareItemView[];
     readonly comparison?: ResultComparisonRequest;
     readonly workspaceTrusted: boolean;
+    readonly referenceCalculationOptions?: readonly ReferenceCalculationOption[];
+    readonly referenceController: ReferenceSessionController;
+    readonly referenceHost?: 'browser' | 'electron';
     readonly sceneRegistry?: NukeNotebookSceneRegistry;
     readonly sceneOwnerKey?: string;
     readonly onPinOutput: (output: NotebookOutputRecord) => void;
@@ -602,6 +618,20 @@ interface NotebookResultsPanelProps {
 /** Pure-ish presentational results panel used by the dock widget. */
 export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.ReactElement {
     const [tab, setTab] = React.useState<NotebookResultsTab>('live');
+    const [compareMode, setCompareMode] = React.useState<ResultsCompareMode>('outputs');
+    const handledModeRequest = React.useRef<number | undefined>(undefined);
+    const referenceController = props.referenceController;
+    const [, bumpReferenceRender] = React.useReducer((value: number) => value + 1, 0);
+    React.useEffect(() => {
+        const unsubscribe = referenceController.subscribe(() => bumpReferenceRender());
+        return () => unsubscribe();
+    }, [referenceController]);
+    const referenceCalculationOptions = props.referenceCalculationOptions ?? [];
+    const referenceOptionsKey = referenceCalculationOptions.map((option) => calculationOptionKey(option)).join('|');
+    React.useEffect(() => {
+        referenceController.refreshAvailability();
+    }, [referenceController, referenceOptionsKey]);
+    const referenceSnapshot = referenceController.getSnapshot();
     const [selectedOutputKey, setSelectedOutputKey] = React.useState('');
     const [selectedPinId, setSelectedPinId] = React.useState('');
     const [displayModes, setDisplayModes] = React.useState<Record<string, 'chart' | 'table'>>({});
@@ -673,10 +703,24 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
     React.useLayoutEffect(() => {
         if (props.comparison) {
             setTab('compare');
+            setCompareMode('outputs');
             setBaselineKey(resultRefKey(props.comparison.baseline));
             setLatestKey(resultRefKey(props.comparison.latest));
         }
     }, [props.comparison]);
+
+    // Applied after the comparison effect so an explicit Reference request wins
+    // over an older applied Outputs comparison. The token selects the mode even
+    // on repeated invocations while the session state lives above tab content.
+    React.useLayoutEffect(() => {
+        const request = props.modeRequest;
+        if (!request || handledModeRequest.current === request.token) {
+            return;
+        }
+        handledModeRequest.current = request.token;
+        setTab('compare');
+        setCompareMode(request.mode);
+    }, [props.modeRequest]);
 
     React.useEffect(() => {
         if (props.pins.length > 0 && !props.pins.some((entry) => entry.pin.pinId === selectedPinId)) {
@@ -1110,7 +1154,37 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                     aria-labelledby={tabId('compare')}
                     className="nuke-notebook-results-panel"
                 >
-                    {props.compareItems.length < 2 ? (
+                    <div className="nuke-notebook-compare-mode-switch" role="tablist" aria-label="Compare mode">
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={compareMode === 'outputs'}
+                            className={`nuke-notebook-tab${compareMode === 'outputs' ? ' active' : ''}`}
+                            onClick={() => setCompareMode('outputs')}
+                        >
+                            Outputs
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={compareMode === 'reference'}
+                            className={`nuke-notebook-tab${compareMode === 'reference' ? ' active' : ''}`}
+                            onClick={() => setCompareMode('reference')}
+                        >
+                            Reference
+                        </button>
+                    </div>
+                    {compareMode === 'reference' ? (
+                        <div className="nuke-notebook-reference-panel" role="region" aria-label="Reference comparison">
+                            <ReferencePanel
+                                controller={referenceController}
+                                snapshot={referenceSnapshot}
+                                calculationOptions={referenceCalculationOptions}
+                                host={props.referenceHost}
+                                onNotice={props.onNotice}
+                            />
+                        </div>
+                    ) : props.compareItems.length < 2 ? (
                         <p className="nuke-notebook-empty-state">
                             Compare needs at least two pins or current outputs. Pin or display another result first.
                         </p>
@@ -1394,6 +1468,10 @@ export class NotebookResultsWidget extends ReactWidget {
     @inject(WorkspaceTrustService)
     protected readonly trustService: WorkspaceTrustService;
 
+    @inject(WorkspaceService)
+    @optional()
+    protected readonly workspaceService?: WorkspaceService;
+
     @inject(FileDialogService)
     protected readonly fileDialogService: FileDialogService;
 
@@ -1421,6 +1499,10 @@ export class NotebookResultsWidget extends ReactWidget {
     protected cellHandlesSignature = '';
     protected focusedOutputKey?: string;
     protected focusToken = 0;
+    protected modeRequest?: ResultsModeRequest;
+    protected modeRequestToken = 0;
+    protected workspaceEpoch = 0;
+    protected referenceController?: ReferenceSessionController;
     protected readonly pinProjectionCache = new Map<string, { pin: PinnedResult; trusted: boolean; projection: ResultOutputProjection }>();
 
     constructor() {
@@ -1452,6 +1534,19 @@ export class NotebookResultsWidget extends ReactWidget {
             this.toDispose.push(
                 this.trustService.onDidChangeWorkspaceTrust((trusted) => {
                     this.workspaceTrusted = trusted;
+                    if (!trusted) {
+                        this.referenceController?.invalidateTrust();
+                    }
+                    this.refreshFromActiveNotebook();
+                    this.update();
+                })
+            );
+        }
+        if (typeof this.workspaceService?.onWorkspaceChanged === 'function') {
+            this.toDispose.push(
+                this.workspaceService.onWorkspaceChanged(() => {
+                    this.workspaceEpoch += 1;
+                    this.referenceController?.resetWorkspace();
                     this.refreshFromActiveNotebook();
                     this.update();
                 })
@@ -1482,11 +1577,35 @@ export class NotebookResultsWidget extends ReactWidget {
             const trusted = (await this.trustService?.getWorkspaceTrust?.()) === true;
             if (trusted !== this.workspaceTrusted) {
                 this.workspaceTrusted = trusted;
+                if (!trusted) {
+                    this.referenceController?.invalidateTrust();
+                }
                 this.refreshFromActiveNotebook();
                 this.update();
             }
         } catch {
             // keep false
+        }
+    }
+
+    /** Widget-owned Reference controller so trust/workspace events invalidate synchronously before render. */
+    protected getReferenceController(): ReferenceSessionController {
+        if (!this.referenceController) {
+            this.referenceController = new ReferenceSessionController({
+                isWorkspaceTrusted: () => this.workspaceTrusted === true,
+                workspaceId: () => `workspace-${this.workspaceEpoch}`,
+                resolveCalculation: (selected, mapping) => this.resolveReferenceCalculation(selected, mapping),
+                onNotice: (message, kind) => this.notice(message, kind)
+            });
+        }
+        return this.referenceController;
+    }
+
+    protected referenceHost(): 'browser' | 'electron' {
+        try {
+            return typeof navigator !== 'undefined' && /Electron/i.test(navigator.userAgent) ? 'electron' : 'browser';
+        } catch {
+            return 'browser';
         }
     }
 
@@ -1641,7 +1760,36 @@ export class NotebookResultsWidget extends ReactWidget {
         }
     }
 
+    /**
+     * Select Compare → Reference with a fresh incrementing token so repeated
+     * invocations re-trigger the mode even when already visible. No notebook,
+     * output or pin is fabricated; trust/session gating lives in the panel.
+     */
+    requestReferenceComparison(): boolean {
+        if (this.isDisposed) {
+            return false;
+        }
+        this.modeRequestToken += 1;
+        this.modeRequest = Object.freeze({ mode: 'reference' as const, token: this.modeRequestToken });
+        this.update();
+        return !this.isDisposed;
+    }
+
+    /** Select Compare → Outputs for a new ordinary comparison request. */
+    requestOutputComparisonFocus(): boolean {
+        if (this.isDisposed) {
+            return false;
+        }
+        this.modeRequestToken += 1;
+        this.modeRequest = Object.freeze({ mode: 'outputs' as const, token: this.modeRequestToken });
+        this.update();
+        return !this.isDisposed;
+    }
+
     override dispose(): void {
+        this.modeRequest = undefined;
+        this.referenceController?.dispose();
+        this.referenceController = undefined;
         this.modelDisposables.dispose();
         this.cellDisposables.dispose();
         this.cellHandlesSignature = '';
@@ -1890,6 +2038,91 @@ export class NotebookResultsWidget extends ReactWidget {
         return views;
     }
 
+    /**
+     * Reference calculation options come only from visible pins plus live
+     * outputs of the still-selected main notebook. With no selected notebook,
+     * only CSV and frozen pins are offered; no active-document fallback.
+     */
+    protected referenceCalculationOptions(pins: readonly PinnedPinView[]): ReferenceCalculationOption[] {
+        const options: ReferenceCalculationOption[] = [];
+        for (const { pin, projection } of pins) {
+            options.push({
+                ref: { kind: 'pin', pinId: pin.pinId },
+                label: pin.label,
+                kind: 'pin',
+                projection,
+                ...(pin.runLabel ? { runLabel: pin.runLabel } : {}),
+                ...(pin.sourceCellLabel ? { sourceCellLabel: pin.sourceCellLabel } : {})
+            });
+        }
+        const selected = resolveSelectedNotebookWidget(this.shell as Parameters<typeof resolveSelectedNotebookWidget>[0]);
+        const selectedModel =
+            selected instanceof NotebookEditorWidget && this.isUsableEditor(selected) && this.isModelLive(selected.model)
+                ? selected.model
+                : undefined;
+        if (selectedModel && selectedModel === this.activeModel) {
+            for (const output of this.outputsForDisplay()) {
+                const runLabel = resultRunLabel(output);
+                options.push({
+                    ref: {
+                        kind: 'output',
+                        documentKey: output.documentKey,
+                        cellHandle: output.cellHandle,
+                        outputId: output.outputId,
+                        identity: output.identity
+                    },
+                    label: `${output.sourceLabel ? `${output.sourceLabel} · ` : ''}${outputLocation(output)} · ${runLabel}`,
+                    kind: 'output',
+                    projection: output.projection,
+                    runLabel,
+                    sourceCellLabel: output.cellLabel
+                });
+            }
+        }
+        return options;
+    }
+
+    protected resolveReferenceCalculation: ResolveCalculation = (selected, mapping) => {
+        if (selected.kind === 'output') {
+            const selectedWidget = resolveSelectedNotebookWidget(this.shell as Parameters<typeof resolveSelectedNotebookWidget>[0]);
+            const selectedModel =
+                selectedWidget instanceof NotebookEditorWidget &&
+                this.isUsableEditor(selectedWidget) &&
+                this.isModelLive(selectedWidget.model)
+                    ? selectedWidget.model
+                    : undefined;
+            if (!selectedModel) {
+                return {
+                    ok: false,
+                    issues: [
+                        {
+                            code: 'notebook-not-selected',
+                            role: 'calculation',
+                            message: 'Select the source notebook in the main area again, or choose another calculation source.'
+                        }
+                    ],
+                    omitted: 0
+                };
+            }
+            const documentKey = this.documentKeyForModel(selectedModel);
+            if (documentKey !== selected.documentKey || documentKey !== selected.identity.documentKey) {
+                return {
+                    ok: false,
+                    issues: [
+                        {
+                            code: 'stale-output',
+                            role: 'calculation',
+                            message:
+                                'The selected notebook changed or this output belongs to another notebook. Choose the calculation source again.'
+                        }
+                    ],
+                    omitted: 0
+                };
+            }
+        }
+        return this.resultsService.resolveReferenceCalculation(selected, mapping, { workspaceTrusted: this.workspaceTrusted });
+    };
+
     protected compareItems(pins: readonly PinnedPinView[]): CompareItemView[] {
         const items: CompareItemView[] = [];
         for (const { pin } of pins) {
@@ -1955,6 +2188,10 @@ export class NotebookResultsWidget extends ReactWidget {
             <NotebookResultsPanel
                 {...(activeLabel ? { activeNotebookLabel: activeLabel } : {})}
                 {...(this.focusedOutputKey ? { focusedOutputKey: this.focusedOutputKey, focusToken: this.focusToken } : {})}
+                {...(this.modeRequest ? { modeRequest: this.modeRequest } : {})}
+                referenceCalculationOptions={this.referenceCalculationOptions(pins)}
+                referenceController={this.getReferenceController()}
+                referenceHost={this.referenceHost()}
                 outputs={this.outputsForDisplay()}
                 pins={pins}
                 compareItems={compareItems}

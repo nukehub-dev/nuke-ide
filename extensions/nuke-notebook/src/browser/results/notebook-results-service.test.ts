@@ -834,3 +834,411 @@ describe('NotebookResultsService model lifecycle', () => {
         expect(service.getActiveOutputs()).toEqual([]);
     });
 });
+
+describe('NotebookResultsService reference calculation resolver', () => {
+    function tableOutput(outputId: string, fields: string[], rows: Array<Record<string, unknown>>): FakeOutput {
+        return {
+            outputId,
+            outputs: [
+                textItem(
+                    'application/vnd.dataresource+json',
+                    JSON.stringify({
+                        schema: { fields: fields.map((name) => ({ name, type: 'number' })) },
+                        data: rows
+                    })
+                )
+            ]
+        };
+    }
+
+    it('resolves a complete single numeric chart trace with suggestions and rejects ambiguity', () => {
+        const single = makeModel([
+            makeCell(1, [
+                {
+                    outputId: 'single',
+                    outputs: [
+                        textItem(
+                            'application/vnd.plotly.v1+json',
+                            JSON.stringify({
+                                data: [{ name: 'Run', mode: 'lines+markers', x: [0, 1, 2], y: [3, 1, -3] }],
+                                layout: {
+                                    title: { text: 'Flux profile' },
+                                    xaxis: { title: { text: 'Distance [cm]' } },
+                                    yaxis: { title: { text: 'Scalar flux [n/cm2-s]' } }
+                                }
+                            })
+                        )
+                    ]
+                }
+            ])
+        ]);
+        const { service } = makeService();
+        const [record] = service.setActiveNotebook(single as any);
+        const resolved = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: record.documentKey,
+                cellHandle: record.cellHandle,
+                outputId: record.outputId,
+                identity: record.identity
+            },
+            { kind: 'single-chart' }
+        );
+        expect(resolved.ok).toBe(true);
+        if (resolved.ok) {
+            expect(resolved.value.x).toEqual([0, 1, 2]);
+            expect(resolved.value.y).toEqual([3, 1, -3]);
+            expect(resolved.value.hints.unit).toBe('n/cm2-s');
+            expect(resolved.value.label).toContain('Cell 1');
+            expect(resolved.value.run).toBe('Run 2');
+        }
+
+        const multi = makeModel([
+            makeCell(1, [
+                {
+                    outputId: 'multi',
+                    outputs: [
+                        textItem(
+                            'application/vnd.plotly.v1+json',
+                            JSON.stringify({
+                                data: [
+                                    { type: 'scatter', mode: 'lines', x: [0, 1], y: [1, 2] },
+                                    { type: 'scatter', mode: 'lines', x: [0, 1], y: [3, 4] }
+                                ],
+                                layout: {}
+                            })
+                        )
+                    ]
+                }
+            ])
+        ]);
+        const [multiRecord] = service.setActiveNotebook(multi as any);
+        const refused = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: multiRecord.documentKey,
+                cellHandle: multiRecord.cellHandle,
+                outputId: multiRecord.outputId,
+                identity: multiRecord.identity
+            },
+            { kind: 'single-chart' }
+        );
+        expect(refused.ok).toBe(false);
+        if (!refused.ok) {
+            expect(refused.issues[0].code).toBe('ambiguous-traces');
+        }
+    });
+
+    it('rejects stale same-id outputs, shortened tables and precision-limited uncertainty columns', () => {
+        const output = tableOutput(
+            'tbl',
+            ['x', 'y', 'u'],
+            [
+                { x: 0, y: 3, u: 0.1 },
+                { x: 1, y: 1, u: 0.05 }
+            ]
+        );
+        const model = makeModel([makeCell(1, [output])]);
+        const { service } = makeService();
+        const [record] = service.setActiveNotebook(model as any);
+        const ref = {
+            kind: 'output' as const,
+            documentKey: record.documentKey,
+            cellHandle: record.cellHandle,
+            outputId: record.outputId,
+            identity: record.identity
+        };
+        const ok = service.resolveReferenceCalculation(ref, { kind: 'table', xId: 'x', yId: 'y', uId: 'u' });
+        expect(ok.ok).toBe(true);
+        if (ok.ok) {
+            expect(ok.value.x).toEqual([0, 1]);
+            expect(ok.value.y).toEqual([3, 1]);
+            expect(ok.value.u).toEqual([0.1, 0.05]);
+        }
+
+        // Same output id with changed payload becomes a new identity; the old strict ref is stale.
+        output.outputs = [
+            textItem(
+                'application/vnd.dataresource+json',
+                JSON.stringify({
+                    schema: { fields: ['x', 'y', 'u'].map((name) => ({ name, type: 'number' })) },
+                    data: [
+                        { x: 0, y: 4, u: 0.1 },
+                        { x: 1, y: 2, u: 0.05 }
+                    ]
+                })
+            )
+        ];
+        const [fresh] = service.setActiveNotebook(model as any);
+        expect(fresh.identity.payloadRevision).not.toBe(record.identity.payloadRevision);
+        const stale = service.resolveReferenceCalculation(ref, { kind: 'table', xId: 'x', yId: 'y', uId: 'u' });
+        expect(stale.ok).toBe(false);
+        if (!stale.ok) {
+            expect(stale.issues[0].code).toBe('stale-output');
+        }
+
+        const truncated = makeModel([
+            makeCell(1, [
+                tableOutput(
+                    'trunc',
+                    ['x', 'y'],
+                    Array.from({ length: 201 }, (_, index) => ({ x: index, y: index + 1 }))
+                )
+            ])
+        ]);
+        const [truncRecord] = service.setActiveNotebook(truncated as any);
+        const truncResult = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: truncRecord.documentKey,
+                cellHandle: truncRecord.cellHandle,
+                outputId: truncRecord.outputId,
+                identity: truncRecord.identity
+            },
+            { kind: 'table', xId: 'x', yId: 'y' }
+        );
+        expect(truncResult.ok).toBe(false);
+        if (!truncResult.ok) {
+            expect(truncResult.issues[0].code).toBe('truncated-table');
+        }
+
+        const unsafeU = makeModel([
+            makeCell(1, [
+                tableOutput(
+                    'unsafe-u',
+                    ['x', 'y', 'u'],
+                    [
+                        { x: 0, y: 1, u: 0.1 },
+                        { x: 1, y: 2, u: 2 ** 54 }
+                    ]
+                )
+            ])
+        ]);
+        const [unsafeRecord] = service.setActiveNotebook(unsafeU as any);
+        const unsafeResult = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: unsafeRecord.documentKey,
+                cellHandle: unsafeRecord.cellHandle,
+                outputId: unsafeRecord.outputId,
+                identity: unsafeRecord.identity
+            },
+            { kind: 'table', xId: 'x', yId: 'y', uId: 'u' }
+        );
+        expect(unsafeResult.ok).toBe(false);
+        if (!unsafeResult.ok) {
+            expect(unsafeResult.issues[0].code).toBe('precision-limited');
+        }
+    });
+
+    it('keeps frozen pins resolvable after the source notebook closes and fails closed untrusted', () => {
+        const model = makeModel([
+            makeCell(1, [
+                tableOutput(
+                    'pin-tbl',
+                    ['x', 'y'],
+                    [
+                        { x: 0, y: 3 },
+                        { x: 1, y: 1 }
+                    ]
+                )
+            ])
+        ]);
+        const { service } = makeService();
+        const [record] = service.setActiveNotebook(model as any);
+        const pinned = service.pinOutput(record, { label: 'Frozen run' });
+        expect(pinned.ok).toBe(true);
+        if (!pinned.ok) return;
+        service.handleModelRemoved(model as any);
+        const resolved = service.resolveReferenceCalculation(
+            { kind: 'pin', pinId: pinned.pin.pinId },
+            { kind: 'table', xId: 'x', yId: 'y' }
+        );
+        expect(resolved.ok).toBe(true);
+        if (resolved.ok) {
+            expect(resolved.value.label).toBe('Frozen run');
+            expect(resolved.value.y).toEqual([3, 1]);
+            expect(resolved.value.run.length).toBeGreaterThan(0);
+        }
+        const untrusted = service.resolveReferenceCalculation(
+            { kind: 'pin', pinId: pinned.pin.pinId },
+            { kind: 'table', xId: 'x', yId: 'y' },
+            { workspaceTrusted: false }
+        );
+        expect(untrusted.ok).toBe(false);
+        if (!untrusted.ok) {
+            expect(untrusted.issues[0].code).toBe('workspace-untrusted');
+        }
+    });
+});
+
+describe('NotebookResultsService reference constraints', () => {
+    it('locks explicit structured sampling metadata as a constraint instead of an editable hint', () => {
+        const model = makeModel([
+            makeCell(1, [
+                plotlyOutput('sampled', [3, 1, -3], {
+                    metadata: { sampling: 'point', units: 'V', quantity: 'Signal' }
+                })
+            ])
+        ]);
+        const { service } = makeService();
+        const [record] = service.setActiveNotebook(model as any);
+        const resolved = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: record.documentKey,
+                cellHandle: record.cellHandle,
+                outputId: record.outputId,
+                identity: record.identity
+            },
+            { kind: 'single-chart' }
+        );
+        // Existing helper x order [1,2,0] is non-increasing; use a sorted chart for the successful path.
+        void resolved;
+        const sorted = makeModel([
+            makeCell(1, [
+                {
+                    outputId: 'sorted',
+                    outputs: [
+                        textItem(
+                            'application/vnd.plotly.v1+json',
+                            JSON.stringify({
+                                data: [{ name: 'Run', mode: 'lines', x: [0, 1, 2], y: [3, 1, -3] }],
+                                layout: { xaxis: { title: { text: 'Time [s]' } }, yaxis: { title: { text: 'Signal [V]' } } }
+                            })
+                        )
+                    ],
+                    metadata: { sampling: 'point', units: 'V', quantity: 'Signal' }
+                }
+            ])
+        ]);
+        const [sortedRecord] = service.setActiveNotebook(sorted as any);
+        const ok = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: sortedRecord.documentKey,
+                cellHandle: sortedRecord.cellHandle,
+                outputId: sortedRecord.outputId,
+                identity: sortedRecord.identity
+            },
+            { kind: 'single-chart' }
+        );
+        expect(ok.ok).toBe(true);
+        if (ok.ok) {
+            expect(ok.value.constraints).toMatchObject({ sampling: 'point', unit: 'V', quantity: 'Signal' });
+            expect(ok.value.hints.sampling).toBeUndefined();
+        }
+    });
+});
+
+describe('NotebookResultsService reference unsafe-number gate', () => {
+    it('rejects unsafe integer magnitudes in chart calculation sources', () => {
+        const model = makeModel([
+            makeCell(1, [
+                {
+                    outputId: 'unsafe-chart',
+                    outputs: [
+                        textItem(
+                            'application/vnd.plotly.v1+json',
+                            JSON.stringify({
+                                data: [{ name: 'Run', mode: 'lines', x: [0, 1, 2], y: [0, 1e16, 2] }],
+                                layout: { xaxis: { title: { text: 'Time [s]' } }, yaxis: { title: { text: 'Signal [V]' } } }
+                            })
+                        )
+                    ]
+                }
+            ])
+        ]);
+        const { service } = makeService();
+        const [record] = service.setActiveNotebook(model as any);
+        const result = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: record.documentKey,
+                cellHandle: record.cellHandle,
+                outputId: record.outputId,
+                identity: record.identity
+            },
+            { kind: 'single-chart' }
+        );
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.issues[0].code).toBe('unsupported-projection');
+            expect(result.issues[0].message).toMatch(/complete numeric series/i);
+        }
+    });
+});
+
+describe('NotebookResultsService reference scientific metadata constraints', () => {
+    const sortedChart = (metadata: Record<string, unknown>) => ({
+        outputId: 'sorted-metadata',
+        outputs: [
+            textItem(
+                'application/vnd.plotly.v1+json',
+                JSON.stringify({
+                    data: [{ name: 'Run', mode: 'lines', x: [0, 1, 2], y: [3, 1, -3] }],
+                    layout: { xaxis: { title: { text: 'Time [s]' } }, yaxis: { title: { text: 'Heat flux [W/m2]' } } }
+                })
+            )
+        ],
+        metadata
+    });
+
+    it('locks explicit spectral declaration and supported uncertainty type metadata', () => {
+        const model = makeModel([
+            makeCell(1, [
+                sortedChart({
+                    sampling: 'point',
+                    spectral: 'non-spectral',
+                    uncertaintyMeaning: 'absolute-standard',
+                    quantity: 'Heat flux',
+                    units: 'W/m2'
+                })
+            ])
+        ]);
+        const { service } = makeService();
+        const [record] = service.setActiveNotebook(model as any);
+        const result = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: record.documentKey,
+                cellHandle: record.cellHandle,
+                outputId: record.outputId,
+                identity: record.identity
+            },
+            { kind: 'single-chart' }
+        );
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+            expect(result.value.constraints).toMatchObject({
+                sampling: 'point',
+                spectral: 'non-spectral',
+                uncertaintyMeaning: 'absolute-standard',
+                quantity: 'Heat flux',
+                unit: 'W/m2'
+            });
+            expect(result.value.hints.spectral).toBeUndefined();
+            expect(result.value.hints.uncertaintyMeaning).toBeUndefined();
+        }
+    });
+
+    it('rejects explicit notebook metadata that declares binned sampling on a point source', () => {
+        const model = makeModel([makeCell(1, [sortedChart({ sampling: 'bin-integral', spectral: 'non-spectral' })])]);
+        const { service } = makeService();
+        const [record] = service.setActiveNotebook(model as any);
+        const result = service.resolveReferenceCalculation(
+            {
+                kind: 'output',
+                documentKey: record.documentKey,
+                cellHandle: record.cellHandle,
+                outputId: record.outputId,
+                identity: record.identity
+            },
+            { kind: 'single-chart' }
+        );
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.issues[0].code).toBe('grid-sampling-incompatible');
+        }
+    });
+});

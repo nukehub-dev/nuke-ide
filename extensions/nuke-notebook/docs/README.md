@@ -5,14 +5,14 @@ Native scientific notebooks in NukeIDE. Nuke Notebook uses the existing **Jupyte
 ## Guides
 
 - [Notebooks](user/notebooks.md) — Workbench interface, creating and opening notebooks, selecting an environment, running cells, saving and keyboard shortcuts.
-- [Scientific results](user/results.md) — outline navigation, images, Plotly figures, animated outputs, portable 3D meshes, tables, widgets, pins and comparisons.
+- [Scientific results](user/results.md) — outline navigation, images, Plotly figures, animated outputs, portable 3D meshes, tables, widgets, pins, output comparisons and reference data comparison.
 - [Analysis recipes](user/analysis-recipes.md) — Analyze in Notebook handoffs for OpenMC, CAD, FESTIM, OpenFOAM and Visualizer.
 - [Compatibility and trust](user/compatibility.md) — Classic fallback, native execution and plugin inventory, personal plugin handling, standard Jupyter interoperability, external JupyterLab fallback and passive-output safety.
 - [Plugin inventory](dev/plugin-inventory.md) — single built-in plugin inventory, isolated download verification, per-launch staging, packaged runtime validation and minimal builds.
 - [Native controller](dev/native-controller.md) — Theia kernel adapter, execution queue and document identity.
 - [Runtime](dev/runtime.md) — Python helper framing, target execution, lifecycle and cleanup.
 - [Files and trust](dev/files-and-trust.md) — standard nbformat contract, reliable saves and passive output policy.
-- [Results and analysis](dev/results-and-analysis.md) — results dock, pins, comparisons, artifact handoff and analysis recipes.
+- [Results and analysis](dev/results-and-analysis.md) — results dock, pins, comparisons, reference comparison, artifact handoff and analysis recipes.
 
 ## Quick start
 

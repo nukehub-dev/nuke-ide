@@ -287,3 +287,59 @@ describe('NotebookResultsWidget lifecycle', () => {
         expect(listenerCount(outputEmitter as Emitter<unknown>)).toBe(1);
     });
 });
+
+describe('NotebookResultsWidget mode requests', () => {
+    it('selects Reference and Outputs with fresh tokens, including repeat requests', () => {
+        const widget = createWidgetHarness();
+        expect(widget.requestReferenceComparison()).toBe(true);
+        expect(widget.modeRequest).toEqual({ mode: 'reference', token: 1 });
+        expect(widget.requestReferenceComparison()).toBe(true);
+        expect(widget.modeRequest).toEqual({ mode: 'reference', token: 2 });
+        expect(widget.requestOutputComparisonFocus()).toBe(true);
+        expect(widget.modeRequest).toEqual({ mode: 'outputs', token: 3 });
+        expect(widget.update).toHaveBeenCalledTimes(3);
+        widget.dispose();
+        expect(widget.modeRequest).toBeUndefined();
+        expect(widget.requestReferenceComparison()).toBe(false);
+        expect(widget.requestOutputComparisonFocus()).toBe(false);
+    });
+});
+
+describe('NotebookResultsWidget reference controller lifetime', () => {
+    it('invalidates Reference synchronously on trust loss/workspace change and disposes with the widget', () => {
+        const widget = createWidgetHarness();
+        let trustListener: ((trusted: boolean) => void) | undefined;
+        let workspaceListener: (() => void) | undefined;
+        widget.resultsService.onDidChange = vi.fn(() => ({ dispose: () => undefined }));
+        widget.resultsService.onDidChangeComparison = vi.fn(() => ({ dispose: () => undefined }));
+        widget.resultsService.onDidRequestOutputFocus = vi.fn(() => ({ dispose: () => undefined }));
+        widget.trustService = {
+            currentWorkspaceTrust: true,
+            getWorkspaceTrust: async () => true,
+            onDidChangeWorkspaceTrust: (listener: (trusted: boolean) => void) => {
+                trustListener = listener;
+                return { dispose: () => undefined };
+            }
+        };
+        widget.workspaceService = {
+            onWorkspaceChanged: (listener: () => void) => {
+                workspaceListener = listener;
+                return { dispose: () => undefined };
+            }
+        };
+        widget.shell = { currentWidget: undefined };
+        widget.init();
+        const controller = widget.getReferenceController();
+        const invalidate = vi.spyOn(controller, 'invalidateTrust');
+        const reset = vi.spyOn(controller, 'resetWorkspace');
+        trustListener!(false);
+        expect(invalidate).toHaveBeenCalledTimes(1);
+        expect(widget.workspaceTrusted).toBe(false);
+        workspaceListener!();
+        expect(reset).toHaveBeenCalledTimes(1);
+        expect(widget.workspaceEpoch).toBe(1);
+        widget.dispose();
+        expect(controller.isDisposed()).toBe(true);
+        expect(widget.referenceController).toBeUndefined();
+    });
+});

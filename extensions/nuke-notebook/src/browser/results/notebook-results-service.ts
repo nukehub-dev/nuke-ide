@@ -61,6 +61,15 @@ import { extractCopyTextFromBundle } from './notebook-copy-text';
 import type { CopyTextResult } from './notebook-copy-text';
 export { extractCopyTextFromBundle } from './notebook-copy-text';
 export type { CopyTextResult } from './notebook-copy-text';
+import {
+    REFERENCE_CSV_LIMITS,
+    SAMPLING_OPTIONS,
+    SPECTRAL_DECLARATION_OPTIONS,
+    UNCERTAINTY_TYPE_OPTIONS,
+    isSamplingCompatibleWithGrid
+} from './reference/reference-types';
+import type { Meaning, NotebookMapping, Outcome, ResolvedCalculation, SelectedRef } from './reference/reference-types';
+import { isUnsafeReferenceNumber } from './reference/reference-metadata';
 import { ResultPinStore, checkSeriesCompatibility, computeRelativeDifference, computeSignedDifference } from './notebook-results-pins';
 import type {
     PinnedResult,
@@ -1272,6 +1281,157 @@ export function extractSeriesFromProjection(
     return { ok: false, reason: `Output projection is ${projection.kind}; no numeric series is available.` };
 }
 
+function referenceFailure(code: string, message: string): Outcome<never> {
+    return { ok: false, issues: [{ code, message, role: 'calculation' }], omitted: 0 };
+}
+
+function referenceResolvedArraysComplete(values: readonly unknown[]): values is readonly number[] {
+    return values.every((value) => typeof value === 'number' && Number.isFinite(value));
+}
+
+function referenceStrictlyIncreasing(values: readonly number[]): boolean {
+    for (let index = 1; index < values.length; index += 1) {
+        if (!(values[index] > values[index - 1])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Explicit structured source metadata only; title/column guesses are never locked here. */
+function explicitReferenceConstraints(metadata: Record<string, unknown> | undefined): Partial<Meaning> {
+    if (!metadata) {
+        return {};
+    }
+    const constraints: {
+        quantity?: string;
+        unit?: string;
+        coordinate?: string;
+        coordinateUnit?: string;
+        sampling?: Meaning['sampling'];
+        normalization?: string;
+        region?: string;
+        state?: string;
+        particle?: string;
+        score?: string;
+        spectral?: Meaning['spectral'];
+        uncertaintyMeaning?: Meaning['uncertaintyMeaning'];
+    } = {};
+    const read = (value: unknown): string | undefined => {
+        if (typeof value !== 'string') {
+            return undefined;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 && trimmed.length <= RESULTS_LIMITS.maxMetadataStringLength ? trimmed : undefined;
+    };
+    const quantity = read(metadata.quantity);
+    if (quantity !== undefined) constraints.quantity = quantity;
+    const unit = read(metadata.units) ?? read(metadata.unit);
+    if (unit !== undefined) constraints.unit = unit;
+    const coordinate = read(metadata.coordinate);
+    if (coordinate !== undefined) constraints.coordinate = coordinate;
+    const coordinateUnit = read(metadata.coordinateUnit);
+    if (coordinateUnit !== undefined) constraints.coordinateUnit = coordinateUnit;
+    const sampling = read(metadata.sampling);
+    if (sampling !== undefined && (SAMPLING_OPTIONS as readonly string[]).includes(sampling)) {
+        constraints.sampling = sampling as Meaning['sampling'];
+    }
+    const normalization = read(metadata.normalization);
+    if (normalization !== undefined) constraints.normalization = normalization;
+    const region = read(metadata.region);
+    if (region !== undefined) constraints.region = region;
+    const state = read(metadata.state);
+    if (state !== undefined) constraints.state = state;
+    const particle = read(metadata.particle);
+    if (particle !== undefined) constraints.particle = particle;
+    const score = read(metadata.score);
+    if (score !== undefined) constraints.score = score;
+    if (typeof metadata.spectral === 'boolean') {
+        constraints.spectral = metadata.spectral ? 'spectral' : 'non-spectral';
+    } else {
+        const spectral = read(metadata.spectral);
+        if (spectral !== undefined && (SPECTRAL_DECLARATION_OPTIONS as readonly string[]).includes(spectral)) {
+            constraints.spectral = spectral as Meaning['spectral'];
+        }
+    }
+    const uncertaintyMeaning = read(metadata.uncertaintyMeaning) ?? read(metadata.uncertaintyType);
+    if (uncertaintyMeaning !== undefined && (UNCERTAINTY_TYPE_OPTIONS as readonly string[]).includes(uncertaintyMeaning)) {
+        constraints.uncertaintyMeaning = uncertaintyMeaning as Meaning['uncertaintyMeaning'];
+    }
+    return constraints;
+}
+
+function referenceHintsFromAxes(axes: { readonly x?: string; readonly y?: string } | undefined): Partial<Meaning> {
+    const hints: {
+        quantity?: string;
+        unit?: string;
+        coordinate?: string;
+        coordinateUnit?: string;
+    } = {};
+    if (axes?.x) {
+        const parsed = parseTitleHints(axes.x);
+        if (parsed.label !== undefined) hints.coordinate = parsed.label;
+        if (parsed.units !== undefined) hints.coordinateUnit = parsed.units;
+    }
+    if (axes?.y) {
+        const parsed = parseTitleHints(axes.y);
+        if (parsed.label !== undefined) hints.quantity = parsed.label;
+        if (parsed.units !== undefined) hints.unit = parsed.units;
+    }
+    return hints;
+}
+
+function referenceHintsFromOutput(
+    projection: ResultOutputProjection,
+    metadata: Record<string, unknown> | undefined,
+    selectedXLabel?: string,
+    selectedYLabel?: string,
+    extraHints?: OutputHints
+): Partial<Meaning> {
+    const inferred = inferOutputHints(projection, metadata);
+    const hints: {
+        quantity?: string;
+        unit?: string;
+        coordinate?: string;
+        coordinateUnit?: string;
+        normalization?: string;
+        region?: string;
+        score?: string;
+    } = {};
+    const apply = (source: OutputHints): void => {
+        if (source.quantity) hints.quantity = source.quantity;
+        if (source.units) hints.unit = source.units;
+        if (source.normalization) hints.normalization = source.normalization;
+        if (source.region) hints.region = source.region;
+        if (source.score) hints.score = source.score;
+        const axes = referenceHintsFromAxes(source.axes);
+        if (axes.coordinate) hints.coordinate = axes.coordinate;
+        if (axes.coordinateUnit) hints.coordinateUnit = axes.coordinateUnit;
+        if (axes.quantity) hints.quantity = axes.quantity;
+        if (axes.unit) hints.unit = axes.unit;
+    };
+    apply(inferred);
+    const fromAxes = referenceHintsFromAxes(inferred.axes);
+    if (fromAxes.coordinate && !hints.coordinate) hints.coordinate = fromAxes.coordinate;
+    if (fromAxes.coordinateUnit && !hints.coordinateUnit) hints.coordinateUnit = fromAxes.coordinateUnit;
+    if (fromAxes.quantity && !hints.quantity) hints.quantity = fromAxes.quantity;
+    if (fromAxes.unit && !hints.unit) hints.unit = fromAxes.unit;
+    if (extraHints) {
+        apply(extraHints);
+    }
+    if (selectedXLabel) {
+        const parsed = parseTitleHints(selectedXLabel);
+        if (parsed.label && !hints.coordinate) hints.coordinate = parsed.label;
+        if (parsed.units && !hints.coordinateUnit) hints.coordinateUnit = parsed.units;
+    }
+    if (selectedYLabel) {
+        const parsed = parseTitleHints(selectedYLabel);
+        if (parsed.label && !hints.quantity) hints.quantity = parsed.label;
+        if (parsed.units && !hints.unit) hints.unit = parsed.units;
+    }
+    return hints;
+}
+
 export function extractCopyTextFromProjection(projection: ResultOutputProjection): string | undefined {
     switch (projection.kind) {
         case 'text':
@@ -2130,6 +2290,284 @@ export class NotebookResultsService implements Disposable {
             aligned,
             signed,
             relative
+        };
+    }
+
+    /**
+     * Strictly resolve a Reference-mode calculation source from a full live
+     * output identity or immutable pin ID. Never falls back to another trace or
+     * a truncated projection; unsupported or stale selections fail closed.
+     */
+    resolveReferenceCalculation(
+        selected: SelectedRef,
+        mapping: NotebookMapping,
+        options: { workspaceTrusted?: boolean } = {}
+    ): Outcome<ResolvedCalculation> {
+        const workspaceTrusted = options.workspaceTrusted ?? this.getWorkspaceTrusted();
+        if (!workspaceTrusted) {
+            return referenceFailure('workspace-untrusted', 'Reference comparison needs a trusted workspace.');
+        }
+        if (selected.kind === 'output' && !selected.identity) {
+            return referenceFailure('missing-identity', 'This output changed. Choose it again.');
+        }
+        const item = this.resolveComparableItem(selected, { workspaceTrusted });
+        if (!item) {
+            return referenceFailure(
+                selected.kind === 'pin' ? 'missing-pin' : 'stale-output',
+                selected.kind === 'pin' ? 'The selected pin is no longer available.' : 'This output changed. Choose it again.'
+            );
+        }
+        const bundle = canonicalBundleFromData(item.data, item.mime);
+        const projection = projectOutputBundle(bundle, { workspaceTrusted });
+        const metadata = isPlainObject(bundle.metadata) ? bundle.metadata : undefined;
+        let label: string;
+        let run: string;
+        if (selected.kind === 'pin') {
+            const pin = this.pinStore.get(selected.pinId);
+            if (!pin) {
+                return referenceFailure('missing-pin', 'The selected pin is no longer available.');
+            }
+            label = pin.label;
+            run = pin.runLabel ?? 'Saved';
+        } else {
+            const record = this.resolveCurrentOutput(selected.identity, { workspaceTrusted });
+            if (!record) {
+                return referenceFailure('stale-output', 'This output changed. Choose it again.');
+            }
+            label = `${record.sourceLabel ? `${record.sourceLabel} · ` : ''}${outputLocation(record)}`;
+            run = resultRunLabel(record);
+        }
+        const constraints = explicitReferenceConstraints(metadata);
+        if (constraints.sampling && !isSamplingCompatibleWithGrid(constraints.sampling, 'points')) {
+            return referenceFailure(
+                'grid-sampling-incompatible',
+                `Source metadata declares ${constraints.sampling} sampling, which requires bin boundaries; notebook calculation sources use a point grid. Choose a local CSV with explicit bin columns for binned sampling.`
+            );
+        }
+        const applyConstraints = (hints: Partial<Meaning>): { hints: Partial<Meaning>; constraints: Partial<Meaning> } => {
+            const merged: Record<string, unknown> = { ...hints };
+            for (const [key, value] of Object.entries(constraints)) {
+                if (value !== undefined) {
+                    merged[key] = value;
+                }
+            }
+            const constrainedKeys = new Set(Object.keys(constraints).filter((key) => constraints[key as keyof Meaning] !== undefined));
+            const editable: Record<string, unknown> = {};
+            for (const [key, value] of Object.entries(hints)) {
+                if (value !== undefined && !constrainedKeys.has(key)) {
+                    editable[key] = value;
+                }
+            }
+            return {
+                hints: editable as Partial<Meaning>,
+                constraints: Object.keys(constraints).length > 0 ? constraints : {}
+            };
+        };
+        if (mapping.kind === 'single-chart') {
+            if (projection.kind !== 'chart') {
+                if (projection.kind === 'plotly') {
+                    return referenceFailure(
+                        'unsupported-plotly',
+                        'This Plotly figure cannot be projected to one complete numeric series. Choose a full table or CSV with explicit x/y columns.'
+                    );
+                }
+                if (projection.kind === 'placeholder') {
+                    return referenceFailure(
+                        'unsupported-projection',
+                        `This result cannot provide a complete numeric series (${projection.message}). Choose a full table or CSV with explicit x/y columns.`
+                    );
+                }
+                return referenceFailure(
+                    'unsupported-projection',
+                    `This ${projection.kind} result is not a single numeric series. Choose a full table or CSV with explicit x/y columns.`
+                );
+            }
+            const chart = projection.chart;
+            if (projection.outputLimited || projection.displayTruncated || chart.shortened) {
+                return referenceFailure(
+                    'incomplete-chart',
+                    'This chart was shortened or limited. Reference comparison needs the complete numeric series; choose a full table or CSV.'
+                );
+            }
+            if (chart.heatmap && chart.traces.length === 0) {
+                return referenceFailure('unsupported-heatmap', 'A heatmap does not provide a single numeric point series.');
+            }
+            if (chart.traces.length === 0) {
+                return referenceFailure('missing-series', 'This chart has no numeric trace to use.');
+            }
+            if (chart.traces.length !== 1) {
+                return referenceFailure(
+                    'ambiguous-traces',
+                    `This chart has ${chart.traces.length} traces. Reference comparison needs a single numeric trace; choose a full table or CSV with explicit x/y columns.`
+                );
+            }
+            const trace = chart.traces[0];
+            if (!trace.numericX) {
+                return referenceFailure(
+                    'non-numeric-x',
+                    'This chart x axis is not numeric. Choose a full table or CSV with explicit x/y columns.'
+                );
+            }
+            if (trace.x.length === 0 || trace.y.length === 0) {
+                return referenceFailure('empty-series', 'This chart trace has no samples.');
+            }
+            if (trace.x.length !== trace.y.length) {
+                return referenceFailure('series-length', 'This chart trace x and y lengths differ; the series is incomplete.');
+            }
+            if (trace.x.length > REFERENCE_CSV_LIMITS.maxRecords) {
+                return referenceFailure(
+                    'row-limit',
+                    `Reference comparison supports up to ${REFERENCE_CSV_LIMITS.maxRecords} rows per series.`
+                );
+            }
+            if (!referenceResolvedArraysComplete(trace.x) || !referenceResolvedArraysComplete(trace.y)) {
+                return referenceFailure(
+                    'non-finite-values',
+                    'This chart trace contains missing or non-finite values. Choose a full table or CSV with explicit x/y columns.'
+                );
+            }
+            const x = trace.x as readonly number[];
+            const y = trace.y as readonly number[];
+            if (x.some(isUnsafeReferenceNumber) || y.some(isUnsafeReferenceNumber)) {
+                return referenceFailure(
+                    'unsafe-integer',
+                    "This chart trace contains integers outside JavaScript's exact safe integer range. Reference comparison requires exact numeric values in the safe range."
+                );
+            }
+            if (!referenceStrictlyIncreasing(x)) {
+                return referenceFailure('invalid-grid', 'Chart x coordinates must be finite and strictly increasing.');
+            }
+            const hintsAndConstraints = applyConstraints(referenceHintsFromOutput(projection, metadata, undefined, undefined, item.hints));
+            return {
+                ok: true,
+                value: {
+                    label,
+                    run,
+                    x: [...x],
+                    y: [...y],
+                    ...(Object.keys(hintsAndConstraints.hints).length > 0 ? { hints: hintsAndConstraints.hints } : { hints: {} }),
+                    ...(Object.keys(hintsAndConstraints.constraints).length > 0 ? { constraints: hintsAndConstraints.constraints } : {})
+                }
+            };
+        }
+        if (projection.kind !== 'table') {
+            if (projection.kind === 'placeholder') {
+                return referenceFailure(
+                    'unsupported-projection',
+                    `This result cannot provide a complete table (${projection.message}). Choose CSV with explicit x/y columns.`
+                );
+            }
+            return referenceFailure(
+                'unsupported-projection',
+                `This ${projection.kind} result has no table to map. Choose a full table or CSV with explicit x/y columns.`
+            );
+        }
+        const table = projection.table;
+        if (projection.outputLimited || projection.displayTruncated || table.truncated || table.totalRows > table.rows.length) {
+            return referenceFailure(
+                'truncated-table',
+                `This table was shortened (${table.rows.length} of ${table.totalRows} rows). Reference comparison needs the complete table, up to ${REFERENCE_CSV_LIMITS.maxRecords} rows.`
+            );
+        }
+        if (table.totalRows > REFERENCE_CSV_LIMITS.maxRecords) {
+            return referenceFailure('row-limit', `Reference comparison supports up to ${REFERENCE_CSV_LIMITS.maxRecords} rows per series.`);
+        }
+        if (table.rows.length === 0) {
+            return referenceFailure('empty-table', 'This table has no rows.');
+        }
+        if (!mapping.xId || !mapping.yId) {
+            return referenceFailure('missing-mapping', 'Choose explicit x and y columns for this table.');
+        }
+        if (mapping.xId === mapping.yId) {
+            return referenceFailure('duplicate-mapping', 'Choose different x and y columns.');
+        }
+        if (mapping.uId !== undefined && (mapping.uId === mapping.xId || mapping.uId === mapping.yId)) {
+            return referenceFailure('duplicate-mapping', 'Choose a different uncertainty column than x or y, or leave it unset.');
+        }
+        const xColumn = findTableColumn(table.columns, mapping.xId);
+        const yColumn = findTableColumn(table.columns, mapping.yId);
+        const uColumn = mapping.uId !== undefined ? findTableColumn(table.columns, mapping.uId) : undefined;
+        if (!xColumn || !yColumn || (mapping.uId !== undefined && !uColumn)) {
+            return referenceFailure('missing-column', 'The selected table columns no longer exist in this output.');
+        }
+        const checkColumn = (column: TableColumn): Outcome<TableColumn> => {
+            if (column.precisionLimited) {
+                return {
+                    ok: false,
+                    issues: [
+                        {
+                            code: 'precision-limited',
+                            role: 'calculation',
+                            message: `Column "${column.name}" contains rounded or unavailable numeric values. Choose a full table or CSV with exact numeric values.`
+                        }
+                    ],
+                    omitted: 0
+                };
+            }
+            if (column.numeric !== true) {
+                return {
+                    ok: false,
+                    issues: [
+                        {
+                            code: 'non-numeric-column',
+                            role: 'calculation',
+                            message: `Column "${column.name}" is not a complete numeric column.`
+                        }
+                    ],
+                    omitted: 0
+                };
+            }
+            return { ok: true, value: column };
+        };
+        for (const column of [xColumn, yColumn, ...(uColumn ? [uColumn] : [])]) {
+            const checked = checkColumn(column);
+            if (!checked.ok) {
+                return checked;
+            }
+        }
+        const x: number[] = [];
+        const y: number[] = [];
+        const u: number[] = [];
+        for (let rowIndex = 0; rowIndex < table.rows.length; rowIndex += 1) {
+            const row = table.rows[rowIndex];
+            const xValue = readTableCell(row, xColumn);
+            const yValue = readTableCell(row, yColumn);
+            if (typeof xValue !== 'number' || !Number.isFinite(xValue) || typeof yValue !== 'number' || !Number.isFinite(yValue)) {
+                return referenceFailure(
+                    'missing-values',
+                    `Table row ${rowIndex + 1} has a missing or non-finite selected value. Reference comparison needs complete numeric rows.`
+                );
+            }
+            x.push(xValue);
+            y.push(yValue);
+            if (uColumn) {
+                const uValue = readTableCell(row, uColumn);
+                if (typeof uValue !== 'number' || !Number.isFinite(uValue) || uValue < 0) {
+                    return referenceFailure(
+                        'invalid-uncertainty',
+                        `Table row ${rowIndex + 1} has invalid uncertainty. Supplied uncertainty must be a finite nonnegative absolute standard uncertainty in y units for every row.`
+                    );
+                }
+                u.push(uValue);
+            }
+        }
+        if (!referenceStrictlyIncreasing(x)) {
+            return referenceFailure('invalid-grid', 'Table x coordinates must be finite and strictly increasing.');
+        }
+        const hintsAndConstraints = applyConstraints(
+            referenceHintsFromOutput(projection, metadata, xColumn.name, yColumn.name, item.hints)
+        );
+        return {
+            ok: true,
+            value: {
+                label,
+                run,
+                x,
+                y,
+                ...(uColumn ? { u } : {}),
+                hints: hintsAndConstraints.hints,
+                ...(Object.keys(hintsAndConstraints.constraints).length > 0 ? { constraints: hintsAndConstraints.constraints } : {})
+            }
         };
     }
 

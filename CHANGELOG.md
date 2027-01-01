@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- nuke-notebook: Compare calculations with local CSV references using strict scientific metadata, residual/ratio metrics, supplied uncertainty, figures and aligned CSV exports.
 - nuke-visualizer: Explore symmetric VMEC equilibria with 3D angle shortcuts, equal-scale R–Z cuts and linked radial profile values.
 
 ### Changed

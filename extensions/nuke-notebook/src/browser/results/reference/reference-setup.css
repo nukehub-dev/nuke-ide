@@ -1,0 +1,514 @@
+/* Reference comparison setup and applied summary. Scoped to the dock panel. */
+
+.nuke-reference-setup {
+    --reference-border: var(--theia-panel-border, var(--theia-sideBarSectionHeader-border, transparent));
+    --reference-muted: var(--theia-descriptionForeground);
+    --reference-control-bg: var(--theia-input-background, var(--theia-editor-background));
+    --reference-control-fg: var(--theia-input-foreground, var(--theia-foreground));
+    --reference-control-border: var(--theia-input-border, var(--reference-border));
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1, 12px);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-setup *,
+.nuke-reference-setup *::before,
+.nuke-reference-setup *::after {
+    box-sizing: border-box;
+}
+
+.nuke-reference-setup-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-reference-title {
+    margin: 0;
+    font-size: 1.08em;
+    font-weight: 600;
+}
+
+.nuke-reference-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.nuke-reference-groups {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+    min-width: 0;
+}
+
+.nuke-reference-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--reference-border);
+    border-radius: 4px;
+    background: var(--theia-sideBar-background, transparent);
+}
+
+.nuke-reference-group h3 {
+    margin: 0;
+    font-size: 1em;
+    font-weight: 600;
+}
+
+.nuke-reference-subheading {
+    margin: 0 0 2px;
+    font-size: 0.95em;
+    font-weight: 600;
+}
+
+.nuke-reference-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.nuke-reference-field > label,
+.nuke-reference-field-label {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-setup input[type='text'],
+.nuke-reference-setup input[type='search'],
+.nuke-reference-setup select,
+.nuke-reference-setup textarea {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    padding: 3px 6px;
+    min-height: 26px;
+    border: 1px solid var(--reference-control-border);
+    border-radius: 2px;
+    background: var(--reference-control-bg);
+    color: var(--reference-control-fg);
+    font: inherit;
+}
+
+.nuke-reference-setup textarea {
+    min-height: 44px;
+    resize: vertical;
+}
+
+.nuke-reference-setup input[readonly],
+.nuke-reference-setup select:disabled,
+.nuke-reference-setup input:disabled,
+.nuke-reference-setup textarea:disabled {
+    opacity: 0.7;
+    cursor: default;
+}
+
+.nuke-reference-setup input:focus-visible,
+.nuke-reference-setup select:focus-visible,
+.nuke-reference-setup textarea:focus-visible,
+.nuke-reference-setup button:focus-visible,
+.nuke-reference-setup summary:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-reference-button,
+.nuke-reference-primary-button,
+.nuke-reference-link-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    padding: 4px 10px;
+    border: 1px solid var(--reference-control-border);
+    border-radius: 3px;
+    background: var(--theia-button-secondaryBackground, transparent);
+    color: var(--theia-button-secondaryForeground, var(--theia-foreground));
+    font: inherit;
+    cursor: pointer;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-primary-button {
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+    border-color: var(--theia-button-background);
+    font-weight: 600;
+}
+
+.nuke-reference-link-button {
+    min-height: 24px;
+    padding: 2px 6px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--theia-textLink-foreground, var(--theia-foreground));
+    text-decoration: underline;
+}
+
+.nuke-reference-button:hover:not(:disabled),
+.nuke-reference-link-button:hover:not(:disabled) {
+    background: var(--theia-toolbar-hoverBackground, var(--theia-list-hoverBackground));
+}
+
+.nuke-reference-primary-button:hover:not(:disabled) {
+    background: var(--theia-button-hoverBackground, var(--theia-button-background));
+}
+
+.nuke-reference-button:disabled,
+.nuke-reference-primary-button:disabled,
+.nuke-reference-link-button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.nuke-reference-file-input {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    border: 0;
+    white-space: nowrap;
+}
+
+.nuke-reference-chooser-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    min-width: 0;
+}
+
+.nuke-reference-pending {
+    color: var(--reference-muted);
+    font-style: italic;
+}
+
+.nuke-reference-source-block,
+.nuke-reference-source-summary,
+.nuke-reference-mapping,
+.nuke-reference-calculation-mapping,
+.nuke-reference-meaning,
+.nuke-reference-provenance,
+.nuke-reference-applied,
+.nuke-reference-actions,
+.nuke-reference-review-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-reference-source-label-text,
+.nuke-reference-wrap {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    min-width: 0;
+}
+
+.nuke-reference-source-label-display,
+.nuke-reference-digest-line,
+.nuke-reference-comment-count,
+.nuke-reference-collision-note,
+.nuke-reference-frozen-note,
+.nuke-reference-divergence,
+.nuke-reference-pending-note,
+.nuke-reference-status {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-collision-note,
+.nuke-reference-warning {
+    color: var(--theia-editorWarning-foreground, var(--theia-warningForeground, #b58900));
+}
+
+.nuke-reference-error {
+    margin: 0;
+    padding-inline-start: 5px;
+    border-inline-start: 2px solid var(--theia-errorForeground, var(--theia-editorError-foreground, #c33));
+    color: var(--theia-errorForeground, var(--theia-editorError-foreground, #c33));
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-help,
+.nuke-reference-hint,
+.nuke-reference-lock-note,
+.nuke-reference-preview-count,
+.nuke-reference-preview-caption {
+    margin: 0;
+    color: var(--reference-muted);
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-lock-note {
+    color: var(--theia-foreground);
+    font-weight: 600;
+}
+
+.nuke-reference-digest {
+    font-family: var(--theia-code-font-family, monospace);
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-preview-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.nuke-reference-preview-scroll {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    border: 1px solid var(--reference-border);
+    border-radius: 2px;
+}
+
+.nuke-reference-preview {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92em;
+}
+
+.nuke-reference-preview th,
+.nuke-reference-preview td {
+    max-width: 140px;
+    padding: 2px 4px;
+    border-bottom: 1px solid var(--reference-border);
+    text-align: left;
+    vertical-align: top;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nuke-reference-checkbox-field,
+.nuke-reference-confirm-field {
+    gap: 4px;
+}
+
+.nuke-reference-checkbox-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-reference-checkbox-label input[type='checkbox'] {
+    flex: 0 0 auto;
+    margin: 2px 0 0;
+}
+
+.nuke-reference-checkbox-label label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-review {
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--reference-border);
+    border-radius: 4px;
+}
+
+.nuke-reference-review > summary {
+    cursor: pointer;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-review-body {
+    margin-top: 6px;
+}
+
+.nuke-reference-review-side h4 {
+    margin: 0 0 2px;
+    font-size: 0.95em;
+}
+
+.nuke-reference-summary-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    min-width: 0;
+}
+
+.nuke-reference-summary-list > div {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+    gap: 6px;
+    align-items: start;
+    min-width: 0;
+}
+
+.nuke-reference-summary-list dt {
+    font-weight: 600;
+}
+
+.nuke-reference-summary-list dd {
+    margin: 0;
+    min-width: 0;
+}
+
+.nuke-reference-mapping-summary {
+    margin: 0;
+    padding-inline-start: 16px;
+    min-width: 0;
+}
+
+.nuke-reference-applied {
+    padding: 8px;
+    border: 1px solid var(--reference-border);
+    border-radius: 4px;
+    background: var(--theia-editorWidget-background, transparent);
+}
+
+.nuke-reference-applied-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.nuke-reference-applied-header h3 {
+    margin: 0;
+    font-size: 1em;
+}
+
+.nuke-reference-revision {
+    color: var(--reference-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.nuke-reference-divergence {
+    font-weight: 600;
+}
+
+.nuke-reference-divergence:empty {
+    display: none;
+}
+
+.nuke-reference-applied-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.nuke-reference-live-summary {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-notice {
+    margin: 0;
+    color: var(--reference-muted);
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-global-errors {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.nuke-reference-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    min-width: 0;
+}
+
+.nuke-reference-trust-blocked {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    border: 1px solid var(--reference-border);
+    border-radius: 4px;
+}
+
+.nuke-reference-trust-blocked h3 {
+    margin: 0;
+    font-size: 1em;
+}
+
+.nuke-reference-trust-blocked p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Two side-by-side groups when the Results dock is wide enough (about 509 px). */
+@container notebook-results (min-width: 480px) {
+    .nuke-reference-setup .nuke-reference-groups {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .nuke-reference-setup .nuke-reference-review-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px;
+    }
+}
+
+@media (forced-colors: active) {
+    .nuke-reference-setup .nuke-reference-group,
+    .nuke-reference-setup .nuke-reference-applied,
+    .nuke-reference-setup .nuke-reference-review,
+    .nuke-reference-setup .nuke-reference-trust-blocked,
+    .nuke-reference-setup .nuke-reference-error {
+        border-color: CanvasText;
+    }
+
+    .nuke-reference-setup .nuke-reference-primary-button,
+    .nuke-reference-setup .nuke-reference-button {
+        border-color: ButtonText;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-reference-setup * {
+        transition: none !important;
+        animation: none !important;
+    }
+}
