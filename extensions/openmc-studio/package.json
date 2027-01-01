@@ -28,12 +28,12 @@
     "resources"
   ],
   "dependencies": {
-    "@theia/core": "1.78.0",
-    "@theia/editor": "1.78.0",
-    "@theia/filesystem": "1.78.0",
-    "@theia/navigator": "1.78.0",
-    "@theia/process": "1.78.0",
-    "@theia/workspace": "1.78.0",
+    "@theia/core": "1.78.1",
+    "@theia/editor": "1.78.1",
+    "@theia/filesystem": "1.78.1",
+    "@theia/navigator": "1.78.1",
+    "@theia/process": "1.78.1",
+    "@theia/workspace": "1.78.1",
     "nuke-core": "0.5.0",
     "nuke-essentials": "0.5.0",
     "nuke-visualizer": "0.5.0",
@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@types/xml2js": "^0.4.14",
-    "rimraf": "^6.1.5",
+    "rimraf": "^6.1.7",
     "typescript": "~7.1.2"
   },
   "peerDependencies": {

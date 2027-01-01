@@ -624,7 +624,7 @@ exposes **Select Kernel**.
 ## Lifecycle and rendering performance
 
 Stable `@theia/notebook` and `@theia/plugin-ext` lifecycle and cell-list fixes are tracked in
-`patches/@theia+notebook+1.78.0.patch` and `patches/@theia+plugin-ext+1.78.0.patch`, applied by the
+`patches/@theia+notebook+1.78.1.patch` and `patches/@theia+plugin-ext+1.78.1.patch`, applied by the
 root `postinstall` via `patch-package`. They make model registration/disposal identity-safe for
 immediate dirty-discard reopen, coalesce concurrent resolver calls, dispose cell/status/listener/
 observer resources, cell-output webview widgets and per-cell document model disposables on close,

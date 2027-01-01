@@ -50,6 +50,7 @@ import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { WIDGET_IDS } from '../widget-ids';
 import './xs-plot-widget.css';
+import type * as Plotly from 'plotly.js-dist-min';
 
 /** Mode for XS plotting */
 type XSPlotMode = 'nuclides' | 'materials' | 'temp-comparison' | 'library-comparison' | 'thermal-scattering' | 'chain-decay';
@@ -910,7 +911,7 @@ export class XSPlotWidget extends ReactWidget {
 
         const traces: Partial<Plotly.Data>[] = [];
         const shapes: Partial<Plotly.Shape>[] = [];
-        const annotations: Partial<Plotly.Annotations>[] = [];
+        const annotations: Partial<Plotly.Annotation>[] = [];
 
         // Track seen resonance regions to avoid duplicates if multiple reactions for same nuclide
         const seenRegions = new Set<string>();
@@ -1238,7 +1239,7 @@ export class XSPlotWidget extends ReactWidget {
                                 size: 10,
                                 color: isResolved ? 'rgba(0, 150, 0, 0.5)' : 'rgba(150, 100, 0, 0.5)'
                             },
-                            textangle: '-90',
+                            textangle: -90,
                             xanchor: 'center',
                             yanchor: 'top'
                         });

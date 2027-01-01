@@ -28,15 +28,15 @@
     "docs"
   ],
   "dependencies": {
-    "@theia/core": "1.78.0",
-    "@theia/filesystem": "1.78.0",
-    "@theia/workspace": "1.78.0",
+    "@theia/core": "1.78.1",
+    "@theia/filesystem": "1.78.1",
+    "@theia/workspace": "1.78.1",
     "nuke-core": "0.5.0",
     "nuke-essentials": "0.5.0",
     "nuke-visualizer": "0.5.0"
   },
   "devDependencies": {
-    "rimraf": "^6.1.5",
+    "rimraf": "^6.1.7",
     "typescript": "~7.1.2"
   },
   "scripts": {

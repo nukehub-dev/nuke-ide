@@ -36,6 +36,7 @@ import { PlotlyComponent } from '../../../../plotly/plotly-component';
 import { PlotlyUtils } from '../../../../plotly/plotly-utils';
 import { LoadingAnimations, FancyLoadingSpinner } from 'nuke-essentials/lib/theme/browser/components/loading-spinner';
 import { WIDGET_IDS } from '../widget-ids';
+import type * as Plotly from 'plotly.js-dist-min';
 
 @injectable()
 export class OpenMCPlotWidget extends ReactWidget {

@@ -29,6 +29,7 @@ import { PackageDependency } from 'nuke-core/lib/common';
 import * as packages from './packages.json';
 import type { WoutSnapshot } from './wout-protocol';
 import type { WoutField } from './wout-field-protocol';
+import type * as Plotly from 'plotly.js-dist-min';
 
 export const VisualizerBackendService = Symbol('VisualizerBackendService');
 

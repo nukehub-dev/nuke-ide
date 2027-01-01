@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-notebook: Result pickers show readable cell, run, output and result-kind labels with technical MIME values kept in details.
 - nuke-notebook: Source checks use one batch snapshot instead of rescanning per cell.
 - nuke-visualizer: Dataset exports never overwrite existing files, VMEC hides unsupported actions, and Fit view frames full geometry.
+- build: Refresh dependencies (Theia 1.78.1, Vitest 5.1.2, Vite 8.4.6, Three 0.188, Plotly 4.4, KaTeX 0.19, systeminformation 6.8).
 
 ### Fixed
 

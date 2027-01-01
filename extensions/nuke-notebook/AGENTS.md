@@ -59,7 +59,7 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   stage isolated per-launch trees so active IDEs survive later downloads; there are no plugin profiles or compatibility
   provider downloads.
 - `@theia/notebook` and `@theia/plugin-ext` lifecycle, dirty-discard, cell-list performance, output-webview and cell-document disposal fixes
-  are carried by `patches/@theia+notebook+1.78.0.patch` and `patches/@theia+plugin-ext+1.78.0.patch` (applied by
+  are carried by `patches/@theia+notebook+1.78.1.patch` and `patches/@theia+plugin-ext+1.78.1.patch` (applied by
   `postinstall` via `patch-package`); keep `src/**`/`lib/**` changes consistent with shipped-lib regression tests and
   rebase both patches on Theia upgrades.
 - Workbench cell/code renderer replacement keeps stock menu visibility/args/contributions and real accessible buttons, uses

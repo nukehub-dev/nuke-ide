@@ -16,6 +16,15 @@ browserOptions.entryPoints['tess-parse.worker'] = resolve(
     'extensions/nuke-cad/lib/browser/widgets/cad-viewport/tess-parse.worker.js'
 );
 browserOptions.plugins.push(exposeModulePlugin());
+// `three` 0.188's CommonJS wrapper emits a Node deprecation warning and crashes in browsers; resolve all three imports to its ESM bundle.
+browserOptions.plugins.push({
+    name: 'three-esm',
+    setup(build) {
+        build.onResolve({ filter: /^three$/ }, () => ({
+            path: resolve(repoRoot, 'node_modules/three/build/three.module.js')
+        }));
+    }
+});
 
 const browserContext = await esbuild.context(browserOptions);
 const nodeContext = await esbuild.context(nodeOptions);

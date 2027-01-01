@@ -26,6 +26,7 @@
 // *****************************************************************************
 
 import { OpenMCSpectrumData, OpenMCSpatialPlotData } from '../../common/openmc-protocol';
+import type * as Plotly from 'plotly.js-dist-min';
 
 /** Container for multiple OpenMC scores to be plotted on same axis */
 export interface OpenMCMultiScoreData {

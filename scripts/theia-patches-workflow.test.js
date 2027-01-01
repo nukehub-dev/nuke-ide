@@ -34,7 +34,11 @@ describe('Theia dependency patch application', () => {
         const rootPackage = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8'));
         expect(rootPackage.scripts.postinstall).toContain('patch-package');
         expect(rootPackage.devDependencies['patch-package']).toBeTruthy();
-        for (const patch of ['@theia+notebook+1.78.0.patch', '@theia+plugin-ext+1.78.0.patch']) {
+        const browserPackage = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'applications/browser/package.json'), 'utf-8'));
+        const theiaVersion = browserPackage.dependencies['@theia/core'];
+        expect(typeof theiaVersion).toBe('string');
+        for (const packageName of ['notebook', 'plugin-ext']) {
+            const patch = `@theia+${packageName}+${theiaVersion}.patch`;
             const patchPath = path.resolve(process.cwd(), 'patches', patch);
             expect(fs.existsSync(patchPath), `${patch} exists`).toBe(true);
             expect(fs.readFileSync(patchPath, 'utf-8').length).toBeGreaterThan(0);

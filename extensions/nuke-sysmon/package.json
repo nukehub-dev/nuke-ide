@@ -14,11 +14,11 @@
     "src"
   ],
   "dependencies": {
-    "@theia/core": "1.78.0",
-    "systeminformation": "^5.33.19"
+    "@theia/core": "1.78.1",
+    "systeminformation": "^6.8.1"
   },
   "devDependencies": {
-    "rimraf": "^6.1.5",
+    "rimraf": "^6.1.7",
     "typescript": "~7.1.2"
   },
   "peerDependencies": {
