@@ -1,6 +1,6 @@
 # Opt-in notebook E2E
 
-`tests/ui/notebook-native.spec.ts`, `tests/ui/notebook-native-two-targets.spec.ts`, `tests/ui/notebook-creation-safety.spec.ts`, `tests/ui/notebook-dirty-discard-reopen.spec.ts`, `tests/ui/notebook-save-as-safety.spec.ts`, `tests/ui/notebook-scientific-workflow.spec.ts`, `tests/ui/notebook-python-tools.spec.ts`, `tests/ui/notebook-workbench.spec.ts`, `tests/ui/notebook-workbench-design.spec.ts`, `tests/ui/notebook-workbench-e2e.spec.ts`, `tests/ui/notebook-minimal-bundle.spec.ts`, `tests/ui/notebook-tools-discovery.spec.ts` and `tests/ui/notebook-jupyterlab-interop.spec.ts` are opt-in real-browser harnesses for native notebook execution, creation safety, Save As concurrency safety, scientific workflow, Python tools, workbench interface, Nuke Tools discovery, minimal-bundle and JupyterLab interoperability evidence. Each launches its own disposable browser backend (or JupyterLab server) with a staged built-in plugin directory; they are not part of `yarn test:ui`, and `playwright.config.ts` is unchanged.
+`tests/ui/notebook-native.spec.ts`, `tests/ui/notebook-native-two-targets.spec.ts`, `tests/ui/notebook-creation-safety.spec.ts`, `tests/ui/notebook-dirty-discard-reopen.spec.ts`, `tests/ui/notebook-save-as-safety.spec.ts`, `tests/ui/notebook-scientific-workflow.spec.ts`, `tests/ui/notebook-python-tools.spec.ts`, `tests/ui/notebook-workbench.spec.ts`, `tests/ui/notebook-workbench-design.spec.ts`, `tests/ui/notebook-workbench-e2e.spec.ts`, `tests/ui/notebook-minimal-bundle.spec.ts`, `tests/ui/notebook-tools-discovery.spec.ts`, `tests/ui/notebook-reference-comparison.spec.ts`, `tests/ui/notebook-reference-expansion.spec.ts` and `tests/ui/notebook-jupyterlab-interop.spec.ts` are opt-in real-browser harnesses for native notebook execution, creation safety, Save As concurrency safety, scientific workflow, Python tools, workbench interface, Nuke Tools discovery, minimal-bundle and JupyterLab interoperability evidence. Each launches its own disposable browser backend (or JupyterLab server) with a staged built-in plugin directory; they are not part of `yarn test:ui`, and `playwright.config.ts` is unchanged.
 
 ## Run
 
@@ -46,6 +46,14 @@ Nuke Tools discovery and contextual-shortcut evidence:
 NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \
   NUKE_NOTEBOOK_E2E=1 npx playwright test -c playwright.notebook.config.ts \
   tests/ui/notebook-tools-discovery.spec.ts
+```
+
+Reference comparison and portable-session evidence (scales, supplied uncertainty, multi-calculation groups and local save/open snapshots):
+
+```bash
+NUKE_NOTEBOOK_TEST_PYTHON=/path/to/python \
+  NUKE_NOTEBOOK_E2E=1 npx playwright test -c playwright.notebook.config.ts \
+  tests/ui/notebook-reference-comparison.spec.ts tests/ui/notebook-reference-expansion.spec.ts
 ```
 
 Scientific workflow evidence needs a Python target with the notebook runtime packages plus `openmc`, `h5py` and `numpy`:

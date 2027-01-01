@@ -27,6 +27,7 @@
 
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node/backend-application';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -56,12 +57,15 @@ import {
     WoutSnapshot,
     parseWoutSnapshotJson
 } from '../common/wout-protocol';
+import { WOUT_FIELD_MAX_JSON_BYTES, WoutField, parseWoutFieldJson } from '../common/wout-field-protocol';
 import { NukeCoreBackendService, NukeCoreBackendServiceInterface } from 'nuke-core/lib/common';
 import { PythonCommandHelper } from './services/python-command-helper';
 
 const WOUT_TIMEOUT_MS = 120_000;
 const WOUT_MAX_BUFFER_BYTES = WOUT_MAX_JSON_BYTES + 4 * 1024 * 1024;
+const WOUT_FIELD_MAX_BUFFER_BYTES = WOUT_FIELD_MAX_JSON_BYTES + 4 * 1024 * 1024;
 const WOUT_ARTIFACT_NAME = /^wout_[0-9a-f]{64}\.vtp$/;
+const WOUT_GEOMETRY_CONVERTER_VERSION = 'wout-v1';
 const WOUT_ERROR_TEXT_LIMIT = 1000;
 const WOUT_FALLBACK_TEXT_LIMIT = 300;
 
@@ -497,6 +501,119 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
 
         this.log(`[WOUT] Success: ${snapshot.vtkPath}`);
         return snapshot;
+    }
+
+    /**
+     * Evaluate bounded interior magnetic-field magnitudes for one symmetric
+     * VMEC equilibrium. The original source is validated before and after the
+     * command and the expected content-keyed geometry artifact basename is
+     * checked by both this service and the Python reader against the source
+     * digest. The response contains no paths or geometry cache references.
+     */
+    async loadWoutField(filePath: string, artifactBasename: string): Promise<WoutField> {
+        if (typeof filePath !== 'string' || filePath.length === 0) {
+            throw new Error('WOUT input path must be a non-empty string');
+        }
+        if (filePath.length > WOUT_MAX_VTK_PATH_LENGTH) {
+            throw new Error(`WOUT input path exceeds ${WOUT_MAX_VTK_PATH_LENGTH} characters`);
+        }
+        if (filePath.includes('\0')) {
+            throw new Error('WOUT input path must not contain NUL bytes');
+        }
+        if (!path.isAbsolute(filePath)) {
+            throw new Error('WOUT input path must be absolute');
+        }
+        if (typeof artifactBasename !== 'string' || artifactBasename.length === 0) {
+            throw new Error('Expected geometry artifact basename must be a non-empty string');
+        }
+        if (artifactBasename.length > 255 || artifactBasename.includes('\0')) {
+            throw new Error('Expected geometry artifact basename is invalid');
+        }
+        if (artifactBasename !== path.basename(artifactBasename) || !WOUT_ARTIFACT_NAME.test(artifactBasename)) {
+            throw new Error(`Expected geometry artifact basename is not a valid content-keyed artifact: ${artifactBasename}`);
+        }
+        const sourceStat = this.validateWoutSource(filePath);
+        this.log(`[WOUT Field] Starting field evaluation: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+        let pythonInfo: { command: string; warning?: string };
+        try {
+            pythonInfo = await this.pythonHelper.detectPython(WOUT_REQUIREMENTS);
+        } catch (error) {
+            const message = this.clipWoutMessage(error instanceof Error ? error.message : String(error));
+            this.errorLog(`[WOUT Field] Python detection failed: ${message}`);
+            throw new Error(message);
+        }
+        this.log(`[WOUT Field] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.wout-field', '--file', filePath, '--artifact-basename', artifactBasename];
+        this.log(`[WOUT Field] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        let execResult: { status: number | null; stdout: string; stderr: string };
+        try {
+            execResult = await this.pythonHelper.executeScript(serverScript, args, {
+                requirements: WOUT_REQUIREMENTS,
+                timeout: WOUT_TIMEOUT_MS,
+                maxBuffer: WOUT_FIELD_MAX_BUFFER_BYTES
+            });
+        } catch (error) {
+            const message = this.clipWoutMessage(error instanceof Error ? error.message : String(error));
+            const controlled = `WOUT field evaluation failed to start: ${message}`;
+            this.errorLog(`[WOUT Field] FAILED: ${controlled}`);
+            throw new Error(controlled);
+        }
+
+        const stdout = execResult.stdout ?? '';
+        const stderr = execResult.stderr ?? '';
+        if (execResult.status !== 0) {
+            const message = this.woutErrorMessage(stdout, stderr, execResult.status);
+            this.errorLog(`[WOUT Field] FAILED with status ${execResult.status}: ${message}`);
+            throw new Error(message);
+        }
+
+        try {
+            this.assertWoutSourceUnchanged(filePath, sourceStat);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.errorLog(`[WOUT Field] FAILED: ${message}`);
+            throw new Error(message);
+        }
+
+        let field: WoutField;
+        try {
+            field = parseWoutFieldJson(stdout);
+        } catch (error) {
+            const detail = this.clipWoutMessage(error instanceof Error ? error.message : String(error));
+            const message = `Invalid WOUT field output: ${detail}`;
+            this.errorLog(`[WOUT Field] FAILED: ${message}`);
+            throw new Error(message);
+        }
+
+        // Independently bind the returned digest to the validated geometry
+        // artifact basename and re-hash the original source before trusting it.
+        const expectedKey = crypto.createHash('sha256').update(`${WOUT_GEOMETRY_CONVERTER_VERSION}\0${field.digest}`).digest('hex');
+        const expectedArtifact = `wout_${expectedKey}.vtp`;
+        if (expectedArtifact !== artifactBasename) {
+            const message = 'Invalid WOUT field output: field digest does not match the validated geometry artifact basename';
+            this.errorLog(`[WOUT Field] FAILED: ${message}`);
+            throw new Error(message);
+        }
+        let sourceDigest: string;
+        try {
+            sourceDigest = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+        } catch {
+            const message = `WOUT input file changed during conversion: ${filePath}`;
+            this.errorLog(`[WOUT Field] FAILED: ${message}`);
+            throw new Error(message);
+        }
+        if (sourceDigest !== field.digest) {
+            const message = 'Invalid WOUT field output: field digest does not match the original source file';
+            this.errorLog(`[WOUT Field] FAILED: ${message}`);
+            throw new Error(message);
+        }
+
+        this.log(`[WOUT Field] Success: ${field.rows.length} interior rows, digest ${field.digest.slice(0, 12)}...`);
+        return field;
     }
 
     /** Validate the source path and return its pre-conversion stat identity. */

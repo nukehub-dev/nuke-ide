@@ -173,7 +173,20 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - Symmetric VMEC `wout*.nc` files use `base.wout`, typed `loadWout`, validated private VTPs and guarded source reloads.
   Keep diagnostics visible, angle changes local, R–Z axes equally scaled and profiles linked by full-grid row.
   Rebuild the closed marker under `dataGroup` via `onDataGroupRebuilt`; keep image capture/reload/settings and omit
-  dataset export, mesh quality, Find Data, Probe and Dataset Inspector (display-only derived surface). See `docs/dev/output-viewers.md`.
+  dataset export, mesh quality, Find Data, Probe and Dataset Inspector (display-only derived surface).
+- Reserve space for the 3D scene above stacked controls and identify the displayed surface. Size the exported cut
+  from the panel width while preserving the equal-axis transform. See `docs/dev/output-viewers.md`.
+- VMEC playback is a pure monotonic-clock controller (`wout-playback.ts`): one rAF per editor, paused default,
+  6 s per period at 1×, 0.5×/1×/2×, Loop hold, speed rebasing, lifecycle/motion pauses and state-change announcements.
+  Never add conversions, field requests or autoplay during playback. See `docs/dev/output-viewers.md`.
+- VMEC field surfaces use `base.wout-field`/typed `loadWoutField` with digest/basename binding, host rehash,
+  canonical Nyquist modes, half-grid interpolation and bounded 72×120×3 ≤1 MiB responses. Field loader caching/stale
+  guards and interior-surface geometry/legend live in `wout-field-view.ts`/`wout-field-surface.ts`; never paint the
+  boundary VTP, keep geometry usable on failure, and restore/dispose materials and camera on Boundary. See dev docs.
+- VMEC **Export equilibrium figure** uses pure `wout-figure.ts` for the guarded 2400×1600+ composite PNG
+  (3D panel, equal-scale cut, profiles, warnings/field metadata, wrapped attribution, pixel budget). Pause/stay
+  paused, capture the painted revision, verify identity around every await and restore renderer state in `finally`.
+  Keep Screenshot 3D-only and other viewers unchanged. See `docs/dev/output-viewers.md`.
 - Generic probe (`viewer-core/probe-model.ts`, `widgets/probe-dialog.tsx`, `base.probe`) maps raycast hits by
   triangle/segment/voxel indices; keep point sampling client-side and line profiles file-backed, and never
   map derived overlay geometry (edges, caps, glyphs, selection) onto dataset tuples. Point samples render as

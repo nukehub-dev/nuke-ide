@@ -512,3 +512,196 @@
         animation: none !important;
     }
 }
+
+/* Multi-calculation cards, cap disclosure and add/remove toolbar. */
+
+.nuke-reference-calculation-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.nuke-reference-calc-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 6px;
+    border: 1px solid var(--reference-border);
+    border-radius: 4px;
+    background: var(--theia-sideBar-background, transparent);
+}
+
+.nuke-reference-calc-card.active {
+    border-color: var(--theia-focusBorder, var(--reference-border));
+    box-shadow: inset 2px 0 0 var(--theia-focusBorder, transparent);
+}
+
+.nuke-reference-calc-card:focus-visible {
+    outline: 2px solid var(--theia-focusBorder, var(--reference-control-fg));
+    outline-offset: 1px;
+}
+
+.nuke-reference-calc-card-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-reference-calc-active-badge {
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--theia-badge-background, var(--reference-border));
+    color: var(--theia-badge-foreground, inherit);
+    font-size: 0.85em;
+}
+
+.nuke-reference-calc-run {
+    color: var(--reference-muted);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-calc-card-body {
+    min-width: 0;
+}
+
+.nuke-reference-calc-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.nuke-reference-cap-note {
+    margin: 0;
+    color: var(--reference-muted);
+    font-size: 0.9em;
+}
+
+.nuke-reference-calc-remove {
+    margin-left: auto;
+}
+
+@media (forced-colors: active) {
+    .nuke-reference-calc-card,
+    .nuke-reference-calc-card.active {
+        border: 1px solid CanvasText;
+        box-shadow: none;
+    }
+
+    .nuke-reference-calc-card:focus-visible {
+        outline: 2px solid Highlight;
+    }
+
+    .nuke-reference-calc-active-badge {
+        border: 1px solid CanvasText;
+        background: Canvas;
+        color: CanvasText;
+    }
+}
+
+/* Portable comparison save/open toolbar, dialogs, restored snapshot note. */
+
+.nuke-reference-portable-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-reference-portable-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-reference-restored-note {
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--reference-border, var(--theia-panel-border, transparent));
+    border-left: 3px solid var(--theia-focusBorder, var(--reference-border, transparent));
+    border-radius: 3px;
+    background: var(--theia-sideBar-background, transparent);
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-portable-dialog {
+    position: relative;
+}
+
+.nuke-reference-portable-sources ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-reference-portable-sources li {
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-portable-digest {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+}
+
+.nuke-reference-portable-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: flex-end;
+    min-width: 0;
+}
+
+.nuke-reference-warning {
+    margin: 0;
+    color: var(--theia-editorWarning-foreground, var(--theia-descriptionForeground));
+    overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+    .nuke-reference-restored-note {
+        border: 1px solid CanvasText;
+    }
+}
+
+.nuke-reference-restored-badge {
+    padding: 0 6px;
+    border: 1px solid var(--theia-focusBorder, var(--reference-border, currentColor));
+    border-radius: 999px;
+    font-size: 0.85em;
+    font-weight: 600;
+}
+
+@media (forced-colors: active) {
+    .nuke-reference-restored-badge {
+        border-color: CanvasText;
+        background: Canvas;
+        color: CanvasText;
+    }
+}
+
+.nuke-reference-applied-actions[hidden] {
+    display: none;
+}
+summary.nuke-reference-applied-header {
+    cursor: pointer;
+}
+summary.nuke-reference-applied-header::before {
+    content: '▸';
+}
+details[open] > summary.nuke-reference-applied-header::before {
+    content: '▾';
+}

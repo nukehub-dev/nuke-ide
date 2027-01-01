@@ -154,27 +154,34 @@ export interface CalculationTableMappingUpdate {
 export function applyCalculationTableMapping(
     controller: ReferenceSessionController,
     option: ReferenceCalculationOption | undefined,
-    requested: CalculationTableMapping
+    requested: CalculationTableMapping,
+    slotId?: string
 ): CalculationTableMappingUpdate {
     if (!option || option.projection.kind !== 'table') {
         return { accepted: false, mapping: requested };
     }
     if (!requested.x || !requested.y) {
-        controller.clearCalculationSource();
+        controller.clearCalculationSource(slotId);
         return { accepted: false, mapping: requested };
     }
-    const accepted = controller.selectCalculationRef(option.ref, {
-        kind: 'table',
-        xId: requested.x,
-        yId: requested.y,
-        ...(requested.u ? { uId: requested.u } : {})
-    });
+    const accepted = controller.selectCalculationRef(
+        option.ref,
+        {
+            kind: 'table',
+            xId: requested.x,
+            yId: requested.y,
+            ...(requested.u ? { uId: requested.u } : {})
+        },
+        slotId
+    );
     if (accepted) {
         return { accepted: true, mapping: requested };
     }
-    const state = controller.getState();
-    const retainedRef = state.draft.calculation.sourceRef;
-    const retainedMapping = state.draft.calculation.notebookMapping;
+    const retainedDraft = slotId
+        ? controller.getCalculationSlots().find((slot) => slot.slotId === slotId)?.draft
+        : controller.getState().draft.calculation;
+    const retainedRef = retainedDraft?.sourceRef;
+    const retainedMapping = retainedDraft?.notebookMapping;
     if (
         retainedMapping &&
         retainedMapping.kind === 'table' &&
@@ -263,7 +270,8 @@ function mergeIssues(...lists: readonly (readonly Issue[])[]): readonly Issue[] 
     const merged: Issue[] = [];
     for (const list of lists) {
         for (const issue of list) {
-            const key = `${issue.role ?? ''}|${issue.code}|${issue.message}|${issue.row ?? ''}|${issue.column ?? ''}`;
+            const groupIssue = issue as Issue & { readonly slotId?: string; readonly field?: string };
+            const key = `${issue.role ?? ''}|${groupIssue.slotId ?? ''}|${groupIssue.field ?? ''}|${issue.code}|${issue.message}|${issue.row ?? ''}|${issue.column ?? ''}`;
             if (!seen.has(key)) {
                 seen.add(key);
                 merged.push(issue);
@@ -631,15 +639,19 @@ function PreviewTable(props: {
     );
 }
 
-function CsvPreview(props: { readonly role: 'reference' | 'calculation'; readonly view: ReferenceSessionView }): React.ReactElement | null {
-    const parsed = props.view.session.draft[props.role].parsed;
+function CsvPreview(props: {
+    readonly role: 'reference' | 'calculation';
+    readonly side: ReferenceSessionView['session']['draft']['reference'];
+    readonly labelPrefix?: string;
+}): React.ReactElement | null {
+    const parsed = props.side.parsed;
     if (!parsed) {
         return null;
     }
     const rows = parsed.records.slice(0, 3).map((record) => record.cells.map((cell) => cell));
     return (
         <PreviewTable
-            label={`${props.role === 'reference' ? 'Reference' : 'Calculation'} CSV preview`}
+            label={`${props.labelPrefix ?? (props.role === 'reference' ? 'Reference' : 'Calculation')} CSV preview`}
             headers={parsed.headers}
             rows={rows}
             totalRows={parsed.records.length}
@@ -668,12 +680,21 @@ function FileChooserAndStatus(props: {
     readonly errors: SideErrorBuckets;
     readonly showErrors: boolean;
     readonly collisionNote?: string;
+    readonly side?: ReferenceSessionView['session']['draft']['reference'];
+    readonly slotId?: string;
+    readonly idKey?: string;
+    readonly labelPrefix?: string;
 }): React.ReactElement {
-    const { role, snapshot, controller } = props;
-    const side = snapshot.session.draft[role];
+    const { role, snapshot, controller, slotId } = props;
+    const side = props.side ?? snapshot.session.draft[role];
+    const idKey = props.idKey ?? role;
+    const labelPrefix = props.labelPrefix ?? (role === 'reference' ? 'Reference' : 'Calculation');
     const inputRef = React.useRef<HTMLInputElement>(null);
     const buttonRef = React.useRef<HTMLButtonElement>(null);
-    const pending = snapshot.pending[role];
+    const pending =
+        role === 'calculation' && slotId && snapshot.slotPending[slotId] !== undefined
+            ? snapshot.slotPending[slotId]
+            : snapshot.pending[role];
     const hasCsvSource = side.source.kind === 'csv' && side.parsed !== undefined;
     const leadingDisabled = pending || hasCsvSource || snapshot.disposed || !snapshot.trusted;
     const digest = side.source.digest;
@@ -696,20 +717,25 @@ function FileChooserAndStatus(props: {
         if (!chosen) {
             return;
         }
-        void controller.chooseCsv(role, chosen, {
-            leadingComments: snapshot.session.draft[role].leadingComments
-        });
+        void controller.chooseCsv(
+            role,
+            chosen,
+            {
+                leadingComments: side.leadingComments
+            },
+            slotId
+        );
     };
-    const roleLabel = role === 'reference' ? 'Reference' : 'Calculation';
-    const fileInputId = `nuke-reference-file-input-${role}`;
-    const labelId = `nuke-reference-source-label-${role}`;
-    const labelErrorId = `nuke-reference-source-label-error-${role}`;
-    const sourceErrorId = `nuke-reference-source-error-${role}`;
+    const roleLabel = labelPrefix;
+    const fileInputId = `nuke-reference-file-input-${idKey}`;
+    const labelId = `nuke-reference-source-label-${idKey}`;
+    const labelErrorId = `nuke-reference-source-label-error-${idKey}`;
+    const sourceErrorId = `nuke-reference-source-error-${idKey}`;
     const sourceMessages = [...props.errors.source, ...props.errors.label];
     return (
         <div className="nuke-reference-source-block">
             {props.host === 'browser' && <p className="nuke-reference-host-note">Local file on this device</p>}
-            <p className="nuke-reference-help" id={`nuke-reference-file-help-${role}`}>
+            <p className="nuke-reference-help" id={`nuke-reference-file-help-${idKey}`}>
                 Choose one CSV file explicitly. Workspace files are never read automatically.
             </p>
             <div className="nuke-reference-chooser-row">
@@ -721,7 +747,7 @@ function FileChooserAndStatus(props: {
                     tabIndex={-1}
                     className="nuke-reference-file-input"
                     aria-label={`${roleLabel} CSV file`}
-                    aria-describedby={`nuke-reference-file-help-${role}`}
+                    aria-describedby={`nuke-reference-file-help-${idKey}`}
                     onChange={handleChange}
                 />
                 <button
@@ -732,7 +758,7 @@ function FileChooserAndStatus(props: {
                     onClick={() => inputRef.current?.click()}
                 >
                     Choose CSV
-                    <span className="nuke-reference-visually-hidden"> for {role}</span>
+                    <span className="nuke-reference-visually-hidden"> for {props.slotId ? labelPrefix.toLowerCase() : role}</span>
                 </button>
                 {pending && (
                     <span className="nuke-reference-pending" role="status">
@@ -745,19 +771,19 @@ function FileChooserAndStatus(props: {
                     <span className="nuke-reference-checkbox-label">
                         <input
                             type="checkbox"
-                            id={`nuke-reference-leading-comments-${role}`}
+                            id={`nuke-reference-leading-comments-${idKey}`}
                             checked={side.leadingComments}
                             disabled={leadingDisabled}
-                            aria-describedby={`nuke-reference-leading-comments-help-${role}`}
+                            aria-describedby={`nuke-reference-leading-comments-help-${idKey}`}
                             onChange={(event) => {
-                                controller.setLeadingComments(role, event.target.checked);
+                                controller.setLeadingComments(role, event.target.checked, slotId);
                             }}
                             onKeyDown={(event) => stopEscapePropagation(event)}
                         />
-                        <label htmlFor={`nuke-reference-leading-comments-${role}`}>Allow leading # comment lines before the header</label>
+                        <label htmlFor={`nuke-reference-leading-comments-${idKey}`}>Allow leading # comment lines before the header</label>
                     </span>
                 </Tooltip>
-                <p className="nuke-reference-help" id={`nuke-reference-leading-comments-help-${role}`}>
+                <p className="nuke-reference-help" id={`nuke-reference-leading-comments-help-${idKey}`}>
                     Off by default. Enable before choosing a file; the skipped count is disclosed after reading.
                 </p>
             </div>
@@ -793,7 +819,7 @@ function FileChooserAndStatus(props: {
                             maxLength={REFERENCE_TEXT_LIMITS.maxLabel}
                             aria-invalid={props.showErrors && props.errors.label.length > 0 ? true : undefined}
                             aria-describedby={props.errors.label.length > 0 ? labelErrorId : undefined}
-                            onChange={(event) => controller.setSourceLabel(role, event.target.value)}
+                            onChange={(event) => controller.setSourceLabel(role, event.target.value, slotId)}
                         />
                         <FieldError id={labelErrorId} messages={props.errors.label} show={props.showErrors} />
                     </div>
@@ -810,7 +836,7 @@ function FileChooserAndStatus(props: {
                             />
                         </div>
                     )}
-                    <CsvPreview role={role} view={snapshot} />
+                    <CsvPreview role={role} side={side} labelPrefix={roleLabel} />
                 </div>
             )}
             {(props.errors.source.length > 0 || props.errors.label.length > 0) && !(side.source.kind === 'csv' && side.parsed) && (
@@ -824,26 +850,45 @@ function FileChooserAndStatus(props: {
     );
 }
 
+function mappingInputsFromSide(
+    side: ReferenceSessionView['session']['draft']['reference']
+): ReferenceSessionView['mappingInputs']['reference'] {
+    const mapping = side.mapping;
+    if (mapping?.kind === 'points') {
+        return { kind: 'points', x: mapping.x, y: mapping.y, ...(mapping.u !== undefined ? { u: mapping.u } : {}) };
+    }
+    if (mapping?.kind === 'bins') {
+        return { kind: 'bins', low: mapping.low, high: mapping.high, y: mapping.y, ...(mapping.u !== undefined ? { u: mapping.u } : {}) };
+    }
+    return { kind: 'points' };
+}
+
 function CsvMappingFields(props: {
     readonly role: 'reference' | 'calculation';
     readonly snapshot: ReferenceSessionView;
     readonly controller: ReferenceSessionController;
     readonly errors: SideErrorBuckets;
     readonly showErrors: boolean;
+    readonly side?: ReferenceSessionView['session']['draft']['reference'];
+    readonly slotId?: string;
+    readonly idKey?: string;
+    readonly mappingInputs?: ReferenceSessionView['mappingInputs']['reference'];
+    readonly labelPrefix?: string;
 }): React.ReactElement {
-    const { role, snapshot, controller } = props;
-    const side = snapshot.session.draft[role];
+    const { role, snapshot, controller, slotId } = props;
+    const side = props.side ?? snapshot.session.draft[role];
+    const idKey = props.idKey ?? role;
     const parsed = side.parsed;
-    const inputs = snapshot.mappingInputs[role];
+    const inputs = props.mappingInputs ?? snapshot.mappingInputs[role];
     const kind: MappingGridKind = inputs.kind;
     const disabled = !parsed || snapshot.disposed || !snapshot.trusted;
     const headers = parsed?.headers ?? [];
-    const errorId = `nuke-reference-mapping-error-${role}`;
+    const errorId = `nuke-reference-mapping-error-${idKey}`;
     const mappingMessages = [...props.errors.mapping, ...props.errors.grid, ...props.errors.uncertainty];
     const hasError = mappingMessages.length > 0;
-    const roleLabel = role === 'reference' ? 'Reference' : 'Calculation';
+    const roleLabel = props.labelPrefix ?? (role === 'reference' ? 'Reference' : 'Calculation');
     const columnField = (field: 'x' | 'y' | 'u' | 'low' | 'high', label: string, optional: boolean): React.ReactElement => {
-        const id = `nuke-reference-${role}-column-${field}`;
+        const id = `nuke-reference-${idKey}-column-${field}`;
         const value = inputs[field];
         return (
             <div className="nuke-reference-field">
@@ -856,7 +901,7 @@ function CsvMappingFields(props: {
                     aria-describedby={hasError && props.showErrors ? errorId : undefined}
                     onChange={(event) => {
                         const raw = event.target.value;
-                        controller.setMappingField(role, field, raw === '' ? undefined : Number(raw));
+                        controller.setMappingField(role, field, raw === '' ? undefined : Number(raw), slotId);
                     }}
                 >
                     <option value="">{optional ? 'None' : `Choose ${field}`}</option>
@@ -872,15 +917,15 @@ function CsvMappingFields(props: {
     return (
         <div className="nuke-reference-mapping">
             <div className="nuke-reference-field">
-                <label htmlFor={`nuke-reference-grid-${role}`}>Grid</label>
+                <label htmlFor={`nuke-reference-grid-${idKey}`}>Grid</label>
                 <EscapeSafeSelect
-                    id={`nuke-reference-grid-${role}`}
+                    id={`nuke-reference-grid-${idKey}`}
                     aria-label={`${roleLabel} grid`}
                     value={kind}
                     disabled={disabled}
                     aria-invalid={props.showErrors && hasError ? true : undefined}
                     aria-describedby={hasError && props.showErrors ? errorId : undefined}
-                    onChange={(event) => controller.setGridKind(role, event.target.value as MappingGridKind)}
+                    onChange={(event) => controller.setGridKind(role, event.target.value as MappingGridKind, slotId)}
                 >
                     <option value="points">Points (x, y)</option>
                     <option value="bins">Bins (low, high, y)</option>
@@ -913,19 +958,23 @@ function TableMappingControls(props: {
     readonly showErrors?: boolean;
     readonly hasError?: boolean;
     readonly errorId?: string;
+    readonly idSuffix?: string;
+    readonly labelPrefix?: string;
 }): React.ReactElement | null {
     if (props.option.projection.kind !== 'table') {
         return null;
     }
     const columns = props.option.projection.table.columns;
+    const idSuffix = props.idSuffix ? `-${props.idSuffix}` : '';
+    const labelPrefix = props.labelPrefix ?? 'Calculation';
     const selectField = (field: 'x' | 'y' | 'u', label: string, optional: boolean): React.ReactElement => {
-        const id = `nuke-reference-calc-table-${field}`;
+        const id = `nuke-reference-calc-table${idSuffix}-${field}`;
         return (
             <div className="nuke-reference-field">
                 <label htmlFor={id}>{label}</label>
                 <EscapeSafeSelect
                     id={id}
-                    aria-label={`Calculation table ${field === 'u' ? 'uncertainty' : field} column`}
+                    aria-label={`${labelPrefix} table ${field === 'u' ? 'uncertainty' : field} column`}
                     value={props.mapping[field]}
                     disabled={props.disabled}
                     aria-invalid={props.showErrors && props.hasError ? true : undefined}
@@ -1003,17 +1052,24 @@ function CalculationSourceSection(props: {
     readonly tableMapping: CalculationTableMapping;
     readonly onTableMappingChange: (next: CalculationTableMapping) => void;
     readonly collisionNote?: string;
+    readonly side?: ReferenceSessionView['session']['draft']['calculation'];
+    readonly slotId?: string;
+    readonly idKey?: string;
+    readonly labelPrefix?: string;
 }): React.ReactElement {
-    const { snapshot, controller, options, optionKey } = props;
-    const calcDraft = snapshot.session.draft.calculation;
+    const { snapshot, controller, options, optionKey, slotId } = props;
+    const calcDraft = props.side ?? snapshot.session.draft.calculation;
+    const idKey = props.idKey ?? 'calculation';
+    const labelPrefix = props.labelPrefix ?? 'Calculation';
+    const legacy = idKey === 'calculation';
     const matchedOption = optionKey !== 'local-csv' ? options.find((option) => calculationOptionKey(option) === optionKey) : undefined;
     const selectedRef = calcDraft.sourceRef;
     const fallbackSelected = optionKey !== 'local-csv' && !matchedOption && selectedRef;
     const isLocalCsv = optionKey === 'local-csv';
     const selectedDescription = matchedOption ? describeCalculationOption(matchedOption) : undefined;
-    const sourceErrorId = 'nuke-reference-calc-source-error';
-    const mappingErrorId = 'nuke-reference-calc-mapping-error';
-    const selectId = 'nuke-reference-calc-source';
+    const sourceErrorId = legacy ? 'nuke-reference-calc-source-error' : `nuke-reference-calc-source-error-${idKey}`;
+    const mappingErrorId = legacy ? 'nuke-reference-calc-mapping-error' : `nuke-reference-calc-mapping-error-${idKey}`;
+    const selectId = legacy ? 'nuke-reference-calc-source' : `nuke-reference-calc-source-${idKey}`;
     const mappingMessages = [...props.errors.mapping, ...props.errors.grid, ...props.errors.uncertainty];
     const optionLabel = (option: ReferenceCalculationOption): string => {
         const description = describeCalculationOption(option);
@@ -1028,7 +1084,7 @@ function CalculationSourceSection(props: {
         if (value === 'local-csv') {
             props.onOptionKeyChange('local-csv');
             props.onTableMappingChange({ x: '', y: '', u: '' });
-            controller.selectCalculationCsvRoute();
+            controller.selectCalculationCsvRoute(slotId);
             return;
         }
         const option = options.find((candidate) => calculationOptionKey(candidate) === value);
@@ -1043,12 +1099,12 @@ function CalculationSourceSection(props: {
         props.onOptionKeyChange(value);
         props.onTableMappingChange({ x: '', y: '', u: '' });
         if (description.mode === 'chart') {
-            const accepted = controller.selectCalculationRef(option.ref, { kind: 'single-chart' });
+            const accepted = controller.selectCalculationRef(option.ref, { kind: 'single-chart' }, slotId);
             if (!accepted) {
                 props.onOptionKeyChange(previousOptionKey);
             }
         } else {
-            controller.clearCalculationSource();
+            controller.clearCalculationSource(slotId);
         }
     };
     const activeOption = matchedOption;
@@ -1094,7 +1150,10 @@ function CalculationSourceSection(props: {
                         </option>
                     )}
                 </EscapeSafeSelect>
-                <p className="nuke-reference-help" id="nuke-reference-calc-source-help">
+                <p
+                    className="nuke-reference-help"
+                    id={legacy ? 'nuke-reference-calc-source-help' : `nuke-reference-calc-source-help-${idKey}`}
+                >
                     Local CSV always works without a notebook. Outputs and pins are only offered when a complete numeric series or explicit
                     table mapping is available; the first trace is never chosen automatically.
                 </p>
@@ -1109,6 +1168,10 @@ function CalculationSourceSection(props: {
                         errors={props.errors}
                         showErrors={props.showErrors}
                         collisionNote={props.collisionNote}
+                        side={calcDraft}
+                        slotId={slotId}
+                        idKey={idKey}
+                        labelPrefix={labelPrefix}
                     />
                     <div className="nuke-reference-field">
                         <h4 className="nuke-reference-subheading">Grid and columns</h4>
@@ -1118,6 +1181,11 @@ function CalculationSourceSection(props: {
                             controller={controller}
                             errors={props.errors}
                             showErrors={props.showErrors}
+                            side={calcDraft}
+                            slotId={slotId}
+                            idKey={idKey}
+                            mappingInputs={snapshot.mappingInputs.calculation}
+                            labelPrefix={labelPrefix}
                         />
                     </div>
                 </>
@@ -1133,6 +1201,8 @@ function CalculationSourceSection(props: {
                                 showErrors={props.showErrors}
                                 hasError={mappingMessages.length > 0}
                                 errorId={mappingErrorId}
+                                idSuffix={legacy ? undefined : idKey.replace(/^calculation-?/, '')}
+                                labelPrefix={labelPrefix}
                             />
                             <FieldError id={mappingErrorId} messages={mappingMessages} show={props.showErrors} />
                         </>
@@ -1148,17 +1218,29 @@ function CalculationSourceSection(props: {
                     )}
                     {calcDraft.source.kind !== '' && (
                         <div className="nuke-reference-field">
-                            <label htmlFor="nuke-reference-calc-source-label">Source label</label>
+                            <label htmlFor={legacy ? 'nuke-reference-calc-source-label' : `nuke-reference-calc-source-label-${idKey}`}>
+                                Source label
+                            </label>
                             <EscapeSafeInput
-                                id="nuke-reference-calc-source-label"
+                                id={legacy ? 'nuke-reference-calc-source-label' : `nuke-reference-calc-source-label-${idKey}`}
                                 type="text"
                                 value={calcDraft.source.label}
                                 maxLength={REFERENCE_TEXT_LIMITS.maxLabel}
                                 aria-invalid={props.showErrors && props.errors.label.length > 0 ? true : undefined}
-                                aria-describedby={props.errors.label.length > 0 ? 'nuke-reference-calc-source-label-error' : undefined}
-                                onChange={(event) => controller.setSourceLabel('calculation', event.target.value)}
+                                aria-describedby={
+                                    props.errors.label.length > 0
+                                        ? legacy
+                                            ? 'nuke-reference-calc-source-label-error'
+                                            : `nuke-reference-calc-source-label-error-${idKey}`
+                                        : undefined
+                                }
+                                onChange={(event) => controller.setSourceLabel('calculation', event.target.value, slotId)}
                             />
-                            <FieldError id="nuke-reference-calc-source-label-error" messages={props.errors.label} show={props.showErrors} />
+                            <FieldError
+                                id={legacy ? 'nuke-reference-calc-source-label-error' : `nuke-reference-calc-source-label-error-${idKey}`}
+                                messages={props.errors.label}
+                                show={props.showErrors}
+                            />
                         </div>
                     )}
                     {calcDraft.source.kind !== '' && (
@@ -1218,13 +1300,18 @@ function EvidenceField(props: {
     readonly controller: ReferenceSessionController;
     readonly errors: SideErrorBuckets;
     readonly showErrors: boolean;
+    readonly side?: ReferenceSessionView['session']['draft']['reference'];
+    readonly slotId?: string;
+    readonly idKey?: string;
+    readonly labelPrefix?: string;
 }): React.ReactElement {
-    const { role, snapshot, controller } = props;
-    const side = snapshot.session.draft[role];
+    const { role, snapshot, controller, slotId } = props;
+    const side = props.side ?? snapshot.session.draft[role];
+    const idKey = props.idKey ?? role;
     const options: readonly string[] = role === 'reference' ? EVIDENCE_OPTIONS : CALCULATION_EVIDENCE_OPTIONS;
-    const id = `nuke-reference-evidence-${role}`;
-    const errorId = `nuke-reference-evidence-error-${role}`;
-    const roleLabel = role === 'reference' ? 'Reference' : 'Calculation';
+    const id = `nuke-reference-evidence-${idKey}`;
+    const errorId = `nuke-reference-evidence-error-${idKey}`;
+    const roleLabel = props.labelPrefix ?? (role === 'reference' ? 'Reference' : 'Calculation');
     const hasError = props.showErrors && props.errors.evidence.length > 0;
     return (
         <div className="nuke-reference-field">
@@ -1237,7 +1324,7 @@ function EvidenceField(props: {
                 aria-invalid={hasError ? true : undefined}
                 aria-describedby={hasError ? errorId : undefined}
                 onChange={(event) => {
-                    controller.setEvidence(role, event.target.value as Evidence | CalculationEvidence | '');
+                    controller.setEvidence(role, event.target.value as Evidence | CalculationEvidence | '', slotId);
                 }}
             >
                 <option value="">Choose evidence</option>
@@ -1259,13 +1346,20 @@ function MeaningFields(props: {
     readonly errors: SideErrorBuckets;
     readonly showErrors: boolean;
     readonly uncertaintyMapped: boolean;
+    readonly side?: ReferenceSessionView['session']['draft']['reference'];
+    readonly slotId?: string;
+    readonly idKey?: string;
+    readonly labelPrefix?: string;
+    readonly activeView?: ReferenceSessionView;
 }): React.ReactElement {
-    const { role, snapshot, controller } = props;
-    const side = snapshot.session.draft[role];
-    const constraints = role === 'calculation' ? snapshot.calculationConstraints : {};
-    const hints = role === 'calculation' ? (snapshot.calculationPreview?.hints ?? {}) : {};
-    const roleLabel = role === 'reference' ? 'Reference' : 'Calculation';
-    const errorIdBase = `nuke-reference-meaning-error-${role}`;
+    const { role, snapshot, controller, slotId } = props;
+    const side = props.side ?? snapshot.session.draft[role];
+    const idKey = props.idKey ?? role;
+    const activeView = props.activeView ?? snapshot;
+    const constraints = role === 'calculation' ? activeView.calculationConstraints : {};
+    const hints = role === 'calculation' ? (activeView.calculationPreview?.hints ?? {}) : {};
+    const roleLabel = props.labelPrefix ?? (role === 'reference' ? 'Reference' : 'Calculation');
+    const errorIdBase = `nuke-reference-meaning-error-${idKey}`;
     const fields: readonly (keyof MeaningDraft)[] = [
         'quantity',
         'unit',
@@ -1295,7 +1389,7 @@ function MeaningFields(props: {
         return true;
     };
     const renderField = (field: keyof MeaningDraft): React.ReactElement => {
-        const id = `nuke-reference-${role}-meaning-${field}`;
+        const id = `nuke-reference-${idKey}-meaning-${field}`;
         const errorId = `${errorIdBase}-${field}`;
         const rawLockedValue = role === 'calculation' ? (constraints as Partial<Meaning>)[field] : undefined;
         const locked = supportedOption(field, rawLockedValue);
@@ -1323,11 +1417,11 @@ function MeaningFields(props: {
                         : '';
             const handleChange = (value: string): void => {
                 if (field === 'sampling') {
-                    controller.setSampling(role, value as Sampling | '');
+                    controller.setSampling(role, value as Sampling | '', slotId);
                 } else if (field === 'spectral') {
-                    controller.setMeaningField(role, 'spectral', value);
+                    controller.setMeaningField(role, 'spectral', value, slotId);
                 } else {
-                    controller.setMeaningField(role, 'uncertaintyMeaning', value);
+                    controller.setMeaningField(role, 'uncertaintyMeaning', value, slotId);
                 }
             };
             return (
@@ -1408,7 +1502,7 @@ function MeaningFields(props: {
                     aria-describedby={describedBy}
                     onChange={(event) => {
                         if (!locked) {
-                            controller.setMeaningField(role, field, event.target.value);
+                            controller.setMeaningField(role, field, event.target.value, slotId);
                         }
                     }}
                 />
@@ -1429,6 +1523,7 @@ function MeaningFields(props: {
                 Declare {roleLabel.toLowerCase()} metadata explicitly. Fields marked locked keep source constraints; suggestions remain
                 editable. No metadata is copied between sides.
             </p>
+
             {fields.map(renderField)}
             {props.uncertaintyMapped && renderField('uncertaintyMeaning')}
             {props.errors.meaningGroup.length > 0 && props.showErrors && (
@@ -1451,22 +1546,44 @@ function SideGroup(props: {
     readonly tableMapping?: CalculationTableMapping;
     readonly onTableMappingChange?: (next: CalculationTableMapping) => void;
     readonly collisionNote?: string;
+    readonly side?: ReferenceSessionView['session']['draft']['reference'];
+    readonly slotId?: string;
+    readonly idKey?: string;
+    readonly labelPrefix?: string;
+    readonly cardHeading?: string;
+    readonly slotView?: ReferenceSessionView;
 }): React.ReactElement {
-    const { role, snapshot, controller } = props;
-    const side = snapshot.session.draft[role];
-    const issues = roleIssues(snapshot, role);
+    const { role, snapshot, controller, slotId } = props;
+    const side = props.side ?? snapshot.session.draft[role];
+    const idKey = props.idKey ?? role;
+    const labelPrefix = props.labelPrefix ?? (role === 'reference' ? 'Reference' : 'Calculation');
+    const slotView = props.slotView ?? snapshot;
+    const issues = role === 'calculation' && slotId ? (snapshot.slotIssues[slotId] ?? []) : roleIssues(snapshot, role);
     const errors = classifySideErrors(issues, role, props.showErrors);
-    const roleLabel = role === 'reference' ? 'Reference data' : 'Calculation';
-    const headingId = `nuke-reference-group-heading-${role}`;
+    const roleLabel = props.cardHeading ?? (role === 'reference' ? 'Reference data' : 'Calculation');
+    const headingId = idKey === role ? `nuke-reference-group-heading-${role}` : `nuke-reference-group-heading-${idKey}`;
     const uncertaintyMapped =
         props.kind === 'csv'
-            ? snapshot.mappingInputs[role].u !== undefined
-            : snapshot.calculationPreview?.u !== undefined || (props.tableMapping !== undefined && props.tableMapping.u !== '');
+            ? role === 'calculation' && slotId
+                ? slotView.mappingInputs.calculation.u !== undefined
+                : snapshot.mappingInputs[role].u !== undefined
+            : slotView.calculationPreview?.u !== undefined || (props.tableMapping !== undefined && props.tableMapping.u !== '');
     const citationRequired = side.source.evidence === 'experiment' || side.source.evidence === 'published-calculation';
+    const confirmLabel = role === 'reference' ? 'reference' : labelPrefix.toLowerCase();
     return (
         <section className="nuke-reference-group" aria-labelledby={headingId}>
             <h3 id={headingId}>{roleLabel}</h3>
-            <EvidenceField role={role} snapshot={snapshot} controller={controller} errors={errors} showErrors={props.showErrors} />
+            <EvidenceField
+                role={role}
+                snapshot={snapshot}
+                controller={controller}
+                errors={errors}
+                showErrors={props.showErrors}
+                side={side}
+                slotId={slotId}
+                idKey={idKey}
+                labelPrefix={labelPrefix}
+            />
             {role === 'reference' ? (
                 <>
                     <div className="nuke-reference-field">
@@ -1479,6 +1596,9 @@ function SideGroup(props: {
                             errors={errors}
                             showErrors={props.showErrors}
                             collisionNote={props.collisionNote}
+                            side={side}
+                            idKey={idKey}
+                            labelPrefix={labelPrefix}
                         />
                     </div>
                     <div className="nuke-reference-field">
@@ -1489,13 +1609,16 @@ function SideGroup(props: {
                             controller={controller}
                             errors={errors}
                             showErrors={props.showErrors}
+                            side={side}
+                            idKey={idKey}
+                            labelPrefix={labelPrefix}
                         />
                     </div>
                 </>
             ) : (
                 <CalculationSourceSection
                     options={props.calculationOptions}
-                    snapshot={snapshot}
+                    snapshot={slotView}
                     controller={controller}
                     host={props.host}
                     errors={errors}
@@ -1505,6 +1628,10 @@ function SideGroup(props: {
                     tableMapping={props.tableMapping ?? { x: '', y: '', u: '' }}
                     onTableMappingChange={props.onTableMappingChange ?? (() => undefined)}
                     collisionNote={props.collisionNote}
+                    side={side}
+                    slotId={slotId}
+                    idKey={idKey}
+                    labelPrefix={labelPrefix}
                 />
             )}
             <MeaningFields
@@ -1514,77 +1641,90 @@ function SideGroup(props: {
                 errors={errors}
                 showErrors={props.showErrors}
                 uncertaintyMapped={uncertaintyMapped}
+                side={side}
+                slotId={slotId}
+                idKey={idKey}
+                labelPrefix={labelPrefix}
+                activeView={slotView}
             />
             <div className="nuke-reference-field">
-                <label htmlFor={`nuke-reference-transformations-${role}`}>Transformations applied</label>
+                <label htmlFor={`nuke-reference-transformations-${idKey}`}>Transformations applied</label>
                 <EscapeSafeTextarea
-                    id={`nuke-reference-transformations-${role}`}
+                    id={`nuke-reference-transformations-${idKey}`}
                     rows={2}
                     maxLength={REFERENCE_TEXT_LIMITS.maxNote}
                     value={side.transformations}
                     placeholder="None — no conversion applied"
                     aria-invalid={props.showErrors && errors.transformations.length > 0 ? true : undefined}
-                    aria-describedby={errors.transformations.length > 0 ? `nuke-reference-transformations-error-${role}` : undefined}
-                    onChange={(event) => controller.setTransformations(role, event.target.value)}
+                    aria-describedby={errors.transformations.length > 0 ? `nuke-reference-transformations-error-${idKey}` : undefined}
+                    onChange={(event) => controller.setTransformations(role, event.target.value, slotId)}
                 />
                 <p className="nuke-reference-help">Record any preparation applied outside the tool; none is assumed.</p>
-                <FieldError id={`nuke-reference-transformations-error-${role}`} messages={errors.transformations} show={props.showErrors} />
+                <FieldError
+                    id={`nuke-reference-transformations-error-${idKey}`}
+                    messages={errors.transformations}
+                    show={props.showErrors}
+                />
             </div>
             <div className="nuke-reference-provenance">
                 <h4 className="nuke-reference-subheading">Provenance</h4>
                 <div className="nuke-reference-field">
-                    <label htmlFor={`nuke-reference-citation-${role}`}>
+                    <label htmlFor={`nuke-reference-citation-${idKey}`}>
                         Citation or attribution{citationRequired ? ' (required)' : ''}
                     </label>
                     <EscapeSafeInput
-                        id={`nuke-reference-citation-${role}`}
+                        id={`nuke-reference-citation-${idKey}`}
                         type="text"
                         maxLength={REFERENCE_TEXT_LIMITS.maxCitation}
                         value={side.source.citation}
                         aria-required={citationRequired ? true : undefined}
                         aria-invalid={props.showErrors && errors.citation.length > 0 ? true : undefined}
-                        aria-describedby={errors.citation.length > 0 ? `nuke-reference-citation-error-${role}` : undefined}
-                        onChange={(event) => controller.setCitation(role, event.target.value)}
+                        aria-describedby={errors.citation.length > 0 ? `nuke-reference-citation-error-${idKey}` : undefined}
+                        onChange={(event) => controller.setCitation(role, event.target.value, slotId)}
                     />
                     <p className="nuke-reference-help">
                         Required for experiment and published sources; plain text DOI or version/table locator (no automatic link
                         resolution).
                     </p>
-                    <FieldError id={`nuke-reference-citation-error-${role}`} messages={errors.citation} show={props.showErrors} />
+                    <FieldError id={`nuke-reference-citation-error-${idKey}`} messages={errors.citation} show={props.showErrors} />
                 </div>
                 <div className="nuke-reference-field">
-                    <label htmlFor={`nuke-reference-note-${role}`}>Source note</label>
+                    <label htmlFor={`nuke-reference-note-${idKey}`}>Source note</label>
                     <EscapeSafeInput
-                        id={`nuke-reference-note-${role}`}
+                        id={`nuke-reference-note-${idKey}`}
                         type="text"
                         maxLength={REFERENCE_TEXT_LIMITS.maxNote}
                         value={side.source.note}
                         aria-invalid={props.showErrors && errors.note.length > 0 ? true : undefined}
-                        aria-describedby={errors.note.length > 0 ? `nuke-reference-note-error-${role}` : undefined}
-                        onChange={(event) => controller.setNote(role, event.target.value)}
+                        aria-describedby={errors.note.length > 0 ? `nuke-reference-note-error-${idKey}` : undefined}
+                        onChange={(event) => controller.setNote(role, event.target.value, slotId)}
                     />
-                    <FieldError id={`nuke-reference-note-error-${role}`} messages={errors.note} show={props.showErrors} />
+                    <FieldError id={`nuke-reference-note-error-${idKey}`} messages={errors.note} show={props.showErrors} />
                 </div>
             </div>
             <div className="nuke-reference-field nuke-reference-confirm-field">
                 <span className="nuke-reference-checkbox-label">
                     <input
                         type="checkbox"
-                        id={`nuke-reference-confirm-${role}`}
+                        id={`nuke-reference-confirm-${idKey}`}
                         checked={side.confirmed}
                         disabled={snapshot.disposed || !snapshot.trusted}
-                        aria-describedby={errors.confirmation.length > 0 ? `nuke-reference-confirm-error-${role}` : undefined}
+                        aria-describedby={errors.confirmation.length > 0 ? `nuke-reference-confirm-error-${idKey}` : undefined}
                         aria-invalid={props.showErrors && errors.confirmation.length > 0 ? true : undefined}
-                        onChange={(event) => controller.confirm(role, event.target.checked)}
+                        onChange={(event) => controller.confirm(role, event.target.checked, slotId)}
                         onKeyDown={(event) => stopEscapePropagation(event)}
                     />
-                    <label htmlFor={`nuke-reference-confirm-${role}`}>Confirm {role} scientific metadata above</label>
+                    <label htmlFor={`nuke-reference-confirm-${idKey}`}>Confirm {confirmLabel} scientific metadata above</label>
                 </span>
                 <p className="nuke-reference-help">Confirmation is separate for each side. Editing metadata resets this confirmation.</p>
-                <FieldError id={`nuke-reference-confirm-error-${role}`} messages={errors.confirmation} show={props.showErrors} />
+                <FieldError id={`nuke-reference-confirm-error-${idKey}`} messages={errors.confirmation} show={props.showErrors} />
             </div>
             {props.showErrors && errors.unmatched.length > 0 && (
-                <FieldError id={`nuke-reference-side-errors-${role}`} messages={errors.unmatched} show={props.showErrors} />
+                <FieldError
+                    id={idKey === role ? `nuke-reference-side-errors-${role}` : `nuke-reference-side-errors-${idKey}`}
+                    messages={errors.unmatched}
+                    show={props.showErrors}
+                />
             )}
         </section>
     );
@@ -1618,7 +1758,11 @@ function summarizeMeaning(meaning: MeaningDraft): string {
     return `${entries} · ${extras.join(' · ')}`;
 }
 
-function sourceSummary(side: ReferenceSessionView['session']['draft']['reference'], role: 'reference' | 'calculation'): string {
+function sourceSummary(
+    side: ReferenceSessionView['session']['draft']['reference'],
+    role: 'reference' | 'calculation',
+    restored = false
+): string {
     if (!side.source.kind) {
         return 'No source selected';
     }
@@ -1647,66 +1791,78 @@ function sourceSummary(side: ReferenceSessionView['session']['draft']['reference
             ? 'single series'
             : `table x=${preview.xId}, y=${preview.yId}${preview.uId ? `, u=${preview.uId}` : ''}`
         : '';
-    return `${side.source.kind === 'pin' ? 'Frozen pin' : 'Live output'} · ${side.source.label} · run ${side.source.run ?? 'not recorded'}${
-        mappingText ? ` · ${mappingText}` : ''
-    }`;
+    return `${side.source.kind === 'pin' ? 'Frozen pin' : restored ? 'Captured notebook output (restored copy)' : 'Live output'} · ${
+        side.source.label
+    } · run ${side.source.run ?? 'not recorded'}${mappingText ? ` · ${mappingText}` : ''}`;
+}
+
+function reviewSide(
+    side: ReferenceSessionView['session']['draft']['reference'],
+    heading: string,
+    role: 'reference' | 'calculation',
+    restored = false
+): React.ReactElement {
+    return (
+        <div className="nuke-reference-review-side" key={heading}>
+            <h4>{heading}</h4>
+            <dl className="nuke-reference-summary-list">
+                <div>
+                    <dt>Evidence</dt>
+                    <dd>{evidenceLabel(side.source.evidence)}</dd>
+                </div>
+                <div>
+                    <dt>Source</dt>
+                    <dd className="nuke-reference-wrap">{sourceSummary(side, role, restored)}</dd>
+                </div>
+                <div>
+                    <dt>Meaning</dt>
+                    <dd className="nuke-reference-wrap">{summarizeMeaning(side.meaning)}</dd>
+                </div>
+                <div>
+                    <dt>Transformations</dt>
+                    <dd className="nuke-reference-wrap">{side.transformations.trim() || 'None'}</dd>
+                </div>
+                <div>
+                    <dt>Citation</dt>
+                    <dd className="nuke-reference-wrap">{side.source.citation.trim() || 'None'}</dd>
+                </div>
+                <div>
+                    <dt>Note</dt>
+                    <dd className="nuke-reference-wrap">{side.source.note.trim() || 'None'}</dd>
+                </div>
+                <div>
+                    <dt>Confirmed</dt>
+                    <dd>{side.confirmed ? 'Confirmed' : 'Not confirmed'}</dd>
+                </div>
+                {side.pendingReadId && (
+                    <div>
+                        <dt>Pending</dt>
+                        <dd>Reading local file…</dd>
+                    </div>
+                )}
+            </dl>
+        </div>
+    );
 }
 
 function ReviewSummary(props: { readonly snapshot: ReferenceSessionView }): React.ReactElement {
     const { snapshot } = props;
     const draft = snapshot.session.draft;
-    const renderSide = (role: 'reference' | 'calculation'): React.ReactElement => {
-        const side = draft[role];
-        return (
-            <div className="nuke-reference-review-side">
-                <h4>{role === 'reference' ? 'Reference data' : 'Calculation'}</h4>
-                <dl className="nuke-reference-summary-list">
-                    <div>
-                        <dt>Evidence</dt>
-                        <dd>{evidenceLabel(side.source.evidence)}</dd>
-                    </div>
-                    <div>
-                        <dt>Source</dt>
-                        <dd className="nuke-reference-wrap">{sourceSummary(side, role)}</dd>
-                    </div>
-                    <div>
-                        <dt>Meaning</dt>
-                        <dd className="nuke-reference-wrap">{summarizeMeaning(side.meaning)}</dd>
-                    </div>
-                    <div>
-                        <dt>Transformations</dt>
-                        <dd className="nuke-reference-wrap">{side.transformations.trim() || 'None'}</dd>
-                    </div>
-                    <div>
-                        <dt>Citation</dt>
-                        <dd className="nuke-reference-wrap">{side.source.citation.trim() || 'None'}</dd>
-                    </div>
-                    <div>
-                        <dt>Note</dt>
-                        <dd className="nuke-reference-wrap">{side.source.note.trim() || 'None'}</dd>
-                    </div>
-                    <div>
-                        <dt>Confirmed</dt>
-                        <dd>{side.confirmed ? 'Confirmed' : 'Not confirmed'}</dd>
-                    </div>
-                    {side.pendingReadId && (
-                        <div>
-                            <dt>Pending</dt>
-                            <dd>Reading local file…</dd>
-                        </div>
-                    )}
-                </dl>
-            </div>
-        );
-    };
+    const calculations = snapshot.comparisonDraft.calculations;
+    const multi = calculations.length > 1;
+    const selectionText = multi
+        ? `${draft.reference.source.label || 'reference'} vs ${calculations.length} calculations`
+        : `${draft.reference.source.label || 'reference'} vs ${draft.calculation.source.label || 'calculation'}`;
     return (
         <details className="nuke-reference-review">
-            <summary>
-                Review selection ({draft.reference.source.label || 'reference'} vs {draft.calculation.source.label || 'calculation'})
-            </summary>
+            <summary>Review selection ({selectionText})</summary>
             <div className="nuke-reference-review-body">
-                {renderSide('reference')}
-                {renderSide('calculation')}
+                {reviewSide(draft.reference, 'Reference data', 'reference', snapshot.restoredSnapshot)}
+                {multi
+                    ? calculations.map((candidate, index) =>
+                          reviewSide(candidate.side, `Calculation ${index + 1}`, 'calculation', snapshot.restoredSnapshot)
+                      )
+                    : reviewSide(draft.calculation, 'Calculation', 'calculation', snapshot.restoredSnapshot)}
             </div>
         </details>
     );
@@ -1718,72 +1874,84 @@ function AppliedSummary(props: {
 }): React.ReactElement | null {
     const { snapshot, controller } = props;
     const applied = snapshot.session.applied;
-    if (!applied) {
+    const group = snapshot.session.appliedGroup;
+    if (!applied && !group) {
         return null;
     }
-    const sourceDigest = (source: typeof applied.reference.source | typeof applied.calculation.source): string => {
+    const sourceDigest = (source: { readonly kind: string; readonly digest?: string; readonly run?: string }): string => {
         if (source.kind === 'csv') {
-            return `SHA-256 ${shortDigest(source.digest)}…`;
+            return `SHA-256 ${shortDigest(source.digest ?? '')}…`;
         }
-        return `${source.kind === 'pin' ? 'Frozen pin' : 'Live output'} · run ${source.run}`;
+        return `${
+            source.kind === 'pin'
+                ? snapshot.restoredSnapshot
+                    ? 'Frozen pin (restored copy)'
+                    : 'Frozen pin'
+                : snapshot.restoredSnapshot
+                  ? 'Captured notebook output (restored copy)'
+                  : 'Live output'
+        } · run ${source.run ?? 'Run'}`;
     };
+    const reference = group?.reference ?? (applied as NonNullable<typeof applied>).reference;
+    const members = group
+        ? group.members.map((member) => ({
+              label: member.calculation.source.label,
+              source: member.calculation.source
+          }))
+        : [
+              {
+                  label: (applied as NonNullable<typeof applied>).calculation.source.label,
+                  source: (applied as NonNullable<typeof applied>).calculation.source
+              }
+          ];
+    const revision = group?.revision ?? (applied as NonNullable<typeof applied>).revision;
+    const rowCount = group?.members[0]?.rows.length ?? (applied as NonNullable<typeof applied>).rows.length;
     return (
         <section className="nuke-reference-applied" aria-label="Applied comparison">
-            <div className="nuke-reference-applied-header">
-                <h3>Applied comparison</h3>
-                <span className="nuke-reference-revision">Revision {applied.revision}</span>
-            </div>
-            <dl className="nuke-reference-summary-list">
-                <div>
-                    <dt>Reference</dt>
-                    <dd className="nuke-reference-wrap">
-                        <span className="nuke-reference-source-label-text">{applied.reference.source.label}</span>
-                        {' · '}
-                        {evidenceLabel(applied.reference.source.evidence)}
-                        {' · '}
-                        {sourceDigest(applied.reference.source)}
-                        {applied.reference.source.citation ? ` · ${applied.reference.source.citation}` : ''}
-                    </dd>
-                </div>
-                <div>
-                    <dt>Calculation</dt>
-                    <dd className="nuke-reference-wrap">
-                        <span className="nuke-reference-source-label-text">{applied.calculation.source.label}</span>
-                        {' · '}
-                        {evidenceLabel(applied.calculation.source.evidence)}
-                        {' · '}
-                        {sourceDigest(applied.calculation.source)}
-                        {applied.calculation.source.citation ? ` · ${applied.calculation.source.citation}` : ''}
-                    </dd>
-                </div>
-                <div>
-                    <dt>Mapping</dt>
-                    <dd className="nuke-reference-wrap">
-                        <ul className="nuke-reference-mapping-summary">
-                            {applied.mappingSummary.map((line, index) => (
-                                <li key={index}>{line}</li>
-                            ))}
-                        </ul>
-                    </dd>
-                </div>
-                <div>
-                    <dt>Transformations</dt>
-                    <dd className="nuke-reference-wrap">
-                        Reference: {applied.transformations.reference} · Calculation: {applied.transformations.calculation}
-                    </dd>
-                </div>
-                <div>
-                    <dt>Rows</dt>
-                    <dd>{applied.rows.length}</dd>
-                </div>
-            </dl>
-            <p className="nuke-reference-frozen-note">
-                Applied snapshot is frozen; later edits to the draft do not change it. Exports use this displayed result.
-            </p>
+            <details>
+                <summary className="nuke-reference-applied-header">
+                    <strong>Applied comparison</strong>
+                    {snapshot.restoredSnapshot && <span className="nuke-reference-restored-badge">Restored snapshot</span>}
+                    <span className="nuke-reference-revision">Revision {revision}</span>
+                </summary>
+                <dl className="nuke-reference-summary-list">
+                    <div>
+                        <dt>Reference</dt>
+                        <dd className="nuke-reference-wrap">
+                            <span className="nuke-reference-source-label-text">{reference.source.label}</span>
+                            {' · '}
+                            {evidenceLabel(reference.source.evidence)}
+                            {' · '}
+                            {sourceDigest(reference.source)}
+                            {reference.source.citation ? ` · ${reference.source.citation}` : ''}
+                        </dd>
+                    </div>
+                    {members.map((member, index) => (
+                        <div key={`${member.label}-${index}`}>
+                            <dt>{members.length > 1 ? `Calculation ${index + 1}` : 'Calculation'}</dt>
+                            <dd className="nuke-reference-wrap">
+                                <span className="nuke-reference-source-label-text">{member.label}</span>
+                                {' · '}
+                                {evidenceLabel(member.source.evidence)}
+                                {' · '}
+                                {sourceDigest(member.source)}
+                                {member.source.citation ? ` · ${member.source.citation}` : ''}
+                            </dd>
+                        </div>
+                    ))}
+                    <div>
+                        <dt>Rows</dt>
+                        <dd>{rowCount}</dd>
+                    </div>
+                </dl>
+                <p className="nuke-reference-frozen-note">
+                    Applied snapshot is frozen; later edits to the draft do not change it. Exports use this displayed result.
+                </p>
+            </details>
             <p className="nuke-reference-divergence" role="status" aria-live="polite" aria-atomic="true">
                 {snapshot.diverged ? REFERENCE_DIVERGENCE_COPY : ''}
             </p>
-            <div className="nuke-reference-applied-actions">
+            <div className="nuke-reference-applied-actions" hidden={!snapshot.diverged}>
                 <Tooltip content={snapshot.diverged ? 'Restore the exact applied selection' : 'No draft changes to revert'} position="top">
                     <span>
                         <button
@@ -1801,35 +1969,36 @@ function AppliedSummary(props: {
     );
 }
 
-function draftHasContent(snapshot: ReferenceSessionView): boolean {
-    for (const role of ['reference', 'calculation'] as const) {
-        const side = snapshot.session.draft[role];
-        if (
-            side.source.id ||
-            side.source.kind ||
-            side.source.label ||
-            side.source.digest ||
-            side.source.run ||
-            side.source.evidence ||
-            side.source.citation ||
-            side.source.note ||
-            side.source.digestAvailable === false ||
-            side.parsed ||
-            side.mapping ||
-            side.sourceRef ||
-            side.notebookMapping ||
-            side.transformations ||
-            side.leadingComments ||
-            side.confirmed ||
-            side.pendingReadId
-        ) {
-            return true;
-        }
-        if (Object.values(side.meaning).some((value) => typeof value === 'string' && value.trim().length > 0)) {
-            return true;
-        }
+function sideHasContent(side: ReferenceSessionView['session']['draft']['reference']): boolean {
+    if (
+        side.source.id ||
+        side.source.kind ||
+        side.source.label ||
+        side.source.digest ||
+        side.source.run ||
+        side.source.evidence ||
+        side.source.citation ||
+        side.source.note ||
+        side.source.digestAvailable === false ||
+        side.parsed ||
+        side.mapping ||
+        side.sourceRef ||
+        side.notebookMapping ||
+        side.transformations ||
+        side.leadingComments ||
+        side.confirmed ||
+        side.pendingReadId
+    ) {
+        return true;
     }
-    return false;
+    return Object.values(side.meaning).some((value) => typeof value === 'string' && value.trim().length > 0);
+}
+
+function draftHasContent(snapshot: ReferenceSessionView): boolean {
+    if (sideHasContent(snapshot.session.draft.reference)) {
+        return true;
+    }
+    return snapshot.comparisonDraft.calculations.some((candidate) => sideHasContent(candidate.side));
 }
 
 function liveSummary(snapshot: ReferenceSessionView): string {
@@ -1843,11 +2012,14 @@ function liveSummary(snapshot: ReferenceSessionView): string {
     if (snapshot.pending.reference) {
         pendingRoles.push('reference');
     }
-    if (snapshot.pending.calculation) {
-        pendingRoles.push('calculation');
-    }
+    const multi = snapshot.slotIds.length > 1;
+    snapshot.slotIds.forEach((slotId, index) => {
+        if (snapshot.slotPending[slotId]) {
+            pendingRoles.push(multi ? `calculation ${index + 1}` : 'calculation');
+        }
+    });
     if (pendingRoles.length > 0) {
-        return `Reading ${pendingRoles.join(' and ')} local CSV file… Compare reference is disabled while reading.`;
+        return `Reading ${pendingRoles.join(' and ')} local CSV file${pendingRoles.length > 1 ? 's' : ''}… Compare reference is disabled while reading.`;
     }
     const issues = mergeIssues(snapshot.validationIssues, snapshot.session.issues);
     if (issues.length > 0) {
@@ -1855,13 +2027,229 @@ function liveSummary(snapshot: ReferenceSessionView): string {
         const remaining = issues.length > first.length ? ` (${issues.length - first.length} more)` : '';
         return `${issues.length} ${issues.length === 1 ? 'item needs' : 'items need'} attention: ${first.join(' ')}${remaining}`;
     }
-    if (snapshot.session.applied && !snapshot.diverged) {
-        return `Applied reference comparison revision ${snapshot.session.applied.revision} is up to date.`;
+    const appliedRevision = snapshot.session.appliedGroup?.revision ?? snapshot.session.applied?.revision;
+    if (appliedRevision !== undefined && !snapshot.diverged) {
+        return `Applied reference comparison revision ${appliedRevision} is up to date.`;
     }
-    if (snapshot.session.applied && snapshot.diverged) {
-        return 'Draft changes differ from the applied snapshot. Confirm both sides to compare again.';
+    if (appliedRevision !== undefined && snapshot.diverged) {
+        return multi
+            ? 'Draft changes differ from the applied snapshot. Confirm every calculation and the reference to compare again.'
+            : 'Draft changes differ from the applied snapshot. Confirm both sides to compare again.';
     }
-    return 'Ready to compare reference and calculation.';
+    return multi
+        ? `Ready to compare reference and ${snapshot.slotIds.length} calculations.`
+        : 'Ready to compare reference and calculation.';
+}
+
+function makeSlotView(
+    snapshot: ReferenceSessionView,
+    slotId: string,
+    side: ReferenceSessionView['session']['draft']['calculation']
+): ReferenceSessionView {
+    if (snapshot.activeSlotId === slotId) {
+        return snapshot;
+    }
+    const pendingCalculation = snapshot.slotPending[slotId] !== undefined ? snapshot.slotPending[slotId] : side.pendingReadId !== undefined;
+    const details = snapshot.slotDetails?.[slotId];
+    const { calculationPreview: _activePreview, ...rest } = snapshot;
+    void _activePreview;
+    return {
+        ...rest,
+        pending: { reference: snapshot.pending.reference, calculation: pendingCalculation },
+        validationIssues: snapshot.slotIssues[slotId] ?? [],
+        mappingInputs: {
+            reference: snapshot.mappingInputs.reference,
+            calculation: details?.mappingInputs ?? mappingInputsFromSide(side)
+        },
+        calculationConstraints: details?.constraints ?? ({} as Partial<Meaning>),
+        hintsConflicts: details?.hintsConflicts ?? ([] as readonly string[]),
+        ...(details?.preview ? { calculationPreview: details.preview } : {})
+    } as ReferenceSessionView;
+}
+
+function calculationCardCollisionNote(
+    snapshot: ReferenceSessionView,
+    index: number,
+    side: ReferenceSessionView['session']['draft']['calculation']
+): string | undefined {
+    if (side.source.kind !== 'csv') {
+        return undefined;
+    }
+    const label = side.source.label.trim();
+    if (!label) {
+        return undefined;
+    }
+    const others = [
+        snapshot.session.draft.reference,
+        ...snapshot.comparisonDraft.calculations.filter((_, candidateIndex) => candidateIndex !== index).map((candidate) => candidate.side)
+    ].filter((candidate) => candidate.source.kind === 'csv' && candidate.source.label.trim() === label);
+    if (others.length === 0) {
+        return undefined;
+    }
+    const digestKnown = side.source.digestAvailable !== false && typeof side.source.digest === 'string' && side.source.digest.length > 0;
+    const otherKnown = others.every(
+        (other) => other.source.digestAvailable !== false && typeof other.source.digest === 'string' && other.source.digest.length > 0
+    );
+    const same = digestKnown && otherKnown && others.some((other) => other.source.digest === side.source.digest);
+    const different = digestKnown && otherKnown && others.some((other) => other.source.digest !== side.source.digest);
+    return same
+        ? 'Same file name and digest as another side.'
+        : different
+          ? 'Same file name as another side, with different contents (distinct digests).'
+          : 'Same file name as another side; digest comparison is unavailable or incomplete.';
+}
+
+function CalculationCard(props: {
+    readonly snapshot: ReferenceSessionView;
+    readonly controller: ReferenceSessionController;
+    readonly calculationOptions: readonly ReferenceCalculationOption[];
+    readonly host: 'browser' | 'electron';
+    readonly slotId: string;
+    readonly index: number;
+    readonly count: number;
+    readonly heading: string;
+    readonly showErrors: boolean;
+    readonly onMove: (slotId: string, delta: -1 | 1) => void;
+}): React.ReactElement {
+    const { snapshot, controller, calculationOptions, host, slotId, index, count, heading, showErrors } = props;
+    const candidate = snapshot.comparisonDraft.calculations.find((entry) => entry.slotId === slotId);
+    const side = candidate?.side ?? snapshot.session.draft.calculation;
+    const idKey = `calculation-${index + 1}`;
+    const labelPrefix = `Calculation ${index + 1}`;
+    const active = snapshot.activeSlotId === slotId;
+    const slotView = makeSlotView(snapshot, slotId, side);
+    const [expanded, setExpanded] = React.useState(true);
+    const initialOptionKey = side.sourceRef ? `option:${calculationRefOptionKey(side.sourceRef)}` : 'local-csv';
+    const [optionKey, setOptionKey] = React.useState<string>(initialOptionKey);
+    const [tableMapping, setTableMapping] = React.useState<CalculationTableMapping>(() => {
+        const mapping = side.notebookMapping;
+        return mapping && mapping.kind === 'table' ? { x: mapping.xId, y: mapping.yId, u: mapping.uId ?? '' } : { x: '', y: '', u: '' };
+    });
+    const previousRefKey = React.useRef<string | undefined>(side.sourceRef ? calculationRefOptionKey(side.sourceRef) : undefined);
+    React.useEffect(() => {
+        const currentRefKey = side.sourceRef ? calculationRefOptionKey(side.sourceRef) : undefined;
+        if (currentRefKey !== previousRefKey.current) {
+            previousRefKey.current = currentRefKey;
+            if (currentRefKey) {
+                setOptionKey(`option:${currentRefKey}`);
+                const mapping = side.notebookMapping;
+                setTableMapping(
+                    mapping && mapping.kind === 'table' ? { x: mapping.xId, y: mapping.yId, u: mapping.uId ?? '' } : { x: '', y: '', u: '' }
+                );
+            } else if (side.source.kind === 'csv') {
+                setOptionKey('local-csv');
+                setTableMapping({ x: '', y: '', u: '' });
+            }
+        } else if (currentRefKey && side.notebookMapping?.kind === 'table') {
+            const mapping = side.notebookMapping;
+            const nextMapping = { x: mapping.xId, y: mapping.yId, u: mapping.uId ?? '' };
+            setTableMapping((previous) =>
+                previous.x === nextMapping.x && previous.y === nextMapping.y && previous.u === nextMapping.u ? previous : nextMapping
+            );
+        } else if (!currentRefKey && side.source.kind === 'csv' && optionKey !== 'local-csv') {
+            setOptionKey('local-csv');
+            setTableMapping({ x: '', y: '', u: '' });
+        }
+    }, [side.sourceRef, side.source.kind, side.notebookMapping, optionKey]);
+    const activate = (): void => {
+        if (snapshot.activeSlotId !== slotId) {
+            controller.setActiveCalculation(slotId);
+        }
+    };
+    const handleTableMappingChange = React.useCallback(
+        (next: CalculationTableMapping): void => {
+            activate();
+            const option = calculationOptions.find((candidateOption) => calculationOptionKey(candidateOption) === optionKey);
+            const result = applyCalculationTableMapping(controller, option, next, slotId);
+            setTableMapping(result.mapping);
+        },
+        [calculationOptions, controller, optionKey, slotId, snapshot.activeSlotId]
+    );
+    const regionId = `nuke-reference-calc-region-${slotId}`;
+    const calcOptionMode: 'csv' | 'notebook' = optionKey === 'local-csv' ? 'csv' : 'notebook';
+    const run = side.source.kind === 'pin' || side.source.kind === 'output' ? side.source.run : undefined;
+    return (
+        <article
+            className={`nuke-reference-calc-card${active ? ' active' : ''}`}
+            id={`nuke-reference-calc-card-${slotId}`}
+            tabIndex={-1}
+            aria-labelledby={`nuke-reference-group-heading-${idKey}`}
+            onPointerDownCapture={activate}
+            onFocusCapture={activate}
+            onClickCapture={activate}
+        >
+            <div className="nuke-reference-calc-card-toolbar">
+                <button
+                    type="button"
+                    className="nuke-reference-link-button nuke-reference-calc-collapse"
+                    aria-expanded={expanded}
+                    aria-controls={regionId}
+                    aria-label={`${expanded ? 'Collapse' : 'Expand'} ${heading}`}
+                    onClick={() => setExpanded((value) => !value)}
+                >
+                    {expanded ? 'Collapse' : 'Expand'}
+                </button>
+                {active && <span className="nuke-reference-calc-active-badge">Editing</span>}
+                {run && <span className="nuke-reference-calc-run">Run: {run}</span>}
+                {count > 1 && (
+                    <>
+                        <button
+                            type="button"
+                            className="nuke-reference-link-button nuke-reference-calc-move"
+                            aria-label={`Move ${heading} up`}
+                            disabled={index === 0}
+                            onClick={() => props.onMove(slotId, -1)}
+                        >
+                            Move up
+                        </button>
+                        <button
+                            type="button"
+                            className="nuke-reference-link-button nuke-reference-calc-move"
+                            aria-label={`Move ${heading} down`}
+                            disabled={index === count - 1}
+                            onClick={() => props.onMove(slotId, 1)}
+                        >
+                            Move down
+                        </button>
+                    </>
+                )}
+                {count > 1 && (
+                    <button
+                        type="button"
+                        className="nuke-reference-button nuke-reference-calc-remove"
+                        aria-label={`Remove ${heading}`}
+                        onClick={() => controller.removeCalculation(slotId)}
+                    >
+                        Remove
+                    </button>
+                )}
+            </div>
+            {expanded && (
+                <div id={regionId} className="nuke-reference-calc-card-body">
+                    <SideGroup
+                        role="calculation"
+                        snapshot={snapshot}
+                        slotView={slotView}
+                        controller={controller}
+                        showErrors={showErrors}
+                        kind={calcOptionMode}
+                        host={host}
+                        calculationOptions={calculationOptions}
+                        optionKey={optionKey}
+                        onOptionKeyChange={setOptionKey}
+                        tableMapping={tableMapping}
+                        onTableMappingChange={handleTableMappingChange}
+                        collisionNote={calculationCardCollisionNote(snapshot, index, side)}
+                        side={side}
+                        slotId={slotId}
+                        idKey={idKey}
+                        labelPrefix={labelPrefix}
+                        cardHeading={heading}
+                    />
+                </div>
+            )}
+        </article>
+    );
 }
 
 /** Accessible Reference comparison setup component. */
@@ -1872,8 +2260,10 @@ export function ReferenceSetup(props: ReferenceSetupProps): React.ReactElement {
     const host = props.host ?? 'browser';
     const [attempted, setAttempted] = React.useState(false);
     const [interacted, setInteracted] = React.useState(false);
-    const appliedRevision = snapshot.session.applied?.revision;
-    const hasApplied = snapshot.session.applied !== undefined;
+    const appliedRevision = snapshot.session.appliedGroup?.revision ?? snapshot.session.applied?.revision;
+    const hasApplied = snapshot.session.applied !== undefined || snapshot.session.appliedGroup !== undefined;
+    const multi = snapshot.slotIds.length > 1;
+    const focusSlotRef = React.useRef<string | undefined>(undefined);
     const [expanded, setExpanded] = React.useState<boolean>(() => !hasApplied || snapshot.diverged);
     const calcDraft = snapshot.session.draft.calculation;
     const initialOptionKey = React.useMemo(
@@ -1888,7 +2278,7 @@ export function ReferenceSetup(props: ReferenceSetupProps): React.ReactElement {
     const previousCalcRefKey = React.useRef<string | undefined>(
         calcDraft.sourceRef ? calculationRefOptionKey(calcDraft.sourceRef) : undefined
     );
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         if (!hasApplied) {
             setExpanded(true);
         } else if (snapshot.diverged) {
@@ -1928,6 +2318,50 @@ export function ReferenceSetup(props: ReferenceSetupProps): React.ReactElement {
             setInteracted(false);
         }
     }, [snapshot.trusted]);
+    React.useEffect(() => {
+        const slotId = focusSlotRef.current;
+        if (!slotId || typeof document === 'undefined') {
+            return;
+        }
+        focusSlotRef.current = undefined;
+        const target = document.getElementById(`nuke-reference-calc-card-${slotId}`);
+        if (target && typeof target.focus === 'function') {
+            target.focus();
+        }
+    }, [snapshot.slotIds]);
+    const handleAddCalculation = (): void => {
+        const result = controller.addCalculation();
+        if (result.ok && result.slotId) {
+            focusSlotRef.current = result.slotId;
+        }
+    };
+    const handleMoveCalculation = React.useCallback(
+        (slotId: string, delta: -1 | 1): void => {
+            const order = snapshot.slotIds.slice();
+            const from = order.indexOf(slotId);
+            const to = from + delta;
+            if (from < 0 || to < 0 || to >= order.length) {
+                return;
+            }
+            [order[from], order[to]] = [order[to], order[from]];
+            controller.reorderCalculations(order);
+        },
+        [controller, snapshot.slotIds]
+    );
+    const cardHeadings = React.useMemo(() => {
+        const calculations = snapshot.comparisonDraft.calculations;
+        const labels = calculations.map((candidate) => candidate.side.source.label.trim());
+        const seen: Record<string, number> = {};
+        return calculations.map((candidate, index) => {
+            const label = labels[index];
+            if (!label) {
+                return `Calculation ${index + 1}`;
+            }
+            seen[label] = (seen[label] ?? 0) + 1;
+            const suffix = seen[label] > 1 ? ` (${seen[label]})` : '';
+            return `Calculation ${index + 1}: ${label}${suffix}`;
+        });
+    }, [snapshot.comparisonDraft.calculations]);
 
     const handleTableMappingChange = React.useCallback(
         (next: CalculationTableMapping): void => {
@@ -1986,11 +2420,12 @@ export function ReferenceSetup(props: ReferenceSetupProps): React.ReactElement {
         );
     }
     const calcOptionMode: 'csv' | 'notebook' = optionKey === 'local-csv' ? 'csv' : 'notebook';
+    const anySlotPending = snapshot.slotIds.some((slotId) => snapshot.slotPending[slotId]) || snapshot.pending.calculation;
     const applyDisabledReason = snapshot.disposed
         ? 'The reference session is closed.'
         : !snapshot.trusted
           ? 'Workspace trust is required before comparing.'
-          : snapshot.pending.reference || snapshot.pending.calculation
+          : snapshot.pending.reference || anySlotPending
             ? 'Wait for the selected CSV file to finish reading.'
             : snapshot.validationIssues.length > 0
               ? snapshot.validationIssues[0].message
@@ -2042,29 +2477,70 @@ export function ReferenceSetup(props: ReferenceSetupProps): React.ReactElement {
                             host={host}
                             calculationOptions={calculationOptions}
                         />
-                        <SideGroup
-                            role="calculation"
-                            snapshot={snapshot}
-                            controller={controller}
-                            showErrors={errorsVisible}
-                            kind={calcOptionMode}
-                            host={host}
-                            calculationOptions={calculationOptions}
-                            optionKey={optionKey}
-                            onOptionKeyChange={setOptionKey}
-                            tableMapping={tableMapping}
-                            onTableMappingChange={handleTableMappingChange}
-                            collisionNote={collisionNote}
-                        />
+                        {multi ? (
+                            <div className="nuke-reference-calculation-cards" role="group" aria-label="Calculations">
+                                {snapshot.comparisonDraft.calculations.map((candidate, index) => (
+                                    <CalculationCard
+                                        key={candidate.slotId}
+                                        snapshot={snapshot}
+                                        controller={controller}
+                                        calculationOptions={calculationOptions}
+                                        host={host}
+                                        slotId={candidate.slotId}
+                                        index={index}
+                                        count={snapshot.slotIds.length}
+                                        heading={cardHeadings[index] ?? `Calculation ${index + 1}`}
+                                        showErrors={errorsVisible}
+                                        onMove={handleMoveCalculation}
+                                    />
+                                ))}
+                            </div>
+                        ) : (
+                            <SideGroup
+                                role="calculation"
+                                snapshot={snapshot}
+                                controller={controller}
+                                showErrors={errorsVisible}
+                                kind={calcOptionMode}
+                                host={host}
+                                calculationOptions={calculationOptions}
+                                optionKey={optionKey}
+                                onOptionKeyChange={setOptionKey}
+                                tableMapping={tableMapping}
+                                onTableMappingChange={handleTableMappingChange}
+                                collisionNote={collisionNote}
+                            />
+                        )}
+                    </div>
+                    <div className="nuke-reference-calc-toolbar">
+                        <button
+                            type="button"
+                            className="nuke-reference-button nuke-reference-add-calculation"
+                            disabled={snapshot.disposed || !snapshot.trusted || snapshot.slotIds.length >= 3}
+                            aria-describedby="nuke-reference-calc-cap"
+                            onClick={handleAddCalculation}
+                        >
+                            Add calculation
+                        </button>
+                        <p className="nuke-reference-cap-note" id="nuke-reference-calc-cap">
+                            {snapshot.slotIds.length >= 3
+                                ? 'Maximum of three calculations reached.'
+                                : 'Up to three calculations can share one reference.'}
+                        </p>
                     </div>
                     <ReviewSummary snapshot={snapshot} />
                 </div>
             )}
             <div className="nuke-reference-actions">
-                <p className="nuke-reference-live-summary" role="status" aria-live="polite" aria-atomic="true">
+                <p
+                    className={showFields ? 'nuke-reference-live-summary' : 'nuke-reference-visually-hidden'}
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                >
                     {liveText}
                 </p>
-                {snapshot.session.notice && (
+                {showFields && snapshot.session.notice && (
                     <p className="nuke-reference-notice" role="status">
                         {snapshot.session.notice}
                     </p>
@@ -2079,19 +2555,29 @@ export function ReferenceSetup(props: ReferenceSetupProps): React.ReactElement {
                     </div>
                 )}
                 <div className="nuke-reference-action-row">
-                    <Tooltip content={applyDisabledReason ?? 'Compare the confirmed reference and calculation'} position="top">
-                        <span>
-                            <button
-                                type="button"
-                                className="nuke-reference-primary-button"
-                                disabled={!snapshot.canApply}
-                                aria-describedby="nuke-reference-setup-apply-help"
-                                onClick={handleApply}
-                            >
-                                Compare reference
-                            </button>
-                        </span>
-                    </Tooltip>
+                    {showFields && (
+                        <Tooltip
+                            content={
+                                applyDisabledReason ??
+                                (multi
+                                    ? 'Compare the confirmed reference and calculations'
+                                    : 'Compare the confirmed reference and calculation')
+                            }
+                            position="top"
+                        >
+                            <span>
+                                <button
+                                    type="button"
+                                    className="nuke-reference-primary-button"
+                                    disabled={!snapshot.canApply}
+                                    aria-describedby="nuke-reference-setup-apply-help"
+                                    onClick={handleApply}
+                                >
+                                    Compare reference
+                                </button>
+                            </span>
+                        </Tooltip>
+                    )}
                     <Tooltip content="Clear both the draft and the applied snapshot in Reference mode only" position="top">
                         <span>
                             <button type="button" className="nuke-reference-button" onClick={() => controller.clearReference()}>

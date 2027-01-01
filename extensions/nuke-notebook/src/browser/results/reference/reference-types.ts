@@ -329,10 +329,18 @@ export interface Session {
     readonly issues: readonly Issue[];
     readonly revision: number;
     readonly notice?: string;
+    /** Additive group state: one reference plus slot-identified calculations; `draft` remains the active single-pair projection. */
+    readonly comparisonDraft?: ComparisonDraft;
+    readonly appliedGroup?: AppliedGroup;
+    readonly activeSlotId?: string;
+    readonly view?: PlotView;
+    /** True while the visible applied result is a detached restored portable snapshot. */
+    readonly restoredSnapshot?: boolean;
 }
 
 /** Frozen props for the applied-result figure/table/export component. Never reads draft state. */
 export interface ReferenceFigureProps {
+    readonly onExpand?: () => void;
     readonly applied: Applied;
     readonly metric: Metric;
     readonly onMetricChange: (next: Metric) => void;
@@ -345,6 +353,59 @@ export interface ReferenceFigureProps {
      */
     readonly exportGuard?: () => boolean;
     readonly onNotice?: (message: string, kind: 'info' | 'warning') => void;
+    /** Optional grouped result; when present the figure renders the visible calculations in the group. */
+    readonly group?: AppliedGroup;
+    /** Optional plot view (scales, visible/active calculations and uncertainty bars). Defaults to linear/all. */
+    readonly view?: PlotView;
+    readonly onViewChange?: (next: PlotView) => void;
+}
+
+/** Per-axis scale descriptor. `symlog` requires a positive finite constant in axis units. */
+export type Scale =
+    | Readonly<{ readonly kind: 'linear' }>
+    | Readonly<{ readonly kind: 'log10' }>
+    | Readonly<{ readonly kind: 'symlog'; readonly constant: number }>;
+
+/** View-only state: changing scales, visibility or selected bars never mutates comparison values. */
+export interface PlotView {
+    readonly metric: Metric;
+    readonly x: Scale;
+    readonly overlay: Scale;
+    readonly derived: Scale;
+    readonly activeId: string;
+    readonly visibleIds: readonly string[];
+    readonly uncertaintyIds: readonly string[];
+}
+
+/** One editable calculation slot in a group draft. Slot IDs are session-private and never reused. */
+export interface Candidate {
+    readonly slotId: string;
+    readonly side: SideDraft;
+}
+
+/** Group draft: one reference plus one to three calculation slots. */
+export interface ComparisonDraft {
+    readonly reference: SideDraft;
+    readonly calculations: readonly Candidate[];
+}
+
+/** One applied calculation member projected from a frozen applied group. */
+export interface AppliedMember {
+    readonly slotId: string;
+    readonly calculation: CalculationSeries;
+    readonly rows: readonly Row[];
+    readonly mapping: readonly string[];
+    readonly transformations: string;
+}
+
+/** One frozen applied multi-calculation comparison snapshot. */
+export interface AppliedGroup {
+    readonly reference: ReferenceSeries;
+    readonly referenceMapping: readonly string[];
+    readonly referenceTransformations: string;
+    readonly members: readonly AppliedMember[];
+    readonly revision: number;
+    readonly draftFingerprint: string;
 }
 
 export interface ReferenceExportedArtifact {

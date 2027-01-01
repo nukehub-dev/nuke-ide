@@ -37,7 +37,7 @@ import {
     syntheticPointSeries,
     syntheticReferenceSource
 } from './reference-fixtures.test-support';
-import type { Applied, CalculationEvidence, Evidence, Metric, Row } from './reference-types';
+import type { Applied, AppliedGroup, CalculationEvidence, Evidence, Metric, PlotView, Row } from './reference-types';
 import {
     buildReferenceChartScene,
     buildReferenceFigureSvg,
@@ -47,7 +47,17 @@ import {
     metricLabel,
     nextReferenceRowIndex
 } from './reference-export';
-import { canStartReferenceFigureExport, ReferenceFigure } from './reference-figure';
+import { collectPlotViewSamples, defaultPlotView, updateSymlogConstant } from './reference-scale';
+import {
+    acceptReferenceSymlogConstant,
+    canStartReferenceFigureExport,
+    createReferenceSymlogConstantState,
+    editReferenceSymlogConstantDraft,
+    ReferenceFigure,
+    referenceScaleResetDecision,
+    referenceSymlogConstantFromView,
+    syncReferenceSymlogConstantValue
+} from './reference-figure';
 
 function withPointOptions(
     applied: Applied,
@@ -124,8 +134,12 @@ describe('ReferenceFigure applied result region', () => {
         expect(html).toContain('nuke-reference-figure');
         expect(html).toContain('Synthetic reference');
         expect(html).toContain('Synthetic calculation');
-        expect(html).toContain('ref-synthetic');
-        expect(html).toContain('calc-synthetic');
+        expect(html).not.toContain('ref-synthetic');
+        expect(html).not.toContain('calc-synthetic');
+        expect(html).not.toContain('Source ID:');
+        const visibleText = html.replace(/<[^>]*>/g, ' ');
+        expect(visibleText).not.toContain('Source ID');
+        expect(visibleText).not.toMatch(/\b(?:source|restored|private|calc)-/i);
         expect(html).toContain('Experiment');
         expect(html).toContain('Simulation');
         expect(html).toContain('Synthetic test citation, table 1');
@@ -161,6 +175,25 @@ describe('ReferenceFigure applied result region', () => {
         expect(html).not.toContain(' title=');
         expect(html).not.toContain('<script');
         expect(html).not.toContain('validated');
+    });
+
+    it('offers log10 X only for positive spectral grids spanning three or more decades', () => {
+        const base = buildSyntheticPointApplied();
+        function chart(first: number, last: number, spectral: 'spectral' | 'non-spectral') {
+            const grid = { kind: 'points' as const, x: [first, 2, 3, last] };
+            return renderFigure(
+                {
+                    ...base,
+                    reference: { ...base.reference, grid, meaning: { ...base.reference.meaning, spectral } },
+                    calculation: { ...base.calculation, grid, meaning: { ...base.calculation.meaning, spectral } }
+                },
+                'delta'
+            );
+        }
+        expect(chart(1, 1000, 'spectral')).toContain('Use log10 X');
+        expect(chart(1, 999, 'spectral')).not.toContain('Use log10 X');
+        expect(chart(0, 1000, 'spectral')).not.toContain('Use log10 X');
+        expect(chart(1, 1000, 'non-spectral')).not.toContain('Use log10 X');
     });
 
     it('uses typed spectral and uncertainty labels and reports missing uncertainty explicitly', () => {
@@ -561,6 +594,123 @@ describe('reference row inspection helpers', () => {
         expect(row.text).toContain('supplied u 0.05 V');
         const none = describeReferenceRow(applied, 'delta', 0);
         expect(none.text).not.toContain('Calculation 3 V (supplied');
+    });
+});
+
+describe('reference figure controlled symlog constant state', () => {
+    it('keeps the accepted constant and editable draft separate across external view changes and refused edits', () => {
+        const baseView: PlotView = {
+            metric: 'delta',
+            x: { kind: 'linear' },
+            overlay: { kind: 'symlog', constant: 5 },
+            derived: { kind: 'linear' },
+            activeId: 'calculation',
+            visibleIds: ['reference', 'calculation'],
+            uncertaintyIds: []
+        };
+        let state = createReferenceSymlogConstantState(baseView);
+        expect(state).toEqual({ accepted: 5, draft: '5' });
+        expect(referenceSymlogConstantFromView(baseView)).toBe(5);
+        expect(createReferenceSymlogConstantState(undefined)).toEqual({ accepted: 1, draft: '1' });
+
+        // A rejected edit only changes the draft; the accepted constant stays valid for axis switches.
+        state = editReferenceSymlogConstantDraft(state, '0');
+        expect(state).toEqual({ accepted: 5, draft: '0' });
+
+        // Controlled restore/external view change updates both accepted constant and draft.
+        const restoredView: PlotView = {
+            ...baseView,
+            x: { kind: 'symlog', constant: 2.5 },
+            overlay: { kind: 'linear' }
+        };
+        expect(referenceSymlogConstantFromView(restoredView)).toBe(2.5);
+        state = syncReferenceSymlogConstantValue(state, referenceSymlogConstantFromView(restoredView), true);
+        expect(state).toEqual({ accepted: 2.5, draft: '2.5' });
+
+        // A validated commit updates both values; an invalid edit afterwards cannot change accepted.
+        state = editReferenceSymlogConstantDraft(state, '3.25');
+        state = acceptReferenceSymlogConstant(state, 3.25);
+        expect(state).toEqual({ accepted: 3.25, draft: '3.25' });
+        const refused = editReferenceSymlogConstantDraft(state, '0');
+        expect(refused).toEqual({ accepted: 3.25, draft: '0' });
+
+        // A view with no symlog axis retains the last valid constant as fallback.
+        const linearView: PlotView = { ...baseView, overlay: { kind: 'linear' } };
+        expect(syncReferenceSymlogConstantValue(refused, referenceSymlogConstantFromView(linearView), false)).toBe(refused);
+        expect(referenceSymlogConstantFromView(linearView)).toBeUndefined();
+
+        // A positive constant refused by real scale validation keeps the accepted
+        // constant, so a later axis selection to Symlog still uses the last valid value.
+        const validationApplied = buildSyntheticPointApplied();
+        const validationView: PlotView = {
+            ...defaultPlotView(validationApplied, 'delta'),
+            overlay: { kind: 'symlog', constant: 5 }
+        };
+        const validationSamples = collectPlotViewSamples(validationApplied, 'delta', validationView);
+        const refusedPositive = updateSymlogConstant(validationView, 1e-310, validationSamples);
+        expect(refusedPositive.ok).toBe(false);
+        let afterRefusedPositive = editReferenceSymlogConstantDraft(createReferenceSymlogConstantState(validationView), '1e-310');
+        if (refusedPositive.ok) {
+            afterRefusedPositive = acceptReferenceSymlogConstant(afterRefusedPositive, 1e-310);
+        }
+        expect(afterRefusedPositive).toEqual({ accepted: 5, draft: '1e-310' });
+        const laterAxisSelection = { kind: 'symlog' as const, constant: afterRefusedPositive.accepted };
+        expect(laterAxisSelection).toEqual({ kind: 'symlog', constant: 5 });
+
+        const rendered = renderToStaticMarkup(
+            React.createElement(ReferenceFigure, {
+                applied: buildSyntheticPointApplied(),
+                metric: 'delta',
+                onMetricChange: vi.fn(),
+                view: restoredView
+            })
+        );
+        expect(rendered).toContain('aria-label="Symlog constant"');
+        expect(rendered).toContain('value="2.5"');
+    });
+});
+
+describe('reference figure scale reset dedupe', () => {
+    it('announces the same reset note again for a later applied comparison and group revision', () => {
+        const first = buildSyntheticPointApplied();
+        const second: Applied = {
+            ...first,
+            revision: first.revision + 1,
+            draftFingerprint: 'second-applied-fingerprint'
+        };
+        const notes = ['Reset metric Y axis to linear.'];
+        const firstDecision = referenceScaleResetDecision('', first, undefined, 'delta', notes);
+        expect(firstDecision.shouldAnnounce).toBe(true);
+        const repeatSameApplied = referenceScaleResetDecision(firstDecision.signature, first, undefined, 'delta', notes);
+        expect(repeatSameApplied.shouldAnnounce).toBe(false);
+        expect(repeatSameApplied.signature).toBe(firstDecision.signature);
+        const laterApplied = referenceScaleResetDecision(firstDecision.signature, second, undefined, 'delta', notes);
+        expect(laterApplied.shouldAnnounce).toBe(true);
+        expect(laterApplied.signature).not.toBe(firstDecision.signature);
+
+        const member = {
+            slotId: 'slot-1',
+            calculation: first.calculation,
+            rows: first.rows,
+            mapping: ['Calculation: x → x, y → y'],
+            transformations: 'None'
+        };
+        const groupA: AppliedGroup = {
+            reference: first.reference,
+            referenceMapping: ['Reference: x → x, y → y'],
+            referenceTransformations: 'None',
+            members: [member],
+            revision: 1,
+            draftFingerprint: 'group-fingerprint-a'
+        };
+        const groupB: AppliedGroup = { ...groupA, revision: 2, draftFingerprint: 'group-fingerprint-b' };
+        const firstGroup = referenceScaleResetDecision('', first, groupA, 'delta', notes);
+        expect(firstGroup.shouldAnnounce).toBe(true);
+        const repeatGroup = referenceScaleResetDecision(firstGroup.signature, first, groupA, 'delta', notes);
+        expect(repeatGroup.shouldAnnounce).toBe(false);
+        const laterGroup = referenceScaleResetDecision(firstGroup.signature, first, groupB, 'delta', notes);
+        expect(laterGroup.shouldAnnounce).toBe(true);
+        expect(referenceScaleResetDecision(firstGroup.signature, first, groupA, 'delta', []).shouldAnnounce).toBe(false);
     });
 });
 

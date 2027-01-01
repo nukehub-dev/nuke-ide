@@ -57,7 +57,7 @@ import { resolveSelectedNotebookWidget } from '../ux/notebook-active-context';
 import { serializeTableCsv, tableColumnKey } from './notebook-chart-table';
 import type { ParsedChart, ParsedTable, TableColumn } from './notebook-chart-table';
 import { NotebookChartPanel, NotebookChartSvg } from './notebook-chart-svg';
-import { ReferencePanel } from './reference/reference-panel';
+import { ReferencePanel, AppliedAnalysis } from './reference/reference-panel';
 import { calculationOptionKey } from './reference/reference-setup';
 import { ReferenceSessionController } from './reference/reference-session';
 import type { ReferenceCalculationOption, ResolveCalculation } from './reference/reference-types';
@@ -598,6 +598,7 @@ interface NotebookResultsPanelProps {
     readonly workspaceTrusted: boolean;
     readonly referenceCalculationOptions?: readonly ReferenceCalculationOption[];
     readonly referenceController: ReferenceSessionController;
+    readonly onExpandReference: () => void;
     readonly referenceHost?: 'browser' | 'electron';
     readonly sceneRegistry?: NukeNotebookSceneRegistry;
     readonly sceneOwnerKey?: string;
@@ -1177,6 +1178,7 @@ export function NotebookResultsPanel(props: NotebookResultsPanelProps): React.Re
                     {compareMode === 'reference' ? (
                         <div className="nuke-notebook-reference-panel" role="region" aria-label="Reference comparison">
                             <ReferencePanel
+                                onExpand={props.onExpandReference}
                                 controller={referenceController}
                                 snapshot={referenceSnapshot}
                                 calculationOptions={referenceCalculationOptions}
@@ -1786,7 +1788,51 @@ export class NotebookResultsWidget extends ReactWidget {
         return !this.isDisposed;
     }
 
+    private analysis?: ReferenceAnalysisWidget;
+
+    private async openAnalysis(): Promise<void> {
+        const controller = this.referenceController;
+        if (!controller?.getSnapshot().session.applied || this.isDisposed) {
+            return;
+        }
+        let widget = this.analysis;
+        try {
+            if (!widget || widget.isDisposed) {
+                widget = new ReferenceAnalysisWidget(
+                    controller,
+                    (message, kind) => this.notice(message, kind),
+                    () => {
+                        widget?.dispose();
+                        this.requestReferenceComparison();
+                        void this.shell.activateWidget(this.id).then(() => {
+                            this.node.querySelector<HTMLElement>('.nuke-reference-expand')?.focus();
+                        });
+                    }
+                );
+                this.analysis = widget;
+                widget.disposed.connect(() => {
+                    if (this.analysis === widget) {
+                        this.analysis = undefined;
+                    }
+                });
+                await this.shell.addWidget(widget, { area: 'main' });
+            }
+            if (!widget.isDisposed && !this.isDisposed) {
+                const area = this.shell.getAreaFor(this);
+                const activation = this.shell.activateWidget(widget.id);
+                if (this.isVisible && (area === 'right' || area === 'left' || area === 'bottom')) {
+                    await this.shell.collapsePanel(area);
+                }
+                await activation;
+            }
+        } catch {
+            widget?.dispose();
+            this.notice('Could not open the analysis tab. The comparison is still available in Results.', 'warning');
+        }
+    }
+
     override dispose(): void {
+        this.analysis?.dispose();
         this.modeRequest = undefined;
         this.referenceController?.dispose();
         this.referenceController = undefined;
@@ -2191,6 +2237,7 @@ export class NotebookResultsWidget extends ReactWidget {
                 {...(this.modeRequest ? { modeRequest: this.modeRequest } : {})}
                 referenceCalculationOptions={this.referenceCalculationOptions(pins)}
                 referenceController={this.getReferenceController()}
+                onExpandReference={() => void this.openAnalysis()}
                 referenceHost={this.referenceHost()}
                 outputs={this.outputsForDisplay()}
                 pins={pins}
@@ -2243,5 +2290,48 @@ export class NotebookResultsViewContribution extends AbstractViewContribution<No
 
     override registerMenus(): void {
         // No permanent second toolbar or static menu contribution.
+    }
+}
+
+/** Transient main-area view of the dock's frozen result. No live source selection or persistence. */
+class ReferenceAnalysisWidget extends ReactWidget {
+    constructor(
+        private readonly controller: ReferenceSessionController,
+        private readonly notifyResult: (message: string, kind: 'info' | 'warning') => void,
+        private readonly returnToDock: () => void
+    ) {
+        super();
+        this.id = 'nuke-notebook-reference-analysis';
+        this.title.label = 'Reference analysis';
+        this.title.closable = true;
+        this.title.iconClass = 'codicon codicon-graph-line';
+        this.scrollOptions = undefined;
+        this.addClass('nuke-reference-analysis');
+        this.node.tabIndex = -1;
+        const unsubscribe = controller.subscribe(() => {
+            const snapshot = controller.getSnapshot();
+            if (!snapshot.trusted || snapshot.disposed || !snapshot.session.applied) {
+                this.dispose();
+            } else {
+                this.update();
+            }
+        });
+        this.toDispose.push({ dispose: unsubscribe });
+        this.update();
+    }
+
+    protected override onActivateRequest(): void {
+        this.node.focus({ preventScroll: true });
+    }
+
+    protected render(): React.ReactNode {
+        return (
+            <>
+                <button type="button" className="theia-button secondary" onClick={this.returnToDock}>
+                    Back to Results
+                </button>
+                <AppliedAnalysis controller={this.controller} snapshot={this.controller.getSnapshot()} onNotice={this.notifyResult} />
+            </>
+        );
     }
 }

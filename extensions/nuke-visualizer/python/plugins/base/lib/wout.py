@@ -188,34 +188,37 @@ def validate_mode_numbers(xm, xn, nfp):
     nfp = int(nfp)
     if not np.all(np.isfinite(m_arr)) or not np.all(np.isfinite(n_arr)):
         raise WoutError("VMEC mode numbers xm/xn must be finite integers")
-    if np.any(np.abs(m_arr - np.round(m_arr)) > 1e-9) or np.any(
-        np.abs(n_arr - np.round(n_arr)) > 1e-9
-    ):
+    # Round on the float arrays and enforce bounds BEFORE any int64 cast.
+    # Finite huge values such as 1e300 would otherwise overflow the cast
+    # (with a RuntimeWarning) and wrap past the |m|/|n| checks below.
+    m_round = np.rint(m_arr)
+    n_round = np.rint(n_arr)
+    if np.any(np.abs(m_arr - m_round) > 1e-9) or np.any(np.abs(n_arr - n_round) > 1e-9):
         raise WoutError("VMEC mode numbers xm/xn must be finite integers")
-    m_int = np.rint(m_arr).astype(np.int64)
-    n_int = np.rint(n_arr).astype(np.int64)
-    bad_m = np.abs(m_int) > MAX_ABS_M
+    bad_m = np.abs(m_round) > MAX_ABS_M
     if np.any(bad_m):
         index = int(np.flatnonzero(bad_m)[0])
         raise WoutError(
-            f"Unsupported geometry mode m={int(m_int[index])} at index {index}: "
+            f"Unsupported geometry mode m={float(m_round[index]):g} at index {index}: "
             f"only |m| < 60 is supported; higher-order modes cannot be resolved"
         )
-    not_divisible = (n_int % nfp) != 0
+    not_divisible = np.mod(n_round, float(nfp)) != 0.0
     if np.any(not_divisible):
         index = int(np.flatnonzero(not_divisible)[0])
         raise WoutError(
-            f"Unsupported geometry mode n={int(n_int[index])} at index {index}: "
+            f"Unsupported geometry mode n={float(n_round[index]):g} at index {index}: "
             f"stored n must be divisible by nfp={nfp}"
         )
-    n_over = n_int // nfp
-    bad_n = np.abs(n_over) > MAX_ABS_N_OVER_NFP
+    n_over_float = n_round / float(nfp)
+    bad_n = np.abs(n_over_float) > MAX_ABS_N_OVER_NFP
     if np.any(bad_n):
         index = int(np.flatnonzero(bad_n)[0])
         raise WoutError(
-            f"Unsupported geometry mode n/nfp={int(n_over[index])} at index {index}: "
+            f"Unsupported geometry mode n/nfp={float(n_over_float[index]):g} at index {index}: "
             f"only |n/nfp| < 36 is supported; higher-order modes cannot be resolved"
         )
+    m_int = m_round.astype(np.int64)
+    n_int = n_round.astype(np.int64)
     return m_int, n_int
 
 

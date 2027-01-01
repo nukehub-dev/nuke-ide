@@ -88,7 +88,14 @@ All files under `extensions/nuke-notebook/` except generated artifacts (`lib/`, 
   the applied pair in exported PNGs; narrow aligned tables lead with x + selected metric and expand explicitly.
   The Pinned header uses the selected snapshot’s safe source label, including after detach; pin cards/pickers use
   captured user-facing `sourceCellLabel` + run context and never expose internal cell handles as cell numbers.
-- Reference comparison is an independent Compare mode beside ordinary Outputs, with a dedicated **Compare Reference Data** command for CSV-only work without an open notebook; the mode switch sits before the two-output guard and ordinary Toggle/Pin/Compare behavior is unchanged. Strict CSV limits (1 MiB, 200 rows, 32 headers, 256-char fields, 32 optional leading comments), trimmed NFC headers, whole-token binary64 parsing (no unsafe integers), exact point/bin grids with sampling compatibility, explicit per-side metadata (including required spectral/non-spectral declaration and only absolute-standard uncertainty type), supplied source uncertainty on the reference overlay only, signed residual/relative/ratio masks, C/E only for experiment references, descriptive-only wording, adaptive/offset chart ticks and precision-aware ratio span, frozen applied snapshots with `Selection changed. Compare reference to update.`/Revert and formula-safe aligned CSV/PNG exports. Pure modules live under `results/reference/`; Reference requires trusted workspace, in-memory state only, no kernel/notebook mutations or paths. See `docs/dev/results-and-analysis.md`.
+- Reference comparison is an independent Compare mode beside Outputs with **Compare Reference Data** for CSV-only work;
+  strict CSV/meaning/grid/uncertainty validation, source bars, masks, linear/log10/symlog scales, precision-aware ratio
+  span and frozen exports follow owner rules (`reference-scale.ts`; group view helpers in `reference-export.ts`). See dev docs.
+- **Expand analysis** shares only the frozen result and view with a transient main tab. Bound aligned-table scrolling,
+  keep numeric cells intact and use file-local CSV role IDs. See `docs/dev/results-and-analysis.md`.
+- Reference groups one reference with up to three slots (`reference-group.ts`/`reference-session.ts`): non-reused IDs,
+  atomic validation, duplicate refusal, per-slot state, revert with live revalidation and frozen `AppliedGroup`. Portable v1
+  `.nuke-comparison.json` uses a strict bounded allowlist, detached restored snapshots and local disclosure dialogs only. See dev docs.
 - Declared parameters live in `common/notebook-parameters.ts` as optional schema 1/2 metadata; validate exact schemas,
   unique non-keyword names/stable cell ids, source digests and one simple literal assignment (number, quoted choice or
   True/False), preserving integer/float types, step grids, values and options. Controls group by optional label, render

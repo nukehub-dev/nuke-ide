@@ -238,14 +238,66 @@ The boundary marker uses two screen-space `LineSegments2` strokes sharing one ge
 transform and physical azimuth. `NativeVtkViewerWidget.onDataGroupRebuilt()` is the lifecycle seam called after
 every scene build/replacement/reattach; the widget recreates the marker there and calls `reapplyClip()` so clip
 planes and orbit/camera state survive angle, profile, layout and pane-width changes. Geometry/materials are
-disposed on replacement/disposal; no field coloring, solver work, camera spin or fake field labels are added.
+disposed on replacement/disposal.
 
-The 3D view owns the angle slider, degree field and five quarter-period stops. The inspector contains
-status, warnings, equal-axis contours and profiles. Container queries in `wout-viewer.css` stack the inspector
-below the viewport at editor widths up to 740 px and stack plots up to 605 px. Controls are real labels/buttons using the shared `Tooltip` (no native `title`), expose
-`.wout-viewer`, `.wout-source-name`, `.wout-status`, `.wout-warning`, slider `Section angle`, spinbutton
-`Section angle in degrees`, `.wout-section-label`, `.wout-marker-readout`, `.wout-contour-chart` with
-`.wout-contour-curve` paths, and `.wout-profiles`; screenshots state that they capture the 3D viewport.
+`wout-playback.ts` is the pure monotonic-clock playback controller (default paused, one pass, 6 s per 72-step
+period at `1×`, speeds `0.5×`/`1×`/`2×`, `Loop` endpoint-hold one step, fractional progress preserved on speed
+change, one animation frame request per editor with token cancellation, stale callbacks ignored, manual stepping
+pauses first). `WoutViewerWidget` wires it to the existing `setWoutStep` path without new conversions; number,
+slider and keyboard edits pause first, and background/hidden editors, window blur, shell active/current loss,
+detach, reload, context loss, environment changes, screenshot/figure export and reduced-motion preference changes
+pause playback. Reduced motion still permits explicit **Play section**. Angle live status is suppressed while
+playing and reports state changes only; the existing `.wout-announcement` keeps its visible text.
+
+`wout-field-view.ts` is the pure field view/loader controller: `woutFieldArtifactBasename` validates the
+`wout_<64-hex>.vtp` geometry basename, `woutFieldSurfaceLevels` lists interior levels, `buildWoutFieldLegend`
+derives fixed-range Viridis legend/surface/interpolation labels, and `createWoutFieldLoader` caches one field per
+editor/source generation, deduplicates in-flight requests, suppresses stale completions after reselect/reload/
+environment/disposal, cancels on Boundary and retains boundary geometry on failure. The side panel's
+`Field surface` select (`Boundary` default plus interior `s = … · row …`) explicitly triggers
+`VisualizerBackendService.loadWoutField(sourcePath, artifactBasename)` (`base.wout-field --file <path>
+--artifact-basename <name>` with `WOUT_REQUIREMENTS`). The Python `wout_field.py` reader validates symmetry,
+uniform normalized flux, exact zero row-0 padding, canonical unique sorted finite signed `(m, n)` Nyquist mode
+tables (`|m| < 60`, `|n/nfp| < 36`, strict sampling Nyquist limits), enforces positive finite magnitudes,
+interpolates adjacent native half-grid rows `i`/`i+1` at interior full-grid rows (no axis/boundary
+extrapolation), chunks evaluation over angles, rehashes the source before/after reading and requires the
+expected geometry basename to equal `artifact_file_name(digest)`. The response payload (`wout-field-protocol.ts`)
+uses exact keys (`version`, `digest`, `ns`, `nfp`, `samples`, `rows`, `interpolation: 'linear-half-grid'`,
+`unit: 'T'`, `magnitudes`), at most 72 × 120 × 3 entries and 1 MiB compact JSON, no paths or geometry cache; Node
+validates the schema, bounded options, source identity and independently rechecks both the digest→geometry
+basename key and source SHA-256. The renderer hides boundary materials without mutating the outer VTP, adds one
+`wout-field-surface` `THREE.Mesh` under `dataGroup` from the pure `wout-field-surface.ts` builder (exact geometry
+level repeated by period, wrapped seam indices, fixed global Viridis range/constant midpoint, vertex colors
+protected from base solid-color repaint), updates the side-panel selected-surface label/gradient/min-max T/
+interpolation/unit and cut highlight, and disposes/restores geometry, materials, camera and actions on Boundary,
+reload, detach, environment change or disposal. Solver work, time evolution and experimental field claims are
+not added.
+
+`wout-figure.ts` is the pure composite figure layout/text/SVG/identity/guard module for **Export equilibrium
+figure** (image menu and context menu). `WoutViewerWidget` pauses playback, freezes source generation, renderer
+revision, step, level, camera, clip, theme, profile visibility and optional active field metadata, waits for the
+painted frame, captures the 3D scene through the narrow `captureSceneImageAtSize` base helper (restoring renderer
+size/pixel ratio/camera projection/background in `finally`), and verifies the frozen identity after every wait,
+decode and before download. The solid-background figure is 2400 px wide with a 1600 px base height that grows up
+to 6000 px for the plots and wrapped attribution (else actionable failure) and composes the fitted 3D panel, equal-scale R–Z
+cut, level styles/s, actual/physical angle, `nfp`, source basename, SI units, diagnostics/missing profiles,
+optional field surface/interpolation/fixed range/T, and a no-accuracy-claim note. Temporary canvases/URLs are
+revoked, duplicate clicks are disabled, and stale/blank/context-lost frames are rejected without viewport changes.
+`ViewerExportMenu` accepts an opt-in extra-action context so other viewers are unchanged.
+
+The 3D view owns the angle slider, degree field, five quarter-period stops and playback controls. The inspector
+contains status, warnings, equal-axis contours, field surface selector/legend and profiles. Container queries in
+`wout-viewer.css` stack the inspector below the viewport at editor widths up to 740 px and stack plots up to 605 px.
+Reserve at least 460 px for the stacked viewport and its controls. Derive its description from the active field
+legend. The composite cut plot reserves 65% of its width as height and still uses the fixed equal-axis transform.
+Controls are real labels/buttons using the shared `Tooltip` (no native `title`), expose `.wout-viewer`,
+`.wout-source-name`, `.wout-status`, `.wout-warning`, slider `Section angle`, spinbutton `Section angle in
+degrees`, playback `.wout-playback-button`/`.wout-playback-state`/`.wout-playback-announcement`, `.wout-field-select`,
+`.wout-field-legend`/`.wout-field-range-min`/`-max`/`.wout-field-meta`/`.wout-field-error`, `.wout-section-label`,
+`.wout-marker-readout`, `.wout-contour-chart` with `.wout-contour-curve` paths (field selection adds
+`.wout-contour-field-surface`), `.wout-figure-status`, and `.wout-profiles`; screenshots state that they capture
+the 3D viewport. Browser coverage lives in `tests/ui/visualizer-wout.spec.ts` and
+`tests/ui/visualizer-wout-expansion.spec.ts`.
 
 ### The Color-By Contract
 

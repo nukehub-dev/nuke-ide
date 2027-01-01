@@ -34,7 +34,7 @@ test.skip(
 
 const SYNTHETIC_POINT_REFERENCE = 'x_s,reference_V,u_V\n0,2,0.2\n1,0,0.1\n2,-4,0\n3,1e-6,1e-8\n';
 const SYNTHETIC_POINT_CALCULATION = 'x_s,calc_V\n0,3\n1,1\n2,-3\n3,8e-7\n';
-const SYNTHETIC_BINS_REFERENCE = 'lo_eV,hi_eV,reference,u\n1,2,10,0.4\n2,4,5,0.1\n4,8,0,0\n';
+const SYNTHETIC_BINS_REFERENCE = 'lo_eV,hi_eV,reference,u\n1,2,10,0.4123456789123456\n2,4,5,0.1\n4,8,0,0\n';
 const SYNTHETIC_BINS_CALCULATION = 'lo_eV,hi_eV,calc\n1,2,9\n2,4,6\n4,8,0\n';
 const SYNTHETIC_BINS_CALCULATION_SHIFTED = 'lo_eV,hi_eV,calc\n1,2,9\n2,4.1,6\n4,8,0\n';
 
@@ -270,13 +270,7 @@ async function resizeDockToWidth(page: Page, targetWidth: number): Promise<void>
 
 async function assertNoHorizontalOverflow(page: Page): Promise<void> {
     const problems = await page.evaluate(() => {
-        const selectors = [
-            '.nuke-notebook-results-widget',
-            '.nuke-reference-setup',
-            '.nuke-reference-figure',
-            '.nuke-reference-table',
-            '.nuke-reference-table-scroll'
-        ];
+        const selectors = ['.nuke-notebook-results-widget', '.nuke-reference-setup', '.nuke-reference-figure', '.nuke-reference-table'];
         const out: string[] = [];
         for (const selector of selectors) {
             for (const element of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
@@ -525,13 +519,15 @@ test.describe('Notebook Reference comparison', () => {
 
                 const figure = dock.locator('section.nuke-reference-figure');
                 await expect(figure).toBeVisible({ timeout: 20_000 });
+                await expect(figure.locator('.nuke-reference-chart')).toBeInViewport({ ratio: 0.8 });
+                await expect(figure.getByRole('button', { name: 'Expand analysis' })).toBeInViewport();
                 await expect(figure).toContainText('Descriptive comparison');
                 await expect(figure).toContainText('C/E');
                 await expect(figure).toContainText('Reference: Experiment');
                 await expect(figure).toContainText('Calculation: Simulation');
                 await expect(figure).toContainText('C/E');
                 await expect(figure).not.toContainText(/validated/i);
-                const metric = figure.getByLabel('Metric');
+                const metric = figure.locator('select[aria-label="Metric"]');
                 const metricLabels = (await metric.locator('option').allTextContents()).map((label) => label.trim());
                 expect(metricLabels).toContain('Signed residual');
                 expect(metricLabels).toContain('Relative difference');
@@ -678,7 +674,7 @@ test.describe('Notebook Reference comparison', () => {
                 const figure = dock.locator('section.nuke-reference-figure');
                 await expect(figure).toBeVisible({ timeout: 20_000 });
                 // Ratio is Calculation / reference for non-experiment reference and never C/E.
-                const metric = figure.getByLabel('Metric');
+                const metric = figure.locator('select[aria-label="Metric"]');
                 const labels = (await metric.locator('option').allTextContents()).map((label) => label.trim());
                 expect(labels).toContain('Calculation / reference');
                 expect(labels).not.toContain('C/E');
@@ -694,7 +690,12 @@ test.describe('Notebook Reference comparison', () => {
                 await expect(table.getByRole('button', { name: 'Expand table' })).toBeVisible();
                 await table.getByRole('button', { name: 'Expand table' }).click();
                 await expect(table).toContainText('Reference supplied u');
-                await expect(table).toContainText('0.4');
+                await expect(table).toContainText('0.4123456789123456');
+                expect(
+                    await table
+                        .locator('.nuke-reference-table-detail-item dd')
+                        .evaluateAll((cells) => cells.filter((cell) => cell.scrollWidth > cell.clientWidth + 1).length)
+                ).toBe(0);
                 await expect(table).toContainText('not supplied');
                 await expect(table.getByRole('button', { name: 'Collapse table' })).toBeVisible();
                 await table.getByRole('button', { name: 'Collapse table' }).click();
@@ -722,7 +723,7 @@ test.describe('Notebook Reference comparison', () => {
                     testInfo.outputPath('reference-bins-wide.png'),
                     await dock.screenshot({ animations: 'disabled', caret: 'hide' })
                 );
-                await expect(figure.locator('table.nuke-reference-table-wide')).toBeVisible();
+                await expect(figure.locator('.nuke-reference-table-compact table')).toBeVisible();
 
                 const fillCalculationBins = async (): Promise<void> => {
                     await calcGroup.locator('#nuke-reference-evidence-calculation').selectOption('simulation');
@@ -969,7 +970,7 @@ test.describe('Notebook Reference comparison', () => {
 
                 const figure = dock.locator('section.nuke-reference-figure');
                 await expect(figure).toBeVisible({ timeout: 20_000 });
-                await figure.getByLabel('Metric').selectOption('ratio');
+                await figure.locator('select[aria-label="Metric"]').selectOption('ratio');
                 const svg = figure.locator('.nuke-reference-figure-svg');
                 await expect(svg).toBeVisible();
                 const xLabels = (await svg.locator('.nuke-reference-svg-xtick').allTextContents()).map((text) => text.trim());

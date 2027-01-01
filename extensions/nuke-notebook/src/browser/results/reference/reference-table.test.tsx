@@ -158,7 +158,7 @@ describe('ReferenceTable full layout', () => {
 
 describe('ReferenceTable compact/expanded plan', () => {
     it('plans compact and expanded detail columns for narrow widths only', () => {
-        expect(REFERENCE_TABLE_COMPACT_WIDTH).toBe(360);
+        expect(REFERENCE_TABLE_COMPACT_WIDTH).toBe(600);
         const compact = planReferenceTableLayout(226, false);
         expect(compact).toEqual({
             compact: true,
@@ -175,7 +175,8 @@ describe('ReferenceTable compact/expanded plan', () => {
             showExpandedDetails: true,
             canExpand: true
         });
-        const wide = planReferenceTableLayout(509, true);
+        expect(planReferenceTableLayout(560, false).compact).toBe(true);
+        const wide = planReferenceTableLayout(760, true);
         expect(wide).toEqual({
             compact: false,
             expanded: true,
@@ -213,7 +214,7 @@ describe('ReferenceTable compact/expanded plan', () => {
         expect(rows[1]).toContain('aria-current="true"');
         expect(rows[0]).not.toContain('aria-current');
         expect(rows[1]).toContain('nuke-reference-table-row-active');
-        expect((html.match(/tabindex="0"/g) ?? []).length).toBe(1);
+        expect((rows.join('').match(/tabindex="0"/g) ?? []).length).toBe(1);
 
         const fallbackHtml = renderToStaticMarkup(
             React.createElement(ReferenceTable, {
@@ -227,7 +228,8 @@ describe('ReferenceTable compact/expanded plan', () => {
         expect(fallbackRows[1]).toContain('tabindex="-1"');
 
         const noCallbackHtml = renderTable(applied, 'delta');
-        expect(noCallbackHtml).not.toContain('tabindex="0"');
+        expect(noCallbackHtml).not.toMatch(/<tr[^>]+tabindex="0"/);
+        expect(noCallbackHtml).toContain('aria-label="Scrollable aligned data"');
         expect(noCallbackHtml).not.toContain('aria-current');
     });
 
@@ -243,18 +245,18 @@ describe('ReferenceTable compact/expanded plan', () => {
         const applied = buildSyntheticPointApplied();
         const fields = buildReferenceTableDetailFields(applied, 'relative', 1);
         const map = new Map(fields.map((field) => [field.label, field.value]));
-        expect(map.get('Reference value')).toContain('0');
-        expect(map.get('Reference supplied u')).toContain('0.1');
-        expect(map.get('Calculation value')).toContain('1');
-        expect(map.get('Calculation supplied u')).toBe('not supplied');
-        expect(map.get('Signed residual')).toContain('1');
+        expect(map.get('Reference value (V)')).toContain('0');
+        expect(map.get('Reference supplied u (V)')).toContain('0.1');
+        expect(map.get('Calculation value (V)')).toContain('1');
+        expect(map.get('Calculation supplied u (V)')).toBe('not supplied');
+        expect(map.get('Signed residual (V)')).toContain('1');
         expect(map.get('Relative difference')).toContain('Masked: zero reference');
         expect(map.get('Calculation / reference')).toContain('Masked: zero reference');
         expect(map.get('Mask reasons')).toContain('Relative difference: zero reference');
         expect(map.get('Mask reasons')).toContain('Calculation / reference: zero reference');
         const deltaFields = buildReferenceTableDetailFields(applied, 'delta', 3);
         const deltaMap = new Map(deltaFields.map((field) => [field.label, field.value]));
-        expect(deltaMap.get('Signed residual')).toBe(formatReferenceNumber(-2e-7));
+        expect(deltaMap.get('Signed residual (V)')).toBe(formatReferenceNumber(-2e-7));
         expect(deltaMap.get('Relative difference')).toBe('-0.2');
         expect(deltaMap.get('Calculation / reference')).toBe('0.8');
         expect(metricLabel(applied, 'relative')).toBe('Relative difference');

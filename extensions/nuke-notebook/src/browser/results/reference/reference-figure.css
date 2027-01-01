@@ -3,6 +3,8 @@
 .nuke-reference-figure {
     --nuke-reference-reference: var(--theia-charts-blue, #006c88);
     --nuke-reference-calculation: var(--theia-charts-orange, #af4c10);
+    --nuke-reference-calculation-2: #7b3f9e;
+    --nuke-reference-calculation-3: #1f7a4d;
     --nuke-reference-metric: #154e67;
     --nuke-reference-ink: var(--theia-foreground, #1f2328);
     --nuke-reference-muted: var(--theia-descriptionForeground, #5f6368);
@@ -38,6 +40,8 @@ body.theia-dark .nuke-reference-figure,
 .theia-dark .nuke-reference-figure {
     --nuke-reference-reference: var(--theia-charts-blue, #57d8e8);
     --nuke-reference-calculation: var(--theia-charts-orange, #ffad70);
+    --nuke-reference-calculation-2: #d6a3ff;
+    --nuke-reference-calculation-3: #7fe0b0;
     --nuke-reference-metric: #8fd3e8;
     --nuke-reference-ink: var(--theia-foreground, #ebf1f6);
     --nuke-reference-muted: var(--theia-descriptionForeground, #b5c4d2);
@@ -55,6 +59,28 @@ body.theia-dark .nuke-reference-figure,
     max-width: 100%;
 }
 
+.nuke-reference-analysis {
+    overflow: auto;
+    padding: 12px 18px;
+    background: var(--theia-editor-background);
+    color: var(--theia-editor-foreground);
+}
+.nuke-reference-analysis .nuke-reference-figure {
+    max-width: 1200px;
+    margin: 12px auto;
+}
+.nuke-reference-expand {
+    justify-self: start;
+}
+.nuke-reference-context summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding: 6px 0;
+}
+.nuke-reference-context-body {
+    display: grid;
+    gap: 8px;
+}
 .nuke-reference-summary {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -207,6 +233,110 @@ body.theia-dark .nuke-reference-figure,
     font: inherit;
 }
 
+.nuke-reference-axes,
+.nuke-reference-uncertainty-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--nuke-reference-muted, #5f6368);
+}
+
+.nuke-reference-axis-control,
+.nuke-reference-symlog-constant {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+
+.nuke-reference-axes select,
+.nuke-reference-symlog-constant input {
+    min-width: 0;
+    max-width: 100%;
+    padding: 3px 5px;
+    border: 1px solid var(--nuke-reference-border, #d7e0e7);
+    border-radius: 4px;
+    background: var(--nuke-reference-surface, #ffffff);
+    color: var(--nuke-reference-ink, #1f2328);
+    font: inherit;
+}
+
+.nuke-reference-symlog-constant input {
+    width: 5.5em;
+}
+
+.nuke-reference-uncertainty-controls-label {
+    flex: 0 0 auto;
+    font-weight: 650;
+}
+
+.nuke-reference-uncertainty-option {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    min-width: 0;
+}
+
+.nuke-reference-uncertainty-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-reference-uncertainty-state,
+.nuke-reference-uncertainty-unavailable {
+    font-size: 10px;
+    color: var(--nuke-reference-muted, #5f6368);
+}
+
+.nuke-reference-figure .nuke-reference-link-button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.nuke-reference-axes-hint {
+    margin: 0;
+    font-size: 10.5px;
+    color: var(--nuke-reference-muted, #5f6368);
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-uncertainty-overlap,
+.nuke-reference-scale-reset {
+    margin: 0;
+    padding: 5px 7px;
+    border-left: 3px solid var(--nuke-reference-calculation, #af4c10);
+    background: var(--nuke-reference-surface-soft, #f2f7fa);
+    font-size: 11px;
+    color: var(--nuke-reference-ink, #1f2328);
+    overflow-wrap: anywhere;
+}
+
+.nuke-reference-uncertainty-swatch {
+    display: inline-block;
+    width: 22px;
+    height: 10px;
+    border-left: 2px solid currentColor;
+    border-right: 2px solid currentColor;
+}
+
+.nuke-reference-uncertainty-swatch-reference {
+    color: var(--nuke-reference-reference, #006c88);
+    border-top: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+}
+
+.nuke-reference-uncertainty-swatch-calculation {
+    color: var(--nuke-reference-calculation, #af4c10);
+    border-top: 2px dashed currentColor;
+    border-bottom: 2px dashed currentColor;
+}
+
 .nuke-reference-export-actions {
     display: flex;
     flex: 1 1 auto;
@@ -236,7 +366,12 @@ body.theia-dark .nuke-reference-figure,
 .nuke-reference-figure .nuke-reference-export-button:focus-visible,
 .nuke-reference-figure .nuke-reference-link-button:focus-visible,
 .nuke-reference-table .nuke-reference-link-button:focus-visible,
-.nuke-reference-figure .nuke-reference-metric select:focus-visible {
+.nuke-reference-figure .nuke-reference-metric select:focus-visible,
+.nuke-reference-figure .nuke-reference-axes select:focus-visible,
+.nuke-reference-figure .nuke-reference-symlog-constant input:focus-visible,
+.nuke-reference-figure .nuke-reference-uncertainty-toggle input:focus-visible,
+.nuke-reference-figure .nuke-reference-legend-focus:focus-visible,
+.nuke-reference-figure .nuke-reference-legend-visibility input:focus-visible {
     outline: 2px solid var(--nuke-reference-focus, #154e67);
     outline-offset: 1px;
 }
@@ -284,6 +419,54 @@ body.theia-dark .nuke-reference-figure,
     overflow: visible;
 }
 
+.nuke-reference-group-legend {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-reference-legend-member {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+}
+
+.nuke-reference-legend-member-hidden .nuke-reference-legend-name {
+    color: var(--nuke-reference-muted, #5f6368);
+    text-decoration: line-through;
+}
+
+.nuke-reference-legend-member-active {
+    font-weight: 650;
+}
+
+.nuke-reference-legend-state,
+.nuke-reference-legend-context {
+    font-size: 10px;
+    color: var(--nuke-reference-muted, #5f6368);
+}
+
+.nuke-reference-legend-focus,
+.nuke-reference-legend-visibility {
+    font-size: 10px;
+}
+
+.nuke-reference-legend-visibility {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.nuke-reference-hidden-count {
+    margin: 0;
+    font-size: 10.5px;
+    color: var(--nuke-reference-muted, #5f6368);
+}
+
+.nuke-reference-source-hidden {
+    border-style: dashed;
+}
+
 .nuke-reference-uncertainty-note {
     margin: 0;
     font-size: 11px;
@@ -328,6 +511,14 @@ body.theia-dark .nuke-reference-figure,
     stroke: var(--nuke-reference-calculation, #af4c10);
 }
 
+.nuke-reference-figure .nuke-reference-series-calculation-2 {
+    stroke: var(--nuke-reference-calculation-2, #7b3f9e);
+}
+
+.nuke-reference-figure .nuke-reference-series-calculation-3 {
+    stroke: var(--nuke-reference-calculation-3, #1f7a4d);
+}
+
 .nuke-reference-figure .nuke-reference-series-metric {
     stroke: var(--nuke-reference-metric, #154e67);
 }
@@ -335,6 +526,39 @@ body.theia-dark .nuke-reference-figure,
 .nuke-reference-figure .nuke-reference-uncertainty {
     stroke: var(--nuke-reference-reference, #006c88);
     stroke-width: 1.2;
+}
+
+.nuke-reference-figure .nuke-reference-uncertainty-calculation {
+    stroke: var(--nuke-reference-calculation, #af4c10);
+    stroke-dasharray: 2 2;
+}
+
+.nuke-reference-figure .nuke-reference-uncertainty-cap-calculation {
+    stroke: var(--nuke-reference-calculation, #af4c10);
+    stroke-width: 1.6;
+    stroke-dasharray: 1 1;
+}
+
+.nuke-reference-figure .nuke-reference-uncertainty-calculation-2 {
+    stroke: var(--nuke-reference-calculation-2, #7b3f9e);
+    stroke-dasharray: 4 2;
+}
+
+.nuke-reference-figure .nuke-reference-uncertainty-cap-calculation-2 {
+    stroke: var(--nuke-reference-calculation-2, #7b3f9e);
+    stroke-width: 1.8;
+    stroke-dasharray: 2 1;
+}
+
+.nuke-reference-figure .nuke-reference-uncertainty-calculation-3 {
+    stroke: var(--nuke-reference-calculation-3, #1f7a4d);
+    stroke-dasharray: 1 3;
+}
+
+.nuke-reference-figure .nuke-reference-uncertainty-cap-calculation-3 {
+    stroke: var(--nuke-reference-calculation-3, #1f7a4d);
+    stroke-width: 2;
+    stroke-dasharray: 3 1;
 }
 
 .nuke-reference-figure .nuke-reference-grid {
@@ -373,6 +597,14 @@ body.theia-dark .nuke-reference-figure,
 
 .nuke-reference-figure .nuke-reference-marker-calculation {
     fill: var(--nuke-reference-calculation, #af4c10);
+}
+
+.nuke-reference-figure .nuke-reference-marker-calculation-2 {
+    fill: var(--nuke-reference-calculation-2, #7b3f9e);
+}
+
+.nuke-reference-figure .nuke-reference-marker-calculation-3 {
+    fill: var(--nuke-reference-calculation-3, #1f7a4d);
 }
 
 .nuke-reference-figure .nuke-reference-marker-metric {
@@ -458,13 +690,11 @@ body.theia-dark .nuke-reference-figure,
 }
 
 .nuke-reference-mask-list {
+    max-height: 10em;
+    overflow: auto;
     margin: 0;
     padding-left: 16px;
     font-size: 11px;
-    color: var(--nuke-reference-muted, #5f6368);
-}
-
-.nuke-reference-mask-counts {
     color: var(--nuke-reference-muted, #5f6368);
 }
 
@@ -514,14 +744,18 @@ body.theia-dark .nuke-reference-figure,
 }
 
 .nuke-reference-table-scroll {
+    overflow: auto;
+    max-height: min(42vh, 360px);
+    overscroll-behavior-x: contain;
     width: 100%;
     min-width: 0;
     max-width: 100%;
 }
 
 .nuke-reference-table-grid {
-    width: 100%;
-    table-layout: fixed;
+    width: max-content;
+    min-width: 100%;
+    table-layout: auto;
     border-collapse: collapse;
     font-size: 10.5px;
     font-variant-numeric: tabular-nums;
@@ -540,6 +774,11 @@ body.theia-dark .nuke-reference-figure,
 }
 
 .nuke-reference-table-grid thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--nuke-reference-surface);
+    max-width: 26ch;
     color: var(--nuke-reference-muted, #5f6368);
     font-size: 10px;
     font-weight: 650;
@@ -555,48 +794,12 @@ body.theia-dark .nuke-reference-figure,
     font-weight: 600;
 }
 
-.nuke-reference-table-compact .nuke-reference-table-col-coordinate {
-    width: 44%;
-}
-
-.nuke-reference-table-compact .nuke-reference-table-col-metric {
-    width: 56%;
-}
-
-.nuke-reference-table-wide col:nth-child(1) {
-    width: 9%;
-}
-
-.nuke-reference-table-wide col:nth-child(2) {
-    width: 11%;
-}
-
-.nuke-reference-table-wide col:nth-child(3) {
-    width: 10%;
-}
-
-.nuke-reference-table-wide col:nth-child(4) {
-    width: 11%;
-}
-
-.nuke-reference-table-wide col:nth-child(5) {
-    width: 10%;
-}
-
-.nuke-reference-table-wide col:nth-child(6) {
-    width: 12%;
-}
-
-.nuke-reference-table-wide col:nth-child(7) {
-    width: 12%;
-}
-
-.nuke-reference-table-wide col:nth-child(8) {
-    width: 12%;
-}
-
-.nuke-reference-table-wide col:nth-child(9) {
-    width: 13%;
+.nuke-reference-table-grid .nuke-reference-table-row > * {
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+    min-width: 10ch;
+    padding-inline: 8px;
 }
 
 .nuke-reference-table-row {
@@ -637,7 +840,7 @@ body.theia-dark .nuke-reference-figure,
 
 .nuke-reference-table-detail {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
     gap: 3px 8px;
     margin: 0;
     min-width: 0;
@@ -654,9 +857,12 @@ body.theia-dark .nuke-reference-figure,
 }
 
 .nuke-reference-table-detail-item dd {
+    /* Allow a line break between the parts of u (y ± u), never inside a number. */
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: normal;
     margin: 0;
     font-size: 10.5px;
-    overflow-wrap: anywhere;
 }
 
 .nuke-reference-table-empty {
@@ -677,6 +883,66 @@ body.theia-dark .nuke-reference-figure,
 
     .nuke-reference-figure .nuke-reference-series-metric {
         stroke: Highlight;
+    }
+
+    .nuke-reference-figure .nuke-reference-uncertainty-reference,
+    .nuke-reference-figure .nuke-reference-uncertainty-cap-reference {
+        stroke: CanvasText;
+        stroke-dasharray: none;
+    }
+
+    .nuke-reference-figure .nuke-reference-uncertainty-calculation,
+    .nuke-reference-figure .nuke-reference-uncertainty-cap-calculation {
+        stroke: Highlight;
+        stroke-dasharray: 2 2;
+    }
+
+    .nuke-reference-figure .nuke-reference-uncertainty-cap-calculation {
+        stroke-dasharray: 1 1;
+    }
+
+    .nuke-reference-figure .nuke-reference-uncertainty-calculation-2,
+    .nuke-reference-figure .nuke-reference-uncertainty-cap-calculation-2 {
+        stroke: LinkText;
+        stroke-dasharray: 4 2;
+    }
+
+    .nuke-reference-figure .nuke-reference-uncertainty-cap-calculation-2 {
+        stroke-dasharray: 2 1;
+    }
+
+    .nuke-reference-figure .nuke-reference-uncertainty-calculation-3,
+    .nuke-reference-figure .nuke-reference-uncertainty-cap-calculation-3 {
+        stroke: VisitedText;
+        stroke-dasharray: 1 3;
+    }
+
+    .nuke-reference-figure .nuke-reference-uncertainty-cap-calculation-3 {
+        stroke-dasharray: 3 1;
+    }
+
+    .nuke-reference-figure .nuke-reference-series-calculation-2 {
+        stroke: LinkText;
+    }
+
+    .nuke-reference-figure .nuke-reference-series-calculation-3 {
+        stroke: VisitedText;
+    }
+
+    .nuke-reference-figure .nuke-reference-marker-calculation-2 {
+        fill: LinkText;
+    }
+
+    .nuke-reference-figure .nuke-reference-marker-calculation-3 {
+        fill: VisitedText;
+    }
+
+    .nuke-reference-uncertainty-swatch-reference {
+        color: CanvasText;
+    }
+
+    .nuke-reference-uncertainty-swatch-calculation {
+        color: Highlight;
     }
 
     .nuke-reference-figure .nuke-reference-marker-reference,
@@ -710,7 +976,12 @@ body.theia-dark .nuke-reference-figure,
     .nuke-reference-figure .nuke-reference-export-button:focus-visible,
     .nuke-reference-figure .nuke-reference-link-button:focus-visible,
     .nuke-reference-table .nuke-reference-link-button:focus-visible,
-    .nuke-reference-figure .nuke-reference-metric select:focus-visible {
+    .nuke-reference-figure .nuke-reference-metric select:focus-visible,
+    .nuke-reference-figure .nuke-reference-axes select:focus-visible,
+    .nuke-reference-figure .nuke-reference-symlog-constant input:focus-visible,
+    .nuke-reference-figure .nuke-reference-uncertainty-toggle input:focus-visible,
+    .nuke-reference-figure .nuke-reference-legend-focus:focus-visible,
+    .nuke-reference-figure .nuke-reference-legend-visibility input:focus-visible {
         outline-color: Highlight;
     }
 
@@ -730,7 +1001,9 @@ body.theia-dark .nuke-reference-figure,
     .nuke-reference-figure .nuke-reference-export-button,
     .nuke-reference-figure .nuke-reference-link-button,
     .nuke-reference-table .nuke-reference-link-button,
-    .nuke-reference-figure .nuke-reference-metric select {
+    .nuke-reference-figure .nuke-reference-metric select,
+    .nuke-reference-figure .nuke-reference-axes select,
+    .nuke-reference-figure .nuke-reference-symlog-constant input {
         border-color: ButtonText;
         background: ButtonFace;
         color: ButtonText;
@@ -759,4 +1032,13 @@ body.theia-dark .nuke-reference-figure,
         transition: none !important;
         animation: none !important;
     }
+}
+
+.nuke-reference-scale-suggestion {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    font-size: 11px;
+    color: var(--nuke-reference-muted);
 }

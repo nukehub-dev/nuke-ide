@@ -195,6 +195,20 @@ export interface ViewerExportMenuProps {
     readonly onExportData?: (format: 'csv' | 'vtk') => void;
 }
 
+/** Opt-in extra popover action supplied by a specialized viewer through context. */
+export interface ViewerExportMenuExtraAction {
+    readonly id: string;
+    readonly label: string;
+    readonly busyLabel?: string;
+    readonly className?: string;
+    readonly busy?: boolean;
+    readonly disabled?: boolean;
+    readonly onSelect: () => void;
+}
+
+/** Default empty context keeps the generic viewer export menu byte-for-byte unchanged. */
+export const ViewerExportMenuExtraActionsContext = React.createContext<readonly ViewerExportMenuExtraAction[]>([]);
+
 export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
     disabled = false,
     placement = 'above',
@@ -209,6 +223,7 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
     const rootRef = React.useRef<HTMLDivElement>(null);
     const triggerRef = React.useRef<HTMLButtonElement>(null);
     const copy = viewerExportMenuCopy(onExportData !== undefined);
+    const extraActions = React.useContext(ViewerExportMenuExtraActionsContext);
 
     React.useEffect(() => {
         if (disabled) {
@@ -333,6 +348,34 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
                             Export
                         </button>
                     </div>
+                    {extraActions.length > 0 && (
+                        <div className="viewer-export-extra-actions">
+                            <div className="viewer-export-title">Equilibrium</div>
+                            <div className="viewer-export-actions">
+                                {extraActions.map((action) => {
+                                    const actionDisabled = disabled || action.disabled === true || action.busy === true;
+                                    return (
+                                        <button
+                                            key={action.id}
+                                            type="button"
+                                            className={`theia-button secondary viewer-export-action viewer-export-extra-action${action.className ? ` ${action.className}` : ''}`}
+                                            disabled={actionDisabled}
+                                            aria-busy={action.busy === true ? 'true' : undefined}
+                                            onClick={() => {
+                                                if (actionDisabled) {
+                                                    return;
+                                                }
+                                                action.onSelect();
+                                                setOpen(false);
+                                            }}
+                                        >
+                                            {action.busy === true ? (action.busyLabel ?? `${action.label}…`) : action.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
                     {onExportData && (
                         <div className="viewer-export-data">
                             <div className="viewer-export-title">Dataset</div>

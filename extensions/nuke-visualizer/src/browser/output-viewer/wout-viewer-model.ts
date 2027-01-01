@@ -307,8 +307,8 @@ function buildTicks(min: number, max: number, target = 5): { ticks: number[]; st
 /** Fixed equal-scale chart mapping for the R–Z cross-section. */
 export function buildWoutChartLayout(
     extents: WoutExtents,
-    width = WOUT_CHART_DIMENSIONS.width,
-    height = WOUT_CHART_DIMENSIONS.height
+    width: number = WOUT_CHART_DIMENSIONS.width,
+    height: number = WOUT_CHART_DIMENSIONS.height
 ): WoutChartLayout {
     const marginLeft = WOUT_CHART_DIMENSIONS.marginLeft;
     const marginRight = WOUT_CHART_DIMENSIONS.marginRight;
@@ -458,7 +458,7 @@ export function getWoutProfileSeries(snapshot: WoutSnapshot, key: WoutProfileKey
 }
 
 /** Build one local profile chart with its own independent y-axis extent. */
-export function buildWoutProfilePlot(series: WoutProfileSeries, width = 348, height = 126): WoutProfilePlot | undefined {
+export function buildWoutProfilePlot(series: WoutProfileSeries, width: number = 348, height: number = 126): WoutProfilePlot | undefined {
     if (!series.available || series.values.length === 0 || series.s.length !== series.values.length) {
         return undefined;
     }
@@ -573,6 +573,11 @@ export class WoutLoadTracker {
 
     get currentSourcePath(): string | undefined {
         return this.sourcePath;
+    }
+
+    /** Monotonic source/generation counter for export and stale-result guards. */
+    get currentGeneration(): number {
+        return this.generation;
     }
 
     setSource(sourcePath: string | undefined): void {

@@ -294,6 +294,33 @@ describe('WOUT profiles', () => {
         expect(iotaPlot.xTicks).toEqual(expect.arrayContaining([0, 0.5, 1]));
     });
 
+    it('keeps profile row inputs and plotted payloads stable across sweep steps', () => {
+        const snapshot = syntheticSnapshot({
+            profiles: {
+                s: [0, 0.25, 0.5, 1],
+                iotaf: [-0.02, -0.001, 0.7, 0.8],
+                presf: [100_000, 50_000.5, 12.25, -0.5]
+            }
+        });
+        const stepZero = sampleWoutSection(snapshot, 0);
+        const stepMiddle = sampleWoutSection(snapshot, 2);
+        const stepEnd = sampleWoutSection(snapshot, snapshot.anglesPerPeriod);
+        const rows = (section: typeof stepZero): number[] => section.levels.map((level) => level.levelIndex);
+        expect(rows(stepZero)).toEqual(rows(stepMiddle));
+        expect(rows(stepZero)).toEqual(rows(stepEnd));
+        for (const key of ['iotaf', 'presf'] as const) {
+            const before = getWoutProfileSeries(snapshot, key);
+            const after = getWoutProfileSeries(snapshot, key);
+            expect(after).toEqual(before);
+            expect(buildWoutProfilePlot(after)?.path).toBe(buildWoutProfilePlot(before)?.path);
+        }
+        // Profile chart props use the shared snapshot reference and selected-level row, never selectedStep.
+        for (const section of [stepZero, stepMiddle, stepEnd]) {
+            expect(section.levels[0].level).toBe(snapshot.levels[0]);
+            expect(section.levels[1].level).toBe(snapshot.levels[1]);
+        }
+    });
+
     it('marks omitted or malformed profile arrays unavailable without fabricating curves', () => {
         const missing = syntheticSnapshot();
         for (const key of ['iotaf', 'presf'] as const) {

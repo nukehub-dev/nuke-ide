@@ -694,6 +694,26 @@ file is never modified and no sidecars are created beside it.
   shortcuts spaced a quarter period apart. Arrow keys step between samples. Home and End on the slider jump to
   the endpoints. Escape cancels an edit. Values snap to the nearest of 72 steps from 0° through `360° / nfp`.
   The last step repeats the first R–Z shape at the physical end of the period. The camera stays in place.
+- **Spatial section sweep** — **Play section** / **Pause**, speed (`0.5×`, `1×`, `2×`) and **Loop** sit beside the
+  angle control. The default is paused, one pass at `1×`, taking 6 seconds for the 72-step period. Playback moves
+  the angle and boundary marker through the loaded samples using the existing geometry without any new conversion
+  or field request; it is a spatial section sweep, not time evolution. Manual slider, number entry or keyboard
+  stepping pauses first. The loop mode holds the endpoint for one step before returning to 0°, and playback pauses
+  automatically on hidden/inactive editors, focus loss, reload, context loss, environment change, screenshot/figure
+  export and reduced-motion preference changes. With reduced motion enabled, manual stepping works and only an
+  explicit **Play section** starts the sweep. Live status announcements report state changes rather than every
+  intermediate step.
+- **Interior magnetic field surface** — **Field surface** defaults to **Boundary** and lists the validated
+  interior surfaces (`s = … · row …`). Choosing an interior surface explicitly loads bounded field magnitudes
+  once for the current source/editor and replaces the opaque boundary display with that interior surface colored
+  by a fixed perceptually uniform Viridis scale over the file's full interior range. The side-panel cut identifies
+  the selected surface and displays the range in tesla, interpolation (`linear half-grid`) and unit, with an
+  explicit note when the field is constant. Field values are evaluated from stored symmetric `bmnc` Fourier
+  coefficients at 72 angles × 120 poloidal samples with linear half-grid radial interpolation; no axis or
+  boundary extrapolation is performed and no outer boundary vertices receive interior samples. Unsupported,
+  missing or malformed field data leaves the boundary geometry usable with an inline error; selecting
+  **Boundary** restores the original geometry, camera, materials and actions. The field cache lives only in the
+  editor for the current source and is discarded on reload, environment change or disposal.
 - **R–Z cross-section** — Click a curve or select a level button to highlight a flux surface. The dot marks
   poloidal angle θ = 0° on that curve. Read R and Z in metres below the buttons or expand **Section coordinates**
   for all levels at 0°, 90°, 180° and 270°. Both axes use the same fixed scale across cuts.
@@ -703,33 +723,45 @@ file is never modified and no sidecars are created beside it.
   (`iotaf`, dimensionless) and pressure (`presf`, Pa) charts. Each chart shows the value at that level and
   uses its own vertical scale. Expand its values to inspect the full grid. Missing or malformed profiles show
   as unavailable. Only full-grid values are used.
-- **Available actions:** The equilibrium viewer keeps image capture, **Reload** from the original NetCDF,
-  view navigation/zoom/**Fit view**, clip/shading controls and Viewer Settings. Dataset CSV/VTK export,
-  Mesh quality, Find Data, Probe and Dataset Inspector are omitted because the displayed boundary is a
-  derived display-only surface with no source point/cell arrays. The export button is labelled
+- **Export equilibrium figure** — The equilibrium image menu and context menu add **Export equilibrium figure**.
+  It pauses playback and captures a solid-background PNG 2400 px wide. Height ranges from 1600 to 6000 px to
+  accommodate the larger cross-section, profiles and wrapped attribution. The figure includes the 3D panel, an
+  equal-scale R–Z cut, level styles, selected `s`, actual section angle, `nfp`, source basename, SI units,
+  diagnostic warnings, missing-profile reasons and—when active—the selected field surface, interpolation, fixed
+  range and tesla unit. The figure is frozen from the last painted step and rejected if the source, step, level,
+  camera, clipping, theme, profiles or active field change during capture; temporary renderer changes are restored
+  in all outcomes. **Screenshot** still captures only the 3D viewport.
+- **Available actions:** The equilibrium viewer keeps image capture, **Export equilibrium figure**, **Reload** from
+  the original NetCDF, view navigation/zoom/**Fit view**, clip/shading controls and Viewer Settings. Dataset
+  CSV/VTK export, Mesh quality, Find Data, Probe and Dataset Inspector are omitted because the displayed surface is
+  a derived display-only surface with no source point/cell arrays. The export button is labelled
   **Export screenshot options**.
 - **Limits:** symmetric equilibria only (`lasym__logical__` false); fixed 72 angles per field period and 120
   poloidal samples; accepted geometry modes require finite integer `m`, `n` with `n` divisible by `nfp`,
   `|m| < 60` and `|n/nfp| < 36`; `3 <= ns <= 4096`, `1 <= nfp <= 12`, at most 4096 modes and 2,000,000
-  coefficients per geometry array, source ≤128 MiB, snapshot JSON ≤4 MiB and derivative VTP ≤32 MiB.
-  Unsupported files, missing packages, malformed data or high-order modes fail inside the tab with guidance and
-  **Retry**; no partial geometry or stale chart is shown. The derivative VTP is an atomically written,
-  content-keyed private cache artifact and is never used as the tab identity or reopened as the source.
+  coefficients per geometry array, source ≤128 MiB, snapshot JSON ≤4 MiB and derivative VTP ≤32 MiB. Field
+  evaluation additionally requires a uniform normalized flux grid, exact zero axis padding, unique sorted
+  `(m, n)` Nyquist mode tables satisfying the sampling Nyquist limits, and a converter-matching geometry
+  basename; it returns at most 72 × 120 × 3 magnitudes (≤1 MiB JSON). Unsupported files, missing packages,
+  malformed data or high-order modes fail inside the tab with guidance and **Retry**; no partial geometry or stale
+  chart is shown. The derivative VTP is an atomically written, content-keyed private cache artifact and is never
+  used as the tab identity or reopened as the source. The viewed values are computed equilibrium diagnostics;
+  no solver is run and no experimental or time-dependent field claim is made.
 
-![Equilibrium viewer showing a three-period symmetric VMEC boundary, section controls, equal-axis R–Z contours and rotational transform and pressure profiles](images/wout-viewer.png)
+![Equilibrium viewer showing a three-period symmetric VMEC boundary, Field surface selector, spatial section sweep controls, equal-axis R–Z contours and rotational transform and pressure profiles](images/wout-viewer.png)
 
-_The ring marks the 30° cut. At level 3 (s = 0.5), the fixture has rotational transform 0.75 and pressure 50,000 Pa._
+_The ring marks the 30° cut. At level 3 (s = 0.5), the fixture has rotational transform 0.75 and pressure 50,000 Pa. The side panel keeps the Field surface selector and the paused spatial section sweep beside the angle control._
 
-![Narrow equilibrium viewer layout with stacked controls and full 3D viewport](images/wout-viewer-narrow.png)
+![Narrow equilibrium viewer layout with stacked playback controls, field surface selector and full 3D viewport](images/wout-viewer-narrow.png)
 
-_Narrow editors place the analysis below the viewport and angle controls. Scroll to inspect the profiles and tables._
+_Narrow editors reserve space for the 3D view above the angle controls. Scroll down to inspect the field legend, profiles and tables. The viewport description identifies the boundary or the selected interior surface._
 
 ![Unsupported asymmetric VMEC file with an in-tab error and Retry button](images/wout-viewer-error.png)
 
 _Unsupported files fail inside the tab with actionable guidance and **Retry**; no stale geometry or chart is shown._
 
-Field coloring, solver runs, camera path authoring, export workflows and console integration are outside this
-viewer's scope. **Screenshot** captures the 3D viewport only; the controls and charts remain live in the pane.
+Solver runs, time-dependent evolution, camera path authoring and console integration are outside this viewer's
+scope. **Screenshot** captures the 3D viewport only; the controls and charts remain live in the pane.
 
 ## Headless Analysis Commands (advanced)
 
@@ -746,6 +778,7 @@ python server.py base.convert-xdmf --file fields.xdmf
 python server.py base.xdmf-series --file fields.xdmf --max-steps 50 --max-points 5000
 python server.py base.xdmf-probe --file fields.xdmf --points "[[0.5,0.5,0.5],[1,0,0]]" --arrays H,T
 python server.py base.wout --file wout.nc
+python server.py base.wout-field --file wout.nc --artifact-basename wout_<64-hex>.vtp
 ```
 
 - `base.describe` returns min/Q1/median/Q3/max/mean/std/count for one point or
@@ -783,6 +816,13 @@ python server.py base.wout --file wout.nc
   writing the neutral boundary VTP into the private content-keyed cache. No
   output-path argument or arbitrary command is accepted; failures emit one JSON
   error on stderr and exit 1 without a traceback or partial geometry.
+- `base.wout-field --file <path> --artifact-basename <name>` validates the same
+  symmetric input, rehashes the original NetCDF and requires the supplied
+  geometry artifact basename to match the digest-derived converter key before
+  returning bounded interior magnetic field magnitudes (`version`, `digest`, `ns`,
+  `nfp`, `samples`, `rows`, `interpolation`, `unit: T`, `[angle][theta][interior]`
+  `magnitudes`). It rehashes after reading, rejects stale sources or converter
+  changes, returns no paths and limits the response to 1 MiB.
 
 All print one JSON object and exit non-zero with `{"error": …}` on bad input;
 heavy VTK imports are lazy, so the commands fail cleanly when `vtk` is not

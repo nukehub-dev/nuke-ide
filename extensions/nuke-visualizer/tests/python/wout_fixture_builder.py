@@ -85,6 +85,22 @@ def _three_period_columns():
     return rmnc, zmns
 
 
+def _write_field_variables(ds, nfp):
+    """Add synthetic positive |B| coefficients (zero axis padding) to a fixture."""
+    nyquist_xm = (0.0, 1.0, 1.0)
+    nyquist_xn = (0.0, -float(nfp), 0.0)
+    bmnc = np.zeros((NS, len(nyquist_xm)), dtype=np.float64)
+    for row in range(1, NS):
+        radius = ROOT_S[row]
+        bmnc[row, 0] = 2.0 + 0.05 * radius
+        bmnc[row, 1] = 0.07 * radius
+        bmnc[row, 2] = 0.03 * radius
+    ds.createDimension("mn_mode_nyq", len(nyquist_xm))
+    ds.createVariable("xm_nyq", "f8", ("mn_mode_nyq",))[:] = np.asarray(nyquist_xm)
+    ds.createVariable("xn_nyq", "f8", ("mn_mode_nyq",))[:] = np.asarray(nyquist_xn)
+    ds.createVariable("bmnc", "f8", ("radius", "mn_mode_nyq"))[:] = bmnc
+
+
 def build_circle(path):
     """Write the one-period NETCDF3 classic fixture to ``path``."""
     from netCDF4 import Dataset
@@ -102,6 +118,7 @@ def build_circle(path):
         ds.createVariable("xn", "f8", ("mn_mode",))[:] = np.asarray((0.0, 0.0, 1.0, -1.0))
         ds.createVariable("rmnc", "f8", ("radius", "mn_mode"))[:] = rmnc
         ds.createVariable("zmns", "f8", ("radius", "mn_mode"))[:] = zmns
+        _write_field_variables(ds, 1)
 
 
 def build_three_period(path):
@@ -123,6 +140,7 @@ def build_three_period(path):
         ds.createVariable("presf", "f8", ("radius",))[:] = 1e5 * (1.0 - S)
         ds.createVariable("rmnc", "f8", ("radius", "mn_mode"))[:] = rmnc
         ds.createVariable("zmns", "f8", ("radius", "mn_mode"))[:] = zmns
+        _write_field_variables(ds, 3)
 
 
 def build_not_wout(path):
@@ -162,6 +180,7 @@ def _build_three_period_variant(path, *, lasym, ier_flag):
         ds.createVariable("presf", "f8", ("radius",))[:] = 1e5 * (1.0 - S)
         ds.createVariable("rmnc", "f8", ("radius", "mn_mode"))[:] = rmnc
         ds.createVariable("zmns", "f8", ("radius", "mn_mode"))[:] = zmns
+        _write_field_variables(ds, 3)
 
 
 def build_asymmetric(path):

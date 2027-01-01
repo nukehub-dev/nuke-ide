@@ -37,39 +37,147 @@
 
 import * as React from '@theia/core/shared/react';
 import type { ReferenceCalculationOption } from './reference-types';
+import { mergeAppliedFigureView } from './reference-session';
 import type { ReferenceSessionController, ReferenceSessionView } from './reference-session';
 import { ReferenceSetup } from './reference-setup';
 import { ReferenceFigure } from './reference-figure';
+import { ReferencePortableControls } from './reference-portable-controls';
+import type { AppliedGroup, PlotView } from './reference-types';
 
 export interface ReferencePanelProps {
     readonly controller: ReferenceSessionController;
     readonly snapshot: ReferenceSessionView;
     readonly calculationOptions: readonly ReferenceCalculationOption[];
+    readonly onExpand: () => void;
     readonly host?: 'browser' | 'electron';
     readonly onNotice: (message: string, kind: 'info' | 'warning') => void;
 }
 
+function structuralViewForAppliedGroup(view: PlotView, group: AppliedGroup): PlotView {
+    const memberIds = group.members.map((member) => member.slotId);
+    if (memberIds.length === 0) {
+        return view;
+    }
+    const visible = view.visibleIds.filter((id, index, values) => memberIds.includes(id) && values.indexOf(id) === index);
+    const activeId = memberIds.includes(view.activeId) ? view.activeId : (visible[0] ?? memberIds[0]);
+    const visibleIds = visible.includes(activeId) ? visible : [activeId, ...visible];
+    const allowedUncertainty = new Set<string>();
+    if (Array.isArray(group.reference.absoluteStandardUncertainty)) {
+        allowedUncertainty.add('reference');
+    }
+    for (const member of group.members) {
+        if (Array.isArray(member.calculation.absoluteStandardUncertainty)) {
+            allowedUncertainty.add(member.slotId);
+        }
+    }
+    const uncertaintyIds = view.uncertaintyIds.filter((id, index, values) => allowedUncertainty.has(id) && values.indexOf(id) === index);
+    if (
+        activeId === view.activeId &&
+        visibleIds.length === view.visibleIds.length &&
+        visibleIds.every((id, index) => id === view.visibleIds[index]) &&
+        uncertaintyIds.length === view.uncertaintyIds.length &&
+        uncertaintyIds.every((id, index) => id === view.uncertaintyIds[index])
+    ) {
+        return view;
+    }
+    return {
+        metric: view.metric,
+        x: view.x,
+        overlay: view.overlay,
+        derived: view.derived,
+        activeId,
+        visibleIds,
+        uncertaintyIds
+    };
+}
+
 export function ReferencePanel(props: ReferencePanelProps): React.ReactElement {
     const { controller, snapshot, calculationOptions, onNotice } = props;
-    const applied = snapshot.session.applied;
+    const revision = snapshot.session.appliedGroup?.revision ?? snapshot.session.applied?.revision;
+    const panel = React.useRef<HTMLDivElement>(null);
+    const previous = React.useRef(revision);
+    React.useLayoutEffect(() => {
+        const changed = previous.current !== revision;
+        previous.current = revision;
+        if (!changed || revision === undefined) {
+            return;
+        }
+        // Wait for the setup to collapse and the chart to measure its dock.
+        const frame = requestAnimationFrame(() => {
+            const chart = panel.current?.querySelector<HTMLElement>('.nuke-reference-chart');
+            chart?.focus({ preventScroll: true });
+            panel.current
+                ?.querySelector('.nuke-reference-summary')
+                ?.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [revision]);
     return (
-        <div className="nuke-reference-panel-content">
+        <div ref={panel} className="nuke-reference-panel-content">
+            <ReferencePortableControls controller={controller} snapshot={snapshot} onNotice={onNotice} />
             <ReferenceSetup controller={controller} calculationOptions={calculationOptions} host={props.host ?? 'browser'} />
-            {applied && (
-                <ReferenceFigure
-                    applied={applied}
-                    metric={snapshot.session.activeMetric}
-                    onMetricChange={(metric) => {
-                        controller.setMetric(metric);
-                    }}
-                    pendingChanges={snapshot.diverged}
-                    exportGuard={() => {
-                        const current = controller.getSnapshot();
-                        return current.trusted && !current.disposed && current.session.applied === applied;
-                    }}
-                    onNotice={onNotice}
-                />
-            )}
+            <AppliedAnalysis controller={controller} snapshot={snapshot} onNotice={onNotice} onExpand={props.onExpand} />
         </div>
     );
+}
+
+export function AppliedAnalysis({
+    controller,
+    snapshot,
+    onNotice,
+    onExpand
+}: Pick<ReferencePanelProps, 'controller' | 'snapshot' | 'onNotice'> & { onExpand?: () => void }): React.ReactElement | null {
+    const applied = snapshot.session.applied;
+    const appliedGroup = snapshot.session.appliedGroup;
+    // The displayed figure always describes the frozen applied group; draft-only
+    // slot IDs (for example after Add calculation) must not be normalized back
+    // into the controller view and overwrite the draft's active card. Only the
+    // structural IDs are clamped here; scales stay untouched so the figure can
+    // announce and commit any scale reset for the displayed data itself.
+    const displayView: PlotView = React.useMemo(() => {
+        if (!applied || !appliedGroup) {
+            return snapshot.view;
+        }
+        return structuralViewForAppliedGroup(snapshot.view, appliedGroup);
+    }, [applied, appliedGroup, snapshot.view]);
+    return applied ? (
+        <ReferenceFigure
+            onExpand={onExpand}
+            applied={applied}
+            metric={snapshot.session.activeMetric}
+            onMetricChange={(metric) => {
+                controller.setMetric(metric);
+            }}
+            pendingChanges={snapshot.diverged}
+            exportGuard={() => {
+                const current = controller.getSnapshot();
+                return (
+                    current.trusted &&
+                    !current.disposed &&
+                    current.session.applied === applied &&
+                    current.session.appliedGroup === appliedGroup
+                );
+            }}
+            group={appliedGroup}
+            view={displayView}
+            onViewChange={(next) => {
+                const currentSnapshot = controller.getSnapshot();
+                const currentView = controller.getPlotView();
+                const currentDisplay = appliedGroup !== undefined ? structuralViewForAppliedGroup(currentView, appliedGroup) : currentView;
+                controller.setPlotView(
+                    appliedGroup !== undefined
+                        ? mergeAppliedFigureView(
+                              currentView,
+                              next,
+                              currentDisplay,
+                              currentSnapshot.activeSlotId,
+                              currentSnapshot.comparisonDraft.calculations.map((candidate) => candidate.slotId),
+                              appliedGroup
+                          )
+                        : next
+                );
+            }}
+            onNotice={onNotice}
+        />
+    ) : null;
 }

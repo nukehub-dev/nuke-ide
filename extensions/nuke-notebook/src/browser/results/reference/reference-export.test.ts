@@ -33,7 +33,7 @@ import {
     syntheticCalculationSource,
     syntheticReferenceSource
 } from './reference-fixtures.test-support';
-import type { Applied, CalculationEvidence, Evidence, Row } from './reference-types';
+import type { Applied, CalculationEvidence, Evidence, PlotView, Row } from './reference-types';
 import {
     buildReferenceChartScene,
     buildReferenceCsv,
@@ -218,7 +218,7 @@ describe('reference CSV export', () => {
         expect(column(csv, 'ratio_mask_reason')).toEqual(['', 'zero-reference', '', '']);
         expect(column(csv, 'signed_residual_mask_reason').every((cell) => cell === '')).toBe(true);
         expect(column(csv, 'reference_label').every((cell) => cell === 'Synthetic reference')).toBe(true);
-        expect(column(csv, 'reference_id').every((cell) => cell === 'ref-synthetic')).toBe(true);
+        expect(column(csv, 'reference_id').every((cell) => cell === 'reference')).toBe(true);
         expect(column(csv, 'reference_digest').every((cell) => cell === SYNTHETIC_POINT_REFERENCE_DIGEST)).toBe(true);
         expect(column(csv, 'reference_evidence').every((cell) => cell === 'experiment')).toBe(true);
         expect(column(csv, 'reference_citation').every((cell) => cell === 'Synthetic test citation, table 1')).toBe(true);
@@ -329,10 +329,10 @@ describe('reference CSV export', () => {
         expect(label.startsWith("'")).toBe(true);
         expect(label).toContain('=SUM(A1)');
         expect(label).toContain('"quoted"');
-        expect(column(csv, 'reference_id')[0].startsWith("'")).toBe(true);
+        expect(column(csv, 'reference_id')[0]).toBe('reference');
         expect(column(csv, 'reference_citation')[0].startsWith("'")).toBe(true);
         expect(column(csv, 'reference_note')[0].startsWith("'")).toBe(true);
-        expect(column(csv, 'calculation_id')[0].startsWith("'")).toBe(true);
+        expect(column(csv, 'calculation_id')[0]).toBe('calculation-1');
         expect(column(csv, 'calculation_label')[0].startsWith("'")).toBe(true);
         expect(column(csv, 'calculation_note')[0].startsWith("'")).toBe(true);
         expect(column(csv, 'mapping_summary')[0].startsWith("'")).toBe(true);
@@ -440,8 +440,8 @@ describe('reference PNG SVG export', () => {
         expect(svg).toContain('nuke-reference-metric-plot');
         expect(svg).toContain('Synthetic reference');
         expect(svg).toContain('Synthetic calculation');
-        expect(svg).toContain('ref-synthetic');
-        expect(svg).toContain('calc-synthetic');
+        expect(svg).not.toContain('ref-synthetic');
+        expect(svg).not.toContain('calc-synthetic');
         expect(svg).toContain('Run 1');
         expect(svg).toContain('Synthetic test citation, table 1');
         expect(svg).toContain('Invented for tests');
@@ -1238,6 +1238,242 @@ describe('queued PNG export cancellation', () => {
             expect(canvasToBlobCalls).toBe(0);
             expect(removedNodes).toContain(container);
             expect(revokedUrls).toContain(createdUrls[0]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+describe('reference PNG raster dimensions and legend', () => {
+    it('rasterizes 226, 509 and 1040 px scale figures with legend uncertainty states and notes', async () => {
+        const base = buildSyntheticPointApplied();
+        const applied: Applied = {
+            ...base,
+            calculation: {
+                ...base.calculation,
+                absoluteStandardUncertainty: [0.05, 0.02, 0.03, 0.01]
+            }
+        };
+        const view: PlotView = {
+            metric: 'delta',
+            x: { kind: 'linear' },
+            overlay: { kind: 'symlog', constant: 1 },
+            derived: { kind: 'symlog', constant: 1 },
+            activeId: 'calculation',
+            visibleIds: ['reference', 'calculation'],
+            uncertaintyIds: ['reference', 'calculation']
+        };
+        const measure = (text: string, fontSize: number, fontWeight = 400): number => text.length * fontSize * 0.62 + fontWeight * 0.01;
+        let capturedHtml = '';
+        let capturedCanvas: { readonly width: number; readonly height: number } | undefined;
+
+        const makeStyle = () => {
+            const style: Record<string, unknown> & { setProperty: (name: string, value: string) => void } = {
+                setProperty: (name: string, value: string) => {
+                    style[name] = value;
+                }
+            };
+            return style;
+        };
+        class FakeSvgElement {
+            tagName = 'svg';
+            style = makeStyle();
+            classList = { contains: () => false };
+            children: FakeSvgElement[] = [];
+            childNodes: FakeSvgElement[] = [];
+            firstChild: FakeSvgElement | null = null;
+            parentElement: FakeSvgElement | null = null;
+            parentNode: unknown;
+            ownerDocument: unknown;
+            width = 0;
+            height = 0;
+            textContent = '';
+            setAttribute(): void {}
+            removeAttribute(): void {}
+            appendChild(child: FakeSvgElement): FakeSvgElement {
+                this.childNodes.push(child);
+                return child;
+            }
+            removeChild(child: FakeSvgElement): FakeSvgElement {
+                this.childNodes = this.childNodes.filter((entry) => entry !== child);
+                return child;
+            }
+            remove(): void {}
+            querySelector(): null {
+                return null;
+            }
+            querySelectorAll(): FakeSvgElement[] {
+                return [];
+            }
+            closest(): null {
+                return null;
+            }
+            cloneNode(): FakeSvgElement {
+                const clone = new FakeSvgElement();
+                clone.tagName = this.tagName;
+                clone.ownerDocument = this.ownerDocument;
+                clone.width = this.width;
+                clone.height = this.height;
+                return clone;
+            }
+            getAttribute(name: string): string | null {
+                if (name === 'width') {
+                    return String(this.width);
+                }
+                if (name === 'height') {
+                    return String(this.height);
+                }
+                return null;
+            }
+            getBoundingClientRect(): { readonly width: number; readonly height: number } {
+                return { width: this.width, height: this.height };
+            }
+            get viewBox(): { readonly baseVal: { readonly width: number; readonly height: number } } {
+                return { baseVal: { width: this.width, height: this.height } };
+            }
+        }
+        class FakeHtmlElement {
+            className = '';
+            style = { cssText: '', display: '' };
+            parentNode: unknown = null;
+            setAttribute(): void {}
+            appendChild<T>(child: T): T {
+                return child;
+            }
+            remove(): void {}
+        }
+        const body = {
+            classList: { contains: () => false },
+            appendChild: (node: Record<string, unknown>) => {
+                node.parentNode = body;
+                return node;
+            },
+            removeChild: (node: Record<string, unknown>) => {
+                node.parentNode = null;
+                return node;
+            }
+        };
+        let rootSvg: FakeSvgElement | undefined;
+        const documentStub = {
+            body,
+            documentElement: { classList: { contains: () => false } },
+            createElement: (tag: string) => {
+                if (tag === 'div') {
+                    const container = new FakeHtmlElement();
+                    const containerRecord = container as unknown as Record<string, unknown>;
+                    containerRecord.insertAdjacentHTML = (_position: string, html: string): void => {
+                        capturedHtml = html;
+                        const widthMatch = /\bwidth="([^"]+)"/.exec(html);
+                        const heightMatch = /\bheight="([^"]+)"/.exec(html);
+                        const svg = new FakeSvgElement();
+                        svg.width = Number(widthMatch?.[1] ?? 0);
+                        svg.height = Number(heightMatch?.[1] ?? 0);
+                        svg.ownerDocument = documentStub;
+                        rootSvg = svg;
+                        containerRecord.svg = svg;
+                    };
+                    containerRecord.querySelector = (selector: string): FakeSvgElement | null =>
+                        selector.includes('svg.nuke-reference-export-svg') && rootSvg ? rootSvg : null;
+                    return container;
+                }
+                if (tag === 'canvas') {
+                    const canvas = {
+                        width: 0,
+                        height: 0,
+                        getContext: () => ({
+                            fillStyle: '',
+                            fillRect: () => undefined,
+                            drawImage: () => undefined
+                        }),
+                        toBlob: (callback: (blob: Blob | null) => void, type?: string) => {
+                            capturedCanvas = { width: canvas.width, height: canvas.height };
+                            callback(new Blob(['png'], { type: type ?? 'image/png' }));
+                        }
+                    };
+                    return canvas;
+                }
+                if (tag === 'a') {
+                    return {
+                        style: {},
+                        click: () => undefined,
+                        remove: () => undefined
+                    };
+                }
+                return new FakeHtmlElement();
+            },
+            createElementNS: (_ns: string, tag: string) => {
+                const element = new FakeSvgElement();
+                element.tagName = tag;
+                element.ownerDocument = documentStub;
+                return element;
+            }
+        };
+        class FakeImage {
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            set src(_value: string) {
+                this.onload?.();
+            }
+        }
+        const urlStub = {
+            createObjectURL: vi.fn(() => 'blob:reference-png'),
+            revokeObjectURL: vi.fn()
+        };
+        class FakeSerializer {
+            serializeToString() {
+                return capturedHtml;
+            }
+        }
+        vi.stubGlobal('document', documentStub);
+        vi.stubGlobal('Image', FakeImage);
+        vi.stubGlobal('URL', urlStub);
+        vi.stubGlobal('XMLSerializer', FakeSerializer);
+        vi.stubGlobal('SVGElement', FakeSvgElement);
+        vi.stubGlobal('HTMLElement', FakeHtmlElement);
+        vi.stubGlobal('getComputedStyle', () => ({
+            fill: '',
+            stroke: '',
+            color: '',
+            fontFamily: 'system-ui, sans-serif',
+            backgroundColor: '#ffffff',
+            getPropertyValue: () => ''
+        }));
+        try {
+            for (const width of [226, 509, 1040]) {
+                capturedHtml = '';
+                capturedCanvas = undefined;
+                const result = await exportReferencePng(applied, 'delta', {
+                    width,
+                    view,
+                    measureText: measure
+                });
+                expect(result.ok).toBe(true);
+                const svgWidth = Number(/\bwidth="([^"]+)"/.exec(capturedHtml)?.[1]);
+                const svgHeight = Number(/\bheight="([^"]+)"/.exec(capturedHtml)?.[1]);
+                expect(svgWidth).toBe(width);
+                expect(svgHeight).toBeGreaterThan(0);
+                const scale = Math.min(2, 2400 / Math.max(width, svgHeight));
+                expect(capturedCanvas).toEqual({
+                    width: Math.max(1, Math.round(width * scale)),
+                    height: Math.max(1, Math.round(svgHeight * scale))
+                });
+                const legend = /<g class="nuke-reference-export-legend">([\s\S]*?)<\/g>/.exec(capturedHtml)?.[1] ?? '';
+                const legendText = Array.from(legend.matchAll(/<text[^>]*>([^<]*)<\/text>/g))
+                    .map((match) =>
+                        match[1]
+                            .replace(/&amp;/g, '&')
+                            .replace(/&lt;/g, '<')
+                            .replace(/&gt;/g, '>')
+                            .replace(/&quot;/g, '"')
+                            .replace(/&apos;/g, "'")
+                    )
+                    .join(' ')
+                    .replace(/\s+/g, ' ');
+                expect(legendText).toContain('Reference uncertainty bars: on');
+                expect(legendText).toContain('Calculation uncertainty bars: on');
+                expect(legendText).toContain('Descriptive comparison:');
+                expect(capturedHtml).not.toMatch(/NaN|Infinity/);
+            }
         } finally {
             vi.unstubAllGlobals();
         }

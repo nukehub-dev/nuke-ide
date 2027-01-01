@@ -39,6 +39,7 @@
 import {
     CALCULATION_EVIDENCE_OPTIONS,
     EVIDENCE_OPTIONS,
+    METRIC_OPTIONS,
     REFERENCE_CSV_LIMITS,
     REFERENCE_TEXT_LIMITS,
     SAMPLING_OPTIONS,
@@ -50,11 +51,16 @@ import {
 } from './reference-types';
 import type {
     Applied,
+    AppliedGroup,
+    AppliedMember,
     CalculationEvidence,
     CalculationSeries,
     CalculationSource,
+    Candidate,
+    ComparisonDraft,
     Draft,
     Evidence,
+    Grid,
     Issue,
     Mapping,
     Meaning,
@@ -63,12 +69,13 @@ import type {
     NotebookMapping,
     Outcome,
     ParsedCsv,
+    PlotView,
     ReferenceSeries,
-    ReferenceSource,
     ResolveCalculation,
     Role,
     Row,
     Sampling,
+    Scale,
     SelectedRef,
     Series,
     Session,
@@ -81,8 +88,14 @@ import type {
 import { parseReferenceCsv, mapReferenceSeries } from './reference-csv';
 import { isUnsafeReferenceNumber, validateReferenceMeaning, validateReferenceSeries, validateReferenceSource } from './reference-metadata';
 import { analyseReference } from './reference-analysis';
+import { calculationDisplayName, identicalGroupSourceIssues, pairAt, selectedRefIdentityKey } from './reference-group';
+import type { GroupIssue } from './reference-group';
 import { REFERENCE_DIGEST_UNAVAILABLE_MESSAGE, readReferenceCsv } from './reference-source';
 import type { LocalFileLike, ReferenceCsvParser, ReferenceCsvReadOutcome, ReferenceSourceError } from './reference-source';
+import { validatePlotViewScales } from './reference-scale';
+import type { PlotScaleSamples, ScaleSample } from './reference-scale';
+import { decodeComparisonSession, encodeComparisonSession } from './reference-session-codec';
+import type { ComparisonSessionPreview, DecodedComparisonSession } from './reference-session-codec';
 
 /** Analysis hooks supplied by the shared CSV/metadata/analysis modules. */
 export interface ReferenceAnalysisApi {
@@ -119,6 +132,21 @@ export interface CalculationPreview {
     readonly hintConflicts: readonly string[];
 }
 
+/** One calculation slot exposed in display order. */
+export interface CalculationSlotView {
+    readonly slotId: string;
+    readonly draft: SideDraft;
+    readonly pending: boolean;
+}
+
+/** Per-slot UI details isolated from the active single-pair projection. */
+export interface CalculationSlotDetails {
+    readonly preview?: CalculationPreview;
+    readonly constraints: Partial<Meaning>;
+    readonly hintsConflicts: readonly string[];
+    readonly mappingInputs: MappingInputs;
+}
+
 /** Derived read-only view consumed by ReferenceSetup and the composed panel. */
 export interface ReferenceSessionView {
     readonly session: Session;
@@ -133,18 +161,68 @@ export interface ReferenceSessionView {
     readonly calculationPreview?: CalculationPreview;
     readonly calculationConstraints: Partial<Meaning>;
     readonly hintsConflicts: readonly string[];
+    /** Additive group state. */
+    readonly slotIds: readonly string[];
+    readonly activeSlotId: string;
+    readonly slotPending: Readonly<Record<string, boolean>>;
+    readonly slotIssues: Readonly<Record<string, readonly Issue[]>>;
+    readonly slotDetails: Readonly<Record<string, CalculationSlotDetails>>;
+    readonly comparisonDraft: ComparisonDraft;
+    readonly appliedGroup?: AppliedGroup;
+    readonly view: PlotView;
+    /** True while the displayed applied result is a detached restored portable snapshot. */
+    readonly restoredSnapshot: boolean;
 }
 
 export type ReferenceApplyFailureCode = 'disposed' | 'untrusted' | 'pending' | 'invalid' | 'stale-source' | 'analysis';
 
 export type ReferenceApplyResult =
-    | Readonly<{ readonly ok: true; readonly applied: Applied }>
+    | Readonly<{ readonly ok: true; readonly applied: Applied; readonly group?: AppliedGroup }>
     | Readonly<{
           readonly ok: false;
           readonly code: ReferenceApplyFailureCode;
           readonly issues: readonly Issue[];
           readonly message: string;
       }>;
+
+export interface PlotViewUpdateResult {
+    readonly ok: boolean;
+    readonly message?: string;
+}
+
+export interface PortableSaveCapture {
+    readonly group: AppliedGroup;
+    readonly view: PlotView;
+    readonly stillCurrent: () => boolean;
+}
+
+export interface PortableSaveEncoding {
+    readonly text: string;
+    readonly bytes: number;
+    readonly filename: string;
+    readonly stillCurrent: () => boolean;
+}
+
+export interface PortableImportPreview {
+    readonly decoded: DecodedComparisonSession;
+    readonly preview: ComparisonSessionPreview;
+    readonly commitToken: number;
+}
+
+export interface PortableImportCommit {
+    readonly group: AppliedGroup;
+    readonly view: PlotView;
+    readonly revision: number;
+}
+
+export interface AddCalculationResult {
+    readonly ok: boolean;
+    readonly slotId?: string;
+    readonly reason?: string;
+}
+
+/** Maximum calculation slots in one reference group. */
+export const REFERENCE_MAX_CALCULATIONS = 3;
 
 export interface ReferenceSessionControllerOptions {
     /** Confirmed workspace trust; checked synchronously before reads and publication. */
@@ -164,13 +242,38 @@ interface ReadTicket {
     readonly role: Role;
     readonly request: number;
     readonly id: string;
+    readonly slotId?: string;
 }
 
-interface AppliedExtras {
-    readonly mappingInputs: Readonly<Record<Role, MappingInputs>>;
+interface SlotExtras {
+    readonly mappingInputs: MappingInputs;
     readonly calculationPreview?: CalculationPreview;
     readonly calculationConstraints: Partial<Meaning>;
     readonly hintsConflicts: readonly string[];
+}
+
+interface PortableStateSnapshot {
+    readonly epoch: number;
+    readonly revision: number;
+    readonly draftFingerprint: string;
+    readonly pendingReadKey: string;
+    readonly applied: Applied | undefined;
+    readonly appliedGroup: AppliedGroup | undefined;
+    readonly appliedGroupRevision: number | undefined;
+    readonly viewKey: string;
+    readonly restoredSnapshot: boolean;
+    readonly workspaceId: string | undefined;
+}
+
+interface PortableImportTicket {
+    readonly ticket: number;
+    readonly snapshot: PortableStateSnapshot;
+}
+
+interface PortableImportCandidate {
+    readonly ticket: number;
+    readonly commitToken: number;
+    readonly decoded: DecodedComparisonSession;
 }
 
 const REQUIRED_MEANING_FIELDS: readonly (keyof MeaningDraft)[] = [
@@ -260,20 +363,64 @@ function deepFreeze<T>(value: T): T {
     return value;
 }
 
+function stripPendingSide(side: SideDraft): SideDraft {
+    if (side.pendingReadId === undefined) {
+        return side;
+    }
+    const { pendingReadId: _dropped, ...rest } = side;
+    void _dropped;
+    return rest as SideDraft;
+}
+
 function freezeDraft(draft: Draft): Draft {
     const copy = deepClonePlain(draft) as { reference: SideDraft; calculation: SideDraft };
-    const stripPending = (side: SideDraft): SideDraft => {
-        if (side.pendingReadId === undefined) {
-            return side;
-        }
-        const { pendingReadId: _dropped, ...rest } = side;
-        void _dropped;
-        return rest as SideDraft;
-    };
     return deepFreeze({
-        reference: stripPending(copy.reference),
-        calculation: stripPending(copy.calculation)
+        reference: stripPendingSide(copy.reference),
+        calculation: stripPendingSide(copy.calculation)
     });
+}
+
+function freezeComparisonDraft(draft: ComparisonDraft): ComparisonDraft {
+    const copy = deepClonePlain(draft) as {
+        reference: SideDraft;
+        calculations: readonly { readonly slotId: string; readonly side: SideDraft }[];
+    };
+    return deepFreeze(
+        freeze({
+            reference: stripPendingSide(copy.reference),
+            calculations: freeze(
+                copy.calculations.map((candidate) => freeze({ slotId: candidate.slotId, side: stripPendingSide(candidate.side) }))
+            )
+        })
+    );
+}
+
+function freezeComparisonDraftShallow(draft: ComparisonDraft): ComparisonDraft {
+    return freeze({
+        reference: draft.reference,
+        calculations: freeze(draft.calculations.map((candidate) => freeze({ slotId: candidate.slotId, side: candidate.side })))
+    });
+}
+
+function projectDraft(comparison: ComparisonDraft, activeSlotId: string): Draft {
+    const active = comparison.calculations.find((candidate) => candidate.slotId === activeSlotId) ?? comparison.calculations[0];
+    return freeze({
+        reference: comparison.reference,
+        calculation: active.side
+    });
+}
+
+function pendingReadIdsForComparison(comparison: ComparisonDraft): readonly string[] {
+    const ids: string[] = [];
+    if (comparison.reference.pendingReadId !== undefined) {
+        ids.push(comparison.reference.pendingReadId);
+    }
+    for (const candidate of comparison.calculations) {
+        if (candidate.side.pendingReadId !== undefined) {
+            ids.push(candidate.side.pendingReadId);
+        }
+    }
+    return freeze(ids);
 }
 
 function freezeParsed(parsed: ParsedCsv): ParsedCsv {
@@ -295,21 +442,46 @@ function createEmptySideDraft(): SideDraft {
     });
 }
 
-function createEmptyDraft(): Draft {
+function createEmptyCandidate(slotId: string): Candidate {
     return freeze({
-        reference: createEmptySideDraft(),
-        calculation: createEmptySideDraft()
+        slotId,
+        side: createEmptySideDraft()
     });
 }
 
-export function createInitialSession(epoch = 0): Session {
+function createEmptyComparisonDraft(slotId: string): ComparisonDraft {
+    return freezeComparisonDraftShallow(
+        freeze({
+            reference: createEmptySideDraft(),
+            calculations: freeze([createEmptyCandidate(slotId)])
+        })
+    );
+}
+
+function createDefaultPlotView(slotId: string, metric: Metric = 'delta'): PlotView {
+    return deepFreeze({
+        metric,
+        x: { kind: 'linear' as const },
+        overlay: { kind: 'linear' as const },
+        derived: { kind: 'linear' as const },
+        activeId: slotId,
+        visibleIds: [slotId],
+        uncertaintyIds: []
+    });
+}
+
+export function createInitialSession(epoch = 0, slotId = `calc-${epoch}-1`): Session {
+    const comparisonDraft = createEmptyComparisonDraft(slotId);
     return freeze({
         epoch,
-        draft: createEmptyDraft(),
+        draft: projectDraft(comparisonDraft, slotId),
         activeMetric: 'delta',
         pendingReadIds: freeze([] as string[]),
         issues: freeze([] as Issue[]),
-        revision: 0
+        revision: 0,
+        comparisonDraft,
+        activeSlotId: slotId,
+        view: createDefaultPlotView(slotId)
     });
 }
 
@@ -340,8 +512,8 @@ function isSideEmpty(side: SideDraft): boolean {
     );
 }
 
-function isDraftEmpty(draft: Draft): boolean {
-    return isSideEmpty(draft.reference) && isSideEmpty(draft.calculation);
+function isComparisonDraftEmpty(draft: ComparisonDraft): boolean {
+    return isSideEmpty(draft.reference) && draft.calculations.every((candidate) => isSideEmpty(candidate.side));
 }
 
 function cloneMapping(mapping: Mapping): Mapping {
@@ -395,19 +567,6 @@ function cloneSelectedRef(ref: SelectedRef): SelectedRef {
     });
 }
 
-function mappingEquals(left: Mapping | undefined, right: Mapping | undefined): boolean {
-    if (!left || !right || left.kind !== right.kind) {
-        return false;
-    }
-    if (left.kind === 'points' && right.kind === 'points') {
-        return left.x === right.x && left.y === right.y && left.u === right.u;
-    }
-    if (left.kind === 'bins' && right.kind === 'bins') {
-        return left.low === right.low && left.high === right.high && left.y === right.y && left.u === right.u;
-    }
-    return false;
-}
-
 function notebookMappingEquals(left: NotebookMapping, right: NotebookMapping): boolean {
     if (left.kind !== right.kind) {
         return false;
@@ -418,24 +577,7 @@ function notebookMappingEquals(left: NotebookMapping, right: NotebookMapping): b
 }
 
 function selectedRefKey(ref: SelectedRef): string {
-    if (ref.kind === 'pin') {
-        return `pin:${ref.pinId}`;
-    }
-    const identity = ref.identity;
-    return [
-        'output',
-        ref.documentKey,
-        String(ref.cellHandle),
-        ref.outputId,
-        identity.documentKey,
-        String(identity.cellHandle),
-        identity.outputId,
-        identity.cellId ?? '',
-        identity.runId ?? '',
-        identity.executionGeneration ?? '',
-        identity.revision ?? '',
-        identity.payloadRevision ?? ''
-    ].join('|');
+    return selectedRefIdentityKey(ref);
 }
 
 function sameOptionalArray(left: readonly number[] | undefined, right: readonly number[] | undefined): boolean {
@@ -529,8 +671,8 @@ function looksLikeAbsolutePath(value: string): boolean {
     return trimmed.length > 0 && ABSOLUTE_PATH_LIKE.test(trimmed);
 }
 
-function canonicalDraft(draft: Draft): unknown {
-    const side = (entry: SideDraft): unknown => ({
+function canonicalSide(entry: SideDraft): unknown {
+    return {
         source: {
             id: entry.source.id,
             kind: entry.source.kind,
@@ -600,17 +742,48 @@ function canonicalDraft(draft: Draft): unknown {
                       uId: entry.notebookMapping.uId ?? null
                   }
             : null
-    });
-    return {
-        version: 1,
-        reference: side(draft.reference),
-        calculation: side(draft.calculation)
     };
 }
 
+function canonicalDraft(draft: Draft): unknown {
+    return {
+        version: 1,
+        reference: canonicalSide(draft.reference),
+        calculation: canonicalSide(draft.calculation)
+    };
+}
+
+/** Canonical fingerprint for a complete comparison draft (reference + ordered slots). */
+export function computeComparisonDraftFingerprint(draft: ComparisonDraft): string {
+    if (draft.calculations.length === 1) {
+        return JSON.stringify(
+            canonicalDraft({
+                reference: draft.reference,
+                calculation: draft.calculations[0].side
+            })
+        );
+    }
+    return JSON.stringify({
+        version: 2,
+        reference: canonicalSide(draft.reference),
+        calculations: draft.calculations.map((candidate) => ({
+            slotId: candidate.slotId,
+            side: canonicalSide(candidate.side)
+        }))
+    });
+}
+
+/** Alias for callers that describe the full group draft explicitly. */
+export function computeGroupDraftFingerprint(draft: ComparisonDraft): string {
+    return computeComparisonDraftFingerprint(draft);
+}
+
 /** Exact canonical draft identity used for applied snapshots and divergence checks. */
-export function computeDraftFingerprint(draft: Draft): string {
-    return JSON.stringify(canonicalDraft(draft));
+export function computeDraftFingerprint(draft: Draft | ComparisonDraft): string {
+    if ('calculations' in draft && Array.isArray(draft.calculations)) {
+        return computeComparisonDraftFingerprint(draft as ComparisonDraft);
+    }
+    return JSON.stringify(canonicalDraft(draft as Draft));
 }
 
 function meaningFromDraft(draft: MeaningDraft): Meaning | undefined {
@@ -1054,55 +1227,53 @@ function validateResolvedShape(resolved: {
     return undefined;
 }
 
-function buildMappingSummary(
-    referenceSide: SideDraft,
-    calculationSide: SideDraft,
-    calculationPreview: CalculationPreview | undefined
-): readonly string[] {
-    const line = (roleLabel: string, text: string): string => {
-        const bounded = Array.from(text).slice(0, REFERENCE_TEXT_LIMITS.maxMappingSummary).join('');
-        return `${roleLabel}: ${bounded}`;
-    };
-    const csvText = (side: SideDraft): string => {
-        const headers = side.parsed?.headers ?? [];
-        const mapping = side.mapping;
-        if (!mapping) {
-            return 'no mapping';
-        }
-        const header = (index: number): string => headers[index] ?? `column ${index + 1}`;
-        if (mapping.kind === 'points') {
-            const parts = [`${header(mapping.x)} → x`, `${header(mapping.y)} → y`];
-            if (mapping.u !== undefined) {
-                parts.push(`${header(mapping.u)} → absolute standard uncertainty`);
-            }
-            return parts.join(', ');
-        }
-        const parts = [`${header(mapping.low)} → low`, `${header(mapping.high)} → high`, `${header(mapping.y)} → y`];
+const MAPPING_LABEL_BOUND = (roleLabel: string, text: string): string => {
+    const bounded = Array.from(text).slice(0, REFERENCE_TEXT_LIMITS.maxMappingSummary).join('');
+    return `${roleLabel}: ${bounded}`;
+};
+
+const csvMappingText = (side: SideDraft): string => {
+    const headers = side.parsed?.headers ?? [];
+    const mapping = side.mapping;
+    if (!mapping) {
+        return 'no mapping';
+    }
+    const header = (index: number): string => headers[index] ?? `column ${index + 1}`;
+    if (mapping.kind === 'points') {
+        const parts = [`${header(mapping.x)} → x`, `${header(mapping.y)} → y`];
         if (mapping.u !== undefined) {
             parts.push(`${header(mapping.u)} → absolute standard uncertainty`);
         }
         return parts.join(', ');
-    };
-    const parts: string[] = [];
-    parts.push(line('Reference', referenceSide.source.kind === 'csv' ? csvText(referenceSide) : 'local CSV'));
-    if (calculationSide.source.kind === 'csv') {
-        parts.push(line('Calculation', csvText(calculationSide)));
-    } else {
-        const mapping = calculationPreview?.mapping ?? calculationSide.notebookMapping;
-        if (!mapping) {
-            parts.push(line('Calculation', 'notebook output or pin'));
-        } else if (mapping.kind === 'single-chart') {
-            const hasU = calculationPreview?.u !== undefined;
-            parts.push(line('Calculation', `single numeric series → x, y${hasU ? ', absolute standard uncertainty' : ''}`));
-        } else {
-            const fields = [`${mapping.xId} → x`, `${mapping.yId} → y`];
-            if (mapping.uId !== undefined) {
-                fields.push(`${mapping.uId} → absolute standard uncertainty`);
-            }
-            parts.push(line('Calculation', fields.join(', ')));
-        }
     }
-    return freeze(parts);
+    const parts = [`${header(mapping.low)} → low`, `${header(mapping.high)} → high`, `${header(mapping.y)} → y`];
+    if (mapping.u !== undefined) {
+        parts.push(`${header(mapping.u)} → absolute standard uncertainty`);
+    }
+    return parts.join(', ');
+};
+
+function buildReferenceMappingLine(referenceSide: SideDraft): string {
+    return MAPPING_LABEL_BOUND('Reference', referenceSide.source.kind === 'csv' ? csvMappingText(referenceSide) : 'local CSV');
+}
+
+function buildCalculationMappingLine(calculationSide: SideDraft, calculationPreview: CalculationPreview | undefined): string {
+    if (calculationSide.source.kind === 'csv') {
+        return MAPPING_LABEL_BOUND('Calculation', csvMappingText(calculationSide));
+    }
+    const mapping = calculationPreview?.mapping ?? calculationSide.notebookMapping;
+    if (!mapping) {
+        return MAPPING_LABEL_BOUND('Calculation', 'notebook output or pin');
+    }
+    if (mapping.kind === 'single-chart') {
+        const hasU = calculationPreview?.u !== undefined;
+        return MAPPING_LABEL_BOUND('Calculation', `single numeric series → x, y${hasU ? ', absolute standard uncertainty' : ''}`);
+    }
+    const fields = [`${mapping.xId} → x`, `${mapping.yId} → y`];
+    if (mapping.uId !== undefined) {
+        fields.push(`${mapping.uId} → absolute standard uncertainty`);
+    }
+    return MAPPING_LABEL_BOUND('Calculation', fields.join(', '));
 }
 
 function transformationText(value: string): string {
@@ -1160,14 +1331,594 @@ function resolveDisplayRole(role: Role): string {
     return role === 'reference' ? 'reference' : 'calculation';
 }
 
+function validateScaleShape(
+    scale: unknown,
+    axisLabel: string
+): { readonly ok: true; readonly value: Scale } | { readonly ok: false; readonly message: string } {
+    if (scale === null || typeof scale !== 'object' || Array.isArray(scale)) {
+        return { ok: false, message: `${axisLabel} scale must be a scale object.` };
+    }
+    const record = scale as Record<string, unknown>;
+    const kind = record['kind'];
+    if (kind === 'linear') {
+        return { ok: true, value: freeze({ kind: 'linear' as const }) };
+    }
+    if (kind === 'log10') {
+        return { ok: true, value: freeze({ kind: 'log10' as const }) };
+    }
+    if (kind === 'symlog') {
+        const constant = record['constant'];
+        if (typeof constant !== 'number' || !Number.isFinite(constant) || constant <= 0) {
+            return { ok: false, message: `${axisLabel} symlog scale requires a positive finite constant.` };
+        }
+        return { ok: true, value: freeze({ kind: 'symlog' as const, constant }) };
+    }
+    return { ok: false, message: `${axisLabel} scale must be linear, log10 or symlog.` };
+}
+
+function validatePlotViewShape(
+    next: unknown,
+    slotIds: readonly string[],
+    allowedUncertainty: ReadonlySet<string>
+): { readonly ok: true; readonly value: PlotView } | { readonly ok: false; readonly message: string } {
+    if (next === null || typeof next !== 'object' || Array.isArray(next)) {
+        return { ok: false, message: 'Plot view must be an object.' };
+    }
+    const record = next as Record<string, unknown>;
+    const metric = record['metric'];
+    if (metric !== 'delta' && metric !== 'relative' && metric !== 'ratio') {
+        return { ok: false, message: 'Plot view metric must be delta, relative or ratio.' };
+    }
+    const x = validateScaleShape(record['x'], 'X');
+    if (!x.ok) {
+        return x;
+    }
+    const overlay = validateScaleShape(record['overlay'], 'Overlay Y');
+    if (!overlay.ok) {
+        return overlay;
+    }
+    const derived = validateScaleShape(record['derived'], 'Derived Y');
+    if (!derived.ok) {
+        return derived;
+    }
+    const activeId = record['activeId'];
+    if (typeof activeId !== 'string' || !slotIds.includes(activeId)) {
+        return { ok: false, message: 'Plot view activeId must identify a calculation slot in this group.' };
+    }
+    const visibleIdsRaw = record['visibleIds'];
+    if (!Array.isArray(visibleIdsRaw)) {
+        return { ok: false, message: 'Plot view visibleIds must be an array of calculation slot ids.' };
+    }
+    const visibleIds: string[] = [];
+    for (const raw of visibleIdsRaw) {
+        if (typeof raw !== 'string' || !slotIds.includes(raw)) {
+            return { ok: false, message: 'Plot view visibleIds contains an unknown calculation.' };
+        }
+        if (visibleIds.includes(raw)) {
+            return { ok: false, message: 'Plot view visibleIds repeats a calculation.' };
+        }
+        visibleIds.push(raw);
+    }
+    if (visibleIds.length === 0) {
+        return { ok: false, message: 'Plot view must keep at least one calculation visible.' };
+    }
+    if (!visibleIds.includes(activeId)) {
+        return { ok: false, message: 'Plot view activeId must be included in visibleIds.' };
+    }
+    const uncertaintyIdsRaw = record['uncertaintyIds'];
+    if (!Array.isArray(uncertaintyIdsRaw)) {
+        return { ok: false, message: 'Plot view uncertaintyIds must be an array of source ids.' };
+    }
+    const uncertaintyIds: string[] = [];
+    for (const raw of uncertaintyIdsRaw) {
+        if (typeof raw !== 'string') {
+            return { ok: false, message: 'Plot view uncertaintyIds must contain source ids.' };
+        }
+        if (raw !== 'reference' && !slotIds.includes(raw)) {
+            return { ok: false, message: 'Plot view uncertaintyIds contains an unknown source.' };
+        }
+        if (!allowedUncertainty.has(raw)) {
+            return { ok: false, message: 'Plot view uncertaintyIds includes a source with no supplied absolute standard uncertainty.' };
+        }
+        if (uncertaintyIds.includes(raw)) {
+            return { ok: false, message: 'Plot view uncertaintyIds repeats a source.' };
+        }
+        uncertaintyIds.push(raw);
+    }
+    return {
+        ok: true,
+        value: freeze({
+            metric,
+            x: x.value,
+            overlay: overlay.value,
+            derived: derived.value,
+            activeId,
+            visibleIds: freeze(visibleIds),
+            uncertaintyIds: freeze(uncertaintyIds)
+        })
+    };
+}
+
+function sanitizePlotView(
+    view: PlotView,
+    slotIds: readonly string[],
+    allowedUncertainty: ReadonlySet<string>,
+    preferredActiveId?: string
+): PlotView {
+    const metric = view.metric === 'delta' || view.metric === 'relative' || view.metric === 'ratio' ? view.metric : 'delta';
+    const axis = (scale: Scale): Scale => {
+        const checked = validateScaleShape(scale, 'Axis');
+        return checked.ok ? checked.value : freeze({ kind: 'linear' as const });
+    };
+    const known = new Set(slotIds);
+    const visibleIds: string[] = [];
+    const rawVisible = Array.isArray(view.visibleIds) ? view.visibleIds : [];
+    for (const id of rawVisible) {
+        if (typeof id === 'string' && known.has(id) && !visibleIds.includes(id)) {
+            visibleIds.push(id);
+        }
+    }
+    const requestedActive = typeof view.activeId === 'string' && known.has(view.activeId) ? view.activeId : undefined;
+    const fallbackActive = preferredActiveId !== undefined && known.has(preferredActiveId) ? preferredActiveId : undefined;
+    const activeId = requestedActive ?? fallbackActive ?? visibleIds[0] ?? slotIds[0] ?? '';
+    if (activeId !== '' && !visibleIds.includes(activeId)) {
+        visibleIds.push(activeId);
+    }
+    if (visibleIds.length === 0 && slotIds.length > 0) {
+        visibleIds.push(slotIds[0]);
+    }
+    const uncertaintyIds: string[] = [];
+    const rawUncertainty = Array.isArray(view.uncertaintyIds) ? view.uncertaintyIds : [];
+    for (const id of rawUncertainty) {
+        if (typeof id === 'string' && allowedUncertainty.has(id) && (id === 'reference' || known.has(id)) && !uncertaintyIds.includes(id)) {
+            uncertaintyIds.push(id);
+        }
+    }
+    return freeze({
+        metric,
+        x: axis(view.x),
+        overlay: axis(view.overlay),
+        derived: axis(view.derived),
+        activeId,
+        visibleIds: freeze(visibleIds),
+        uncertaintyIds: freeze(uncertaintyIds)
+    });
+}
+
+function plotViewKey(view: PlotView): string {
+    const scaleKey = (scale: Scale): unknown => {
+        if (!scale || typeof scale !== 'object') {
+            return null;
+        }
+        return scale.kind === 'symlog' ? ['symlog', scale.constant] : [scale.kind];
+    };
+    return JSON.stringify([
+        view.metric,
+        scaleKey(view.x),
+        scaleKey(view.overlay),
+        scaleKey(view.derived),
+        view.activeId,
+        Array.isArray(view.visibleIds) ? view.visibleIds : null,
+        Array.isArray(view.uncertaintyIds) ? view.uncertaintyIds : null
+    ]);
+}
+
+/**
+ * Translate a frozen applied-figure view update into the session view without
+ * discarding a newly added draft-only calculation's visibility, uncertainty
+ * selection or active draft card. Scale and explicit focused-member changes
+ * from the applied figure are preserved.
+ */
+export function mergeAppliedFigureView(
+    current: PlotView,
+    next: PlotView,
+    display: PlotView,
+    activeSlotId: string,
+    draftSlotIds: readonly string[],
+    group: AppliedGroup
+): PlotView {
+    const appliedIds = new Set(group.members.map((member) => member.slotId));
+    const draftOnlyIds = draftSlotIds.filter((id) => !appliedIds.has(id));
+    if (draftOnlyIds.length === 0) {
+        return next;
+    }
+    const currentActiveIsDraftOnly = draftOnlyIds.includes(activeSlotId) && draftOnlyIds.includes(current.activeId);
+    const activeId = currentActiveIsDraftOnly && next.activeId === display.activeId ? current.activeId : next.activeId;
+    const visibleIds: string[] = [];
+    for (const id of next.visibleIds) {
+        if (!visibleIds.includes(id)) {
+            visibleIds.push(id);
+        }
+    }
+    for (const id of draftOnlyIds) {
+        if (current.visibleIds.includes(id) && !visibleIds.includes(id)) {
+            visibleIds.push(id);
+        }
+    }
+    if (activeId && !visibleIds.includes(activeId)) {
+        visibleIds.push(activeId);
+    }
+    const uncertaintyIds: string[] = [];
+    for (const id of next.uncertaintyIds) {
+        if (!uncertaintyIds.includes(id)) {
+            uncertaintyIds.push(id);
+        }
+    }
+    for (const id of draftOnlyIds) {
+        if (current.uncertaintyIds.includes(id) && !uncertaintyIds.includes(id)) {
+            uncertaintyIds.push(id);
+        }
+    }
+    return freeze({
+        metric: next.metric,
+        x: next.x,
+        overlay: next.overlay,
+        derived: next.derived,
+        activeId,
+        visibleIds: freeze(visibleIds),
+        uncertaintyIds: freeze(uncertaintyIds)
+    });
+}
+
+function groupAllowedUncertaintyIds(group: AppliedGroup): ReadonlySet<string> {
+    const ids = new Set<string>();
+    if (group.reference.absoluteStandardUncertainty !== undefined) {
+        ids.add('reference');
+    }
+    for (const member of group.members) {
+        if (member.calculation.absoluteStandardUncertainty !== undefined) {
+            ids.add(member.slotId);
+        }
+    }
+    return ids;
+}
+
+function buildAppliedGroupScaleSamples(
+    group: AppliedGroup,
+    metric: Metric,
+    enabledUncertaintyIds: readonly string[] = []
+): PlotScaleSamples {
+    const x: ScaleSample[] = [];
+    const overlay: ScaleSample[] = [];
+    const derived: ScaleSample[] = [];
+    const enabledUncertainty = new Set(enabledUncertaintyIds);
+    const appendGrid = (grid: Grid): void => {
+        if (grid.kind === 'points') {
+            for (let index = 0; index < grid.x.length; index += 1) {
+                x.push({ value: grid.x[index], series: 'coordinate', row: index + 1, role: 'coordinate' });
+            }
+        } else {
+            for (let index = 0; index < grid.low.length; index += 1) {
+                x.push({ value: grid.low[index], series: 'coordinate', row: index + 1, role: 'lower-bound' });
+                x.push({ value: grid.high[index], series: 'coordinate', row: index + 1, role: 'upper-bound' });
+            }
+        }
+    };
+    const appendOverlay = (
+        seriesLabel: string,
+        values: readonly number[],
+        uncertainty: readonly number[] | undefined,
+        includeEndpoints: boolean
+    ): void => {
+        for (let index = 0; index < values.length; index += 1) {
+            const row = index + 1;
+            const value = values[index];
+            overlay.push({ value, series: seriesLabel, row, role: 'value' });
+            if (includeEndpoints && uncertainty !== undefined) {
+                const magnitude = Math.abs(uncertainty[index]);
+                overlay.push({ value: value - magnitude, series: seriesLabel, row, role: 'lower-endpoint' });
+                overlay.push({ value: value + magnitude, series: seriesLabel, row, role: 'upper-endpoint' });
+            }
+        }
+    };
+    appendGrid(group.reference.grid);
+    appendOverlay('reference', group.reference.values, group.reference.absoluteStandardUncertainty, enabledUncertainty.has('reference'));
+    for (let memberIndex = 0; memberIndex < group.members.length; memberIndex += 1) {
+        const member = group.members[memberIndex];
+        appendOverlay(
+            `calculation-${memberIndex + 1}`,
+            member.calculation.values,
+            member.calculation.absoluteStandardUncertainty,
+            enabledUncertainty.has(member.slotId)
+        );
+    }
+    for (const member of group.members) {
+        for (let rowIndex = 0; rowIndex < member.rows.length; rowIndex += 1) {
+            const entry = member.rows[rowIndex][metric];
+            if (entry.value !== null && Number.isFinite(entry.value) && entry.reason === undefined) {
+                derived.push({
+                    value: entry.value,
+                    series: 'metric',
+                    row: rowIndex + 1,
+                    role: 'metric'
+                });
+            }
+        }
+    }
+    return { x, overlay, derived };
+}
+
+function validateAppliedGroupView(group: AppliedGroup | undefined, view: PlotView | undefined): string | undefined {
+    if (!group || typeof group !== 'object') {
+        return 'Apply a reference comparison before saving a snapshot.';
+    }
+    if (!group.reference || group.reference.role !== 'reference') {
+        return 'The applied reference snapshot is invalid.';
+    }
+    if (!Array.isArray(group.members) || group.members.length < 1 || group.members.length > REFERENCE_MAX_CALCULATIONS) {
+        return `The applied comparison group must contain one reference and 1-${REFERENCE_MAX_CALCULATIONS} calculations.`;
+    }
+    if (typeof group.revision !== 'number' || !Number.isFinite(group.revision)) {
+        return 'The applied snapshot revision is invalid.';
+    }
+    if (!Array.isArray(group.reference.values) || group.reference.values.length === 0) {
+        return 'The applied reference snapshot has no values.';
+    }
+    const slotIds = new Set<string>();
+    for (const member of group.members) {
+        if (!member || typeof member.slotId !== 'string' || member.slotId.length === 0) {
+            return 'An applied calculation member has no slot identifier.';
+        }
+        if (slotIds.has(member.slotId)) {
+            return 'The applied comparison group repeats a calculation slot identifier.';
+        }
+        slotIds.add(member.slotId);
+        if (!member.calculation || member.calculation.role !== 'calculation') {
+            return 'An applied calculation member is invalid.';
+        }
+        if (!Array.isArray(member.rows) || !Array.isArray(member.calculation.values)) {
+            return 'An applied calculation member has invalid rows.';
+        }
+        if (member.rows.length !== member.calculation.values.length) {
+            return 'An applied calculation member has inconsistent row counts.';
+        }
+    }
+    if (!view || typeof view !== 'object') {
+        return 'The displayed comparison view is not available.';
+    }
+    if (!METRIC_OPTIONS.includes(view.metric)) {
+        return 'Plot view metric must be delta, relative or ratio.';
+    }
+    for (const [axisLabel, scale] of [
+        ['X', view.x],
+        ['Overlay Y', view.overlay],
+        ['Derived Y', view.derived]
+    ] as const) {
+        const checked = validateScaleShape(scale, axisLabel);
+        if (!checked.ok) {
+            return checked.message;
+        }
+    }
+    if (!Array.isArray(view.visibleIds) || view.visibleIds.length === 0) {
+        return 'Plot view must keep at least one calculation visible.';
+    }
+    const visibleIds: string[] = [];
+    for (const id of view.visibleIds) {
+        if (typeof id !== 'string' || !slotIds.has(id)) {
+            return 'Plot view visibleIds contains an unknown calculation slot id.';
+        }
+        if (visibleIds.includes(id)) {
+            return 'Plot view visibleIds repeats a calculation slot id.';
+        }
+        visibleIds.push(id);
+    }
+    if (typeof view.activeId !== 'string' || !slotIds.has(view.activeId)) {
+        return 'Plot view activeId must identify a calculation slot in this group.';
+    }
+    if (!visibleIds.includes(view.activeId)) {
+        return 'Plot view activeId must be included in visibleIds.';
+    }
+    if (!Array.isArray(view.uncertaintyIds)) {
+        return 'Plot view uncertaintyIds must be an array of source ids.';
+    }
+    const allowedUncertainty = groupAllowedUncertaintyIds(group);
+    const uncertaintyIds: string[] = [];
+    for (const id of view.uncertaintyIds) {
+        if (typeof id !== 'string') {
+            return 'Plot view uncertaintyIds must contain source ids.';
+        }
+        if (!allowedUncertainty.has(id)) {
+            return 'Plot view uncertaintyIds includes a source with no supplied absolute standard uncertainty.';
+        }
+        if (uncertaintyIds.includes(id)) {
+            return 'Plot view uncertaintyIds repeats a source id.';
+        }
+        uncertaintyIds.push(id);
+    }
+    const scaleValidation = validatePlotViewScales(
+        { x: view.x, overlay: view.overlay, derived: view.derived },
+        buildAppliedGroupScaleSamples(group, view.metric, uncertaintyIds)
+    );
+    if (!scaleValidation.ok) {
+        return scaleValidation.first?.message ?? 'The displayed view scales do not accept the applied data.';
+    }
+    return undefined;
+}
+
+function appliedGroupViewForCapture(group: AppliedGroup, view: PlotView): PlotView | undefined {
+    if (!view || typeof view !== 'object' || !Array.isArray(view.visibleIds)) {
+        return undefined;
+    }
+    const memberIds = group.members.map((member) => member.slotId);
+    const memberSet = new Set(memberIds);
+    const visibleIds: string[] = [];
+    for (const id of view.visibleIds) {
+        if (typeof id === 'string' && memberSet.has(id) && !visibleIds.includes(id)) {
+            visibleIds.push(id);
+        }
+    }
+    const activeId =
+        typeof view.activeId === 'string' && memberSet.has(view.activeId) ? view.activeId : (visibleIds[0] ?? memberIds[0] ?? '');
+    if (activeId !== '' && !visibleIds.includes(activeId)) {
+        visibleIds.push(activeId);
+    }
+    const uncertaintyIds: string[] = [];
+    if (Array.isArray(view.uncertaintyIds)) {
+        for (const id of view.uncertaintyIds) {
+            if (typeof id === 'string' && (id === 'reference' || memberSet.has(id)) && !uncertaintyIds.includes(id)) {
+                uncertaintyIds.push(id);
+            }
+        }
+    }
+    return freeze({
+        metric: view.metric,
+        x: view.x,
+        overlay: view.overlay,
+        derived: view.derived,
+        activeId,
+        visibleIds: freeze(visibleIds),
+        uncertaintyIds: freeze(uncertaintyIds)
+    });
+}
+
+function portableOutcomeFailure<T = never>(code: string, message: string): Outcome<T> {
+    return freeze({
+        ok: false as const,
+        issues: freeze([issue(undefined, code, message)]),
+        omitted: 0
+    });
+}
+
+const ISSUE_FIELDS: Readonly<Record<string, string>> = {
+    'missing-evidence': 'evidence',
+    'invalid-evidence': 'evidence',
+    'missing-source': 'source',
+    'reference-source-kind': 'source',
+    'calculation-source-kind': 'source',
+    'digest-unavailable': 'digest',
+    'mapping-missing': 'mapping',
+    'mapping-invalid': 'mapping',
+    'duplicate-columns': 'mapping',
+    'grid-sampling-incompatible': 'sampling',
+    'confirmation-required': 'confirmed',
+    'label-required': 'label',
+    'label-too-long': 'label',
+    'label-invalid': 'label',
+    'citation-required': 'citation',
+    'citation-too-long': 'citation',
+    'citation-invalid': 'citation',
+    'note-too-long': 'note',
+    'note-invalid': 'note',
+    'transformations-too-long': 'transformations',
+    'transformations-invalid': 'transformations',
+    'identical-source': 'source+mapping',
+    'compare-quantity-mismatch': 'quantity',
+    'compare-unit-mismatch': 'unit',
+    'compare-coordinate-mismatch': 'coordinate',
+    'compare-coordinate-unit-mismatch': 'coordinateUnit',
+    'compare-sampling-mismatch': 'sampling',
+    'compare-normalization-mismatch': 'normalization',
+    'compare-region-mismatch': 'region',
+    'compare-state-mismatch': 'state',
+    'compare-spectral-mismatch': 'spectral',
+    'compare-particle-mismatch': 'particle',
+    'compare-score-mismatch': 'score',
+    'compare-x-mismatch': 'x',
+    'compare-low-mismatch': 'low',
+    'compare-high-mismatch': 'high',
+    'compare-row-count-mismatch': 'rows',
+    'compare-grid-kind-mismatch': 'grid',
+    'compare-role-mismatch': 'role',
+    'stale-output': 'source',
+    'stale-source': 'source',
+    'calculation-selection-stale': 'source',
+    'resolver-unavailable': 'source',
+    'resolver-error': 'source',
+    'invalid-projection': 'projection',
+    'invalid-constraints': 'constraints',
+    'missing-identity': 'identity',
+    'source-run-missing': 'run',
+    'grid-not-increasing': 'x',
+    'grid-bin-width': 'bins',
+    'grid-bins-not-ascending': 'bins',
+    'grid-bins-not-contiguous': 'bins',
+    'uncertainty-meaning-required': 'uncertaintyMeaning'
+};
+
+function fieldForIssueCode(code: string): string | undefined {
+    if (ISSUE_FIELDS[code] !== undefined) {
+        return ISSUE_FIELDS[code];
+    }
+    if (code.startsWith('missing-meaning-')) {
+        return code.slice('missing-meaning-'.length);
+    }
+    if (code.startsWith('meaning-invalid-')) {
+        return code.slice('meaning-invalid-'.length);
+    }
+    if (code.startsWith('meaning-') && code.endsWith('-required')) {
+        return code.slice('meaning-'.length, -'-required'.length);
+    }
+    if (code.startsWith('value-')) {
+        return 'value';
+    }
+    return undefined;
+}
+
+function annotateIssue(
+    entry: Issue,
+    slotId?: string,
+    options: {
+        readonly field?: string;
+        readonly appendContext?: boolean;
+        readonly relatedSlotId?: string;
+        readonly displayName?: string;
+    } = {}
+): GroupIssue {
+    const field = options.field ?? fieldForIssueCode(entry.code);
+    const contextParts: string[] = [];
+    if (options.displayName !== undefined) {
+        contextParts.push(options.displayName);
+    }
+    if (field !== undefined) {
+        contextParts.push(`field ${field}`);
+    }
+    if (entry.row !== undefined) {
+        contextParts.push(`row ${entry.row}`);
+    }
+    const context = contextParts.length > 0 ? ` [${contextParts.join(', ')}]` : '';
+    const message =
+        options.appendContext === true && slotId !== undefined && context.length > 0 && !entry.message.includes(context)
+            ? `${entry.message}${context}`
+            : entry.message;
+    return freeze({
+        ...entry,
+        message,
+        ...(slotId !== undefined ? { slotId } : {}),
+        ...(field !== undefined ? { field } : {}),
+        ...(options.relatedSlotId !== undefined ? { relatedSlotId: options.relatedSlotId } : {})
+    }) as GroupIssue;
+}
+
+function annotateIssues(
+    issues: readonly Issue[],
+    appendContext = false,
+    displayNameForSlot?: (slotId: string) => string | undefined
+): readonly GroupIssue[] {
+    return freeze(
+        issues.map((entry) => {
+            const existing = entry as GroupIssue;
+            const displayName =
+                existing.slotId !== undefined && displayNameForSlot !== undefined ? displayNameForSlot(existing.slotId) : undefined;
+            return annotateIssue(entry, existing.slotId, {
+                ...(existing.field !== undefined ? { field: existing.field } : {}),
+                ...(existing.relatedSlotId !== undefined ? { relatedSlotId: existing.relatedSlotId } : {}),
+                ...(displayName !== undefined ? { displayName } : {}),
+                appendContext
+            });
+        })
+    );
+}
+
 export class ReferenceSessionController {
     private readonly options: ReferenceSessionControllerOptions;
     private readonly analysis: ReferenceAnalysisApi;
     private readonly now: () => number;
     private readonly nextIdFactory: () => string;
     private readonly listeners = new Set<() => void>();
-    private readonly activeTickets: Partial<Record<Role, ReadTicket>> = {};
+    private readonly calculationTickets = new Map<string, ReadTicket>();
     private readonly requestCounters: Record<Role, number> = { reference: 0, calculation: 0 };
+    private activeReferenceTicket?: ReadTicket;
+    private slotCounter = 0;
 
     private session: Session;
     private view: ReferenceSessionView;
@@ -1175,25 +1926,433 @@ export class ReferenceSessionController {
     private lastTrusted: boolean;
     private lastWorkspaceId: string | undefined;
     private appliedDraft?: Draft;
-    private appliedExtras?: AppliedExtras;
+    private appliedGroupDraft?: ComparisonDraft;
+    private appliedActiveSlotId?: string;
+    private appliedSlotExtras?: Map<string, SlotExtras>;
+    private appliedReferenceMappingInputs?: MappingInputs;
+    private slotExtras = new Map<string, SlotExtras>();
+    private referenceMappingInputs: MappingInputs = freeze({ kind: 'points' as const });
     private mappingInputs: Record<Role, MappingInputs> = {
-        reference: { kind: 'points' },
-        calculation: { kind: 'points' }
+        reference: freeze({ kind: 'points' as const }),
+        calculation: freeze({ kind: 'points' as const })
     };
     private calculationPreview?: CalculationPreview;
     private calculationConstraints: Partial<Meaning> = freeze({});
     private hintsConflicts: readonly string[] = freeze([]);
     private sourceCounter = 0;
+    private restoredIssuedIds = new Set<string>();
+    private portabilityIdCounter = 0;
+    private portableTicketCounter = 0;
+    private portableCommitCounter = 0;
+    private activePortableTicket?: PortableImportTicket;
+    private portableCandidate?: PortableImportCandidate;
+    private restoredDraftBaselineFingerprint?: string;
+    private restoredDraftSlotId?: string;
 
     constructor(options: ReferenceSessionControllerOptions) {
         this.options = options;
         this.analysis = { ...DEFAULT_ANALYSIS, ...(options.analysis ?? {}) };
         this.now = options.now ?? (() => Date.now());
         this.nextIdFactory = options.nextId ?? (() => `source-${this.now()}-${++this.sourceCounter}`);
-        this.session = createInitialSession(0);
         this.lastTrusted = this.readTrusted();
         this.lastWorkspaceId = this.readWorkspaceId();
+        const initialSlotId = this.nextSlotId(0);
+        this.session = createInitialSession(0, initialSlotId);
+        this.slotExtras.set(initialSlotId, this.defaultSlotExtras());
+        this.syncLegacyActiveFields();
         this.view = this.computeView();
+    }
+
+    private nextSlotId(epoch = this.session?.epoch ?? 0): string {
+        let id: string;
+        do {
+            this.slotCounter += 1;
+            id = `calc-${epoch}-${this.slotCounter}`;
+        } while (this.restoredIssuedIds.has(id));
+        return id;
+    }
+
+    private nextFreshRestoredDraftSlotId(restoredGroup?: AppliedGroup): string {
+        const avoided = new Set<string>(this.restoredIssuedIds);
+        if (restoredGroup) {
+            for (const member of restoredGroup.members) {
+                avoided.add(member.slotId);
+                avoided.add(member.calculation.source.id);
+            }
+            avoided.add(restoredGroup.reference.source.id);
+        }
+        let id: string;
+        do {
+            id = this.nextSlotId();
+        } while (avoided.has(id));
+        return id;
+    }
+
+    private defaultSlotExtras(): SlotExtras {
+        return freeze({
+            mappingInputs: freeze({ kind: 'points' as const }),
+            calculationConstraints: freeze({}),
+            hintsConflicts: freeze([] as string[])
+        });
+    }
+
+    private getSlotExtras(slotId: string): SlotExtras {
+        return this.slotExtras.get(slotId) ?? this.defaultSlotExtras();
+    }
+
+    private setSlotExtras(slotId: string, extras: SlotExtras): void {
+        this.slotExtras.set(
+            slotId,
+            freeze({
+                mappingInputs: freeze({ ...extras.mappingInputs }),
+                ...(extras.calculationPreview ? { calculationPreview: extras.calculationPreview } : {}),
+                calculationConstraints: extras.calculationConstraints,
+                hintsConflicts: extras.hintsConflicts
+            })
+        );
+    }
+
+    private snapshotSlotExtras(): Map<string, SlotExtras> {
+        const snapshot = new Map<string, SlotExtras>();
+        for (const [slotId, extras] of this.slotExtras.entries()) {
+            snapshot.set(slotId, deepFreeze(deepClonePlain(extras)) as SlotExtras);
+        }
+        return snapshot;
+    }
+
+    private currentComparisonDraft(): ComparisonDraft {
+        if (this.session.comparisonDraft) {
+            return this.session.comparisonDraft;
+        }
+        const slotId = this.session.activeSlotId ?? `calc-${this.session.epoch}-1`;
+        return freezeComparisonDraftShallow(
+            freeze({
+                reference: this.session.draft.reference,
+                calculations: freeze([freeze({ slotId, side: this.session.draft.calculation })])
+            })
+        );
+    }
+
+    private currentActiveSlotId(): string {
+        const cd = this.currentComparisonDraft();
+        const requested = this.session.activeSlotId;
+        if (requested !== undefined && cd.calculations.some((candidate) => candidate.slotId === requested)) {
+            return requested;
+        }
+        return cd.calculations[0]?.slotId ?? '';
+    }
+
+    private describeCalculationSlot(slotId: string): string | undefined {
+        const cd = this.currentComparisonDraft();
+        const index = cd.calculations.findIndex((candidate) => candidate.slotId === slotId);
+        if (index < 0) {
+            return undefined;
+        }
+        return calculationDisplayName(index, cd.calculations[index].side);
+    }
+
+    private formatIssueNotice(first: GroupIssue): string {
+        const name = first.slotId !== undefined ? this.describeCalculationSlot(first.slotId) : undefined;
+        if (name === undefined) {
+            return first.message;
+        }
+        const field = first.field !== undefined ? ` (${first.field})` : '';
+        const row = first.row !== undefined ? ` row ${first.row}` : '';
+        return `${name}${field}${row}: ${first.message}`;
+    }
+
+    private findCandidate(slotId: string): Candidate | undefined {
+        return this.currentComparisonDraft().calculations.find((candidate) => candidate.slotId === slotId);
+    }
+
+    private resolveCalculationSlot(slotId?: string): string | undefined {
+        const resolved = slotId ?? this.currentActiveSlotId();
+        return this.findCandidate(resolved) ? resolved : undefined;
+    }
+
+    private sideFor(role: Role, slotId?: string): SideDraft | undefined {
+        const cd = this.currentComparisonDraft();
+        if (role === 'reference') {
+            return cd.reference;
+        }
+        const resolved = slotId ?? this.currentActiveSlotId();
+        return cd.calculations.find((candidate) => candidate.slotId === resolved)?.side;
+    }
+
+    private mappingInputsFor(role: Role, slotId?: string): MappingInputs {
+        if (role === 'reference') {
+            return this.referenceMappingInputs;
+        }
+        const resolved = slotId ?? this.currentActiveSlotId();
+        return this.getSlotExtras(resolved).mappingInputs;
+    }
+
+    private setMappingInputsFor(role: Role, inputs: MappingInputs, slotId?: string): void {
+        const frozenInputs = freeze({ ...inputs }) as MappingInputs;
+        if (role === 'reference') {
+            this.referenceMappingInputs = frozenInputs;
+            return;
+        }
+        const resolved = slotId ?? this.currentActiveSlotId();
+        const extras = this.getSlotExtras(resolved);
+        this.setSlotExtras(resolved, { ...extras, mappingInputs: frozenInputs });
+    }
+
+    private previewFor(slotId: string): CalculationPreview | undefined {
+        return this.getSlotExtras(slotId).calculationPreview;
+    }
+
+    private constraintsFor(slotId: string): Partial<Meaning> {
+        return this.getSlotExtras(slotId).calculationConstraints;
+    }
+
+    private syncLegacyActiveFields(): void {
+        const active = this.currentActiveSlotId();
+        if (active && !this.slotExtras.has(active)) {
+            this.slotExtras.set(active, this.defaultSlotExtras());
+        }
+        const extras = active ? this.getSlotExtras(active) : this.defaultSlotExtras();
+        this.calculationPreview = extras.calculationPreview;
+        this.calculationConstraints = extras.calculationConstraints;
+        this.hintsConflicts = extras.hintsConflicts;
+        this.mappingInputs = freeze({
+            reference: this.referenceMappingInputs,
+            calculation: extras.mappingInputs
+        });
+    }
+
+    private clearPortableImportState(): void {
+        this.activePortableTicket = undefined;
+        this.portableCandidate = undefined;
+    }
+
+    private nextPortableRestoredId(): string {
+        const known = new Set<string>();
+        const cd = this.currentComparisonDraft();
+        if (cd.reference.source.id) {
+            known.add(cd.reference.source.id);
+        }
+        for (const candidate of cd.calculations) {
+            if (candidate.side.source.id) {
+                known.add(candidate.side.source.id);
+            }
+        }
+        const appliedGroup = this.session.appliedGroup;
+        if (appliedGroup) {
+            if (appliedGroup.reference.source.id) {
+                known.add(appliedGroup.reference.source.id);
+            }
+            for (const member of appliedGroup.members) {
+                if (member.calculation.source.id) {
+                    known.add(member.calculation.source.id);
+                }
+            }
+        }
+        let id: string;
+        do {
+            this.portabilityIdCounter += 1;
+            id = `restored-${this.session.epoch}-${this.portabilityIdCounter}`;
+        } while (this.restoredIssuedIds.has(id) || known.has(id));
+        this.restoredIssuedIds.add(id);
+        this.sourceCounter += 1;
+        return id;
+    }
+
+    private portableStateSnapshot(): PortableStateSnapshot {
+        const cd = this.currentComparisonDraft();
+        const fallbackSlotId =
+            this.session.restoredSnapshot === true
+                ? (this.session.appliedGroup?.members[0]?.slotId ?? this.currentActiveSlotId())
+                : this.currentActiveSlotId();
+        const view = this.session.view ?? createDefaultPlotView(fallbackSlotId, this.session.activeMetric);
+        return freeze({
+            epoch: this.session.epoch,
+            revision: this.session.revision,
+            draftFingerprint: computeComparisonDraftFingerprint(cd),
+            pendingReadKey: this.session.pendingReadIds.join('|'),
+            applied: this.session.applied,
+            appliedGroup: this.session.appliedGroup,
+            appliedGroupRevision: this.session.appliedGroup?.revision,
+            viewKey: plotViewKey(view),
+            restoredSnapshot: this.session.restoredSnapshot === true,
+            workspaceId: this.readWorkspaceId()
+        });
+    }
+
+    private portableStateMatches(snapshot: PortableStateSnapshot): boolean {
+        if (this.session.epoch !== snapshot.epoch) {
+            return false;
+        }
+        if (this.session.revision !== snapshot.revision) {
+            return false;
+        }
+        const cd = this.currentComparisonDraft();
+        if (computeComparisonDraftFingerprint(cd) !== snapshot.draftFingerprint) {
+            return false;
+        }
+        if (this.session.pendingReadIds.join('|') !== snapshot.pendingReadKey) {
+            return false;
+        }
+        if (this.session.applied !== snapshot.applied) {
+            return false;
+        }
+        if (this.session.appliedGroup !== snapshot.appliedGroup) {
+            return false;
+        }
+        if (this.session.appliedGroup?.revision !== snapshot.appliedGroupRevision) {
+            return false;
+        }
+        const fallbackSlotId =
+            this.session.restoredSnapshot === true
+                ? (this.session.appliedGroup?.members[0]?.slotId ?? this.currentActiveSlotId())
+                : this.currentActiveSlotId();
+        const view = this.session.view ?? createDefaultPlotView(fallbackSlotId, this.session.activeMetric);
+        if (plotViewKey(view) !== snapshot.viewKey) {
+            return false;
+        }
+        if ((this.session.restoredSnapshot === true) !== snapshot.restoredSnapshot) {
+            return false;
+        }
+        if (this.readWorkspaceId() !== snapshot.workspaceId) {
+            return false;
+        }
+        return this.readTrusted();
+    }
+
+    private portableTicketIsCurrent(ticket: number): boolean {
+        if (this.disposed || !this.lastTrusted || !this.readTrusted()) {
+            return false;
+        }
+        const active = this.activePortableTicket;
+        if (!active || active.ticket !== ticket) {
+            return false;
+        }
+        if (this.readWorkspaceId() !== active.snapshot.workspaceId) {
+            return false;
+        }
+        return this.portableStateMatches(active.snapshot);
+    }
+
+    private replaceSide(cd: ComparisonDraft, role: Role, side: SideDraft, slotId?: string): ComparisonDraft {
+        if (role === 'reference') {
+            return freezeComparisonDraftShallow(
+                freeze({
+                    reference: side,
+                    calculations: cd.calculations
+                })
+            );
+        }
+        const resolved = slotId ?? this.currentActiveSlotId();
+        return freezeComparisonDraftShallow(
+            freeze({
+                reference: cd.reference,
+                calculations: freeze(
+                    cd.calculations.map((candidate) =>
+                        candidate.slotId === resolved ? freeze({ slotId: candidate.slotId, side }) : candidate
+                    )
+                )
+            })
+        );
+    }
+
+    private replaceCandidateSide(cd: ComparisonDraft, slotId: string, side: SideDraft): ComparisonDraft {
+        return this.replaceSide(cd, 'calculation', side, slotId);
+    }
+
+    private suppliedUncertaintyIds(cd: ComparisonDraft): ReadonlySet<string> {
+        const ids = new Set<string>();
+        const reference = cd.reference;
+        if (reference.source.kind === 'csv' && reference.parsed && reference.mapping?.u !== undefined) {
+            ids.add('reference');
+        }
+        for (const candidate of cd.calculations) {
+            const side = candidate.side;
+            const slotId = candidate.slotId;
+            if (side.source.kind === 'csv') {
+                if (side.parsed && side.mapping?.u !== undefined) {
+                    ids.add(slotId);
+                }
+            } else if (side.source.kind === 'pin' || side.source.kind === 'output') {
+                if (this.getSlotExtras(slotId).calculationPreview?.u !== undefined) {
+                    ids.add(slotId);
+                }
+            }
+        }
+        return ids;
+    }
+
+    private buildSession(input: {
+        readonly epoch?: number;
+        readonly comparisonDraft: ComparisonDraft;
+        readonly activeSlotId?: string;
+        readonly applied?: Applied;
+        readonly appliedGroup?: AppliedGroup;
+        readonly activeMetric?: Metric;
+        readonly revision?: number;
+        readonly issues: readonly Issue[];
+        readonly notice?: string;
+        readonly view?: PlotView;
+        readonly restoredSnapshot?: boolean;
+    }): Session {
+        const cd = freezeComparisonDraftShallow(input.comparisonDraft);
+        const activeCandidate =
+            input.activeSlotId !== undefined ? cd.calculations.find((candidate) => candidate.slotId === input.activeSlotId) : undefined;
+        const activeSlotId = activeCandidate?.slotId ?? cd.calculations[0]?.slotId ?? '';
+        const draft = projectDraft(cd, activeSlotId);
+        const epoch = input.epoch ?? this.session.epoch;
+        const activeMetric = input.activeMetric ?? this.session.activeMetric;
+        const revision = input.revision ?? this.session.revision;
+        const applied = 'applied' in input ? input.applied : this.session.applied;
+        const appliedGroup = 'appliedGroup' in input ? input.appliedGroup : this.session.appliedGroup;
+        const restoredSnapshot =
+            input.restoredSnapshot !== undefined
+                ? input.restoredSnapshot
+                : this.session.restoredSnapshot === true &&
+                  applied !== undefined &&
+                  appliedGroup !== undefined &&
+                  appliedGroup === this.session.appliedGroup;
+        const restored = restoredSnapshot === true && appliedGroup !== undefined && applied !== undefined;
+        const draftSlotIds = cd.calculations.map((candidate) => candidate.slotId);
+        const appliedSlotIds = appliedGroup ? appliedGroup.members.map((member) => member.slotId) : [];
+        const slotIds = restored ? appliedSlotIds : [...draftSlotIds, ...appliedSlotIds.filter((id) => !draftSlotIds.includes(id))];
+        const allowedUncertainty = new Set<string>();
+        if (restored && appliedGroup) {
+            for (const id of groupAllowedUncertaintyIds(appliedGroup)) {
+                allowedUncertainty.add(id);
+            }
+        } else {
+            for (const id of this.suppliedUncertaintyIds(cd)) {
+                allowedUncertainty.add(id);
+            }
+            if (appliedGroup) {
+                for (const id of groupAllowedUncertaintyIds(appliedGroup)) {
+                    allowedUncertainty.add(id);
+                }
+            }
+        }
+        const fallbackSlotId = restored ? (slotIds[0] ?? activeSlotId) : activeSlotId;
+        const baseView = input.view ?? this.session.view ?? createDefaultPlotView(fallbackSlotId, activeMetric);
+        const view = sanitizePlotView(
+            { ...baseView, metric: activeMetric },
+            slotIds,
+            allowedUncertainty,
+            restored ? undefined : activeSlotId
+        );
+        return freeze({
+            epoch,
+            draft,
+            ...(applied !== undefined ? { applied } : {}),
+            ...(appliedGroup !== undefined ? { appliedGroup } : {}),
+            activeMetric,
+            pendingReadIds: pendingReadIdsForComparison(cd),
+            issues: freeze([...input.issues]),
+            revision,
+            ...(input.notice !== undefined ? { notice: input.notice } : {}),
+            comparisonDraft: cd,
+            activeSlotId,
+            view,
+            ...(restored ? { restoredSnapshot: true as const } : {})
+        });
     }
 
     getSnapshot(): ReferenceSessionView {
@@ -1261,7 +2420,12 @@ export class ReferenceSessionController {
         const workspace = this.readWorkspaceId();
         const workspaceChanged = workspace !== this.lastWorkspaceId;
         const trustLost = this.lastTrusted && !trusted;
-        const untrustedWithState = !trusted && !isDraftEmpty(this.session.draft);
+        const untrustedWithState =
+            !trusted &&
+            (this.session.applied !== undefined ||
+                this.session.appliedGroup !== undefined ||
+                this.session.restoredSnapshot === true ||
+                !isComparisonDraftEmpty(this.currentComparisonDraft()));
         let message: string | undefined;
         if (workspaceChanged) {
             this.lastWorkspaceId = workspace;
@@ -1290,27 +2454,37 @@ export class ReferenceSessionController {
 
     private clearForBoundary(message: string | undefined, notify: boolean): void {
         const hadState = this.hasReferenceState();
-        const next: Session = freeze({
-            epoch: this.session.epoch + 1,
-            draft: createEmptyDraft(),
-            activeMetric: this.session.activeMetric,
-            pendingReadIds: freeze([] as string[]),
-            issues: freeze([] as Issue[]),
-            revision: this.session.revision,
-            ...(message ? { notice: message } : {})
-        });
-        this.session = next;
+        const nextEpoch = this.session.epoch + 1;
+        const slotId = this.nextSlotId(nextEpoch);
+        this.calculationTickets.clear();
+        this.activeReferenceTicket = undefined;
+        this.clearPortableImportState();
+        this.restoredDraftBaselineFingerprint = undefined;
+        this.restoredDraftSlotId = undefined;
+        this.slotExtras = new Map([[slotId, this.defaultSlotExtras()]]);
+        this.referenceMappingInputs = freeze({ kind: 'points' as const });
         this.appliedDraft = undefined;
-        this.appliedExtras = undefined;
-        this.mappingInputs = {
-            reference: { kind: 'points' },
-            calculation: { kind: 'points' }
-        };
-        this.calculationPreview = undefined;
-        this.calculationConstraints = freeze({});
-        this.hintsConflicts = freeze([]);
-        delete this.activeTickets.reference;
-        delete this.activeTickets.calculation;
+        this.appliedGroupDraft = undefined;
+        this.appliedActiveSlotId = undefined;
+        this.appliedSlotExtras = undefined;
+        this.appliedReferenceMappingInputs = undefined;
+        const comparisonDraft = createEmptyComparisonDraft(slotId);
+        const metric = this.session.activeMetric;
+        const nextSession = this.buildSession({
+            epoch: nextEpoch,
+            comparisonDraft,
+            activeSlotId: slotId,
+            applied: undefined,
+            appliedGroup: undefined,
+            activeMetric: metric,
+            revision: this.session.revision,
+            issues: freeze([] as Issue[]),
+            ...(message !== undefined ? { notice: message } : {}),
+            view: createDefaultPlotView(slotId, metric),
+            restoredSnapshot: false
+        });
+        this.session = nextSession;
+        this.syncLegacyActiveFields();
         this.refreshView();
         if (notify) {
             this.emit();
@@ -1321,24 +2495,78 @@ export class ReferenceSessionController {
     }
 
     private hasReferenceState(): boolean {
-        return this.session.applied !== undefined || this.session.pendingReadIds.length > 0 || !isDraftEmpty(this.session.draft);
+        return (
+            this.session.applied !== undefined ||
+            this.session.appliedGroup !== undefined ||
+            this.session.pendingReadIds.length > 0 ||
+            !isComparisonDraftEmpty(this.currentComparisonDraft())
+        );
     }
 
     private computeView(): ReferenceSessionView {
-        const validationIssues = this.computeValidationIssues();
+        const validation = this.computeValidationState();
+        const validationIssues = validation.issues;
+        const cd = this.currentComparisonDraft();
+        const activeSlotId = this.currentActiveSlotId();
         const applied = this.session.applied;
-        const diverged = applied !== undefined && computeDraftFingerprint(this.session.draft) !== applied.draftFingerprint;
+        const currentFingerprint =
+            this.session.comparisonDraft !== undefined
+                ? computeComparisonDraftFingerprint(cd)
+                : computeDraftFingerprint(this.session.draft);
+        const restoredBaseline =
+            this.session.restoredSnapshot === true
+                ? (this.restoredDraftBaselineFingerprint ?? applied?.draftFingerprint)
+                : applied?.draftFingerprint;
+        const diverged = applied !== undefined && restoredBaseline !== undefined && currentFingerprint !== restoredBaseline;
         const pending = freeze({
-            reference: this.session.draft.reference.pendingReadId !== undefined,
-            calculation: this.session.draft.calculation.pendingReadId !== undefined
+            reference: cd.reference.pendingReadId !== undefined,
+            calculation: cd.calculations.some((candidate) => candidate.side.pendingReadId !== undefined)
         });
         const canApply =
             !this.disposed &&
             this.lastTrusted &&
             this.session.pendingReadIds.length === 0 &&
-            this.session.draft.reference.pendingReadId === undefined &&
-            this.session.draft.calculation.pendingReadId === undefined &&
+            cd.reference.pendingReadId === undefined &&
+            cd.calculations.every((candidate) => candidate.side.pendingReadId === undefined) &&
             validationIssues.length === 0;
+        const slotIds = freeze(cd.calculations.map((candidate) => candidate.slotId));
+        const slotPending: Record<string, boolean> = {};
+        for (const candidate of cd.calculations) {
+            slotPending[candidate.slotId] = candidate.side.pendingReadId !== undefined;
+        }
+        const mergedSlotIssues: Record<string, readonly Issue[]> = {};
+        for (const [slotId, list] of Object.entries(validation.slotIssues)) {
+            mergedSlotIssues[slotId] = [...list];
+        }
+        for (const entry of this.session.issues) {
+            const slotId = (entry as GroupIssue).slotId;
+            if (slotId === undefined || mergedSlotIssues[slotId] === undefined) {
+                continue;
+            }
+            const list = mergedSlotIssues[slotId] as Issue[];
+            if (!list.some((existing) => existing.code === entry.code && existing.row === entry.row && existing.column === entry.column)) {
+                list.push(entry);
+            }
+        }
+        const slotIssues: Record<string, readonly Issue[]> = {};
+        for (const [slotId, list] of Object.entries(mergedSlotIssues)) {
+            slotIssues[slotId] = freeze(list);
+        }
+        const slotDetails: Record<string, CalculationSlotDetails> = {};
+        for (const candidate of cd.calculations) {
+            const extras = this.getSlotExtras(candidate.slotId);
+            slotDetails[candidate.slotId] = deepFreeze(
+                deepClonePlain({
+                    ...(extras.calculationPreview ? { preview: extras.calculationPreview } : {}),
+                    constraints: extras.calculationConstraints,
+                    hintsConflicts: extras.hintsConflicts,
+                    mappingInputs: extras.mappingInputs
+                })
+            ) as CalculationSlotDetails;
+        }
+        const viewSlotId =
+            this.session.restoredSnapshot === true ? (this.session.appliedGroup?.members[0]?.slotId ?? activeSlotId) : activeSlotId;
+        const view = this.session.view ?? createDefaultPlotView(viewSlotId, this.session.activeMetric);
         return freeze({
             session: this.session,
             ...(this.appliedDraft ? { appliedDraft: this.appliedDraft } : {}),
@@ -1354,7 +2582,16 @@ export class ReferenceSessionController {
             }),
             ...(this.calculationPreview ? { calculationPreview: this.calculationPreview } : {}),
             calculationConstraints: this.calculationConstraints,
-            hintsConflicts: this.hintsConflicts
+            hintsConflicts: this.hintsConflicts,
+            slotIds,
+            activeSlotId,
+            slotPending: freeze(slotPending),
+            slotIssues: freeze(slotIssues),
+            slotDetails: freeze(slotDetails),
+            comparisonDraft: cd,
+            ...(this.session.appliedGroup ? { appliedGroup: this.session.appliedGroup } : {}),
+            view,
+            restoredSnapshot: this.session.restoredSnapshot === true
         });
     }
 
@@ -1363,51 +2600,74 @@ export class ReferenceSessionController {
     }
 
     private commitSession(nextSession: Session, notify = true): void {
+        this.clearPortableImportState();
         this.session = nextSession;
+        this.syncLegacyActiveFields();
         this.refreshView();
         if (notify) {
             this.emit();
         }
     }
 
-    private updateSide(role: Role, updater: (side: SideDraft) => SideDraft, notify = true): void {
-        const nextSide = updater(this.session.draft[role]);
-        const nextDraft = freeze({
-            ...this.session.draft,
-            [role]: nextSide
-        });
-        const nextSession = freeze({
-            ...this.session,
-            draft: nextDraft
+    private updateSide(role: Role, updater: (side: SideDraft) => SideDraft, notify = true, slotId?: string): boolean {
+        const cd = this.currentComparisonDraft();
+        const resolved = role === 'reference' ? undefined : this.resolveCalculationSlot(slotId);
+        if (role === 'calculation' && resolved === undefined) {
+            return false;
+        }
+        const current = role === 'reference' ? cd.reference : this.sideFor('calculation', resolved);
+        if (!current) {
+            return false;
+        }
+        const nextSide = updater(current);
+        const nextDraft = this.replaceSide(cd, role, nextSide, resolved);
+        const nextSession = this.buildSession({
+            comparisonDraft: nextDraft,
+            activeSlotId: this.currentActiveSlotId(),
+            issues: this.session.issues
         });
         this.commitSession(nextSession, notify);
+        return true;
     }
 
-    private setIssuesAndNotice(role: Role, issues: readonly Issue[], notice: string | undefined, clearPendingTicket?: string): void {
-        const side = this.session.draft[role];
-        let nextDraft = this.session.draft;
-        if (clearPendingTicket !== undefined && side.pendingReadId === clearPendingTicket) {
-            const { pendingReadId: _dropped, ...rest } = side;
-            void _dropped;
-            nextDraft = freeze({ ...nextDraft, [role]: rest as SideDraft });
+    private setIssuesAndNotice(
+        role: Role,
+        issues: readonly Issue[],
+        notice: string | undefined,
+        clearPendingTicket?: string,
+        slotId?: string
+    ): void {
+        let cd = this.currentComparisonDraft();
+        if (clearPendingTicket !== undefined) {
+            if (role === 'reference') {
+                if (cd.reference.pendingReadId === clearPendingTicket) {
+                    cd = this.replaceSide(cd, 'reference', stripPendingSide(cd.reference));
+                }
+            } else {
+                const resolved = this.resolveCalculationSlot(slotId);
+                if (resolved !== undefined) {
+                    const side = this.sideFor('calculation', resolved);
+                    if (side?.pendingReadId === clearPendingTicket) {
+                        cd = this.replaceCandidateSide(cd, resolved, stripPendingSide(side));
+                    }
+                }
+            }
         }
-        const pendingReadIds = clearPendingTicket
-            ? this.session.pendingReadIds.filter((id) => id !== clearPendingTicket)
-            : this.session.pendingReadIds;
-        const { notice: _oldNotice, ...sessionWithoutNotice } = this.session;
-        void _oldNotice;
-        const nextSession: Session = freeze({
-            ...sessionWithoutNotice,
-            draft: nextDraft,
-            pendingReadIds: freeze(pendingReadIds),
+        const nextSession = this.buildSession({
+            comparisonDraft: cd,
+            activeSlotId: this.currentActiveSlotId(),
             issues,
             ...(notice !== undefined ? { notice } : {})
         });
         this.commitSession(nextSession);
     }
 
-    private validationForSide(role: Role, issues: Issue[]): void {
-        const side = this.session.draft[role];
+    private validationForSide(role: Role, issues: Issue[], slotId?: string): void {
+        const side = this.sideFor(role, slotId);
+        if (!side) {
+            return;
+        }
+        const resolvedSlot = role === 'calculation' ? (slotId ?? this.currentActiveSlotId()) : undefined;
         const draftRole = resolveDisplayRole(role);
         const evidence = side.source.evidence;
         const allowedEvidence: readonly string[] = role === 'reference' ? EVIDENCE_OPTIONS : CALCULATION_EVIDENCE_OPTIONS;
@@ -1440,7 +2700,9 @@ export class ReferenceSessionController {
                         issue(
                             role,
                             'mapping-missing',
-                            this.mappingInputs[role].kind === 'bins' ? 'Map low, high and y columns.' : 'Map x and y columns.'
+                            this.mappingInputsFor(role, resolvedSlot).kind === 'bins'
+                                ? 'Map low, high and y columns.'
+                                : 'Map x and y columns.'
                         )
                     );
                 } else {
@@ -1458,7 +2720,7 @@ export class ReferenceSessionController {
                 }
             }
         } else if (role === 'calculation' && (side.source.kind === 'pin' || side.source.kind === 'output')) {
-            const preview = this.calculationPreview;
+            const preview = resolvedSlot !== undefined ? this.previewFor(resolvedSlot) : undefined;
             const ref = side.sourceRef;
             if (!ref || !side.notebookMapping || !preview) {
                 issues.push(issue(role, 'calculation-selection-stale', 'Choose the calculation output or pin again.'));
@@ -1510,7 +2772,7 @@ export class ReferenceSessionController {
             );
         }
 
-        const uncertaintyMapped = this.uncertaintyMappedForSide(role);
+        const uncertaintyMapped = this.uncertaintyMappedForSide(role, resolvedSlot);
         for (const field of REQUIRED_MEANING_FIELDS) {
             const value = side.meaning[field];
             if (field === 'sampling') {
@@ -1569,8 +2831,8 @@ export class ReferenceSessionController {
                 issues.push(issue(role, `meaning-invalid-${field}`, 'Remove control characters or direction overrides.'));
             }
         }
-        if (role === 'calculation') {
-            for (const [field, constrained] of Object.entries(this.calculationConstraints as Record<string, string>)) {
+        if (role === 'calculation' && resolvedSlot !== undefined) {
+            for (const [field, constrained] of Object.entries(this.constraintsFor(resolvedSlot) as Record<string, string>)) {
                 if (typeof constrained === 'string' && constrained.length > 0) {
                     const current = side.meaning[field as keyof MeaningDraft] ?? '';
                     if (normalizeKey(current) !== normalizeKey(constrained)) {
@@ -1620,104 +2882,162 @@ export class ReferenceSessionController {
         }
     }
 
-    private computeValidationIssues(): readonly Issue[] {
-        const issues: Issue[] = [];
-        this.validationForSide('reference', issues);
-        this.validationForSide('calculation', issues);
-        const reference = this.session.draft.reference;
-        const calculation = this.session.draft.calculation;
-        if (
-            reference.source.kind === 'csv' &&
-            calculation.source.kind === 'csv' &&
-            reference.mapping &&
-            calculation.mapping &&
-            reference.source.digest &&
-            calculation.source.digest &&
-            reference.source.digest === calculation.source.digest &&
-            mappingEquals(reference.mapping, calculation.mapping)
-        ) {
-            issues.unshift(
-                issue(
-                    undefined,
-                    'identical-source',
-                    'Reference and calculation use the identical CSV source and mapping. Choose different columns or a different file.'
-                )
-            );
+    private computeValidationState(): {
+        readonly issues: readonly Issue[];
+        readonly slotIssues: Readonly<Record<string, readonly Issue[]>>;
+    } {
+        const cd = this.currentComparisonDraft();
+        const referenceIssues: Issue[] = [];
+        this.validationForSide('reference', referenceIssues);
+        const duplicates = identicalGroupSourceIssues(cd.reference, cd.calculations).map((entry) => {
+            if (entry.slotId === undefined && cd.calculations.length === 1) {
+                return annotateIssue(entry, cd.calculations[0].slotId, { appendContext: false });
+            }
+            return entry;
+        });
+        const slotIssueLists = new Map<string, Issue[]>();
+        for (const candidate of cd.calculations) {
+            slotIssueLists.set(candidate.slotId, []);
         }
-        return freeze(issues);
+        const calculationIssues: Issue[] = [];
+        for (const candidate of cd.calculations) {
+            const raw: Issue[] = [];
+            this.validationForSide('calculation', raw, candidate.slotId);
+            const tagged = raw.map((entry) => annotateIssue(entry, candidate.slotId, { appendContext: false }));
+            slotIssueLists.get(candidate.slotId)?.push(...tagged);
+            calculationIssues.push(...tagged);
+        }
+        for (const duplicate of duplicates) {
+            if (duplicate.slotId !== undefined) {
+                slotIssueLists.get(duplicate.slotId)?.push(duplicate);
+            }
+        }
+        const combined: Issue[] = [...duplicates, ...referenceIssues, ...calculationIssues];
+        const slotIssues: Record<string, readonly Issue[]> = {};
+        for (const [slotId, list] of slotIssueLists.entries()) {
+            slotIssues[slotId] = freeze(list);
+        }
+        return {
+            issues: freeze(combined),
+            slotIssues: freeze(slotIssues)
+        };
     }
 
-    private uncertaintyMappedForSide(role: Role): boolean {
-        const side = this.session.draft[role];
+    private computeValidationIssues(): readonly Issue[] {
+        return this.computeValidationState().issues;
+    }
+
+    private uncertaintyMappedForSide(role: Role, slotId?: string): boolean {
+        const side = this.sideFor(role, slotId);
+        if (!side) {
+            return false;
+        }
         if (side.source.kind === 'csv') {
             return side.mapping?.u !== undefined;
         }
         if (role === 'calculation' && (side.source.kind === 'pin' || side.source.kind === 'output')) {
-            return this.calculationPreview?.u !== undefined;
+            const resolved = slotId ?? this.currentActiveSlotId();
+            return this.previewFor(resolved)?.u !== undefined;
         }
         return false;
     }
 
-    private lockedMeaningField(role: Role, field: keyof MeaningDraft): string | undefined {
+    private lockedMeaningField(role: Role, field: keyof MeaningDraft, slotId?: string): string | undefined {
         if (role !== 'calculation') {
             return undefined;
         }
-        const constrained = (this.calculationConstraints as Partial<Meaning>)[field];
+        const resolved = slotId ?? this.currentActiveSlotId();
+        const constrained = (this.constraintsFor(resolved) as Partial<Meaning>)[field];
         return typeof constrained === 'string' && constrained.length > 0 ? constrained : undefined;
     }
 
     private nextSourceId(): string {
-        return this.nextIdFactory();
+        for (let attempt = 0; attempt < 64; attempt += 1) {
+            const id = this.nextIdFactory();
+            if (!this.restoredIssuedIds.has(id)) {
+                return id;
+            }
+        }
+        this.sourceCounter += 1;
+        return `source-${this.now()}-${this.sourceCounter}`;
     }
 
-    private clearCalculationExtras(): void {
-        this.calculationPreview = undefined;
-        this.calculationConstraints = freeze({});
-        this.hintsConflicts = freeze([]);
+    private clearCalculationExtras(slotId?: string): void {
+        const resolved = slotId ?? this.currentActiveSlotId();
+        if (!resolved) {
+            return;
+        }
+        this.slotExtras.set(resolved, this.defaultSlotExtras());
     }
 
-    private cancelPendingTicket(role: Role): string | undefined {
-        const ticket = this.activeTickets[role];
+    private cancelReferenceTicket(): string | undefined {
+        const ticket = this.activeReferenceTicket;
         if (!ticket) {
             return undefined;
         }
-        delete this.activeTickets[role];
+        this.activeReferenceTicket = undefined;
         return ticket.id;
     }
 
-    async chooseCsv(role: Role, file: LocalFileLike, options: { readonly leadingComments?: boolean } = {}): Promise<boolean> {
+    private cancelCalculationTicket(slotId: string): string | undefined {
+        const ticket = this.calculationTickets.get(slotId);
+        if (!ticket) {
+            return undefined;
+        }
+        this.calculationTickets.delete(slotId);
+        return ticket.id;
+    }
+
+    async chooseCsv(
+        role: Role,
+        file: LocalFileLike,
+        options: { readonly leadingComments?: boolean } = {},
+        slotId?: string
+    ): Promise<boolean> {
         this.syncHostState(true);
         if (this.disposed) {
             return false;
         }
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
+            return false;
+        }
         if (!this.lastTrusted) {
             const message = 'Workspace trust is required before reading a local CSV file.';
-            this.setIssuesAndNotice(role, freeze([issue(role, 'untrusted', message)]), message);
+            const issues = freeze([annotateIssue(issue(role, 'untrusted', message), targetSlot)]);
+            this.setIssuesAndNotice(role, issues, message, undefined, targetSlot);
             this.notifyNotice(message, 'warning');
             return false;
         }
-        const side = this.session.draft[role];
+        const cdBefore = this.currentComparisonDraft();
+        const side = role === 'reference' ? cdBefore.reference : this.sideFor('calculation', targetSlot);
+        if (!side) {
+            return false;
+        }
         const leading = typeof options.leadingComments === 'boolean' ? options.leadingComments : side.leadingComments;
         this.requestCounters[role] += 1;
         const ticket: ReadTicket = freeze({
             epoch: this.session.epoch,
             role,
             request: this.requestCounters[role],
-            id: `${this.session.epoch}:${role}:${this.requestCounters[role]}`
+            id:
+                role === 'reference'
+                    ? `${this.session.epoch}:reference:${this.requestCounters.reference}`
+                    : `${this.session.epoch}:calculation:${targetSlot}:${this.requestCounters.calculation}`,
+            ...(targetSlot !== undefined ? { slotId: targetSlot } : {})
         });
-        const previous = this.activeTickets[role];
-        this.activeTickets[role] = ticket;
-        const pendingIds = [...this.session.pendingReadIds.filter((id) => id !== previous?.id && id !== ticket.id), ticket.id];
-        const nextDraft = freeze({
-            ...this.session.draft,
-            [role]: freeze({ ...side, pendingReadId: ticket.id })
-        });
+        if (role === 'reference') {
+            this.activeReferenceTicket = ticket;
+        } else if (targetSlot !== undefined) {
+            this.calculationTickets.set(targetSlot, ticket);
+        }
+        const pendingSide = freeze({ ...stripPendingSide(side), pendingReadId: ticket.id }) as SideDraft;
+        const cdPending = this.replaceSide(cdBefore, role, pendingSide, targetSlot);
         this.commitSession(
-            freeze({
-                ...this.session,
-                draft: nextDraft,
-                pendingReadIds: freeze(pendingIds),
-                issues: freeze([])
+            this.buildSession({
+                comparisonDraft: cdPending,
+                activeSlotId: this.currentActiveSlotId(),
+                issues: freeze([] as Issue[])
             })
         );
         let outcome: ReferenceCsvReadOutcome;
@@ -1737,27 +3057,41 @@ export class ReferenceSessionController {
             };
         }
         this.syncHostState(true);
-        if (this.disposed || this.session.epoch !== ticket.epoch || this.activeTickets[role] !== ticket) {
+        if (this.disposed || this.session.epoch !== ticket.epoch) {
             return false;
         }
-        delete this.activeTickets[role];
-        const currentSide = this.session.draft[role];
-        const remainingPending = this.session.pendingReadIds.filter((id) => id !== ticket.id);
+        if (role === 'reference') {
+            if (this.activeReferenceTicket !== ticket) {
+                return false;
+            }
+            this.activeReferenceTicket = undefined;
+        } else if (targetSlot !== undefined) {
+            if (this.calculationTickets.get(targetSlot) !== ticket) {
+                return false;
+            }
+            this.calculationTickets.delete(targetSlot);
+        }
+        const cdAfter = this.currentComparisonDraft();
+        const currentSide = role === 'reference' ? cdAfter.reference : this.sideFor('calculation', targetSlot);
+        if (!currentSide || currentSide.pendingReadId !== ticket.id) {
+            return false;
+        }
         if (!outcome.ok) {
             const hadPrior = currentSide.source.kind !== '' || currentSide.parsed !== undefined || currentSide.sourceRef !== undefined;
             const baseNotice = outcome.error.message;
             const notice = hadPrior ? `${baseNotice} The previous selection was kept.` : baseNotice;
-            const issues = sourceErrorIssues(role, outcome.error);
-            const { pendingReadId: _dropped, ...restSide } = currentSide;
-            void _dropped;
-            const nextSession = freeze({
-                ...this.session,
-                draft: freeze({ ...this.session.draft, [role]: restSide as SideDraft }),
-                pendingReadIds: freeze(remainingPending),
-                issues,
-                notice
-            });
-            this.commitSession(nextSession);
+            const issues = freeze(
+                sourceErrorIssues(role, outcome.error).map((entry) => annotateIssue(entry, targetSlot, { appendContext: false }))
+            );
+            const cdFailure = this.replaceSide(cdAfter, role, stripPendingSide(currentSide), targetSlot);
+            this.commitSession(
+                this.buildSession({
+                    comparisonDraft: cdFailure,
+                    activeSlotId: this.currentActiveSlotId(),
+                    issues,
+                    notice
+                })
+            );
             this.notifyNotice(notice, 'warning');
             return false;
         }
@@ -1776,8 +3110,7 @@ export class ReferenceSessionController {
             digestAvailable
         });
         const meaning = freezeMeaningDraft(createEmptyMeaningDraft());
-        const { pendingReadId: _dropped, ...restSide } = currentSide;
-        void _dropped;
+        const restSide = stripPendingSide(currentSide);
         const nextSide: SideDraft = freeze({
             ...restSide,
             source,
@@ -1790,61 +3123,61 @@ export class ReferenceSessionController {
             notebookMapping: undefined,
             confirmed: false
         });
-        this.mappingInputs = {
-            ...this.mappingInputs,
-            [role]: { kind: 'points' }
-        };
-        if (role === 'calculation') {
-            this.clearCalculationExtras();
+        if (role === 'reference') {
+            this.referenceMappingInputs = freeze({ kind: 'points' as const });
+        } else if (targetSlot !== undefined) {
+            this.clearCalculationExtras(targetSlot);
+            this.setMappingInputsFor('calculation', freeze({ kind: 'points' as const }), targetSlot);
         }
         const notice = digestAvailable ? undefined : REFERENCE_DIGEST_UNAVAILABLE_MESSAGE;
-        const { notice: _oldNotice, ...sessionWithoutNotice } = this.session;
-        void _oldNotice;
-        const nextSession: Session = freeze({
-            ...sessionWithoutNotice,
-            draft: freeze({ ...this.session.draft, [role]: nextSide }),
-            pendingReadIds: freeze(remainingPending),
-            issues: freeze([]),
-            ...(notice ? { notice } : {})
-        });
-        this.commitSession(nextSession);
+        const cdSuccess = this.replaceSide(cdAfter, role, nextSide, targetSlot);
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: cdSuccess,
+                activeSlotId: this.currentActiveSlotId(),
+                issues: freeze([] as Issue[]),
+                ...(notice !== undefined ? { notice } : {})
+            })
+        );
         if (notice) {
             this.notifyNotice(notice, 'warning');
         }
         return true;
     }
 
-    selectCalculationRef(ref: SelectedRef, mapping: NotebookMapping): boolean {
+    selectCalculationRef(ref: SelectedRef, mapping: NotebookMapping, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed) {
             return false;
         }
+        const targetSlot = this.resolveCalculationSlot(slotId);
+        if (targetSlot === undefined) {
+            return false;
+        }
         if (!this.lastTrusted) {
             const message = 'Workspace trust is required before choosing a calculation source.';
-            this.setIssuesAndNotice('calculation', freeze([issue('calculation', 'untrusted', message)]), message);
+            const issues = freeze([annotateIssue(issue('calculation', 'untrusted', message), targetSlot)]);
+            this.setIssuesAndNotice('calculation', issues, message, undefined, targetSlot);
             this.notifyNotice(message, 'warning');
             return false;
         }
-        const pendingTicket = this.cancelPendingTicket('calculation');
-        const side = this.session.draft.calculation;
-        const baseSession = pendingTicket
-            ? freeze({
-                  ...this.session,
-                  draft: freeze({
-                      ...this.session.draft,
-                      calculation: (() => {
-                          const { pendingReadId: _dropped, ...rest } = side;
-                          void _dropped;
-                          return rest as SideDraft;
-                      })()
-                  }),
-                  pendingReadIds: freeze(this.session.pendingReadIds.filter((id) => id !== pendingTicket))
-              })
-            : this.session;
+        this.cancelCalculationTicket(targetSlot);
+        let baseDraft = this.currentComparisonDraft();
+        const initialSide = this.sideFor('calculation', targetSlot);
+        if (!initialSide) {
+            return false;
+        }
+        baseDraft = this.replaceCandidateSide(baseDraft, targetSlot, stripPendingSide(initialSide));
         const reject = (code: string, message: string): false => {
-            this.session = baseSession;
-            this.refreshView();
-            this.setIssuesAndNotice('calculation', freeze([issue('calculation', code, message)]), message);
+            const issues = freeze([annotateIssue(issue('calculation', code, message), targetSlot, { appendContext: false })]);
+            this.commitSession(
+                this.buildSession({
+                    comparisonDraft: baseDraft,
+                    activeSlotId: this.currentActiveSlotId(),
+                    issues,
+                    notice: message
+                })
+            );
             this.notifyNotice(message, 'warning');
             return false;
         };
@@ -1907,11 +3240,18 @@ export class ReferenceSessionController {
             return reject('resolver-error', 'The selected output could not be projected. Choose a complete table or local CSV.');
         }
         if (!outcome.ok) {
-            const issues = issueFromOutcome('calculation', outcome);
+            const issues = freeze(
+                issueFromOutcome('calculation', outcome).map((entry) => annotateIssue(entry, targetSlot, { appendContext: false }))
+            );
             const message = issues[0]?.message ?? 'The selected calculation source cannot be used.';
-            this.session = baseSession;
-            this.refreshView();
-            this.setIssuesAndNotice('calculation', issues, message);
+            this.commitSession(
+                this.buildSession({
+                    comparisonDraft: baseDraft,
+                    activeSlotId: this.currentActiveSlotId(),
+                    issues,
+                    notice: message
+                })
+            );
             this.notifyNotice(message, 'warning');
             return false;
         }
@@ -1929,14 +3269,15 @@ export class ReferenceSessionController {
         const derived = buildMeaningDraftFromResolution(constraints, hints);
         const label = sanitizeDerivedLabel(resolved.label, 'Notebook calculation');
         const run = stripUnsafeChars(resolved.run, 'Run', REFERENCE_TEXT_LIMITS.maxLabel);
+        const currentSide = this.sideFor('calculation', targetSlot) ?? initialSide;
         const source: SourceDraft = freeze({
             id: this.nextSourceId(),
             kind: ref.kind,
             label,
             run,
-            evidence: side.source.evidence,
-            citation: side.source.citation,
-            note: side.source.note,
+            evidence: currentSide.source.evidence,
+            citation: currentSide.source.citation,
+            note: currentSide.source.note,
             digestAvailable: true
         });
         const nextSide: SideDraft = freeze({
@@ -1951,48 +3292,52 @@ export class ReferenceSessionController {
             confirmed: false
         });
         const preview = buildCalculationPreview(resolved, ref, clonedMapping, label, run, hints, constraints, derived.conflicts);
-        this.calculationPreview = preview;
-        this.calculationConstraints = constraints;
-        this.hintsConflicts = derived.conflicts;
-        this.mappingInputs = {
-            ...this.mappingInputs,
-            calculation: { kind: 'points' }
-        };
+        this.setSlotExtras(targetSlot, {
+            mappingInputs: freeze({ kind: 'points' as const }),
+            calculationPreview: preview,
+            calculationConstraints: constraints,
+            hintsConflicts: derived.conflicts
+        });
         const notice =
             derived.conflicts.length > 0
                 ? 'Some source metadata suggestions conflict with locked source metadata. ' +
                   'Kept the locked values; review and confirm the metadata.'
                 : undefined;
-        const { notice: _oldNotice, ...baseWithoutNotice } = baseSession;
-        void _oldNotice;
-        const nextSession: Session = freeze({
-            ...baseWithoutNotice,
-            draft: freeze({ ...baseSession.draft, calculation: nextSide }),
-            pendingReadIds: freeze(baseSession.pendingReadIds.filter((id) => id !== pendingTicket)),
-            issues: freeze([]),
-            ...(notice ? { notice } : {})
-        });
-        this.commitSession(nextSession);
+        const nextDraft = this.replaceCandidateSide(baseDraft, targetSlot, nextSide);
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: nextDraft,
+                activeSlotId: this.currentActiveSlotId(),
+                issues: freeze([] as Issue[]),
+                ...(notice !== undefined ? { notice } : {})
+            })
+        );
         if (notice) {
             this.notifyNotice(notice, 'warning');
         }
         return true;
     }
 
-    selectCalculationCsvRoute(): boolean {
+    selectCalculationCsvRoute(slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed) {
+            return false;
+        }
+        const targetSlot = this.resolveCalculationSlot(slotId);
+        if (targetSlot === undefined) {
             return false;
         }
         if (!this.lastTrusted) {
             return false;
         }
-        const side = this.session.draft.calculation;
+        const side = this.sideFor('calculation', targetSlot);
+        if (!side) {
+            return false;
+        }
         if (side.source.kind === '' || side.source.kind === 'csv') {
             return true;
         }
-        this.cancelPendingTicket('calculation');
-        const pendingIds = this.session.pendingReadIds.filter((id) => !id.startsWith(`${this.session.epoch}:calculation:`));
+        this.cancelCalculationTicket(targetSlot);
         const evidence = side.source.evidence;
         const nextSide: SideDraft = freeze({
             source: freeze({ ...createEmptySourceDraft(''), evidence }),
@@ -2001,30 +3346,33 @@ export class ReferenceSessionController {
             leadingComments: side.leadingComments,
             confirmed: false
         });
-        this.mappingInputs = {
-            ...this.mappingInputs,
-            calculation: { kind: 'points' }
-        };
-        this.clearCalculationExtras();
+        this.clearCalculationExtras(targetSlot);
+        this.setMappingInputsFor('calculation', freeze({ kind: 'points' as const }), targetSlot);
+        const nextDraft = this.replaceCandidateSide(this.currentComparisonDraft(), targetSlot, nextSide);
         this.commitSession(
-            freeze({
-                ...this.session,
-                draft: freeze({ ...this.session.draft, calculation: nextSide }),
-                pendingReadIds: freeze(pendingIds),
-                issues: freeze([])
+            this.buildSession({
+                comparisonDraft: nextDraft,
+                activeSlotId: this.currentActiveSlotId(),
+                issues: freeze([] as Issue[])
             })
         );
         return true;
     }
 
-    clearCalculationSource(): boolean {
+    clearCalculationSource(slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        const side = this.session.draft.calculation;
-        const ticket = this.cancelPendingTicket('calculation');
-        const pendingIds = ticket ? this.session.pendingReadIds.filter((id) => id !== ticket) : this.session.pendingReadIds;
+        const targetSlot = this.resolveCalculationSlot(slotId);
+        if (targetSlot === undefined) {
+            return false;
+        }
+        const side = this.sideFor('calculation', targetSlot);
+        if (!side) {
+            return false;
+        }
+        this.cancelCalculationTicket(targetSlot);
         const nextSide: SideDraft = freeze({
             source: freeze({ ...createEmptySourceDraft(''), evidence: side.source.evidence }),
             meaning: freezeMeaningDraft(createEmptyMeaningDraft()),
@@ -2032,23 +3380,20 @@ export class ReferenceSessionController {
             leadingComments: side.leadingComments,
             confirmed: false
         });
-        this.mappingInputs = {
-            ...this.mappingInputs,
-            calculation: { kind: 'points' }
-        };
-        this.clearCalculationExtras();
+        this.clearCalculationExtras(targetSlot);
+        this.setMappingInputsFor('calculation', freeze({ kind: 'points' as const }), targetSlot);
+        const nextDraft = this.replaceCandidateSide(this.currentComparisonDraft(), targetSlot, nextSide);
         this.commitSession(
-            freeze({
-                ...this.session,
-                draft: freeze({ ...this.session.draft, calculation: nextSide }),
-                pendingReadIds: freeze(pendingIds),
-                issues: freeze([])
+            this.buildSession({
+                comparisonDraft: nextDraft,
+                activeSlotId: this.currentActiveSlotId(),
+                issues: freeze([] as Issue[])
             })
         );
         return true;
     }
 
-    setGridKind(role: Role, kind: MappingGridKind): boolean {
+    setGridKind(role: Role, kind: MappingGridKind, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
             return false;
@@ -2056,47 +3401,42 @@ export class ReferenceSessionController {
         if (kind !== 'points' && kind !== 'bins') {
             return false;
         }
-        const side = this.session.draft[role];
-        if (side.source.kind !== 'csv' || !side.parsed) {
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
             return false;
         }
-        if (this.mappingInputs[role].kind === kind && side.mapping?.kind === kind) {
+        const side = this.sideFor(role, targetSlot);
+        if (!side || side.source.kind !== 'csv' || !side.parsed) {
+            return false;
+        }
+        const inputs = this.mappingInputsFor(role, targetSlot);
+        if (inputs.kind === kind && side.mapping?.kind === kind) {
             return true;
         }
-        this.mappingInputs = {
-            ...this.mappingInputs,
-            [role]: { kind }
-        };
-        this.updateSide(
-            role,
-            (current) =>
-                freeze({
-                    ...current,
-                    mapping: undefined,
-                    confirmed: false
-                }),
-            false
-        );
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setMappingInputsFor(role, freeze({ kind }), targetSlot);
+        this.updateSide(role, (current) => freeze({ ...current, mapping: undefined, confirmed: false }), false, targetSlot);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setMapping(role: Role, mapping: Mapping | undefined): boolean {
+    setMapping(role: Role, mapping: Mapping | undefined, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        const side = this.session.draft[role];
-        if (side.source.kind !== 'csv' || !side.parsed) {
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
             return false;
         }
+        const side = this.sideFor(role, targetSlot);
+        if (!side || side.source.kind !== 'csv' || !side.parsed) {
+            return false;
+        }
+        const inputs = this.mappingInputsFor(role, targetSlot);
         if (!mapping) {
-            this.mappingInputs = {
-                ...this.mappingInputs,
-                [role]: { kind: this.mappingInputs[role].kind }
-            };
-            this.updateSide(role, (current) => freeze({ ...current, mapping: undefined, confirmed: false }), false);
-            this.setIssuesAndNotice(role, freeze([]), undefined);
+            this.setMappingInputsFor(role, freeze({ kind: inputs.kind }), targetSlot);
+            this.updateSide(role, (current) => freeze({ ...current, mapping: undefined, confirmed: false }), false, targetSlot);
+            this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
             return true;
         }
         const headerCount = side.parsed.headers.length;
@@ -2119,25 +3459,26 @@ export class ReferenceSessionController {
             return false;
         }
         const frozenMapping = cloneMapping(mapping);
-        this.mappingInputs = {
-            ...this.mappingInputs,
-            [role]: mappingInputsFromMapping(frozenMapping, this.mappingInputs[role].kind)
-        };
-        this.updateSide(role, (current) => freeze({ ...current, mapping: frozenMapping, confirmed: false }), false);
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setMappingInputsFor(role, mappingInputsFromMapping(frozenMapping, inputs.kind), targetSlot);
+        this.updateSide(role, (current) => freeze({ ...current, mapping: frozenMapping, confirmed: false }), false, targetSlot);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setMappingField(role: Role, field: MappingField, column: number | undefined): boolean {
+    setMappingField(role: Role, field: MappingField, column: number | undefined, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        const side = this.session.draft[role];
-        if (side.source.kind !== 'csv' || !side.parsed) {
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
             return false;
         }
-        const inputs = this.mappingInputs[role];
+        const side = this.sideFor(role, targetSlot);
+        if (!side || side.source.kind !== 'csv' || !side.parsed) {
+            return false;
+        }
+        const inputs = this.mappingInputsFor(role, targetSlot);
         const allowedFields: readonly MappingField[] = inputs.kind === 'points' ? ['x', 'y', 'u'] : ['low', 'high', 'y', 'u'];
         if (!allowedFields.includes(field)) {
             return false;
@@ -2149,10 +3490,7 @@ export class ReferenceSessionController {
         }
         const nextInputs: Record<string, unknown> = { ...inputs, [field]: column };
         const mapping = buildMappingFromInputs(nextInputs as unknown as MappingInputs);
-        this.mappingInputs = {
-            ...this.mappingInputs,
-            [role]: nextInputs as unknown as MappingInputs
-        };
+        this.setMappingInputsFor(role, nextInputs as unknown as MappingInputs, targetSlot);
         const frozenMapping = mapping ? cloneMapping(mapping) : undefined;
         this.updateSide(
             role,
@@ -2162,18 +3500,26 @@ export class ReferenceSessionController {
                     ...(frozenMapping ? { mapping: frozenMapping } : { mapping: undefined }),
                     confirmed: false
                 }),
-            false
+            false,
+            targetSlot
         );
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setMeaning(role: Role, patch: Partial<MeaningDraft>): boolean {
+    setMeaning(role: Role, patch: Partial<MeaningDraft>, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        const side = this.session.draft[role];
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
+            return false;
+        }
+        const side = this.sideFor(role, targetSlot);
+        if (!side) {
+            return false;
+        }
         const next: Record<string, string> = { ...side.meaning } as unknown as Record<string, string>;
         for (const [key, raw] of Object.entries(patch)) {
             if (!MEANING_FIELDS.includes(key as keyof MeaningDraft) || raw === undefined) {
@@ -2185,7 +3531,7 @@ export class ReferenceSessionController {
             if (key === 'sampling' && raw !== '' && !SAMPLING_OPTIONS.includes(raw as Sampling)) {
                 return false;
             }
-            const locked = this.lockedMeaningField(role, key as keyof MeaningDraft);
+            const locked = this.lockedMeaningField(role, key as keyof MeaningDraft, targetSlot);
             if (locked !== undefined && normalizeKey(raw) !== normalizeKey(locked)) {
                 return false;
             }
@@ -2199,26 +3545,31 @@ export class ReferenceSessionController {
                     meaning: freezeMeaningDraft(next as unknown as MeaningDraft),
                     confirmed: false
                 }),
-            false
+            false,
+            targetSlot
         );
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setMeaningField(role: Role, field: keyof MeaningDraft, value: string): boolean {
+    setMeaningField(role: Role, field: keyof MeaningDraft, value: string, slotId?: string): boolean {
         if (!MEANING_FIELDS.includes(field)) {
             return false;
         }
-        return this.setMeaning(role, { [field]: value } as Partial<MeaningDraft>);
+        return this.setMeaning(role, { [field]: value } as Partial<MeaningDraft>, slotId);
     }
 
-    setSampling(role: Role, sampling: Sampling | ''): boolean {
-        return this.setMeaningField(role, 'sampling', sampling);
+    setSampling(role: Role, sampling: Sampling | '', slotId?: string): boolean {
+        return this.setMeaningField(role, 'sampling', sampling, slotId);
     }
 
-    setEvidence(role: Role, evidence: Evidence | CalculationEvidence | ''): boolean {
+    setEvidence(role: Role, evidence: Evidence | CalculationEvidence | '', slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
+            return false;
+        }
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
             return false;
         }
         if (evidence !== '') {
@@ -2235,37 +3586,48 @@ export class ReferenceSessionController {
                     source: freeze({ ...side.source, evidence }),
                     confirmed: false
                 }),
-            false
+            false,
+            targetSlot
         );
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setSourceLabel(role: Role, label: string): boolean {
+    setSourceLabel(role: Role, label: string, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted || typeof label !== 'string') {
             return false;
         }
-        if (!this.session.draft[role].source.kind) {
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
+            return false;
+        }
+        const side = this.sideFor(role, targetSlot);
+        if (!side || !side.source.kind) {
             return false;
         }
         this.updateSide(
             role,
-            (side) =>
+            (current) =>
                 freeze({
-                    ...side,
-                    source: freeze({ ...side.source, label }),
+                    ...current,
+                    source: freeze({ ...current.source, label }),
                     confirmed: false
                 }),
-            false
+            false,
+            targetSlot
         );
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setCitation(role: Role, citation: string): boolean {
+    setCitation(role: Role, citation: string, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted || typeof citation !== 'string') {
+            return false;
+        }
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
             return false;
         }
         this.updateSide(
@@ -2276,15 +3638,20 @@ export class ReferenceSessionController {
                     source: freeze({ ...side.source, citation }),
                     confirmed: false
                 }),
-            false
+            false,
+            targetSlot
         );
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setNote(role: Role, note: string): boolean {
+    setNote(role: Role, note: string, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted || typeof note !== 'string') {
+            return false;
+        }
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
             return false;
         }
         this.updateSide(
@@ -2295,28 +3662,40 @@ export class ReferenceSessionController {
                     source: freeze({ ...side.source, note }),
                     confirmed: false
                 }),
-            false
+            false,
+            targetSlot
         );
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setTransformations(role: Role, transformations: string): boolean {
+    setTransformations(role: Role, transformations: string, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted || typeof transformations !== 'string') {
             return false;
         }
-        this.updateSide(role, (side) => freeze({ ...side, transformations, confirmed: false }), false);
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
+            return false;
+        }
+        this.updateSide(role, (side) => freeze({ ...side, transformations, confirmed: false }), false, targetSlot);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    setLeadingComments(role: Role, enabled: boolean): boolean {
+    setLeadingComments(role: Role, enabled: boolean, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        const side = this.session.draft[role];
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
+            return false;
+        }
+        const side = this.sideFor(role, targetSlot);
+        if (!side) {
+            return false;
+        }
         if (role === 'calculation' && (side.source.kind === 'pin' || side.source.kind === 'output')) {
             return false;
         }
@@ -2325,22 +3704,32 @@ export class ReferenceSessionController {
         }
         if (side.source.kind === 'csv' && side.parsed !== undefined) {
             const message = 'Set the leading # comment option before choosing a CSV file.';
-            this.setIssuesAndNotice(role, freeze([issue(role, 'leading-comments-locked', message)]), message);
+            this.setIssuesAndNotice(
+                role,
+                freeze([annotateIssue(issue(role, 'leading-comments-locked', message), targetSlot)]),
+                message,
+                undefined,
+                targetSlot
+            );
             this.notifyNotice(message, 'warning');
             return false;
         }
-        this.updateSide(role, (current) => freeze({ ...current, leadingComments: enabled === true, confirmed: false }), false);
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        this.updateSide(role, (current) => freeze({ ...current, leadingComments: enabled === true, confirmed: false }), false, targetSlot);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
-    confirm(role: Role, confirmed: boolean): boolean {
+    confirm(role: Role, confirmed: boolean, slotId?: string): boolean {
         this.syncHostState(true);
         if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        this.updateSide(role, (side) => freeze({ ...side, confirmed: confirmed === true }), false);
-        this.setIssuesAndNotice(role, freeze([]), undefined);
+        const targetSlot = role === 'calculation' ? this.resolveCalculationSlot(slotId) : undefined;
+        if (role === 'calculation' && targetSlot === undefined) {
+            return false;
+        }
+        this.updateSide(role, (side) => freeze({ ...side, confirmed: confirmed === true }), false, targetSlot);
+        this.setIssuesAndNotice(role, freeze([]), undefined, undefined, targetSlot);
         return true;
     }
 
@@ -2353,42 +3742,630 @@ export class ReferenceSessionController {
             return false;
         }
         if (metric !== this.session.activeMetric) {
-            this.commitSession(freeze({ ...this.session, activeMetric: metric }));
+            const cd = this.currentComparisonDraft();
+            const fallbackSlotId =
+                this.session.restoredSnapshot === true
+                    ? (this.session.appliedGroup?.members[0]?.slotId ?? this.currentActiveSlotId())
+                    : this.currentActiveSlotId();
+            const currentView = this.session.view ?? createDefaultPlotView(fallbackSlotId, metric);
+            this.commitSession(
+                this.buildSession({
+                    comparisonDraft: cd,
+                    activeSlotId: this.currentActiveSlotId(),
+                    activeMetric: metric,
+                    applied: this.session.applied,
+                    appliedGroup: this.session.appliedGroup,
+                    issues: this.session.issues,
+                    ...(this.session.notice !== undefined ? { notice: this.session.notice } : {}),
+                    view: freeze({ ...currentView, metric })
+                })
+            );
         }
+        return true;
+    }
+
+    getPlotView(): PlotView {
+        this.getSnapshot();
+        const active =
+            this.session.restoredSnapshot === true
+                ? (this.session.appliedGroup?.members[0]?.slotId ?? this.currentActiveSlotId())
+                : this.currentActiveSlotId();
+        return this.session.view ?? createDefaultPlotView(active, this.session.activeMetric);
+    }
+
+    setPlotView(next: PlotView): PlotViewUpdateResult {
+        this.syncHostState(true);
+        if (this.disposed) {
+            return freeze({ ok: false, message: 'The reference session is closed.' });
+        }
+        if (!this.lastTrusted) {
+            return freeze({ ok: false, message: 'Workspace trust is required to change the plot view.' });
+        }
+        const cd = this.currentComparisonDraft();
+        const appliedGroup = this.session.appliedGroup;
+        const restoredGroup = this.session.restoredSnapshot === true ? appliedGroup : undefined;
+        const draftSlotIds = cd.calculations.map((candidate) => candidate.slotId);
+        const appliedSlotIds = appliedGroup ? appliedGroup.members.map((member) => member.slotId) : [];
+        const slotIds = restoredGroup ? appliedSlotIds : [...draftSlotIds, ...appliedSlotIds.filter((id) => !draftSlotIds.includes(id))];
+        const allowedUncertainty = new Set<string>();
+        if (restoredGroup) {
+            for (const id of groupAllowedUncertaintyIds(restoredGroup)) {
+                allowedUncertainty.add(id);
+            }
+        } else {
+            for (const id of this.suppliedUncertaintyIds(cd)) {
+                allowedUncertainty.add(id);
+            }
+            if (appliedGroup) {
+                for (const id of groupAllowedUncertaintyIds(appliedGroup)) {
+                    allowedUncertainty.add(id);
+                }
+            }
+        }
+        const validation = validatePlotViewShape(next, slotIds, allowedUncertainty);
+        if (!validation.ok) {
+            return freeze({ ok: false, message: validation.message });
+        }
+        const validView = validation.value;
+        const currentView = this.getPlotView();
+        const draftOnlySlotIds = restoredGroup ? [] : draftSlotIds.filter((id) => !appliedSlotIds.includes(id));
+        const mergedView: PlotView =
+            draftOnlySlotIds.length === 0
+                ? validView
+                : freeze({
+                      ...validView,
+                      visibleIds: freeze([
+                          ...validView.visibleIds,
+                          ...draftOnlySlotIds.filter((id) => currentView.visibleIds.includes(id) && !validView.visibleIds.includes(id))
+                      ]),
+                      uncertaintyIds: freeze([
+                          ...validView.uncertaintyIds,
+                          ...draftOnlySlotIds.filter(
+                              (id) => currentView.uncertaintyIds.includes(id) && !validView.uncertaintyIds.includes(id)
+                          )
+                      ])
+                  });
+        const scaleGroup = restoredGroup ?? appliedGroup;
+        if (scaleGroup) {
+            const scaleValidation = validatePlotViewScales(
+                { x: mergedView.x, overlay: mergedView.overlay, derived: mergedView.derived },
+                buildAppliedGroupScaleSamples(scaleGroup, mergedView.metric, mergedView.uncertaintyIds)
+            );
+            if (!scaleValidation.ok) {
+                return freeze({
+                    ok: false,
+                    message:
+                        scaleValidation.first?.message ??
+                        (restoredGroup
+                            ? 'The plot view scales do not accept the restored data.'
+                            : 'The plot view scales do not accept the displayed data.')
+                });
+            }
+        }
+        if (plotViewKey(currentView) === plotViewKey(mergedView)) {
+            return freeze({ ok: true });
+        }
+        const draftActiveSlotId = this.currentActiveSlotId();
+        const draftActiveIsDraftOnly = !restoredGroup && appliedGroup !== undefined && !appliedSlotIds.includes(draftActiveSlotId);
+        const nextActiveSlotId =
+            restoredGroup || draftActiveIsDraftOnly
+                ? draftActiveSlotId
+                : draftSlotIds.includes(mergedView.activeId)
+                  ? mergedView.activeId
+                  : draftActiveSlotId;
+        const activePair = restoredGroup ? (pairAt(restoredGroup, mergedView.activeId) ?? this.session.applied) : this.session.applied;
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: cd,
+                activeSlotId: nextActiveSlotId,
+                activeMetric: mergedView.metric,
+                applied: activePair,
+                appliedGroup: this.session.appliedGroup,
+                issues: this.session.issues,
+                ...(this.session.notice !== undefined ? { notice: this.session.notice } : {}),
+                view: mergedView,
+                ...(restoredGroup ? { restoredSnapshot: true } : {})
+            })
+        );
+        return freeze({ ok: true });
+    }
+
+    capturePortableSave(): Outcome<PortableSaveCapture> {
+        this.syncHostState(true);
+        if (this.disposed) {
+            return portableOutcomeFailure('disposed', 'The reference session is closed; the displayed comparison cannot be saved.');
+        }
+        if (!this.lastTrusted) {
+            return portableOutcomeFailure('untrusted', 'Workspace trust is required before saving a comparison snapshot.');
+        }
+        const group = this.session.appliedGroup;
+        if (!group || !this.session.applied) {
+            return portableOutcomeFailure('portable-save-unavailable', 'Apply a reference comparison before saving a snapshot.');
+        }
+        const rawView = this.session.view;
+        const view = rawView ? appliedGroupViewForCapture(group, rawView) : undefined;
+        const problem = validateAppliedGroupView(group, view);
+        if (problem || !view) {
+            return portableOutcomeFailure('portable-save-unavailable', problem ?? 'The displayed comparison view is not available.');
+        }
+        const epoch = this.session.epoch;
+        const workspaceId = this.lastWorkspaceId;
+        const groupRevision = group.revision;
+        const viewKey = plotViewKey(view);
+        const stillCurrent = (): boolean => {
+            try {
+                if (this.disposed) {
+                    return false;
+                }
+                if (!this.readTrusted()) {
+                    return false;
+                }
+                if (this.readWorkspaceId() !== workspaceId) {
+                    return false;
+                }
+                if (this.session.epoch !== epoch) {
+                    return false;
+                }
+                if (this.session.appliedGroup !== group || this.session.appliedGroup.revision !== groupRevision) {
+                    return false;
+                }
+                if (this.session.applied === undefined) {
+                    return false;
+                }
+                const currentRawView = this.session.view;
+                const currentView = currentRawView ? appliedGroupViewForCapture(group, currentRawView) : undefined;
+                if (!currentView || plotViewKey(currentView) !== viewKey) {
+                    return false;
+                }
+                return true;
+            } catch {
+                return false;
+            }
+        };
+        return freeze({
+            ok: true as const,
+            value: freeze({ group, view, stillCurrent })
+        });
+    }
+
+    encodePortableSave(options: { readonly applicationVersion?: string } = {}): Outcome<PortableSaveEncoding> {
+        const captured = this.capturePortableSave();
+        if (!captured.ok) {
+            return captured;
+        }
+        const encoded = encodeComparisonSession(captured.value.group, captured.value.view, options);
+        if (!encoded.ok) {
+            return freeze({ ok: false as const, issues: encoded.issues, omitted: encoded.omitted });
+        }
+        return freeze({
+            ok: true as const,
+            value: freeze({
+                text: encoded.value.text,
+                bytes: encoded.value.bytes,
+                filename: encoded.value.filename,
+                stillCurrent: captured.value.stillCurrent
+            })
+        });
+    }
+
+    beginPortableImport(): Outcome<{ readonly ticket: number }> {
+        this.syncHostState(true);
+        if (this.disposed) {
+            return portableOutcomeFailure('disposed', 'The reference session is closed; comparison snapshots cannot be opened.');
+        }
+        if (!this.lastTrusted) {
+            return portableOutcomeFailure('untrusted', 'Workspace trust is required to open a comparison snapshot.');
+        }
+        this.portableTicketCounter += 1;
+        const ticket = this.portableTicketCounter;
+        this.activePortableTicket = freeze({ ticket, snapshot: this.portableStateSnapshot() });
+        this.portableCandidate = undefined;
+        return freeze({ ok: true as const, value: freeze({ ticket }) });
+    }
+
+    cancelPortableImport(ticket?: number): void {
+        if (ticket === undefined) {
+            this.clearPortableImportState();
+            return;
+        }
+        if (this.activePortableTicket?.ticket === ticket) {
+            this.activePortableTicket = undefined;
+        }
+        if (this.portableCandidate?.ticket === ticket) {
+            this.portableCandidate = undefined;
+        }
+    }
+
+    previewPortableImport(ticket: number, input: string | Uint8Array): Outcome<PortableImportPreview> {
+        this.syncHostState(true);
+        if (this.disposed) {
+            return portableOutcomeFailure('disposed', 'The reference session is closed; comparison snapshots cannot be opened.');
+        }
+        if (!this.lastTrusted) {
+            return portableOutcomeFailure('untrusted', 'Workspace trust is required to open a comparison snapshot.');
+        }
+        const active = this.activePortableTicket;
+        if (!active || active.ticket !== ticket || !this.portableTicketIsCurrent(ticket)) {
+            if (active && active.ticket === ticket) {
+                this.clearPortableImportState();
+            }
+            return portableOutcomeFailure(
+                'portable-import-stale',
+                'The comparison import ticket is stale or cancelled. Choose the file again.'
+            );
+        }
+        if (this.portableCandidate?.ticket === ticket) {
+            this.portableCandidate = undefined;
+        }
+        let decodedOutcome: Outcome<DecodedComparisonSession>;
+        try {
+            decodedOutcome = decodeComparisonSession(input, {
+                nextId: () => this.nextPortableRestoredId(),
+                revision: this.session.revision + 1
+            });
+        } catch {
+            return portableOutcomeFailure('portable-import-invalid', 'The comparison file could not be decoded.');
+        }
+        if (!decodedOutcome.ok) {
+            return freeze({ ok: false as const, issues: decodedOutcome.issues, omitted: decodedOutcome.omitted });
+        }
+        if (!this.portableTicketIsCurrent(ticket)) {
+            if (this.activePortableTicket?.ticket === ticket) {
+                this.clearPortableImportState();
+            }
+            return portableOutcomeFailure(
+                'portable-import-stale',
+                'The comparison session changed while the file was being read. Choose the file again.'
+            );
+        }
+        this.portableCommitCounter += 1;
+        const commitToken = this.portableCommitCounter;
+        const decoded = decodedOutcome.value;
+        this.portableCandidate = freeze({ ticket, commitToken, decoded });
+        return freeze({
+            ok: true as const,
+            value: freeze({ decoded, preview: decoded.preview, commitToken })
+        });
+    }
+
+    commitPortableImport(ticket: number, commitToken: number): Outcome<PortableImportCommit> {
+        this.syncHostState(true);
+        if (this.disposed) {
+            return portableOutcomeFailure('disposed', 'The reference session is closed; comparison snapshots cannot be opened.');
+        }
+        if (!this.lastTrusted) {
+            return portableOutcomeFailure('untrusted', 'Workspace trust is required to open a comparison snapshot.');
+        }
+        const active = this.activePortableTicket;
+        if (!active || active.ticket !== ticket || !this.portableTicketIsCurrent(ticket)) {
+            if (active && active.ticket === ticket) {
+                this.clearPortableImportState();
+            }
+            return portableOutcomeFailure(
+                'portable-import-stale',
+                'The comparison import ticket is stale or cancelled. Choose the file again.'
+            );
+        }
+        const candidate = this.portableCandidate;
+        if (!candidate || candidate.ticket !== ticket || candidate.commitToken !== commitToken) {
+            return portableOutcomeFailure(
+                'portable-import-stale',
+                'The comparison snapshot preview is no longer current. Preview the file again before opening.'
+            );
+        }
+        const decoded = candidate.decoded;
+        const revision = this.session.revision + 1;
+        const restoredGroup =
+            decoded.group.revision === revision
+                ? decoded.group
+                : (deepFreeze(deepClonePlain({ ...decoded.group, revision })) as AppliedGroup);
+        const view = decoded.view;
+        const legacyApplied = pairAt(restoredGroup, view.activeId) ?? pairAt(restoredGroup, restoredGroup.members[0].slotId);
+        if (!legacyApplied) {
+            return portableOutcomeFailure('portable-import-invalid', 'The restored comparison snapshot has no applied calculation.');
+        }
+        this.cancelReferenceTicket();
+        this.calculationTickets.clear();
+        this.clearPortableImportState();
+        this.slotExtras = new Map();
+        this.referenceMappingInputs = freeze({ kind: 'points' as const });
+        this.appliedDraft = undefined;
+        this.appliedGroupDraft = undefined;
+        this.appliedActiveSlotId = undefined;
+        this.appliedSlotExtras = undefined;
+        this.appliedReferenceMappingInputs = undefined;
+        const draftSlotId = this.nextFreshRestoredDraftSlotId(restoredGroup);
+        const comparisonDraft = createEmptyComparisonDraft(draftSlotId);
+        this.slotExtras.set(draftSlotId, this.defaultSlotExtras());
+        this.restoredDraftBaselineFingerprint = computeComparisonDraftFingerprint(comparisonDraft);
+        this.restoredDraftSlotId = draftSlotId;
+        const notice =
+            `Opened restored snapshot (revision ${revision}). The draft is detached; choose local files or outputs and confirm metadata ` +
+            'to start a new comparison.';
+        const nextSession = this.buildSession({
+            epoch: this.session.epoch,
+            comparisonDraft,
+            activeSlotId: draftSlotId,
+            applied: legacyApplied,
+            appliedGroup: restoredGroup,
+            activeMetric: view.metric,
+            revision,
+            issues: freeze([] as Issue[]),
+            notice,
+            view,
+            restoredSnapshot: true
+        });
+        this.commitSession(nextSession);
+        return freeze({
+            ok: true as const,
+            value: freeze({ group: restoredGroup, view: nextSession.view ?? view, revision })
+        });
+    }
+
+    getCalculationSlots(): readonly CalculationSlotView[] {
+        this.getSnapshot();
+        const cd = this.currentComparisonDraft();
+        return freeze(
+            cd.calculations.map((candidate) =>
+                freeze({
+                    slotId: candidate.slotId,
+                    draft: candidate.side,
+                    pending: candidate.side.pendingReadId !== undefined
+                })
+            )
+        );
+    }
+
+    addCalculation(): AddCalculationResult {
+        this.syncHostState(true);
+        if (this.disposed) {
+            return freeze({ ok: false, reason: 'The reference session is closed.' });
+        }
+        if (!this.lastTrusted) {
+            return freeze({ ok: false, reason: 'Workspace trust is required to add a calculation.' });
+        }
+        const cd = this.currentComparisonDraft();
+        if (cd.calculations.length >= REFERENCE_MAX_CALCULATIONS) {
+            return freeze({
+                ok: false,
+                reason: `At most ${REFERENCE_MAX_CALCULATIONS} calculations can be compared with one reference.`
+            });
+        }
+        const slotId = this.nextSlotId();
+        const candidate = createEmptyCandidate(slotId);
+        const nextDraft = freezeComparisonDraftShallow(
+            freeze({
+                reference: cd.reference,
+                calculations: freeze([...cd.calculations, candidate])
+            })
+        );
+        this.setSlotExtras(slotId, this.defaultSlotExtras());
+        const currentView = this.getPlotView();
+        const nextView =
+            this.session.restoredSnapshot === true
+                ? currentView
+                : freeze({
+                      ...currentView,
+                      activeId: slotId,
+                      visibleIds: currentView.visibleIds.includes(slotId)
+                          ? currentView.visibleIds
+                          : freeze([...currentView.visibleIds, slotId])
+                  });
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: nextDraft,
+                activeSlotId: slotId,
+                applied: this.session.applied,
+                appliedGroup: this.session.appliedGroup,
+                activeMetric: this.session.activeMetric,
+                issues: freeze([] as Issue[]),
+                view: nextView
+            })
+        );
+        return freeze({ ok: true, slotId });
+    }
+
+    removeCalculation(slotId: string): boolean {
+        this.syncHostState(true);
+        if (this.disposed || !this.lastTrusted || typeof slotId !== 'string') {
+            return false;
+        }
+        const cd = this.currentComparisonDraft();
+        const index = cd.calculations.findIndex((candidate) => candidate.slotId === slotId);
+        if (index < 0 || cd.calculations.length <= 1) {
+            return false;
+        }
+        this.cancelCalculationTicket(slotId);
+        const remaining = cd.calculations.filter((candidate) => candidate.slotId !== slotId);
+        const nextDraft = freezeComparisonDraftShallow(
+            freeze({
+                reference: cd.reference,
+                calculations: freeze(remaining)
+            })
+        );
+        this.slotExtras.delete(slotId);
+        const wasActive = this.currentActiveSlotId() === slotId;
+        const activeSlotId = wasActive
+            ? (remaining[Math.min(index, remaining.length - 1)]?.slotId ?? remaining[0].slotId)
+            : this.currentActiveSlotId();
+        const currentView = this.getPlotView();
+        const remainingIds = new Set(remaining.map((candidate) => candidate.slotId));
+        let nextView: PlotView;
+        if (this.session.restoredSnapshot === true || this.session.appliedGroup !== undefined) {
+            nextView = currentView;
+        } else {
+            const visible = currentView.visibleIds.filter((id) => remainingIds.has(id));
+            if (!visible.includes(activeSlotId)) {
+                visible.push(activeSlotId);
+            }
+            nextView = freeze({
+                ...currentView,
+                activeId: activeSlotId,
+                visibleIds: freeze(visible)
+            });
+        }
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: nextDraft,
+                activeSlotId,
+                applied: this.session.applied,
+                appliedGroup: this.session.appliedGroup,
+                activeMetric: this.session.activeMetric,
+                issues: freeze([] as Issue[]),
+                view: nextView
+            })
+        );
+        return true;
+    }
+
+    setActiveCalculation(slotId: string): boolean {
+        this.syncHostState(true);
+        if (this.disposed || !this.lastTrusted || typeof slotId !== 'string') {
+            return false;
+        }
+        if (!this.findCandidate(slotId)) {
+            return false;
+        }
+        const currentView = this.getPlotView();
+        const restored = this.session.restoredSnapshot === true;
+        if (this.currentActiveSlotId() === slotId && (restored || currentView.activeId === slotId)) {
+            return true;
+        }
+        const nextView = restored ? currentView : freeze({ ...currentView, activeId: slotId });
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: this.currentComparisonDraft(),
+                activeSlotId: slotId,
+                applied: this.session.applied,
+                appliedGroup: this.session.appliedGroup,
+                activeMetric: this.session.activeMetric,
+                issues: this.session.issues,
+                ...(this.session.notice !== undefined ? { notice: this.session.notice } : {}),
+                view: nextView
+            })
+        );
+        return true;
+    }
+
+    reorderCalculations(order: readonly string[]): boolean {
+        this.syncHostState(true);
+        if (this.disposed || !this.lastTrusted || !Array.isArray(order)) {
+            return false;
+        }
+        const cd = this.currentComparisonDraft();
+        const currentIds = cd.calculations.map((candidate) => candidate.slotId);
+        if (order.length !== currentIds.length || new Set(order).size !== order.length) {
+            return false;
+        }
+        const orderSet = new Set(order);
+        if (!currentIds.every((id) => orderSet.has(id))) {
+            return false;
+        }
+        if (currentIds.every((id, index) => id === order[index])) {
+            return true;
+        }
+        const byId = new Map(cd.calculations.map((candidate) => [candidate.slotId, candidate]));
+        const reordered = order.map((id) => byId.get(id) as Candidate);
+        const nextDraft = freezeComparisonDraftShallow(
+            freeze({
+                reference: cd.reference,
+                calculations: freeze(reordered)
+            })
+        );
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: nextDraft,
+                activeSlotId: this.currentActiveSlotId(),
+                applied: this.session.applied,
+                appliedGroup: this.session.appliedGroup,
+                activeMetric: this.session.activeMetric,
+                issues: this.session.issues,
+                ...(this.session.notice !== undefined ? { notice: this.session.notice } : {}),
+                view: this.getPlotView()
+            })
+        );
         return true;
     }
 
     revert(): boolean {
         this.syncHostState(true);
-        if (this.disposed || !this.lastTrusted || !this.session.applied || !this.appliedDraft) {
+        if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        delete this.activeTickets.reference;
-        delete this.activeTickets.calculation;
-        const restoredDraft = freezeDraft(this.appliedDraft);
-        this.clearCalculationExtras();
-        if (this.appliedExtras) {
-            this.mappingInputs = {
-                reference: { ...this.appliedExtras.mappingInputs.reference },
-                calculation: { ...this.appliedExtras.mappingInputs.calculation }
-            };
-            this.calculationPreview = this.appliedExtras.calculationPreview;
-            this.calculationConstraints = this.appliedExtras.calculationConstraints;
-            this.hintsConflicts = this.appliedExtras.hintsConflicts;
-        } else {
-            this.mappingInputs = {
-                reference: mappingInputsFromMapping(restoredDraft.reference.mapping, 'points'),
-                calculation: mappingInputsFromMapping(restoredDraft.calculation.mapping, 'points')
-            };
+        if (this.session.restoredSnapshot === true) {
+            const group = this.session.appliedGroup;
+            if (!group || !this.session.applied) {
+                return false;
+            }
+            const currentDraft = this.currentComparisonDraft();
+            const baseline = this.restoredDraftBaselineFingerprint;
+            if (baseline === undefined || computeComparisonDraftFingerprint(currentDraft) === baseline) {
+                return false;
+            }
+            const slotId =
+                this.restoredDraftSlotId !== undefined &&
+                !this.restoredIssuedIds.has(this.restoredDraftSlotId) &&
+                !group.members.some((member) => member.slotId === this.restoredDraftSlotId)
+                    ? this.restoredDraftSlotId
+                    : this.nextFreshRestoredDraftSlotId(group);
+            this.cancelReferenceTicket();
+            this.calculationTickets.clear();
+            this.slotExtras = new Map([[slotId, this.defaultSlotExtras()]]);
+            this.referenceMappingInputs = freeze({ kind: 'points' as const });
+            const comparisonDraft = createEmptyComparisonDraft(slotId);
+            const nextSession = this.buildSession({
+                comparisonDraft,
+                activeSlotId: slotId,
+                applied: this.session.applied,
+                appliedGroup: group,
+                activeMetric: this.session.activeMetric,
+                issues: freeze([] as Issue[]),
+                view: this.getPlotView(),
+                notice: 'Reverted to the empty restored draft.',
+                restoredSnapshot: true
+            });
+            this.restoredDraftBaselineFingerprint = computeComparisonDraftFingerprint(comparisonDraft);
+            this.restoredDraftSlotId = slotId;
+            this.commitSession(nextSession);
+            return true;
         }
-        const nextSession: Session = freeze({
-            ...this.session,
-            draft: restoredDraft,
-            pendingReadIds: freeze([] as string[]),
+        if (!this.session.applied || !this.appliedGroupDraft) {
+            return false;
+        }
+        this.cancelReferenceTicket();
+        this.calculationTickets.clear();
+        const restoredDraft = this.appliedGroupDraft;
+        const activeSlotId =
+            this.appliedActiveSlotId !== undefined &&
+            restoredDraft.calculations.some((candidate) => candidate.slotId === this.appliedActiveSlotId)
+                ? this.appliedActiveSlotId
+                : restoredDraft.calculations[0].slotId;
+        this.slotExtras = new Map();
+        for (const candidate of restoredDraft.calculations) {
+            const snapshotExtras = this.appliedSlotExtras?.get(candidate.slotId);
+            this.slotExtras.set(
+                candidate.slotId,
+                snapshotExtras ? (deepFreeze(deepClonePlain(snapshotExtras)) as SlotExtras) : this.defaultSlotExtras()
+            );
+        }
+        this.referenceMappingInputs = this.appliedReferenceMappingInputs
+            ? freeze({ ...this.appliedReferenceMappingInputs })
+            : mappingInputsFromMapping(restoredDraft.reference.mapping, 'points');
+        this.appliedDraft = freezeDraft(projectDraft(restoredDraft, activeSlotId));
+        const currentView = this.getPlotView();
+        const nextView = freeze({ ...currentView, activeId: activeSlotId });
+        const nextSession = this.buildSession({
+            comparisonDraft: restoredDraft,
+            activeSlotId,
+            applied: this.session.applied,
+            appliedGroup: this.session.appliedGroup,
+            activeMetric: this.session.activeMetric,
             issues: freeze([] as Issue[]),
+            view: nextView,
             notice: 'Reverted to the applied selection.'
         });
         this.commitSession(nextSession);
+        this.refreshAvailability();
         return true;
     }
 
@@ -2423,102 +4400,222 @@ export class ReferenceSessionController {
         if (this.disposed || !this.lastTrusted) {
             return false;
         }
-        const side = this.session.draft.calculation;
-        if (side.source.kind !== 'pin' && side.source.kind !== 'output') {
+        const cd = this.currentComparisonDraft();
+        const resolver = this.options.resolveCalculation;
+        const issues: GroupIssue[] = [];
+        let changed = false;
+        let firstMessage: string | undefined;
+        const nextCandidates: Candidate[] = [];
+        for (const candidate of cd.calculations) {
+            const slotId = candidate.slotId;
+            const side = candidate.side;
+            if (side.source.kind !== 'pin' && side.source.kind !== 'output') {
+                nextCandidates.push(candidate);
+                continue;
+            }
+            const preview = this.previewFor(slotId);
+            const ref = side.sourceRef;
+            const mapping = side.notebookMapping;
+            const invalidate = (message: string, code: string): void => {
+                this.cancelCalculationTicket(slotId);
+                this.clearCalculationExtras(slotId);
+                this.setMappingInputsFor('calculation', freeze({ kind: 'points' as const }), slotId);
+                const nextSide: SideDraft = freeze({
+                    source: freeze({ ...createEmptySourceDraft(''), evidence: side.source.evidence }),
+                    meaning: freezeMeaningDraft(createEmptyMeaningDraft()),
+                    transformations: '',
+                    leadingComments: side.leadingComments,
+                    confirmed: false
+                });
+                nextCandidates.push(freeze({ slotId, side: nextSide }));
+                const annotated = annotateIssue(issue('calculation', code, message), slotId, {
+                    appendContext: true,
+                    field: 'source',
+                    ...(this.describeCalculationSlot(slotId) !== undefined ? { displayName: this.describeCalculationSlot(slotId) } : {})
+                });
+                issues.push(annotated);
+                if (firstMessage === undefined) {
+                    firstMessage = message;
+                }
+                changed = true;
+            };
+            if (!preview || !ref || !mapping) {
+                invalidate(
+                    'The selected calculation source is unavailable. The applied comparison remains as a frozen snapshot.',
+                    'calculation-selection-stale'
+                );
+                continue;
+            }
+            if (!resolver) {
+                invalidate(
+                    'Notebook calculation sources are unavailable. The applied comparison remains as a frozen snapshot.',
+                    'resolver-unavailable'
+                );
+                continue;
+            }
+            let outcome: Outcome<{
+                readonly label: string;
+                readonly run: string;
+                readonly x: readonly number[];
+                readonly y: readonly number[];
+                readonly u?: readonly number[];
+                readonly hints: Partial<Meaning>;
+                readonly constraints?: Partial<Meaning>;
+            }>;
+            try {
+                outcome = resolver(cloneSelectedRef(ref), cloneNotebookMapping(mapping));
+            } catch {
+                invalidate(
+                    'The selected calculation source could not be revalidated. The applied comparison remains as a frozen snapshot.',
+                    'stale-source'
+                );
+                continue;
+            }
+            if (!outcome.ok) {
+                const outcomeIssues = issueFromOutcome('calculation', outcome);
+                const baseMessage = outcomeIssues[0]?.message ?? 'The selected calculation source is no longer available.';
+                const message = `${baseMessage} The applied comparison remains as a frozen snapshot.`;
+                invalidate(message, outcomeIssues[0]?.code ?? 'stale-source');
+                continue;
+            }
+            const resolved = outcome.value;
+            const shapeProblem = validateResolvedShape(resolved);
+            if (shapeProblem) {
+                invalidate(`${shapeProblem} The applied comparison remains as a frozen snapshot.`, 'invalid-projection');
+                continue;
+            }
+            const constraintResult = validateConstraints(resolved.constraints);
+            if (constraintResult.issue) {
+                invalidate(
+                    `${constraintResult.issue}. Choose a local CSV and enter the metadata explicitly. ` +
+                        'The applied comparison remains as a frozen snapshot.',
+                    'invalid-constraints'
+                );
+                continue;
+            }
+            const hints = validateHints(resolved.hints);
+            const label = sanitizeDerivedLabel(resolved.label, 'Notebook calculation');
+            const run = stripUnsafeChars(resolved.run, 'Run', REFERENCE_TEXT_LIMITS.maxLabel);
+            const derived = buildMeaningDraftFromResolution(constraintResult.constraints, hints);
+            const fresh = buildCalculationPreview(
+                resolved,
+                ref,
+                mapping,
+                label,
+                run,
+                hints,
+                constraintResult.constraints,
+                derived.conflicts
+            );
+            if (!previewMatches(preview, fresh)) {
+                invalidate(
+                    'This calculation source changed after it was selected. The applied comparison remains as a frozen snapshot.',
+                    'stale-output'
+                );
+                continue;
+            }
+            nextCandidates.push(candidate);
+        }
+        if (!changed) {
             return true;
         }
-        const preview = this.calculationPreview;
-        const ref = side.sourceRef;
-        const mapping = side.notebookMapping;
-        const resolver = this.options.resolveCalculation;
-        const invalidate = (message: string, code: string): false => {
-            const ticket = this.cancelPendingTicket('calculation');
-            const pendingIds = ticket ? this.session.pendingReadIds.filter((id) => id !== ticket) : this.session.pendingReadIds;
-            this.clearCalculationExtras();
-            this.mappingInputs = {
-                ...this.mappingInputs,
-                calculation: { kind: 'points' }
-            };
-            const nextSide: SideDraft = freeze({
-                source: freeze({ ...createEmptySourceDraft(''), evidence: side.source.evidence }),
-                meaning: freezeMeaningDraft(createEmptyMeaningDraft()),
-                transformations: '',
-                leadingComments: side.leadingComments,
-                confirmed: false
-            });
-            this.commitSession(
-                freeze({
-                    ...this.session,
-                    draft: freeze({ ...this.session.draft, calculation: nextSide }),
-                    pendingReadIds: freeze(pendingIds),
-                    issues: freeze([issue('calculation', code, message)]),
-                    notice: message
-                })
-            );
-            this.notifyNotice(message, 'warning');
-            return false;
+        const nextDraft = freezeComparisonDraftShallow(
+            freeze({
+                reference: cd.reference,
+                calculations: freeze(nextCandidates)
+            })
+        );
+        this.commitSession(
+            this.buildSession({
+                comparisonDraft: nextDraft,
+                activeSlotId: this.currentActiveSlotId(),
+                applied: this.session.applied,
+                appliedGroup: this.session.appliedGroup,
+                activeMetric: this.session.activeMetric,
+                issues: freeze(issues),
+                ...(firstMessage !== undefined ? { notice: firstMessage } : {}),
+                view: this.getPlotView()
+            })
+        );
+        if (firstMessage !== undefined) {
+            this.notifyNotice(firstMessage, 'warning');
+        }
+        return false;
+    }
+
+    private viewForApplyAfterRestore(
+        group: AppliedGroup,
+        activeSlotId: string
+    ): { readonly view: PlotView; readonly notes: readonly string[] } {
+        const metric = this.session.activeMetric;
+        const previousGroup = this.session.appliedGroup;
+        const previousView = this.session.view ?? createDefaultPlotView(group.members[0]?.slotId ?? activeSlotId, metric);
+        const newSlotIds = group.members.map((member) => member.slotId);
+        const activeId = newSlotIds.includes(activeSlotId) ? activeSlotId : (newSlotIds[0] ?? activeSlotId);
+        const visibleIds = freeze([...newSlotIds]);
+        const uncertainty: string[] = [];
+        if (previousView.uncertaintyIds.includes('reference') && group.reference.absoluteStandardUncertainty !== undefined) {
+            uncertainty.push('reference');
+        }
+        if (previousGroup) {
+            for (let index = 0; index < previousGroup.members.length; index += 1) {
+                const previousMember = previousGroup.members[index];
+                const nextMember = group.members[index];
+                if (
+                    previousView.uncertaintyIds.includes(previousMember.slotId) &&
+                    nextMember?.calculation.absoluteStandardUncertainty !== undefined &&
+                    !uncertainty.includes(nextMember.slotId)
+                ) {
+                    uncertainty.push(nextMember.slotId);
+                }
+            }
+        }
+        const uncertaintyIds = freeze(uncertainty);
+        const notes: string[] = [];
+        const axisLabel = (axis: 'x' | 'overlay' | 'derived'): string =>
+            axis === 'x' ? 'X' : axis === 'overlay' ? 'overlay Y' : 'metric Y';
+        const checkedScale = (scale: Scale, axis: 'x' | 'overlay' | 'derived'): Scale => {
+            const result = validateScaleShape(scale, axis === 'x' ? 'X' : axis === 'overlay' ? 'Overlay Y' : 'Derived Y');
+            if (result.ok) {
+                return result.value;
+            }
+            notes.push(`${result.message} Reset ${axisLabel(axis)} axis to linear.`);
+            return freeze({ kind: 'linear' as const });
         };
-        if (!preview || !ref || !mapping) {
-            return invalidate(
-                'The selected calculation source is unavailable. The applied comparison remains as a frozen snapshot.',
-                'calculation-selection-stale'
-            );
+        let x = checkedScale(previousView.x, 'x');
+        let overlay = checkedScale(previousView.overlay, 'overlay');
+        let derived = checkedScale(previousView.derived, 'derived');
+        const scaleValidation = validatePlotViewScales(
+            { x, overlay, derived },
+            buildAppliedGroupScaleSamples(group, metric, uncertaintyIds)
+        );
+        if (!scaleValidation.ok) {
+            const resetAxes = new Set(scaleValidation.refusals.map((refusal) => refusal.axis));
+            if (resetAxes.has('x')) {
+                x = freeze({ kind: 'linear' as const });
+            }
+            if (resetAxes.has('overlay')) {
+                overlay = freeze({ kind: 'linear' as const });
+            }
+            if (resetAxes.has('derived')) {
+                derived = freeze({ kind: 'linear' as const });
+            }
+            for (const refusal of scaleValidation.refusals) {
+                notes.push(
+                    `${refusal.message} Reset ${refusal.axis === 'x' ? 'X' : refusal.axis === 'overlay' ? 'overlay Y' : 'metric Y'} axis to linear.`
+                );
+            }
         }
-        if (!resolver) {
-            return invalidate(
-                'Notebook calculation sources are unavailable. The applied comparison remains as a frozen snapshot.',
-                'resolver-unavailable'
-            );
-        }
-        let outcome: Outcome<{
-            readonly label: string;
-            readonly run: string;
-            readonly x: readonly number[];
-            readonly y: readonly number[];
-            readonly u?: readonly number[];
-            readonly hints: Partial<Meaning>;
-            readonly constraints?: Partial<Meaning>;
-        }>;
-        try {
-            outcome = resolver(cloneSelectedRef(ref), cloneNotebookMapping(mapping));
-        } catch {
-            return invalidate(
-                'The selected calculation source could not be revalidated. The applied comparison remains as a frozen snapshot.',
-                'stale-source'
-            );
-        }
-        if (!outcome.ok) {
-            const issues = issueFromOutcome('calculation', outcome);
-            const baseMessage = issues[0]?.message ?? 'The selected calculation source is no longer available.';
-            const message = `${baseMessage} The applied comparison remains as a frozen snapshot.`;
-            return invalidate(message, issues[0]?.code ?? 'stale-source');
-        }
-        const resolved = outcome.value;
-        const shapeProblem = validateResolvedShape(resolved);
-        if (shapeProblem) {
-            return invalidate(`${shapeProblem} The applied comparison remains as a frozen snapshot.`, 'invalid-projection');
-        }
-        const constraintResult = validateConstraints(resolved.constraints);
-        if (constraintResult.issue) {
-            return invalidate(
-                `${constraintResult.issue}. Choose a local CSV and enter the metadata explicitly. ` +
-                    'The applied comparison remains as a frozen snapshot.',
-                'invalid-constraints'
-            );
-        }
-        const constraints = constraintResult.constraints;
-        const hints = validateHints(resolved.hints);
-        const label = sanitizeDerivedLabel(resolved.label, 'Notebook calculation');
-        const run = stripUnsafeChars(resolved.run, 'Run', REFERENCE_TEXT_LIMITS.maxLabel);
-        const derived = buildMeaningDraftFromResolution(constraints, hints);
-        const fresh = buildCalculationPreview(resolved, ref, mapping, label, run, hints, constraints, derived.conflicts);
-        if (!previewMatches(preview, fresh)) {
-            return invalidate(
-                'This calculation source changed after it was selected. The applied comparison remains as a frozen snapshot.',
-                'stale-output'
-            );
-        }
-        return true;
+        const view = freeze({
+            metric,
+            x,
+            overlay,
+            derived,
+            activeId,
+            visibleIds,
+            uncertaintyIds
+        });
+        return { view, notes };
     }
 
     apply(): ReferenceApplyResult {
@@ -2539,10 +4636,11 @@ export class ReferenceSessionController {
             this.notifyNotice(message, 'warning');
             return freeze({ ok: false as const, code: 'untrusted' as const, issues, message });
         }
+        const cd = this.currentComparisonDraft();
         if (
             this.session.pendingReadIds.length > 0 ||
-            this.session.draft.reference.pendingReadId !== undefined ||
-            this.session.draft.calculation.pendingReadId !== undefined
+            cd.reference.pendingReadId !== undefined ||
+            cd.calculations.some((candidate) => candidate.side.pendingReadId !== undefined)
         ) {
             const message = 'Wait for the selected CSV file to finish reading before comparing.';
             const issues = freeze([issue(undefined, 'pending-read', message)]);
@@ -2551,21 +4649,24 @@ export class ReferenceSessionController {
         }
         const validation = this.computeValidationIssues();
         if (validation.length > 0) {
-            const message = validation[0].message;
-            const nextSession = freeze({
-                ...this.session,
-                issues: validation,
-                notice: message
-            });
-            this.commitSession(nextSession);
+            const annotated = annotateIssues(validation, true, (slotId) => this.describeCalculationSlot(slotId));
+            const first = annotated[0];
+            const message = this.formatIssueNotice(first);
+            this.commitSession(
+                this.buildSession({
+                    comparisonDraft: cd,
+                    activeSlotId: this.currentActiveSlotId(),
+                    issues: annotated,
+                    notice: message
+                })
+            );
             this.notifyNotice(message, 'warning');
-            return freeze({ ok: false as const, code: 'invalid' as const, issues: validation, message });
+            return freeze({ ok: false as const, code: 'invalid' as const, issues: annotated, message });
         }
-        const referenceSide = this.session.draft.reference;
-        const calculationSide = this.session.draft.calculation;
+
+        const referenceSide = cd.reference;
         const referenceMeaning = meaningFromDraft(referenceSide.meaning);
-        const calculationMeaning = meaningFromDraft(calculationSide.meaning);
-        if (!referenceMeaning || !calculationMeaning) {
+        if (!referenceMeaning) {
             const issues = freeze([issue(undefined, 'invalid-meaning', 'Complete all required scientific metadata fields.')]);
             this.setIssuesAndNotice('reference', issues, issues[0].message);
             return freeze({ ok: false as const, code: 'invalid' as const, issues, message: issues[0].message });
@@ -2574,303 +4675,373 @@ export class ReferenceSessionController {
             const trimmed = value.trim();
             return trimmed.length > 0 ? trimmed : undefined;
         };
-        const transformations = freeze({
-            reference: transformationText(referenceSide.transformations),
-            calculation: transformationText(calculationSide.transformations)
-        });
-        const referenceSourceBase: ReferenceSource = freeze({
-            id: referenceSide.source.id,
-            kind: 'csv' as const,
-            label: referenceSide.source.label.trim(),
-            digest: referenceSide.source.digest as string,
-            evidence: referenceSide.source.evidence as Evidence,
-            ...(citationText(referenceSide.source.citation) ? { citation: citationText(referenceSide.source.citation) as string } : {}),
-            ...(citationText(referenceSide.source.note) ? { note: citationText(referenceSide.source.note) } : {})
-        });
-        const calculationIsCsv = calculationSide.source.kind === 'csv';
-        const calculationSourceBase: CalculationSource = calculationIsCsv
-            ? freeze({
-                  id: calculationSide.source.id,
-                  kind: 'csv' as const,
-                  label: calculationSide.source.label.trim(),
-                  digest: calculationSide.source.digest as string,
-                  evidence: calculationSide.source.evidence as CalculationEvidence,
-                  ...(citationText(calculationSide.source.citation)
-                      ? { citation: citationText(calculationSide.source.citation) as string }
-                      : {}),
-                  ...(citationText(calculationSide.source.note) ? { note: citationText(calculationSide.source.note) } : {})
-              })
-            : freeze({
-                  id: calculationSide.source.id,
-                  kind: calculationSide.source.kind as 'pin' | 'output',
-                  label: calculationSide.source.label.trim(),
-                  run: (calculationSide.source.run ?? 'Run') as string,
-                  evidence: calculationSide.source.evidence as CalculationEvidence,
-                  ...(citationText(calculationSide.source.citation)
-                      ? { citation: citationText(calculationSide.source.citation) as string }
-                      : {}),
-                  ...(citationText(calculationSide.source.note) ? { note: citationText(calculationSide.source.note) } : {})
-              });
-
-        const collected: Issue[] = [];
-        const runValidator = <T extends Source | Meaning | Series>(role: Role, outcome: Outcome<T>, fallbackValue?: T): T | undefined => {
-            if (outcome.ok) {
-                return outcome.value;
+        const collected: GroupIssue[] = [];
+        let analysisFailed = false;
+        const addIssues = (slotId: string | undefined, incoming: readonly Issue[]): void => {
+            for (const entry of incoming) {
+                collected.push(annotateIssue(entry, slotId, { appendContext: false }));
             }
-            collected.push(...issueFromOutcome(role, outcome));
-            return fallbackValue;
+        };
+        const validateMeaningAndSource = (
+            role: Role,
+            side: SideDraft,
+            slotId?: string
+        ): { readonly meaning?: Meaning; readonly source?: Source } => {
+            const meaning = meaningFromDraft(side.meaning);
+            if (!meaning) {
+                addIssues(slotId, [issue(role, 'invalid-meaning', 'Complete all required scientific metadata fields.')]);
+                return {};
+            }
+            let validatedMeaning: Meaning | undefined;
+            const meaningOutcome = this.analysis.validateMeaning(meaning, role);
+            if (meaningOutcome.ok) {
+                validatedMeaning = meaningOutcome.value;
+            } else {
+                addIssues(slotId, issueFromOutcome(role, meaningOutcome));
+            }
+            const citation = citationText(side.source.citation);
+            const note = citationText(side.source.note);
+            const sourceBase: Source =
+                role === 'reference'
+                    ? freeze({
+                          id: side.source.id,
+                          kind: 'csv' as const,
+                          label: side.source.label.trim(),
+                          digest: side.source.digest as string,
+                          evidence: side.source.evidence as Evidence,
+                          ...(citation ? { citation } : {}),
+                          ...(note ? { note } : {})
+                      })
+                    : side.source.kind === 'csv'
+                      ? freeze({
+                            id: side.source.id,
+                            kind: 'csv' as const,
+                            label: side.source.label.trim(),
+                            digest: side.source.digest as string,
+                            evidence: side.source.evidence as CalculationEvidence,
+                            ...(citation ? { citation } : {}),
+                            ...(note ? { note } : {})
+                        })
+                      : freeze({
+                            id: side.source.id,
+                            kind: (side.source.kind === 'pin' ? 'pin' : 'output') as 'pin' | 'output',
+                            label: side.source.label.trim(),
+                            run: (side.source.run ?? 'Run') as string,
+                            evidence: side.source.evidence as CalculationEvidence,
+                            ...(citation ? { citation } : {}),
+                            ...(note ? { note } : {})
+                        });
+            let validatedSource: Source | undefined;
+            const sourceOutcome = this.analysis.validateSource(sourceBase, role);
+            if (sourceOutcome.ok) {
+                validatedSource = sourceOutcome.value;
+            } else {
+                addIssues(slotId, issueFromOutcome(role, sourceOutcome));
+            }
+            return {
+                ...(validatedMeaning !== undefined ? { meaning: validatedMeaning } : {}),
+                ...(validatedSource !== undefined ? { source: validatedSource } : {})
+            };
         };
 
-        const validatedReferenceMeaning = runValidator(
-            'reference',
-            this.analysis.validateMeaning(referenceMeaning, 'reference'),
-            referenceMeaning
-        );
-        const validatedCalculationMeaning = runValidator(
-            'calculation',
-            this.analysis.validateMeaning(calculationMeaning, 'calculation'),
-            calculationMeaning
-        );
-        const validatedReferenceSource = runValidator(
-            'reference',
-            this.analysis.validateSource(referenceSourceBase, 'reference'),
-            referenceSourceBase
-        ) as ReferenceSource | undefined;
-        const validatedCalculationSource = runValidator(
-            'calculation',
-            this.analysis.validateSource(calculationSourceBase, 'calculation'),
-            calculationSourceBase
-        ) as CalculationSource | undefined;
-        if (
-            !validatedReferenceMeaning ||
-            !validatedCalculationMeaning ||
-            !validatedReferenceSource ||
-            !validatedCalculationSource ||
-            collected.length > 0
-        ) {
-            return this.failApply('invalid', collected);
+        const referenceValidated = validateMeaningAndSource('reference', referenceSide);
+        if (!referenceValidated.meaning || !referenceValidated.source || referenceValidated.source.kind !== 'csv') {
+            if (collected.length === 0) {
+                addIssues(undefined, [issue('reference', 'missing-source', 'Choose a local CSV reference file.')]);
+            }
         }
-
         let referenceSeries: ReferenceSeries | undefined;
-        if (referenceSide.source.kind === 'csv' && referenceSide.parsed && referenceSide.mapping) {
+        if (
+            referenceValidated.meaning &&
+            referenceValidated.source &&
+            referenceValidated.source.kind === 'csv' &&
+            referenceSide.source.kind === 'csv' &&
+            referenceSide.parsed &&
+            referenceSide.mapping
+        ) {
             const mapped = this.analysis.mapSeries(
                 referenceSide.parsed,
                 referenceSide.mapping,
-                validatedReferenceSource,
-                validatedReferenceMeaning,
+                referenceValidated.source,
+                referenceValidated.meaning,
                 'reference'
             );
             if (!mapped.ok) {
-                collected.push(...issueFromOutcome('reference', mapped));
+                addIssues(undefined, issueFromOutcome('reference', mapped));
             } else if (mapped.value.role !== 'reference') {
-                collected.push(issue('reference', 'wrong-role', 'The reference series has the wrong role.'));
+                addIssues(undefined, [issue('reference', 'wrong-role', 'The reference series has the wrong role.')]);
             } else {
-                referenceSeries = mapped.value;
+                const validated = this.analysis.validateSeries(mapped.value, 'reference');
+                if (!validated.ok) {
+                    addIssues(undefined, issueFromOutcome('reference', validated));
+                } else if (validated.value.role !== 'reference') {
+                    addIssues(undefined, [issue('reference', 'wrong-role', 'The reference series has the wrong role.')]);
+                } else {
+                    referenceSeries = validated.value;
+                }
             }
-        } else {
-            collected.push(issue('reference', 'missing-source', 'Choose a local CSV reference file.'));
+        } else if (referenceSide.source.kind === 'csv' && referenceSide.parsed && referenceSide.mapping && collected.length === 0) {
+            addIssues(undefined, [issue('reference', 'missing-source', 'Choose a local CSV reference file.')]);
         }
 
-        let calculationSeries: CalculationSeries | undefined;
-        if (calculationIsCsv) {
-            if (calculationSide.parsed && calculationSide.mapping) {
-                const mapped = this.analysis.mapSeries(
-                    calculationSide.parsed,
-                    calculationSide.mapping,
-                    validatedCalculationSource,
-                    validatedCalculationMeaning,
-                    'calculation'
-                );
-                if (!mapped.ok) {
-                    collected.push(...issueFromOutcome('calculation', mapped));
-                } else if (mapped.value.role !== 'calculation') {
-                    collected.push(issue('calculation', 'wrong-role', 'The calculation series has the wrong role.'));
-                } else {
-                    calculationSeries = mapped.value;
-                }
-            } else {
-                collected.push(issue('calculation', 'missing-source', 'Choose a local CSV file.'));
+        const members: AppliedMember[] = [];
+        for (const candidate of cd.calculations) {
+            const slotId = candidate.slotId;
+            const side = candidate.side;
+            const validated = validateMeaningAndSource('calculation', side, slotId);
+            if (!validated.meaning || !validated.source) {
+                continue;
             }
-        } else {
-            const ref = calculationSide.sourceRef;
-            const mapping = calculationSide.notebookMapping;
-            const preview = this.calculationPreview;
-            const resolver = this.options.resolveCalculation;
-            if (!ref || !mapping || !preview) {
-                collected.push(issue('calculation', 'calculation-selection-stale', 'Choose the calculation output or pin again.'));
-            } else if (!resolver) {
-                collected.push(
-                    issue(
-                        'calculation',
-                        'resolver-unavailable',
-                        'Notebook calculation sources are unavailable. Choose a local CSV calculation instead.'
-                    )
-                );
-            } else {
-                let resolvedOutcome: Outcome<{
-                    readonly label: string;
-                    readonly run: string;
-                    readonly x: readonly number[];
-                    readonly y: readonly number[];
-                    readonly u?: readonly number[];
-                    readonly hints: Partial<Meaning>;
-                    readonly constraints?: Partial<Meaning>;
-                }>;
-                try {
-                    resolvedOutcome = resolver(cloneSelectedRef(ref), cloneNotebookMapping(mapping));
-                } catch {
-                    resolvedOutcome = {
-                        ok: false,
-                        issues: freeze([
-                            issue(
-                                'calculation',
-                                'resolver-error',
-                                'The selected output could not be revalidated. Choose it again or use a local CSV.'
-                            )
-                        ]),
-                        omitted: 0
-                    };
-                }
-                const failureMessage = (code: string, message: string): void => {
-                    collected.push(issue('calculation', code, message));
-                };
-                if (!resolvedOutcome.ok) {
-                    const issues = issueFromOutcome('calculation', resolvedOutcome);
-                    collected.push(
-                        ...(issues.length > 0
-                            ? issues
-                            : [issue('calculation', 'stale-source', 'The selected calculation source is no longer available.')])
-                    );
-                } else {
-                    const resolved = resolvedOutcome.value;
-                    const shapeProblem = validateResolvedShape(resolved);
-                    if (shapeProblem) {
-                        failureMessage('invalid-projection', shapeProblem);
+            const beforeCount = collected.length;
+            let calculationSeries: CalculationSeries | undefined;
+            if (side.source.kind === 'csv') {
+                if (side.parsed && side.mapping) {
+                    const mapped = this.analysis.mapSeries(side.parsed, side.mapping, validated.source, validated.meaning, 'calculation');
+                    if (!mapped.ok) {
+                        addIssues(slotId, issueFromOutcome('calculation', mapped));
+                    } else if (mapped.value.role !== 'calculation') {
+                        addIssues(slotId, [issue('calculation', 'wrong-role', 'The calculation series has the wrong role.')]);
                     } else {
-                        const constraintResult = validateConstraints(resolved.constraints);
-                        if (constraintResult.issue) {
-                            failureMessage(
-                                'invalid-constraints',
-                                `${constraintResult.issue}. Choose a local CSV and enter the metadata explicitly.`
-                            );
+                        const validatedSeries = this.analysis.validateSeries(mapped.value, 'calculation');
+                        if (!validatedSeries.ok) {
+                            addIssues(slotId, issueFromOutcome('calculation', validatedSeries));
+                        } else if (validatedSeries.value.role !== 'calculation') {
+                            addIssues(slotId, [issue('calculation', 'wrong-role', 'The calculation series has the wrong role.')]);
+                        } else {
+                            calculationSeries = validatedSeries.value;
                         }
-                        const hints = validateHints(resolved.hints);
-                        const label = sanitizeDerivedLabel(resolved.label, 'Notebook calculation');
-                        const run = stripUnsafeChars(resolved.run, 'Run', REFERENCE_TEXT_LIMITS.maxLabel);
-                        const derived = buildMeaningDraftFromResolution(constraintResult.constraints, hints);
-                        const fresh = buildCalculationPreview(
-                            resolved,
-                            ref,
-                            mapping,
-                            label,
-                            run,
-                            hints,
-                            constraintResult.constraints,
-                            derived.conflicts
+                    }
+                } else {
+                    addIssues(slotId, [issue('calculation', 'missing-source', 'Choose a local CSV file.')]);
+                }
+            } else {
+                const ref = side.sourceRef;
+                const mapping = side.notebookMapping;
+                const preview = this.previewFor(slotId);
+                const resolver = this.options.resolveCalculation;
+                if (!ref || !mapping || !preview) {
+                    addIssues(slotId, [issue('calculation', 'calculation-selection-stale', 'Choose the calculation output or pin again.')]);
+                } else if (!resolver) {
+                    addIssues(slotId, [
+                        issue(
+                            'calculation',
+                            'resolver-unavailable',
+                            'Notebook calculation sources are unavailable. Choose a local CSV calculation instead.'
+                        )
+                    ]);
+                } else {
+                    let resolvedOutcome: Outcome<{
+                        readonly label: string;
+                        readonly run: string;
+                        readonly x: readonly number[];
+                        readonly y: readonly number[];
+                        readonly u?: readonly number[];
+                        readonly hints: Partial<Meaning>;
+                        readonly constraints?: Partial<Meaning>;
+                    }>;
+                    try {
+                        resolvedOutcome = resolver(cloneSelectedRef(ref), cloneNotebookMapping(mapping));
+                    } catch {
+                        resolvedOutcome = {
+                            ok: false,
+                            issues: freeze([
+                                issue(
+                                    'calculation',
+                                    'resolver-error',
+                                    'The selected output could not be revalidated. Choose it again or use a local CSV.'
+                                )
+                            ]),
+                            omitted: 0
+                        };
+                    }
+                    if (!resolvedOutcome.ok) {
+                        const issues = issueFromOutcome('calculation', resolvedOutcome);
+                        addIssues(
+                            slotId,
+                            issues.length > 0
+                                ? issues
+                                : [issue('calculation', 'stale-source', 'The selected calculation source is no longer available.')]
                         );
-                        if (!previewMatches(preview, fresh)) {
-                            failureMessage(
-                                'stale-output',
-                                'This calculation source changed after it was selected. Choose it again; the previous result was kept.'
-                            );
-                        } else if (collected.length === 0) {
-                            const grid = freeze({ kind: 'points' as const, x: fresh.x });
-                            calculationSeries = freeze({
-                                role: 'calculation' as const,
-                                source: validatedCalculationSource,
-                                meaning: validatedCalculationMeaning,
-                                grid,
-                                values: fresh.y,
-                                ...(fresh.u !== undefined ? { absoluteStandardUncertainty: fresh.u } : {})
-                            }) as CalculationSeries;
+                    } else {
+                        const resolved = resolvedOutcome.value;
+                        const shapeProblem = validateResolvedShape(resolved);
+                        if (shapeProblem) {
+                            addIssues(slotId, [issue('calculation', 'invalid-projection', shapeProblem)]);
+                        } else {
+                            const constraintResult = validateConstraints(resolved.constraints);
+                            if (constraintResult.issue) {
+                                addIssues(slotId, [
+                                    issue(
+                                        'calculation',
+                                        'invalid-constraints',
+                                        `${constraintResult.issue}. Choose a local CSV and enter the metadata explicitly.`
+                                    )
+                                ]);
+                            } else {
+                                const hints = validateHints(resolved.hints);
+                                const label = sanitizeDerivedLabel(resolved.label, 'Notebook calculation');
+                                const run = stripUnsafeChars(resolved.run, 'Run', REFERENCE_TEXT_LIMITS.maxLabel);
+                                const derived = buildMeaningDraftFromResolution(constraintResult.constraints, hints);
+                                const fresh = buildCalculationPreview(
+                                    resolved,
+                                    ref,
+                                    mapping,
+                                    label,
+                                    run,
+                                    hints,
+                                    constraintResult.constraints,
+                                    derived.conflicts
+                                );
+                                if (!previewMatches(preview, fresh)) {
+                                    addIssues(slotId, [
+                                        issue(
+                                            'calculation',
+                                            'stale-output',
+                                            'This calculation source changed after it was selected. Choose it again; the previous result was kept.'
+                                        )
+                                    ]);
+                                } else {
+                                    calculationSeries = freeze({
+                                        role: 'calculation' as const,
+                                        source: validated.source as CalculationSource,
+                                        meaning: validated.meaning,
+                                        grid: freeze({ kind: 'points' as const, x: fresh.x }),
+                                        values: fresh.y,
+                                        ...(fresh.u !== undefined ? { absoluteStandardUncertainty: fresh.u } : {})
+                                    }) as CalculationSeries;
+                                    const validatedSeries = this.analysis.validateSeries(calculationSeries, 'calculation');
+                                    if (!validatedSeries.ok) {
+                                        addIssues(slotId, issueFromOutcome('calculation', validatedSeries));
+                                        calculationSeries = undefined;
+                                    } else if (validatedSeries.value.role !== 'calculation') {
+                                        addIssues(slotId, [
+                                            issue('calculation', 'wrong-role', 'The calculation series has the wrong role.')
+                                        ]);
+                                        calculationSeries = undefined;
+                                    } else {
+                                        calculationSeries = validatedSeries.value;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            if (calculationSeries && referenceSeries && collected.length === beforeCount) {
+                const analysed = this.analysis.analyse(referenceSeries, calculationSeries);
+                if (!analysed.ok) {
+                    analysisFailed = true;
+                    if (analysed.issues.length > 0) {
+                        addIssues(slotId, analysed.issues);
+                    } else {
+                        addIssues(slotId, [issue(undefined, 'analysis', 'The selected sources are not directly comparable.')]);
+                    }
+                } else {
+                    members.push(
+                        freeze({
+                            slotId,
+                            calculation: calculationSeries,
+                            rows: analysed.value,
+                            mapping: freeze([buildCalculationMappingLine(side, this.previewFor(slotId))]),
+                            transformations: transformationText(side.transformations)
+                        })
+                    );
+                }
+            }
         }
 
-        if (referenceSeries) {
-            const validated = this.analysis.validateSeries(referenceSeries, 'reference');
-            if (!validated.ok) {
-                collected.push(...issueFromOutcome('reference', validated));
-            } else if (validated.value.role !== 'reference') {
-                collected.push(issue('reference', 'wrong-role', 'The reference series has the wrong role.'));
-            } else {
-                referenceSeries = validated.value;
-            }
-        }
-        if (calculationSeries) {
-            const validated = this.analysis.validateSeries(calculationSeries, 'calculation');
-            if (!validated.ok) {
-                collected.push(...issueFromOutcome('calculation', validated));
-            } else if (validated.value.role !== 'calculation') {
-                collected.push(issue('calculation', 'wrong-role', 'The calculation series has the wrong role.'));
-            } else {
-                calculationSeries = validated.value;
-            }
-        }
-        if (collected.length > 0 || !referenceSeries || !calculationSeries) {
+        if (collected.length > 0 || !referenceSeries || members.length !== cd.calculations.length) {
             if (collected.length === 0) {
                 collected.push(issue(undefined, 'analysis', 'The selected reference and calculation could not be compared.'));
             }
             const code = collected.some((entry) => entry.code === 'stale-output' || entry.code === 'stale-source')
                 ? 'stale-source'
-                : collected.some((entry) => entry.code === 'analysis' || entry.code === 'incompatible')
+                : analysisFailed || collected.some((entry) => entry.code === 'analysis' || entry.code === 'incompatible')
                   ? 'analysis'
                   : 'invalid';
             return this.failApply(code, collected);
         }
-        const analysed = this.analysis.analyse(referenceSeries, calculationSeries);
-        if (!analysed.ok) {
-            const normalized: readonly Issue[] = freeze(analysed.issues.map((entry) => freeze({ ...entry })));
-            return this.failApply(
-                'analysis',
-                normalized.length > 0 ? normalized : [issue(undefined, 'analysis', 'The selected sources are not directly comparable.')]
-            );
-        }
-        const fingerprint = computeDraftFingerprint(this.session.draft);
+
+        const fingerprint = computeComparisonDraftFingerprint(cd);
         const revision = this.session.revision + 1;
-        const appliedBase: Applied = {
+        const referenceMapping = freeze([buildReferenceMappingLine(referenceSide)]);
+        const referenceTransformations = transformationText(referenceSide.transformations);
+        const groupBase: AppliedGroup = {
             reference: referenceSeries,
-            calculation: calculationSeries,
-            rows: analysed.value,
+            referenceMapping,
+            referenceTransformations,
+            members: freeze(members),
             revision,
-            mappingSummary: buildMappingSummary(referenceSide, calculationSide, this.calculationPreview),
-            transformations,
             draftFingerprint: fingerprint
         };
-        const applied = deepFreeze(deepClonePlain(appliedBase)) as Applied;
-        this.appliedDraft = freezeDraft(this.session.draft);
-        this.appliedExtras = {
-            mappingInputs: {
-                reference: { ...this.mappingInputs.reference },
-                calculation: { ...this.mappingInputs.calculation }
-            },
-            ...(this.calculationPreview ? { calculationPreview: this.calculationPreview } : {}),
-            calculationConstraints: this.calculationConstraints,
-            hintsConflicts: this.hintsConflicts
-        };
-        const nextSession: Session = freeze({
-            ...this.session,
-            applied,
+        const group = deepFreeze(deepClonePlain(groupBase)) as AppliedGroup;
+        const activeSlotId = this.currentActiveSlotId();
+        const legacyApplied = pairAt(group, activeSlotId) ?? pairAt(group, cd.calculations[0].slotId);
+        if (legacyApplied === undefined) {
+            return this.failApply('analysis', [
+                issue(undefined, 'analysis', 'The selected reference and calculation could not be compared.')
+            ]);
+        }
+        this.appliedDraft = freezeDraft(projectDraft(cd, activeSlotId));
+        this.appliedGroupDraft = freezeComparisonDraft(cd);
+        this.appliedActiveSlotId = activeSlotId;
+        this.appliedSlotExtras = this.snapshotSlotExtras();
+        this.appliedReferenceMappingInputs = freeze({ ...this.referenceMappingInputs });
+        const wasRestored = this.session.restoredSnapshot === true;
+        let nextView: PlotView;
+        let resetSuffix = '';
+        if (wasRestored) {
+            const replacement = this.viewForApplyAfterRestore(group, activeSlotId);
+            nextView = replacement.view;
+            if (replacement.notes.length > 0) {
+                resetSuffix = ` ${replacement.notes.join(' ')}`;
+            }
+        } else {
+            const baseView = this.session.view ?? createDefaultPlotView(activeSlotId, this.session.activeMetric);
+            nextView =
+                this.session.appliedGroup === undefined &&
+                group.reference.absoluteStandardUncertainty !== undefined &&
+                baseView.uncertaintyIds.length === 0
+                    ? freeze({ ...baseView, uncertaintyIds: freeze(['reference']) })
+                    : baseView;
+        }
+        const notice =
+            (cd.calculations.length === 1
+                ? `Compared reference and calculation (revision ${revision}).`
+                : `Compared reference and ${cd.calculations.length} calculations (revision ${revision}).`) + resetSuffix;
+        this.restoredDraftBaselineFingerprint = undefined;
+        this.restoredDraftSlotId = undefined;
+        const nextSession = this.buildSession({
+            comparisonDraft: cd,
+            activeSlotId,
+            applied: legacyApplied,
+            appliedGroup: group,
+            activeMetric: this.session.activeMetric,
             revision,
             issues: freeze([] as Issue[]),
-            pendingReadIds: freeze([] as string[]),
-            notice: `Compared reference and calculation (revision ${revision}).`
+            notice,
+            view: nextView,
+            restoredSnapshot: false
         });
         this.commitSession(nextSession);
-        this.notifyNotice(`Reference comparison applied (revision ${revision}).`, 'info');
-        return freeze({ ok: true as const, applied });
+        this.notifyNotice(`Reference comparison applied (revision ${revision}).${resetSuffix}`, 'info');
+        return freeze({ ok: true as const, applied: legacyApplied, group });
     }
 
     private failApply(code: ReferenceApplyFailureCode, issues: readonly Issue[]): ReferenceApplyResult {
         const normalized = issues.length > 0 ? issues : [issue(undefined, 'invalid', 'The comparison cannot be applied.')];
-        const frozen = freeze(normalized);
-        const message = frozen[0].message;
+        const annotated = annotateIssues(normalized, true, (slotId) => this.describeCalculationSlot(slotId));
+        const first = annotated[0];
+        const message = this.formatIssueNotice(first);
         this.commitSession(
-            freeze({
-                ...this.session,
-                issues: frozen,
+            this.buildSession({
+                comparisonDraft: this.currentComparisonDraft(),
+                activeSlotId: this.currentActiveSlotId(),
+                applied: this.session.applied,
+                appliedGroup: this.session.appliedGroup,
+                activeMetric: this.session.activeMetric,
+                issues: annotated,
                 notice: message
             })
         );
@@ -2878,7 +5049,7 @@ export class ReferenceSessionController {
         return freeze({
             ok: false as const,
             code,
-            issues: frozen,
+            issues: annotated,
             message
         });
     }

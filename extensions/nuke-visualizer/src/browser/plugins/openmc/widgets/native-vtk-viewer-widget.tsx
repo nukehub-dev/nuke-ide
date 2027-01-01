@@ -3486,6 +3486,87 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         });
     }
 
+    /**
+     * Narrow additive helper for derived equilibrium figure export: capture the
+     * current scene synchronously at an explicit CSS size, solid background and
+     * pixel ratio, restoring renderer size/pixel ratio, camera projection,
+     * scene background and the normal viewport render in a finally block.
+     */
+    protected captureSceneImageAtSize(options: {
+        readonly width: number;
+        readonly height: number;
+        readonly pixelRatio?: number;
+        readonly background?: string;
+    }):
+        | {
+              readonly dataUrl: string;
+              readonly width: number;
+              readonly height: number;
+              readonly pixelWidth: number;
+              readonly pixelHeight: number;
+          }
+        | undefined {
+        const renderer = this.renderer;
+        const scene = this.scene;
+        const camera = this.camera;
+        if (!renderer || !scene || !camera || !this.model) {
+            return undefined;
+        }
+        const width = Math.max(1, Math.round(Number.isFinite(options.width) ? options.width : 1));
+        const height = Math.max(1, Math.round(Number.isFinite(options.height) ? options.height : 1));
+        const savedSize = renderer.getSize(new THREE.Vector2());
+        const savedWidth = Math.max(1, Math.round(savedSize.x));
+        const savedHeight = Math.max(1, Math.round(savedSize.y));
+        const savedPixelRatio = renderer.getPixelRatio();
+        const targetPixelRatio =
+            options.pixelRatio !== undefined && Number.isFinite(options.pixelRatio) && options.pixelRatio > 0
+                ? options.pixelRatio
+                : savedPixelRatio;
+        const savedAspect = camera.aspect;
+        const savedProjection = camera.projectionMatrix.clone();
+        const savedProjectionInverse = camera.projectionMatrixInverse.clone();
+        const savedBackground = scene.background;
+        const savedClearAlpha = typeof renderer.getClearAlpha === 'function' ? renderer.getClearAlpha() : undefined;
+        try {
+            if (renderer.getPixelRatio() !== targetPixelRatio) {
+                renderer.setPixelRatio(targetPixelRatio);
+            }
+            renderer.setSize(width, height, false);
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            if (options.background !== undefined) {
+                scene.background = new THREE.Color(options.background);
+            }
+            if (typeof renderer.setClearAlpha === 'function' && savedClearAlpha !== undefined) {
+                renderer.setClearAlpha(1);
+            }
+            renderer.render(scene, camera);
+            const dataUrl = renderer.domElement.toDataURL('image/png');
+            return {
+                dataUrl,
+                width,
+                height,
+                pixelWidth: renderer.domElement.width,
+                pixelHeight: renderer.domElement.height
+            };
+        } finally {
+            if (Number.isFinite(savedPixelRatio) && renderer.getPixelRatio() !== savedPixelRatio) {
+                renderer.setPixelRatio(savedPixelRatio);
+            }
+            renderer.setSize(savedWidth, savedHeight, false);
+            camera.aspect = savedAspect;
+            camera.projectionMatrix.copy(savedProjection);
+            camera.projectionMatrixInverse.copy(savedProjectionInverse);
+            scene.background = savedBackground;
+            if (typeof renderer.setClearAlpha === 'function' && savedClearAlpha !== undefined) {
+                renderer.setClearAlpha(savedClearAlpha);
+            }
+            if (this.renderer === renderer && this.scene === scene && this.camera === camera) {
+                this.renderScene();
+            }
+        }
+    }
+
     /** Export the loaded dataset via a private staging path owned by this operation. */
     async exportData(format: 'csv' | 'vtk'): Promise<void> {
         const uri = this.fileUri;
@@ -5421,6 +5502,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             if ((geometry.userData?.['role'] as string | undefined) === 'glyphs') {
                 return;
             }
+            if ((geometry.userData?.['role'] as string | undefined) === 'wout-field-surface') {
+                return;
+            }
             const colors = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
             if (!colors) {
                 return;
@@ -5742,7 +5826,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Remove the current cap meshes (clip/state/dataset change). */
-    private clearClipCaps(): void {
+    protected clearClipCaps(): void {
         this.clipCapKey = undefined;
         const group = this.clipCapGroup;
         if (!group) {
@@ -6017,7 +6101,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      * other enabled planes clip them at box-section edges. Open/non-manifold
      * soups produce no cap (the hollow cut remains).
      */
-    private rebuildClipCaps(planes: readonly THREE.Plane[]): void {
+    protected rebuildClipCaps(planes: readonly THREE.Plane[]): void {
         // A tetrahedral volume gets a colored cross-section from
         // rebuildVolumeSlice instead of the solid surface cap.
         if ((this.model?.tetrahedra?.length ?? 0) > 0) {

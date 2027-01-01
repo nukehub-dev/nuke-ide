@@ -1048,6 +1048,16 @@ test('supports narrow viewports, keyboard focus order, accessible values and uni
     const overflow = await root.evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow, 'narrow viewer root must not overflow horizontally').toBeLessThanOrEqual(1);
     await expect(root.locator('.wout-layout')).toHaveCSS('flex-direction', 'column');
+    await page.setViewportSize({ width: 768, height: 700 });
+    await expect
+        .poll(() =>
+            root
+                .locator('.openmc-output-viewer-viewarea canvas')
+                .first()
+                .evaluate((canvas) => canvas.getBoundingClientRect().height)
+        )
+        .toBeGreaterThan(200);
+    await page.setViewportSize({ width: 700, height: 900 });
     await expect(root.locator('.wout-contour-chart')).toBeVisible();
     await expect(root.locator('.wout-profiles')).toBeVisible();
 

@@ -896,13 +896,26 @@ describe('Calculation outputs, pins and revalidation', () => {
         expect(controller.getState().applied).toBe(applied);
 
         expect(controller.revert()).toBe(true);
-        expect(controller.getSnapshot().diverged).toBe(false);
-        expect(controller.getState().draft.calculation.source.kind).toBe('pin');
+        const reverted = controller.getSnapshot();
+        expect(reverted.diverged).toBe(true);
+        expect(reverted.canApply).toBe(false);
+        expect(controller.getState().draft.calculation.source.kind).toBe('');
+        expect(controller.getState().draft.calculation.sourceRef).toBeUndefined();
         expect(controller.getState().applied).toBe(applied);
+        expect(reverted.session.applied).toBe(applied);
+        const staleIssue = reverted.session.issues.find((entry) => entry.code === 'pin-missing');
+        expect(staleIssue).toBeDefined();
+        expect(staleIssue?.message).toMatch(/no longer available/i);
+        expect(staleIssue?.message).not.toMatch(/calc-\d|slot-\d|source-\d/);
+        expect((staleIssue as { readonly field?: string }).field).toBe('source');
+        expect((staleIssue as { readonly slotId?: string }).slotId).toBeDefined();
+        expect(reverted.session.issues.every((entry) => !/calc-\d|slot-\d/.test(entry.message))).toBe(true);
+        expect(reverted.session.notice).toMatch(/no longer available/i);
+        expect(reverted.validationIssues.length).toBeGreaterThan(0);
         const replay = controller.apply();
         expect(replay.ok).toBe(false);
         if (!replay.ok) {
-            expect(replay.issues.some((entry) => entry.message.includes('no longer available'))).toBe(true);
+            expect(replay.message).not.toMatch(/calc-\d|slot-\d/);
         }
         expect(controller.getState().applied).toBe(applied);
     });

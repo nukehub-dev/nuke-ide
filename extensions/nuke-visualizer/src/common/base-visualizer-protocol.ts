@@ -28,6 +28,7 @@
 import { PackageDependency } from 'nuke-core/lib/common';
 import * as packages from './packages.json';
 import type { WoutSnapshot } from './wout-protocol';
+import type { WoutField } from './wout-field-protocol';
 
 export const VisualizerBackendService = Symbol('VisualizerBackendService');
 
@@ -341,6 +342,15 @@ export interface VisualizerBackendService {
      * backend-owned derivative path before resolving.
      */
     loadWout(filePath: string): Promise<WoutSnapshot>;
+
+    /**
+     * Evaluate bounded interior magnetic-field magnitudes for a symmetric VMEC
+     * equilibrium after validating the expected geometry artifact basename
+     * against the original source digest. Runs `python server.py
+     * base.wout-field --file <path> --artifact-basename <name>` with the
+     * dedicated WOUT requirements; the response contains no paths.
+     */
+    loadWoutField(filePath: string, artifactBasename: string): Promise<WoutField>;
 
     /**
      * Run a whitelisted base-plugin headless command (`base.export`,
