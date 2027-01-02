@@ -109,6 +109,8 @@ import { NativeFieldSeriesWidget } from './output-viewer/native-field-series-wid
 import { NativeVtkViewerWidget } from './plugins/openmc/widgets/native-vtk-viewer-widget';
 import { XdmfViewerWidget } from './output-viewer/xdmf-viewer-widget';
 import { XdmfViewerContribution } from './contributions/xdmf-viewer-contribution';
+import { WoutViewerWidget } from './output-viewer/wout-viewer-widget';
+import { WoutViewerContribution } from './contributions/wout-viewer-contribution';
 import { ViewerSettingsWidget } from './viewer-settings/viewer-settings-widget';
 import { ViewerSettingsContribution } from './viewer-settings/viewer-settings-contribution';
 import { DatasetInspectorWidget } from './dataset-inspector/dataset-inspector-widget';
@@ -749,6 +751,24 @@ export default new ContainerModule((bind: interfaces.Bind) => {
         .inSingletonScope();
     bind(XdmfViewerContribution).toSelf().inSingletonScope();
     bind(OutputViewerContribution).toService(XdmfViewerContribution);
+
+    // Symmetric VMEC equilibria (wout*.nc): read-only native equilibrium
+    // viewer with linked section controls, contours and full-grid profiles.
+    bind(WoutViewerWidget).toSelf().inTransientScope();
+    bind(WidgetFactory)
+        .toDynamicValue((context) => ({
+            id: WoutViewerWidget.ID,
+            createWidget: (options?: { id?: string }) => {
+                const widget = context.container.get<WoutViewerWidget>(WoutViewerWidget);
+                if (options?.id) {
+                    widget.id = options.id;
+                }
+                return widget;
+            }
+        }))
+        .inSingletonScope();
+    bind(WoutViewerContribution).toSelf().inSingletonScope();
+    bind(OutputViewerContribution).toService(WoutViewerContribution);
 
     // Bind native tally-series widget (one score across sibling statepoints,
     // opened from a statepoint viewer tally card; no trame server)

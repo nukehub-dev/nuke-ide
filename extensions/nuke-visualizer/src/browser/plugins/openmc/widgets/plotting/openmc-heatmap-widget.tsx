@@ -39,6 +39,7 @@ import { NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import './openmc-heatmap-widget.css';
 import { LoadingAnimations, FancyLoadingSpinner } from 'nuke-essentials/lib/theme/browser/components/loading-spinner';
 import { WIDGET_IDS } from '../widget-ids';
+import type * as Plotly from 'plotly.js-dist-min';
 
 @injectable()
 export class OpenMCHeatmapWidget extends ReactWidget {

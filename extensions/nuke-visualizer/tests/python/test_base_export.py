@@ -14,7 +14,10 @@ import argparse
 import csv
 import io
 import json
+import shutil
+import stat
 import sys
+from pathlib import Path
 
 import pytest
 from nuke_viz.plugin import setup_parser_for_handler
@@ -416,6 +419,138 @@ def test_resolve_output_path_appends_matching_suffix():
     assert export_cmds._resolve_output_path("out", "vtk", "mesh.vtu") == "out.vtu"
     assert export_cmds._resolve_output_path("out", "vtk", "mesh.vtk") == "out.vtk"
     assert export_cmds._resolve_output_path("out.vtp", "vtk", "mesh.vtu") == "out.vtp"
+
+
+def test_export_stage_arguments_and_staged_filename_validation():
+    """--stage validates a plain filename without directory components."""
+    args = _parse(
+        export_cmds.cmd_export,
+        ["--file", "mesh.vti", "--output", "mesh.vti.export.csv", "--stage"],
+    )
+    assert args.stage is True
+    assert export_cmds._staged_filename("mesh.vti.export.csv", "csv", "mesh.vti") == (
+        "mesh.vti.export.csv"
+    )
+    assert export_cmds._staged_filename("export", "vtk", "mesh.vti") == "export.vti"
+    for bad in ["../outside.csv", "dir/out.csv", "dir\\out.csv", "..", ".", "", "  "]:
+        with pytest.raises(ExportError, match="--output|filename"):
+            export_cmds._staged_filename(bad, "csv", "mesh.vti")
+
+
+def test_export_refuses_existing_output_before_reading_all_formats(tmp_path, capsys):
+    """Every export format fails closed on an existing target without touching it."""
+    source = tmp_path / "fake.vtp"
+    source.write_text("not read because the output exists")
+    for format_name, suffix in [("csv", ".csv"), ("vtk", ".vtp"), ("gltf", ".gltf")]:
+        output = tmp_path / f"existing-{format_name}{suffix}"
+        original = b"existing user bytes must survive\n"
+        output.write_bytes(original)
+        args = _parse(
+            export_cmds.cmd_export,
+            ["--file", str(source), "--output", str(output), "--format", format_name],
+        )
+        assert export_cmds.cmd_export(args) == 1
+        assert "already exists" in _stderr_error(capsys).lower()
+        assert output.read_bytes() == original
+
+
+def test_export_helpers_never_overwrite_existing_files(tmp_path):
+    """Pure output helpers refuse existing files/symlinks and create fresh ones exclusively."""
+    existing = tmp_path / "existing.csv"
+    existing.write_bytes(b"keep")
+    with pytest.raises(ExportError, match="already exists"):
+        export_lib.ensure_output_available(str(existing))
+    with pytest.raises(ExportError, match="already exists"):
+        export_lib.write_new_text_file(str(existing), "new")
+    with pytest.raises(ExportError, match="already exists"):
+        export_lib.claim_new_output(str(existing))
+    assert existing.read_bytes() == b"keep"
+
+    link = tmp_path / "link.csv"
+    link.symlink_to(existing)
+    with pytest.raises(ExportError, match="already exists"):
+        export_lib.ensure_output_available(str(link))
+    assert existing.read_bytes() == b"keep"
+    assert link.is_symlink()
+
+    fresh = tmp_path / "fresh.csv"
+    export_lib.write_new_text_file(str(fresh), "fresh,data\n")
+    assert fresh.read_text(encoding="utf-8") == "fresh,data\n"
+
+    claimed = tmp_path / "claimed.vtp"
+    export_lib.claim_new_output(str(claimed))
+    assert claimed.is_file()
+    export_lib.remove_owned_output(str(claimed))
+    assert not claimed.exists()
+
+
+def test_export_stage_writes_private_unique_file_and_cleans_on_failure(
+    tmp_path, monkeypatch, capsys
+):
+    """Stage mode creates a private unique directory and removes it on failure."""
+    vtk = pytest.importorskip("vtk")
+    source = _write_triangle_vtp(vtk, tmp_path / "triangle-stage.vtp")
+    sibling = tmp_path / "triangle-stage.vtp.viewer-export.csv"
+    sibling.write_bytes(b"preexisting sibling\n")
+
+    created = []
+    original_mkdtemp = export_cmds.tempfile.mkdtemp
+
+    def make_stage_dir(*args, **kwargs):
+        directory = original_mkdtemp(*args, dir=str(tmp_path), **kwargs)
+        created.append(directory)
+        return directory
+
+    monkeypatch.setattr(export_cmds.tempfile, "mkdtemp", make_stage_dir)
+    args = _parse(
+        export_cmds.cmd_export,
+        [
+            "--file",
+            str(source),
+            "--output",
+            "triangle-stage.vtp.viewer-export.csv",
+            "--format",
+            "csv",
+            "--stage",
+        ],
+    )
+    rc = export_cmds.cmd_export(args)
+    payload = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    staged = Path(payload["path"])
+    staging_dir = Path(payload["stagingDir"])
+    assert staged == staging_dir / "triangle-stage.vtp.viewer-export.csv"
+    assert staged.is_file()
+    assert staging_dir.name.startswith("nuke-visualizer-export-")
+    assert stat.S_IMODE(staging_dir.stat().st_mode) == 0o700
+    assert _read_csv(staged)[0][0] == "tuple"
+    assert sibling.read_bytes() == b"preexisting sibling\n"
+    shutil.rmtree(payload["stagingDir"])
+
+    def fail_write(path, text):
+        raise ExportError("synthetic write failure")
+
+    monkeypatch.setattr(export_cmds, "_write_text", fail_write)
+    args = _parse(
+        export_cmds.cmd_export,
+        [
+            "--file",
+            str(source),
+            "--output",
+            "triangle-stage.vtp.viewer-export.csv",
+            "--format",
+            "csv",
+            "--stage",
+        ],
+    )
+    before = len(created)
+    rc = export_cmds.cmd_export(args)
+    assert rc == 1
+    assert "synthetic write failure" in _stderr_error(capsys)
+    assert len(created) == before + 1
+    assert not Path(created[-1]).exists()
+    assert sibling.read_bytes() == b"preexisting sibling\n"
 
 
 # ---------------------------------------------------------------------------

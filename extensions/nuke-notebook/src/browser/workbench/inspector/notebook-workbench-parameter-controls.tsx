@@ -56,8 +56,11 @@ import {
     formatParameterDraft,
     formatParameterLiteralChangePreview,
     formatParameterScalar,
+    SWEEP_HELP_COPY,
+    SWEEP_PREREQUISITE_COPY,
     formatSweepPlanPreview,
     groupDeclaredParameters,
+    isPreviousSweepResults,
     parameterDraftFromLogSlider,
     parameterSliderBounds,
     parameterSliderPosition,
@@ -728,6 +731,15 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
                     ? (sweepValidation?.reason ?? 'Enter sweep values.')
                     : undefined;
     const canRunSweep = !sweepReason;
+    const previousSweep = isPreviousSweepResults({
+        resultCount: sweepState.results.length,
+        ...(sweepState.resultsContext ? { resultsContext: sweepState.resultsContext } : {}),
+        parameterKey: effectiveSweepKey,
+        valuesText: sweepState.valuesText
+    });
+    const resultsParameterName = previousSweep
+        ? (sweepState.resultsContext?.parameterName ?? sweepParameter?.name ?? 'parameter')
+        : (sweepParameter?.name ?? sweepState.resultsContext?.parameterName ?? 'parameter');
     const sweepValuesId = `${baseId}-sweep-values`;
     const sweepParameterId = `${baseId}-sweep-parameter`;
     const sweepErrorId = `${baseId}-sweep-error`;
@@ -761,11 +773,6 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
             {numericParameters.length > 0 && (
                 <div className="nuke-notebook-workbench-parameter-sweep" role="group" aria-label="Parameter sweep">
                     <h4 className="nuke-notebook-workbench-parameter-group-label">SWEEP</h4>
-                    <p className="nuke-notebook-workbench-inspector-note">
-                        Applies each value and runs the parameter&apos;s section once per value. The parameter must be the first executable
-                        cell in its section, and editing section cells stops the sweep. The last applied value stays in the notebook; pinned
-                        outputs are frozen for comparison.
-                    </p>
                     <div className="nuke-notebook-workbench-parameter-field-row">
                         <label htmlFor={sweepParameterId} className="nuke-notebook-workbench-parameter-label">
                             Parameter
@@ -814,20 +821,6 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
                             {formatSweepPlanPreview(sweepParameter.name, sweepValidation.values, sweepParameter.unit)}
                         </p>
                     )}
-                    <div className="nuke-notebook-workbench-parameter-checkbox-row">
-                        <input
-                            id={`${baseId}-sweep-pin`}
-                            type="checkbox"
-                            className="nuke-notebook-workbench-parameter-checkbox"
-                            aria-label="Pin sweep outputs for comparison"
-                            checked={sweepState.pinOutputs}
-                            disabled={sweepState.running}
-                            onChange={(event) => sweepController?.setPinOutputs(event.target.checked)}
-                        />
-                        <label htmlFor={`${baseId}-sweep-pin`} className="nuke-notebook-workbench-parameter-checkbox-text">
-                            Pin outputs for comparison
-                        </label>
-                    </div>
                     {sweepPrerequisiteReason && !sweepState.running && (
                         <p className="nuke-notebook-workbench-inspector-stale" role="note">
                             {sweepPrerequisiteReason}
@@ -860,6 +853,23 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
                             </button>
                         )}
                     </div>
+                    <div className="nuke-notebook-workbench-parameter-checkbox-row">
+                        <input
+                            id={`${baseId}-sweep-pin`}
+                            type="checkbox"
+                            className="nuke-notebook-workbench-parameter-checkbox"
+                            aria-label="Pin sweep outputs for comparison"
+                            checked={sweepState.pinOutputs}
+                            disabled={sweepState.running}
+                            onChange={(event) => sweepController?.setPinOutputs(event.target.checked)}
+                        />
+                        <label htmlFor={`${baseId}-sweep-pin`} className="nuke-notebook-workbench-parameter-checkbox-text">
+                            Pin outputs for comparison
+                        </label>
+                    </div>
+                    <p className="nuke-notebook-workbench-inspector-note nuke-notebook-workbench-parameter-sweep-help">
+                        {SWEEP_PREREQUISITE_COPY} {SWEEP_HELP_COPY}
+                    </p>
                     {sweepState.feedback && (
                         <p
                             className={`nuke-notebook-workbench-inspector-feedback${sweepState.feedback.warning ? ' nuke-notebook-workbench-parameter-feedback-warning' : ''}`}
@@ -870,25 +880,31 @@ export const NotebookWorkbenchParameterControls: React.FC<NotebookWorkbenchParam
                         </p>
                     )}
                     {sweepState.results.length > 0 && (
-                        <ul className="nuke-notebook-workbench-parameter-sweep-results" aria-label="Sweep results">
-                            {sweepState.results.map((result, index) => (
-                                <li key={`${result.literal}:${index}`}>
-                                    <code>
-                                        {sweepParameter?.name} = {result.literal}
-                                    </code>
-                                    :{' '}
-                                    {result.status === 'ok' ? (
-                                        <>
-                                            {result.outputCount} {result.outputCount === 1 ? 'output' : 'outputs'}
-                                            {sweepState.pinOutputs ? ` · ${result.pinnedCount} pinned` : ''}
-                                        </>
-                                    ) : (
-                                        <span>{result.status === 'cancelled' ? 'cancelled/interrupted' : result.status}</span>
-                                    )}
-                                    {result.notice ? ` · ${result.notice}` : ''}
-                                </li>
-                            ))}
-                        </ul>
+                        <div className="nuke-notebook-workbench-parameter-sweep-history">
+                            {previousSweep && <p className="nuke-notebook-workbench-parameter-sweep-results-label">Previous sweep</p>}
+                            <ul
+                                className="nuke-notebook-workbench-parameter-sweep-results"
+                                aria-label={previousSweep ? 'Previous sweep results' : 'Sweep results'}
+                            >
+                                {sweepState.results.map((result, index) => (
+                                    <li key={`${result.literal}:${index}`}>
+                                        <code>
+                                            {resultsParameterName} = {result.literal}
+                                        </code>
+                                        :{' '}
+                                        {result.status === 'ok' ? (
+                                            <>
+                                                {result.outputCount} {result.outputCount === 1 ? 'output' : 'outputs'}
+                                                {sweepState.pinOutputs ? ` · ${result.pinnedCount} pinned` : ''}
+                                            </>
+                                        ) : (
+                                            <span>{result.status === 'cancelled' ? 'cancelled/interrupted' : result.status}</span>
+                                        )}
+                                        {result.notice ? ` · ${result.notice}` : ''}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
                     )}
                 </div>
             )}

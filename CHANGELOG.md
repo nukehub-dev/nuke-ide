@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- nuke-notebook: Expand a Reference comparison into a main-area analysis tab and return to the same Results view.
+- nuke-notebook: Positive spectra spanning several decades offer a log10 X shortcut without changing the default scale.
+- nuke-notebook: Compare one reference with up to three calculations using legends, separate masks, expanded tables and long exports.
+- nuke-notebook: Switch Reference charts between linear, log10 and symlog axes with guarded refusals.
+- nuke-notebook: Toggle supplied reference and calculation uncertainty bars with exact readouts.
+- nuke-notebook: Save and reopen portable local `.nuke-comparison.json` sessions as detached frozen comparisons with fresh IDs.
+- nuke-visualizer: Explore symmetric VMEC equilibria with 3D angle shortcuts, equal-scale R–Z cuts and linked radial profile values.
+- nuke-visualizer: Play one VMEC field period with paused defaults, speeds, loop and pause-on-inactivity without new conversions.
+- nuke-visualizer: Export composite VMEC equilibrium figures and inspect interior field surfaces with a fixed Viridis tesla legend.
+
+### Changed
+
+- nuke-notebook: Reference charts appear after applying, with collapsible metadata and shorter uncertainty legends.
+- nuke-notebook: Reference CSV exports use file-local source labels in the existing ID columns.
+- nuke-notebook: Comparison charts keep lines unfilled, label applied pairs in PNG exports, warn on pending edits and compact narrow tables.
+- nuke-notebook: Sweeps show progress/Stop in run strip, explain notebook-wide edit cancellation, Previous sweep rows and distinct pin runs.
+- nuke-notebook: Edits in any notebook section now stop a sweep with a notebook-scoped warning.
+- nuke-notebook: Narrow Results rows give previews more room and Pinned identifies the selected snapshot’s source notebook.
+- nuke-notebook: Pin cards use captured cell labels and runs distinguish repeated sweep values.
+- nuke-notebook: Result pickers show readable cell, run, output and result-kind labels with technical MIME values kept in details.
+- nuke-notebook: Source checks use one batch snapshot instead of rescanning per cell.
+- nuke-visualizer: Dataset exports never overwrite existing files, VMEC hides unsupported actions, and Fit view frames full geometry.
+- build: Refresh dependencies (Theia 1.78.1, Vitest 5.1.2, Vite 8.4.6, Three 0.188, Plotly 4.4, KaTeX 0.19, systeminformation 6.8).
+
+### Fixed
+
+- nuke-notebook: Aligned Reference tables keep numbers on one line and scroll under fixed headers.
+- nuke-notebook: Pin Output and Show Output in Results follow the selected main notebook from Nuke Tools, the Results dock or a terminal and refuse replaced or stale outputs.
+- nuke-visualizer: Narrow VMEC editors keep more room for 3D and composite figures show a larger equal-scale R–Z section.
+
 ## [0.5.0] - 2026-12-30
 
 NukeIDE 0.5.0 introduces native Notebook Workbench and Nuke Python with scientific rendering and opt-in live widgets, plus

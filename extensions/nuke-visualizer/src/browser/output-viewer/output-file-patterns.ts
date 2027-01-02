@@ -97,3 +97,11 @@ export function isVtkhdfFileName(baseName: string): boolean {
 export function isVtxFileName(baseName: string): boolean {
     return baseName.toLowerCase().endsWith('.bp');
 }
+
+/**
+ * VMEC symmetric `wout` NetCDF files: `wout.nc`, `wout_<case>.nc` and
+ * `wout.<case>.nc` (case-insensitive). Other NetCDF names are not claimed.
+ */
+export function isWoutFileName(baseName: string): boolean {
+    return /^wout(?:[_.][^/]+)?\.nc$/i.test(baseName);
+}

@@ -10,12 +10,14 @@ Nuke Visualizer requires a Python environment with scientific computing packages
 
 ### Base Visualizer (3D Mesh Viewer)
 
-| Package   | Required?        | Notes                                                                  |
-| --------- | ---------------- | ---------------------------------------------------------------------- |
-| `vtk`     | Yes              | VTK conversion, export, mesh quality, and line-profile probing         |
-| `pydagmc` | For `.h5m` files | DAGMC model and volume inspection; it imports `pymoab`                 |
-| `moab`    | For `.h5m` files | Provides `pymoab` for pydagmc and DAGMC conversion                     |
-| `gmsh`    | For `.msh` files | Gmsh mesh import; also meshes STEP/BREP when opened in Nuke Visualizer |
+| Package   | Required?              | Notes                                                                    |
+| --------- | ---------------------- | ------------------------------------------------------------------------ |
+| `vtk`     | Yes                    | VTK conversion, export, mesh quality, and line-profile probing           |
+| `numpy`   | Yes                    | Array processing for series, fields and VMEC equilibria                  |
+| `netCDF4` | For `.nc` / `.e` files | Exodus series, XDMF checkpoints and symmetric VMEC `wout*.nc` equilibria |
+| `pydagmc` | For `.h5m` files       | DAGMC model and volume inspection; it imports `pymoab`                   |
+| `moab`    | For `.h5m` files       | Provides `pymoab` for pydagmc and DAGMC conversion                       |
+| `gmsh`    | For `.msh` files       | Gmsh mesh import; also meshes STEP/BREP when opened in Nuke Visualizer   |
 
 ### OpenMC Plugin
 
@@ -77,6 +79,7 @@ If the health check reports missing packages, you can install them directly:
    - `.msh` — Gmsh mesh
    - `.vtk`, `.vtu`, `.vtp`, `.vti` — VTK data
    - `.e`, `.exo*` — Exodus time series
+   - `wout*.nc` — Read-only symmetric VMEC equilibrium viewer with linked sections and profiles
    - `.stl`, `.ply`, `.obj` — Surface meshes
 2. The **Visualizer** tab opens with an interactive 3D view.
 

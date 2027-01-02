@@ -55,6 +55,7 @@ export const NOTEBOOK_COMMANDS = {
     PIN_OUTPUT: 'nuke.notebook.pinOutput',
     UNPIN_OUTPUT: 'nuke.notebook.unpinOutput',
     COMPARE_OUTPUTS: 'nuke.notebook.compareOutputs',
+    COMPARE_REFERENCE_DATA: 'nuke.notebook.compareReferenceData',
     COPY_OUTPUT_TEXT: 'nuke.notebook.copyOutputText'
 } as const;
 

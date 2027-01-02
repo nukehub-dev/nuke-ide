@@ -399,6 +399,19 @@ describe('workbench output model', () => {
         expect(executeCommand).toHaveBeenCalledWith('nuke.notebook.showOutputInResults', { cellHandle: 4, outputId: 'out-9' });
         expect(openResultsDock).not.toHaveBeenCalled();
 
+        const identity = {
+            documentKey: 'doc-key',
+            cellHandle: 4,
+            outputId: 'out-9',
+            cellId: 'cell-4',
+            runId: 'run-1',
+            executionGeneration: 2,
+            revision: 7,
+            payloadRevision: 'payload'
+        };
+        await showOutputInResults({ commandRegistry: { executeCommand }, openResultsDock }, 4, 'out-9', identity);
+        expect(executeCommand).toHaveBeenLastCalledWith('nuke.notebook.showOutputInResults', identity);
+
         const failing = vi.fn(async () => {
             throw new Error('stale identity');
         });

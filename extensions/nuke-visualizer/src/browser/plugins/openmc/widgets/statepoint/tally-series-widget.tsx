@@ -46,6 +46,7 @@ import {
     seriesYRange
 } from './tally-series-model';
 import { PlotlyComponent } from '../../../../plotly/plotly-component';
+import type * as Plotly from 'plotly.js-dist-min';
 
 const STATISTIC_OPTIONS: readonly NukeSelectOption[] = (['total', 'mean', 'max'] as const).map((statistic) => ({
     value: statistic,

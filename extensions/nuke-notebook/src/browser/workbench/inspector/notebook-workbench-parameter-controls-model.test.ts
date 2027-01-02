@@ -27,6 +27,8 @@
 import { describe, expect, it } from 'vitest';
 import {
     MAX_PARAMETER_SWEEP_VALUES,
+    SWEEP_HELP_COPY,
+    SWEEP_PREREQUISITE_COPY,
     formatParameterBoundaryDraft,
     formatParameterChangePreview,
     formatParameterDraft,
@@ -34,6 +36,7 @@ import {
     formatParameterScalar,
     formatSweepPlanPreview,
     groupDeclaredParameters,
+    isPreviousSweepResults,
     parameterDraftFromLogSlider,
     parameterSliderBounds,
     parameterSliderPosition,
@@ -249,5 +252,63 @@ describe('declared scientific control helpers', () => {
             ok: true,
             values: [5, 7.5, 10]
         });
+    });
+
+    it('states the notebook-wide stop rule in the sweep help copy', () => {
+        expect(SWEEP_PREREQUISITE_COPY).toBe('The parameter must be the first executable cell in its section.');
+        expect(SWEEP_HELP_COPY).toBe(
+            'Editing a cell in any section stops the sweep, even if you undo the edit. Completed pins stay available. The last applied value stays in the notebook.'
+        );
+        expect(`${SWEEP_PREREQUISITE_COPY} ${SWEEP_HELP_COPY}`).toContain('any section');
+        expect(`${SWEEP_PREREQUISITE_COPY} ${SWEEP_HELP_COPY}`).not.toContain('editing section cells stops');
+    });
+
+    it('marks retained sweep results as previous only after configuration edits', () => {
+        const context = {
+            parameterKey: 'param-cell:thickness',
+            parameterName: 'thickness',
+            parameterLabel: 'Thickness',
+            unit: 'cm',
+            valuesText: '25, 30'
+        };
+        expect(
+            isPreviousSweepResults({
+                resultCount: 2,
+                resultsContext: context,
+                parameterKey: 'param-cell:thickness',
+                valuesText: '25, 30'
+            })
+        ).toBe(false);
+        expect(
+            isPreviousSweepResults({
+                resultCount: 2,
+                resultsContext: context,
+                parameterKey: 'param-cell:thickness',
+                valuesText: '30, 35'
+            })
+        ).toBe(true);
+        expect(
+            isPreviousSweepResults({
+                resultCount: 2,
+                resultsContext: context,
+                parameterKey: 'other-cell:thickness',
+                valuesText: '25, 30'
+            })
+        ).toBe(true);
+        expect(
+            isPreviousSweepResults({
+                resultCount: 0,
+                resultsContext: context,
+                parameterKey: 'param-cell:thickness',
+                valuesText: '30, 35'
+            })
+        ).toBe(false);
+        expect(
+            isPreviousSweepResults({
+                resultCount: 1,
+                parameterKey: 'param-cell:thickness',
+                valuesText: '30, 35'
+            })
+        ).toBe(false);
     });
 });

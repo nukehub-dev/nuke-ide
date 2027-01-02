@@ -61,6 +61,7 @@ export interface VisualizerBackendService {
   // Headless time series (shared `{ sourceFile, nSteps, arrays, steps }` shape)
   getExodusSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<ExodusSeries>;
   getFieldSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<FieldSeries>;
+  loadWout(filePath: string): Promise<WoutSnapshot>;
 
   // Environment
   checkEnvironment(config?: PythonConfig): Promise<EnvironmentInfo>;
@@ -88,11 +89,20 @@ export interface VisualizerClient {
 
 ### Key Types
 
-| Type                | Description                                                  |
-| ------------------- | ------------------------------------------------------------ |
-| `ScreenshotOptions` | Format, resolution, transparent background                   |
-| `PlotlyFigure`      | Generic figure for PlotlyService                             |
-| `FieldSeries`       | Shared per-step decimated series payload for Exodus and XDMF |
+| Type                | Description                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `ScreenshotOptions` | Format, resolution, transparent background                                                               |
+| `PlotlyFigure`      | Generic figure for PlotlyService                                                                         |
+| `FieldSeries`       | Shared per-step decimated series payload for Exodus and XDMF                                             |
+| `WoutSnapshot`      | Bounded v1 symmetric VMEC equilibrium snapshot + derivative VTP path (see `src/common/wout-protocol.ts`) |
+
+`loadWout(filePath)` calls `python server.py base.wout --file <path>` with separate arguments and dedicated
+`WOUT_REQUIREMENTS` (required `netCDF4`, `numpy`, `vtk`; no SciPy/OpenMC/CAD requirement), 120 s timeout and
+bounded output buffer. The Node side validates the absolute path and regular source (≤128 MiB), rechecks source
+dev/ino/size/mtime after conversion, parses exactly one JSON object with the strict v1 decoder (≤4 MiB), and
+validates the backend-owned derivative `wout_<64hex>.vtp` inside `<tmp>/nuke-visualizer/wout/` as a non-symlink
+regular file (≤32 MiB). Failures surface one bounded error; the generic `runBaseCommand` allowlist is unchanged
+and never exposes `base.wout`.
 
 ---
 

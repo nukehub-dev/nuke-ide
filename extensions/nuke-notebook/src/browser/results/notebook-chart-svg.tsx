@@ -69,10 +69,17 @@ export interface NotebookChartSvgProps {
     readonly initialWidth?: number;
     /** Omit the in-SVG title when the host card already shows it in a header. */
     readonly hideTitle?: boolean;
+    /** Omit the legend when a single-series comparison heading already names the metric. */
+    readonly hideLegend?: boolean;
+    /** Explicit title-band label for exported figures (for example the applied comparison pair). */
+    readonly exportTitle?: string;
     /** Tighter margins for embedded cards; default dock geometry stays unchanged. */
     readonly compact?: boolean;
     readonly onNotice?: (message: string, kind: 'info' | 'warning') => void;
 }
+
+/** Extra clip-bound padding so edge point markers stay fully visible. */
+const MARKER_CLIP_PADDING = 8;
 
 function seriesClass(index: number): string {
     return `nuke-notebook-chart-series nuke-notebook-chart-series-${index % 6}`;
@@ -138,7 +145,7 @@ function traceSegments(
 
 /** Pure local SVG renderer for parsed scatter, line, bar and bounded heatmap charts. */
 export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactElement {
-    const { chart, height = 260, initialWidth = 560, hideTitle = false, compact = false, onNotice } = props;
+    const { chart, height = 260, initialWidth = 560, hideTitle = false, hideLegend = false, compact = false, onNotice } = props;
     const view = React.useMemo(() => buildChartViewData(chart), [chart]);
     const samples = React.useMemo(() => collectChartSamples(view), [view]);
     const [width, setWidth] = React.useState(initialWidth);
@@ -461,9 +468,10 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
         }));
         void exportChartSvgAsPng(svg, {
             title: chart.title,
+            ...(props.exportTitle ? { exportLabel: props.exportTitle } : {}),
             width: chartWidth,
             height,
-            includeTitle: hideTitle,
+            includeTitle: hideTitle || props.exportTitle !== undefined,
             ...(legend.length > 0 ? { legend } : {})
         }).then((result) => {
             if (result.ok) {
@@ -751,7 +759,12 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
                 >
                     <defs>
                         <clipPath id={clipId}>
-                            <rect x={left} y={top} width={plotWidth} height={plotHeight} />
+                            <rect
+                                x={left - MARKER_CLIP_PADDING}
+                                y={top - MARKER_CLIP_PADDING}
+                                width={plotWidth + MARKER_CLIP_PADDING * 2}
+                                height={plotHeight + MARKER_CLIP_PADDING * 2}
+                            />
                         </clipPath>
                     </defs>
                     {hasHeatmapOnly && view.heatmap && heatLegend ? (
@@ -966,7 +979,7 @@ export function NotebookChartSvg(props: NotebookChartSvgProps): React.ReactEleme
                 {view.summary}
                 {sampledTotal > 0 ? ` · ${sampledTotal} parsed samples` : ''}
             </figcaption>
-            {view.traces.length > 0 && (
+            {!hideLegend && view.traces.length > 0 && (
                 <ul className="nuke-notebook-chart-legend" aria-label="Chart legend">
                     {view.traces.map((trace) => (
                         <li key={`legend-${trace.traceIndex}`} className="nuke-notebook-chart-legend-item">

@@ -138,6 +138,11 @@ function pin(overrides: Partial<PinnedResult> = {}): PinnedResult {
         label: overrides.label ?? 'Cell 5 (plot) · Run 2 · application/vnd.plotly.v1+json',
         pinnedAt: overrides.pinnedAt ?? Date.UTC(2026, 11, 23, 10, 30),
         source: overrides.source ?? { documentKey: 'doc-key', cellHandle: 5, cellId: 'plot', outputId: 'out-1' },
+        ...('sourceCellLabel' in overrides
+            ? overrides.sourceCellLabel
+                ? { sourceCellLabel: overrides.sourceCellLabel }
+                : {}
+            : { sourceCellLabel: 'Cell 5 (plot)' }),
         outputId: overrides.outputId ?? 'out-1',
         mime: overrides.mime ?? 'application/vnd.plotly.v1+json',
         data: overrides.data ?? { items: [] },
@@ -748,6 +753,62 @@ describe('pins and comparison selection', () => {
         expect(formatPinTimestamp(Number.NaN)).toBe('unknown time');
     });
 
+    it('uses the captured user-facing source cell label and never substitutes the internal handle', () => {
+        const sweepPin = pin({
+            label: 'Sweep thickness = 30 cm · Cell 3 (exec-cell)',
+            source: { documentKey: 'doc-key', cellHandle: 2, cellId: 'exec-cell', outputId: 'out-30' },
+            sourceCellLabel: 'Cell 3 (exec-cell)',
+            runLabel: 'Run 8',
+            targetDisplayName: 'nuke'
+        });
+        const view = buildInspectorPinView({ pin: sweepPin, projection });
+        expect(view.title).toContain('Cell 3 (exec-cell)');
+        expect(view.scopeLabel).toBe('Cell 3 (exec-cell) · Run 8 · nuke');
+        expect(view.scopeLabel).not.toContain('Cell 2');
+
+        const legacy = pin({
+            source: { documentKey: 'doc-key', cellHandle: 91, outputId: 'legacy-out' },
+            sourceCellLabel: undefined,
+            runLabel: 'Run 4',
+            targetDisplayName: 'nuke'
+        });
+        const legacyView = buildInspectorPinView({ pin: legacy, projection });
+        expect(legacyView.scopeLabel).toBe('Run 4 · nuke');
+        expect(legacyView.scopeLabel).not.toContain('91');
+        expect(legacyView.scopeLabel).not.toMatch(/\bCell\b/);
+    });
+
+    it('appends the run to pin compare choices once so repeated values stay distinguishable', () => {
+        const first = pin({
+            pinId: 'pin-30-run-4',
+            label: 'Sweep thickness = 30 cm · Cell 3 (exec-cell)',
+            source: { documentKey: 'doc-key', cellHandle: 2, cellId: 'exec-cell', outputId: 'out-a' },
+            sourceCellLabel: 'Cell 3 (exec-cell)',
+            runLabel: 'Run 4',
+            outputId: 'out-a'
+        });
+        const repeated = pin({
+            pinId: 'pin-30-run-8',
+            label: 'Sweep thickness = 30 cm · Cell 3 (exec-cell)',
+            source: { documentKey: 'doc-key', cellHandle: 2, cellId: 'exec-cell', outputId: 'out-b' },
+            sourceCellLabel: 'Cell 3 (exec-cell)',
+            runLabel: 'Run 8',
+            outputId: 'out-b'
+        });
+        const withRunAlready = pin({
+            pinId: 'pin-generic',
+            label: 'Cell 5 (plot) · Run 2',
+            runLabel: 'Run 2'
+        });
+        const choices = buildCompareChoices({ pins: [first, repeated, withRunAlready], outputs: [] });
+        expect(choices.map((choice) => choice.label)).toEqual([
+            'Sweep thickness = 30 cm · Cell 3 (exec-cell) · Run 4',
+            'Sweep thickness = 30 cm · Cell 3 (exec-cell) · Run 8',
+            'Cell 5 (plot) · Run 2'
+        ]);
+        expect(new Set(choices.map((choice) => choice.label)).size).toBe(3);
+    });
+
     it('lists pin and current-output choices and validates two distinct refs', () => {
         const outputs = [
             outputRecord({ cellHandle: 5, outputId: 'out-1', cellLabel: 'Cell 5 (plot)', projection }),
@@ -774,6 +835,12 @@ describe('pins and comparison selection', () => {
         expect(valid.ok).toBe(true);
         expect(valid.baseline?.ref).toEqual({ kind: 'pin', pinId: 'pin-a' });
         const latestRef: ResultItemRef = valid.latest?.ref as ResultItemRef;
-        expect(latestRef).toEqual({ kind: 'output', documentKey: 'doc-key', cellHandle: 7, outputId: 'out-2' });
+        expect(latestRef).toEqual({
+            kind: 'output',
+            documentKey: 'doc-key',
+            cellHandle: 7,
+            outputId: 'out-2',
+            identity: { documentKey: 'doc-key', cellHandle: 7, outputId: 'out-2' }
+        });
     });
 });

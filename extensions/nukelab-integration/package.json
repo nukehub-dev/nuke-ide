@@ -22,10 +22,10 @@
     "src"
   ],
   "dependencies": {
-    "@theia/core": "1.78.0"
+    "@theia/core": "1.78.1"
   },
   "devDependencies": {
-    "rimraf": "^6.1.5",
+    "rimraf": "^6.1.7",
     "typescript": "~7.1.2"
   },
   "scripts": {

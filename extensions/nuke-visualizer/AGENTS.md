@@ -64,9 +64,11 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   copies that window as CSV; cell integrals use grid volume / triangle area from `viewer-core/dataset-inspector.ts`.
   DAGMC aggregates blocks through `dagmc-dataset.ts` (counts/bounds/arrays merged, tables cross block boundaries).
 - Screenshots use `viewer-core/canvas-screenshot.ts` (`captureRendererScreenshot`, formats/scales/transparency) and the
-  props-only `viewer-export-menu.tsx`; keep the one-click PNG path and never resize the canvas CSS permanently. The
-  same menu's Dataset CSV/VTK actions call `VisualizerBackendService.runBaseCommand('base.export', …)` and download the
-  returned temp file; both require `vtk` in the active environment.
+  props-only `viewer-export-menu.tsx`; keep the one-click PNG path, accurate image-only vs dataset trigger labels, and
+  never resize the canvas CSS permanently. Dataset CSV/VTK calls `base.export --stage` in a private owned temp dir,
+  downloads and deletes only its returned artifact (never sibling files); both require `vtk`. Mesh Quality chooses a
+  unique `.quality[-N]` path, never overwrites, and opens through `OpenerService`. Action gates live in
+  `computeViewerActionCapabilities`; image-only/array-less viewers omit unsupported actions.
 - Visualizer AI capabilities live in `src/browser/capabilities/visualizer-capabilities.ts`; previews capture the
   real DAGMC viewport, never the window; see `docs/dev/ai-capabilities.md`.
 - Visualizer UI context lives in `src/browser/services/visualizer-ui-context-service.ts`: bounded dataset/tab/path, selection (20),
@@ -93,8 +95,9 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   only (no per-bin RPC). See `docs/dev/ai-capabilities.md`.
 - Color legend title/vertical-label settings are native-viewer fields (`scalarBarTitle`/`scalarBarVertical`); keep the
   legend as the single source of truth and do not duplicate the title in the viewer header.
-- Mesh quality (`viewer-quality-menu.tsx`) runs `base.mesh-quality` through `runBaseCommand`, then opens the returned
-  `.vtp`/`.vtu` via `WorkspaceService.open`; keep the metric list closed and surface/tet-mesh-only.
+- Mesh quality (`viewer-quality-menu.tsx`) runs `base.mesh-quality` through `runBaseCommand` into the next unique
+  `.quality[-N].<ext>` path without overwriting existing files, then opens the result via `OpenerService`; keep the
+  metric list closed and surface/tet-mesh-only.
 - Statistical plots use `viewer-core/statistics.ts` + `statistics-panel.tsx` (Plotly, 2D hist/scatter/box/parallel); the
   host supplies scalar arrays, the panel owns tab/bin state only.
 - Plotly charts go through `plotly/plotly-component.tsx` + `plotly-theme.ts`; never hardcode `plotly_dark`/`theme="dark"`.
@@ -167,6 +170,23 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   written times and compare cell-order identities when supplied by the source. See `docs/dev/output-viewers.md`.
 - `browser/notebook/notebook-scene-provider.ts` mounts disposable inline Three.js scenes through Core, without file or kernel access.
   Preserve optional sRGB part colors, scalar color-by, camera presets and screenshots. See `docs/dev/output-viewers.md`.
+- Symmetric VMEC `wout*.nc` files use `base.wout`, typed `loadWout`, validated private VTPs and guarded source reloads.
+  Keep diagnostics visible, angle changes local, R–Z axes equally scaled and profiles linked by full-grid row.
+  Rebuild the closed marker under `dataGroup` via `onDataGroupRebuilt`; keep image capture/reload/settings and omit
+  dataset export, mesh quality, Find Data, Probe and Dataset Inspector (display-only derived surface).
+- Reserve space for the 3D scene above stacked controls and identify the displayed surface. Size the exported cut
+  from the panel width while preserving the equal-axis transform. See `docs/dev/output-viewers.md`.
+- VMEC playback is a pure monotonic-clock controller (`wout-playback.ts`): one rAF per editor, paused default,
+  6 s per period at 1×, 0.5×/1×/2×, Loop hold, speed rebasing, lifecycle/motion pauses and state-change announcements.
+  Never add conversions, field requests or autoplay during playback. See `docs/dev/output-viewers.md`.
+- VMEC field surfaces use `base.wout-field`/typed `loadWoutField` with digest/basename binding, host rehash,
+  canonical Nyquist modes, half-grid interpolation and bounded 72×120×3 ≤1 MiB responses. Field loader caching/stale
+  guards and interior-surface geometry/legend live in `wout-field-view.ts`/`wout-field-surface.ts`; never paint the
+  boundary VTP, keep geometry usable on failure, and restore/dispose materials and camera on Boundary. See dev docs.
+- VMEC **Export equilibrium figure** uses pure `wout-figure.ts` for the guarded 2400×1600+ composite PNG
+  (3D panel, equal-scale cut, profiles, warnings/field metadata, wrapped attribution, pixel budget). Pause/stay
+  paused, capture the painted revision, verify identity around every await and restore renderer state in `finally`.
+  Keep Screenshot 3D-only and other viewers unchanged. See `docs/dev/output-viewers.md`.
 - Generic probe (`viewer-core/probe-model.ts`, `widgets/probe-dialog.tsx`, `base.probe`) maps raycast hits by
   triangle/segment/voxel indices; keep point sampling client-side and line profiles file-backed, and never
   map derived overlay geometry (edges, caps, glyphs, selection) onto dataset tuples. Point samples render as
@@ -189,9 +209,9 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   limits/decimation server-side); see `docs/dev/output-viewers.md`.
 - 3D navigation is `viewer-core/orbit-controls.ts` OrbitControls only (`ORBIT_DAMPING_FACTOR`,
   `fitBounds`/`setViewDirection`/`zoomBy`; `setEnabled` suspends orbit during slice-plane drags) — never hand-roll orbit math.
-  Fit distance is aspect-aware below aspect 1 (legacy distance preserved at aspect ≥ 1); a container resize re-fits
-  only while the camera still sits at the last fitted pose — navigation, snaps, linked drives, and saved-view
-  restores clear that eligibility until the next explicit fit.
+  Fit uses projected bounding-box corners with a margin and measured bottom-toolbar inset (`fitDistanceForBounds`;
+  grid/voxel cell extents included); a container resize re-fits only while the camera still sits at the last fitted
+  pose — navigation, snaps, linked drives, and saved-view restores clear that eligibility until the next explicit fit.
 - Side panels bind one active viewer each: Viewer Settings (`ViewerSettingsHost`), DAGMC Outline (`DagmcOutlineHost`),
   CSG Outline (`CsgOutlineHost`), Dataset Inspector (`ViewerDatasetHost`) under `src/browser/<panel>/`. Settings rows
   reserve a nowrap 82 px label column with plain-integer section badges; DAGMC Outline mirrors Model Outline

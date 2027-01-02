@@ -53,15 +53,17 @@ export interface PlotlyComponentProps {
  * non-color option (type, ranges, domains, titles, tick settings, ...) is
  * preserved; only the primary-axis colors are theme-owned.
  */
-function themedAxis(caller: Partial<Plotly.Axis> | undefined, colors: PlotlyThemeColors): Partial<Plotly.Axis> {
-    const merged: Partial<Plotly.Axis> = {
+type PlotlyTitle = NonNullable<Plotly.Layout['title']>;
+
+function themedAxis(caller: Partial<Plotly.LayoutAxis> | undefined, colors: PlotlyThemeColors): Partial<Plotly.LayoutAxis> {
+    const merged: Partial<Plotly.LayoutAxis> = {
         type: 'linear',
         exponentformat: 'e',
         showgrid: true,
         ...(caller ?? {})
     };
-    const callerTitle = merged.title as Partial<Plotly.DataTitle> | string | undefined;
-    const title: Partial<Plotly.DataTitle> = typeof callerTitle === 'string' ? { text: callerTitle } : { ...(callerTitle ?? {}) };
+    const callerTitle = merged.title as Partial<PlotlyTitle> | string | undefined;
+    const title: Partial<PlotlyTitle> = typeof callerTitle === 'string' ? { text: callerTitle } : { ...(callerTitle ?? {}) };
     return {
         ...merged,
         color: colors.panelBorder,

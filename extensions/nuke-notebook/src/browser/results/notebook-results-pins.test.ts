@@ -92,6 +92,28 @@ describe('ResultPinStore', () => {
         expect(huge).toMatchObject({ ok: false, reason: 'capacity' });
     });
 
+    it('keeps the optional user-facing source cell label separate from the frozen source identity', () => {
+        const store = new ResultPinStore();
+        const result = store.pin(
+            pin('p1', {
+                sourceCellLabel: 'Cell 3 (exec-cell)',
+                source: { documentKey: 'doc', cellHandle: 2, cellId: 'exec-cell', outputId: 'out-1' }
+            })
+        );
+        expect(result.ok).toBe(true);
+        if (!result.ok) {
+            return;
+        }
+        expect(result.pin.sourceCellLabel).toBe('Cell 3 (exec-cell)');
+        expect(result.pin.source).toEqual({ documentKey: 'doc', cellHandle: 2, cellId: 'exec-cell', outputId: 'out-1' });
+        expect(Object.isFrozen(result.pin)).toBe(true);
+
+        expect(store.detachSource('doc')).toBe(1);
+        expect(store.get('p1')?.detached).toBe(true);
+        expect(store.get('p1')?.sourceCellLabel).toBe('Cell 3 (exec-cell)');
+        expect(store.get('p1')?.source.cellHandle).toBe(2);
+    });
+
     it('marks pins detached when their source cell or document is removed', () => {
         const store = new ResultPinStore();
         store.pin(pin('p1'));

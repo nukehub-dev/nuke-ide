@@ -87,6 +87,102 @@ export function buildViewerExportOptions(format: ScreenshotFormat, scale: Screen
     };
 }
 
+/** Minimal named-array shape used to decide whether probe/find-data actions are useful. */
+export interface ViewerArraySummary {
+    readonly name?: unknown;
+    readonly components?: unknown;
+    readonly values?: unknown;
+}
+
+/** Capability gates for host-supplied native viewer actions. */
+export interface ViewerActionCapabilities {
+    readonly datasetExport: boolean;
+    readonly meshQuality: boolean;
+    readonly findData: boolean;
+    readonly probe: boolean;
+    readonly datasetInspector: boolean;
+}
+
+/** Count named, non-empty numeric-array-like entries across point and cell data. */
+export function countUsableViewerArrays(
+    model:
+        | {
+              readonly pointArrays?: readonly ViewerArraySummary[];
+              readonly cellArrays?: readonly ViewerArraySummary[];
+          }
+        | undefined
+): number {
+    if (!model) {
+        return 0;
+    }
+    let count = 0;
+    for (const list of [model.pointArrays, model.cellArrays]) {
+        if (!Array.isArray(list)) {
+            continue;
+        }
+        for (const array of list) {
+            if (!array || typeof array.name !== 'string' || array.name.trim().length === 0) {
+                continue;
+            }
+            if (typeof array.components !== 'number' || !(array.components > 0)) {
+                continue;
+            }
+            const values = array.values as { readonly length?: unknown } | null | undefined;
+            if (!values || typeof values.length !== 'number' || values.length <= 0) {
+                continue;
+            }
+            count += 1;
+        }
+    }
+    return count;
+}
+
+/**
+ * Decide which inherited viewer actions are valid for the loaded representation.
+ * File-backed dataset commands are offered only for real dataset sources, and
+ * array/mesh inspection actions only when usable arrays exist.
+ */
+export function computeViewerActionCapabilities(options: {
+    readonly hasModel: boolean;
+    readonly hasFileUri: boolean;
+    readonly fileBackedDataset: boolean;
+    readonly usableArrayCount: number;
+}): ViewerActionCapabilities {
+    const hasFileDataset = options.hasModel && options.hasFileUri && options.fileBackedDataset;
+    const hasArrays = options.hasModel && Number.isFinite(options.usableArrayCount) && options.usableArrayCount > 0;
+    return {
+        datasetExport: hasFileDataset,
+        meshQuality: hasFileDataset,
+        findData: hasArrays,
+        probe: hasArrays,
+        datasetInspector: hasArrays
+    };
+}
+
+export interface ViewerExportMenuCopy {
+    readonly triggerLabel: string;
+    readonly triggerTooltip: string;
+    readonly dialogLabel: string;
+    readonly dialogTitle: string;
+}
+
+/** Accurate trigger/tooltip/dialog labels for image-only vs screenshot+dataset menus. */
+export function viewerExportMenuCopy(hasDatasetActions: boolean): ViewerExportMenuCopy {
+    return hasDatasetActions
+        ? {
+              triggerLabel: 'Export screenshot or dataset',
+              triggerTooltip: 'Export screenshot or dataset',
+              dialogLabel: 'Export screenshot or dataset',
+              dialogTitle: 'Screenshot'
+          }
+        : {
+              triggerLabel: 'Export screenshot options',
+              triggerTooltip: 'Export screenshot options',
+              dialogLabel: 'Screenshot export options',
+              dialogTitle: 'Screenshot'
+          };
+}
+
 export interface ViewerExportMenuProps {
     readonly disabled?: boolean;
     /** Popover side of the trigger: `above` for bottom-bar hosts (default), `below` for header hosts. */
@@ -98,6 +194,20 @@ export interface ViewerExportMenuProps {
     /** Export the dataset itself through `base.export` (CSV or VTK). */
     readonly onExportData?: (format: 'csv' | 'vtk') => void;
 }
+
+/** Opt-in extra popover action supplied by a specialized viewer through context. */
+export interface ViewerExportMenuExtraAction {
+    readonly id: string;
+    readonly label: string;
+    readonly busyLabel?: string;
+    readonly className?: string;
+    readonly busy?: boolean;
+    readonly disabled?: boolean;
+    readonly onSelect: () => void;
+}
+
+/** Default empty context keeps the generic viewer export menu byte-for-byte unchanged. */
+export const ViewerExportMenuExtraActionsContext = React.createContext<readonly ViewerExportMenuExtraAction[]>([]);
 
 export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
     disabled = false,
@@ -111,6 +221,9 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
     const [scale, setScale] = React.useState<ScreenshotScale>(1);
     const [transparent, setTransparent] = React.useState(false);
     const rootRef = React.useRef<HTMLDivElement>(null);
+    const triggerRef = React.useRef<HTMLButtonElement>(null);
+    const copy = viewerExportMenuCopy(onExportData !== undefined);
+    const extraActions = React.useContext(ViewerExportMenuExtraActionsContext);
 
     React.useEffect(() => {
         if (disabled) {
@@ -137,13 +250,16 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 setOpen(false);
+                triggerRef.current?.focus();
             }
         };
         document.addEventListener('mousedown', handlePointerDown);
-        document.addEventListener('keydown', handleKeyDown);
+        // Capture phase so the viewer's window-level Escape handling and
+        // Theia keybindings cannot swallow dismissal of the open popover.
+        window.addEventListener('keydown', handleKeyDown, true);
         return () => {
             document.removeEventListener('mousedown', handlePointerDown);
-            document.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('keydown', handleKeyDown, true);
         };
     }, [open]);
 
@@ -160,16 +276,18 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
 
     return (
         <div ref={rootRef} className="viewer-export-menu">
-            <Tooltip content="Export screenshot — choose format, scale, and transparency" position="left">
+            <Tooltip content={copy.triggerTooltip} position="left">
                 <button
+                    ref={triggerRef}
+                    type="button"
                     className={`theia-button secondary nuke-viewer-nav-bar-button viewer-export-trigger${open ? ' active' : ''}`}
                     disabled={disabled}
                     onClick={() => setOpen((current) => !current)}
                     aria-haspopup="dialog"
                     aria-expanded={open}
-                    aria-label="Export screenshot options"
+                    aria-label={copy.triggerLabel}
                 >
-                    <span className="codicon codicon-export" />
+                    <span className="codicon codicon-export" aria-hidden="true" />
                 </button>
             </Tooltip>
             {open && (
@@ -177,9 +295,9 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
                     className="viewer-export-popover"
                     style={placement === 'below' ? { bottom: 'auto', top: 'calc(100% + 8px)' } : undefined}
                     role="dialog"
-                    aria-label="Screenshot export options"
+                    aria-label={copy.dialogLabel}
                 >
-                    <div className="viewer-export-title">Screenshot</div>
+                    <div className="viewer-export-title">{copy.dialogTitle}</div>
                     <div className="viewer-export-row">
                         <span className="viewer-export-label">Format</span>
                         <NukeSelect
@@ -214,6 +332,7 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
                     {!transparentAllowed && <div className="viewer-export-hint">Transparency requires PNG or WebP.</div>}
                     <div className="viewer-export-actions">
                         <button
+                            type="button"
                             className="theia-button secondary viewer-export-action viewer-export-copy"
                             disabled={disabled || !onCopy}
                             onClick={() => run(onCopy)}
@@ -221,6 +340,7 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
                             Copy
                         </button>
                         <button
+                            type="button"
                             className="theia-button viewer-export-action viewer-export-export"
                             disabled={disabled}
                             onClick={() => run(onExport)}
@@ -228,12 +348,42 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
                             Export
                         </button>
                     </div>
+                    {extraActions.length > 0 && (
+                        <div className="viewer-export-extra-actions">
+                            <div className="viewer-export-title">Equilibrium</div>
+                            <div className="viewer-export-actions">
+                                {extraActions.map((action) => {
+                                    const actionDisabled = disabled || action.disabled === true || action.busy === true;
+                                    return (
+                                        <button
+                                            key={action.id}
+                                            type="button"
+                                            className={`theia-button secondary viewer-export-action viewer-export-extra-action${action.className ? ` ${action.className}` : ''}`}
+                                            disabled={actionDisabled}
+                                            aria-busy={action.busy === true ? 'true' : undefined}
+                                            onClick={() => {
+                                                if (actionDisabled) {
+                                                    return;
+                                                }
+                                                action.onSelect();
+                                                setOpen(false);
+                                            }}
+                                        >
+                                            {action.busy === true ? (action.busyLabel ?? `${action.label}…`) : action.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
                     {onExportData && (
                         <div className="viewer-export-data">
                             <div className="viewer-export-title">Dataset</div>
                             <div className="viewer-export-actions">
                                 <button
+                                    type="button"
                                     className="theia-button secondary viewer-export-action viewer-export-data-csv"
+                                    aria-label="Export dataset as CSV"
                                     disabled={disabled}
                                     onClick={() => {
                                         onExportData('csv');
@@ -243,7 +393,9 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
                                     CSV
                                 </button>
                                 <button
+                                    type="button"
                                     className="theia-button secondary viewer-export-action viewer-export-data-vtk"
+                                    aria-label="Export dataset as VTK"
                                     disabled={disabled}
                                     onClick={() => {
                                         onExportData('vtk');

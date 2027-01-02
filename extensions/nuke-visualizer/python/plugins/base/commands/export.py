@@ -23,19 +23,28 @@ contract). The pure CSV/format helpers live in ``plugins/base/lib/export.py``.
 
 import json
 import os
+import shutil
 import sys
+import tempfile
 
 import numpy as np
 from nuke_viz.plugin import arg, command
 
 from plugins.base.lib.export import (
     ExportError,
+    claim_new_output,
     default_extension,
+    ensure_output_available,
     export_csv_payload,
     parse_array_spec,
+    remove_owned_output,
     validate_export_format,
     validate_output_extension,
+    write_new_text_file,
 )
+
+#: Prefix for private per-operation staging directories created by ``--stage``.
+_STAGE_DIR_PREFIX = "nuke-visualizer-export-"
 
 #: Input suffixes accepted by the export command (VTK XML + legacy).
 VTK_SUFFIXES = (".vtk", ".vtp", ".vtu", ".vti", ".vtr", ".vts")
@@ -281,10 +290,8 @@ def _coordinates(vtk, numpy_support, dataset, association):
 
 
 def _write_text(path, text):
-    """Write UTF-8 text, creating the parent directory when needed."""
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
+    """Write UTF-8 text to a new output path without overwriting existing files."""
+    write_new_text_file(path, text)
 
 
 def _export_csv(vtk, numpy_support, dataset, output, array_spec, block_id):
@@ -385,8 +392,7 @@ def _keep_only_array(dataset, association, name):
 
 
 def _write_dataset(vtk, dataset, output):
-    """Write the dataset with the writer matching its class and output suffix."""
-    os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
+    """Write the dataset to a new output path without overwriting existing files."""
     suffix = os.path.splitext(output)[1].lower()
     if suffix == ".vtk":
         writer = vtk.vtkGenericDataObjectWriter()
@@ -398,11 +404,16 @@ def _write_dataset(vtk, dataset, output):
                 f"got {dataset.GetClassName()} (use .vtk for a legacy export)"
             )
         writer = getattr(vtk, writer_name)()
-    writer.SetFileName(output)
-    writer.SetInputData(dataset)
-    writer.Write()
-    if not os.path.isfile(output):
-        raise ExportError(f"Failed to write output VTK file: {output}")
+    claim_new_output(output)
+    try:
+        writer.SetFileName(output)
+        writer.SetInputData(dataset)
+        writer.Write()
+        if not os.path.isfile(output) or os.path.getsize(output) <= 0:
+            raise ExportError(f"Failed to write output VTK file: {output}")
+    except Exception:
+        remove_owned_output(output)
+        raise
 
 
 def _export_vtk(vtk, numpy_support, dataset, output, array_spec, block_id):
@@ -473,40 +484,60 @@ def _export_gltf(vtk, numpy_support, dataset, output, block_id):
     if triangulated is None or int(triangulated.GetNumberOfPolys()) == 0:
         raise ExportError("dataset has no surface polygons to export as glTF")
 
-    if kind == "exporter":
-        exporter = writer_class()
-        exporter.SetFileName(output)
-        exporter.SetInputData(triangulated)
-        exporter.Write()
-    else:
-        normals = vtk.vtkPolyDataNormals()
-        normals.SetInputData(triangulated)
-        normals.ComputePointNormalsOn()
-        normals.SplittingOff()
-        normals.Update()
-        shaded = normals.GetOutput()
-        if shaded is not None:
-            triangulated = shaded
-        # vtkGLTFWriter walks a multiblock of buildings, each a multiblock of
-        # polydata pieces; a flat multiblock dereferences a null building.
-        piece = vtk.vtkMultiBlockDataSet()
-        piece.SetNumberOfBlocks(1)
-        piece.SetBlock(0, triangulated)
-        blocks = vtk.vtkMultiBlockDataSet()
-        blocks.SetNumberOfBlocks(1)
-        blocks.SetBlock(0, piece)
-        writer = writer_class()
-        writer.SetFileName(output)
-        writer.SetInputData(blocks)
-        if hasattr(writer, "SetInlineData"):
-            writer.SetInlineData(True)
-        if hasattr(writer, "SetSaveNormal"):
-            writer.SetSaveNormal(True)
-        writer.Write()
+    claim_new_output(output)
+    try:
+        if kind == "exporter":
+            exporter = writer_class()
+            exporter.SetFileName(output)
+            exporter.SetInputData(triangulated)
+            exporter.Write()
+        else:
+            normals = vtk.vtkPolyDataNormals()
+            normals.SetInputData(triangulated)
+            normals.ComputePointNormalsOn()
+            normals.SplittingOff()
+            normals.Update()
+            shaded = normals.GetOutput()
+            if shaded is not None:
+                triangulated = shaded
+            # vtkGLTFWriter walks a multiblock of buildings, each a multiblock of
+            # polydata pieces; a flat multiblock dereferences a null building.
+            piece = vtk.vtkMultiBlockDataSet()
+            piece.SetNumberOfBlocks(1)
+            piece.SetBlock(0, triangulated)
+            blocks = vtk.vtkMultiBlockDataSet()
+            blocks.SetNumberOfBlocks(1)
+            blocks.SetBlock(0, piece)
+            writer = writer_class()
+            writer.SetFileName(output)
+            writer.SetInputData(blocks)
+            if hasattr(writer, "SetInlineData"):
+                writer.SetInlineData(True)
+            if hasattr(writer, "SetSaveNormal"):
+                writer.SetSaveNormal(True)
+            writer.Write()
 
-    if not os.path.isfile(output):
-        raise ExportError(f"Failed to write glTF output: {output}")
+        if not os.path.isfile(output) or os.path.getsize(output) <= 0:
+            raise ExportError(f"Failed to write glTF output: {output}")
+    except Exception:
+        remove_owned_output(output)
+        raise
     return {"path": os.path.abspath(output), "format": "gltf"}
+
+
+def _staged_filename(path, format_name, input_path):
+    """Validate the basename used inside a private staging directory."""
+    if not isinstance(path, str) or not path.strip():
+        raise ExportError("--output must be a non-empty path")
+    if (
+        path in (".", "..")
+        or "/" in path
+        or "\\" in path
+        or "\x00" in path
+        or path != os.path.basename(path)
+    ):
+        raise ExportError("--stage requires --output to be a filename without directory components")
+    return _resolve_output_path(path, format_name, input_path)
 
 
 @command("base.export", help="Export a VTK dataset as CSV, VTK, or glTF")
@@ -515,24 +546,43 @@ def _export_gltf(vtk, numpy_support, dataset, output, block_id):
 @arg("--format", default="csv", help="Export format: csv, vtk, or gltf (default: csv)")
 @arg("--array", help="Array spec: cell:<name> or point:<name>")
 @arg("--block", type=int, help="Restrict export to one block/volume id")
+@arg(
+    "--stage",
+    action="store_true",
+    help="Write to a new private temporary directory and return its path",
+)
 def cmd_export(args):
     """Export a VTK dataset and print one JSON result on stdout."""
+    stage_dir = None
     try:
         format_name = validate_export_format(args.format)
-        output = _resolve_output_path(args.output, format_name, args.file)
         array_spec = parse_array_spec(args.array) if args.array else None
         if format_name == "gltf" and array_spec is not None:
             raise ExportError(
                 "--array is not supported for glTF export (glTF stores geometry only)"
             )
+        staged_name = None
+        if args.stage:
+            staged_name = _staged_filename(args.output, format_name, args.file)
+        else:
+            output = _resolve_output_path(args.output, format_name, args.file)
+            ensure_output_available(output)
         vtk, numpy_support, dataset = _read_dataset(args.file)
+        if args.stage:
+            stage_dir = tempfile.mkdtemp(prefix=_STAGE_DIR_PREFIX)
+            output = os.path.join(stage_dir, staged_name)
+            ensure_output_available(output)
         if format_name == "csv":
             result = _export_csv(vtk, numpy_support, dataset, output, array_spec, args.block)
         elif format_name == "vtk":
             result = _export_vtk(vtk, numpy_support, dataset, output, array_spec, args.block)
         else:
             result = _export_gltf(vtk, numpy_support, dataset, output, args.block)
+        if stage_dir is not None:
+            result["stagingDir"] = stage_dir
     except Exception as exc:
+        if stage_dir is not None:
+            shutil.rmtree(stage_dir, ignore_errors=True)
         return _error_json(exc)
     print(json.dumps(result))
     return 0

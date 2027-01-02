@@ -1374,6 +1374,7 @@ export class WorkbenchNotebookMainToolbarRenderer extends NotebookMainToolbarRen
                     executionStateService={this.executionStateService}
                     notebookService={this.notebookService}
                     messageService={this.messageService}
+                    {...(this.workbenchContext ? { parameterSweep: this.workbenchContext.parameterSweep } : {})}
                 />
             </>
         );

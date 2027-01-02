@@ -11,9 +11,17 @@ import { NUKE_NOTEBOOK_METADATA_NAMESPACE } from '../../../common/notebook-file-
 import { NotebookDocumentIdentityTracker, type NotebookModelIdentityLike } from '../../notebook-document-identity';
 import type { NotebookExecutionOutcome } from '../../notebook-session-service';
 import type { NotebookOutputRecord } from '../../results/notebook-results-service';
-import { NotebookParameterSweepController } from './notebook-workbench-parameter-sweep';
+import {
+    NotebookParameterSweepController,
+    captureSweepSectionSnapshot,
+    sweepSectionIntegrityIssue,
+    type SweepRevisionProviders
+} from './notebook-workbench-parameter-sweep';
 
 const PARAMETER_SOURCE = 'thickness = 20\n';
+const DURING_RUN_WARNING =
+    'The notebook changed during this run. An edit in any section stops the sweep. No results were collected or pinned for this run.';
+const BETWEEN_RUNS_WARNING = 'The notebook changed between runs; remaining runs were skipped.';
 
 class FakeCellData {
     handle: number;
@@ -224,6 +232,7 @@ function createController(
         ) => Promise<NotebookExecutionOutcome> | NotebookExecutionOutcome;
         readonly outputs?: NotebookOutputRecord[];
         readonly trusted?: boolean;
+        readonly getModel?: () => ReplacingModel | undefined;
     }
 ) {
     const pinLabels: string[] = [];
@@ -243,13 +252,12 @@ function createController(
     documentIdentity.syncModelSources(identityModel);
     model.onDidChangeContent((events) => documentIdentity.applyModelContentEvents(identityModel, events));
     const controller = new NotebookParameterSweepController({
-        getModel: () => model as unknown as NotebookModel,
+        getModel: () => (options.getModel ? options.getModel() : model) as unknown as NotebookModel | undefined,
         getSessionService: () => service,
         isWorkspaceTrusted: () => options.trusted ?? true,
         getDocumentKey: () => 'doc-key',
-        getDocumentRevision: (currentModel) => documentIdentity.getDocumentRevision(currentModel as unknown as NotebookModelIdentityLike),
-        getCellSourceVersion: (currentModel, handle) =>
-            documentIdentity.getCellSourceVersion(currentModel as unknown as NotebookModelIdentityLike, handle),
+        captureSourceVersions: (currentModel, handles) =>
+            documentIdentity.captureSourceVersions(currentModel as unknown as NotebookModelIdentityLike, handles),
         listOutputs: () => outputs,
         pinOutput: pinOutput as never
     });
@@ -259,6 +267,8 @@ function createController(
         pinOutput,
         pinLabels,
         service,
+        documentIdentity,
+        identityModel,
         getDocumentRevision: () => documentIdentity.getDocumentRevision(identityModel),
         getCellSourceVersion: (handle: number) => documentIdentity.getCellSourceVersion(identityModel, handle)
     };
@@ -408,6 +418,22 @@ describe('NotebookParameterSweepController', () => {
         const running = controller.startSweep('param-cell:thickness');
         await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
         expect(controller.state.running).toBe(true);
+        expect(controller.state).toMatchObject({
+            parameterKey: 'param-cell:thickness',
+            parameterLabel: 'Thickness',
+            parameterName: 'thickness',
+            unit: 'cm',
+            totalRuns: 2,
+            currentRun: 1,
+            currentValue: '25'
+        });
+        expect(controller.state.resultsContext).toMatchObject({
+            parameterKey: 'param-cell:thickness',
+            parameterName: 'thickness',
+            parameterLabel: 'Thickness',
+            unit: 'cm',
+            valuesText: '25, 30'
+        });
         // A remounted inspector sees the same running state/configuration/results.
         expect(controller.state.valuesText).toBe('25, 30');
         expect(controller.state.parameterKey).toBe('param-cell:thickness');
@@ -424,6 +450,16 @@ describe('NotebookParameterSweepController', () => {
         expect(controller.state.feedback?.text).toContain('Sweep stopped after 1 of 2 runs');
         expect(pinOutput).toHaveBeenCalledTimes(1);
         expect(notifications.length).toBeGreaterThan(0);
+
+        // Edited values or a different selected parameter retain completed rows as a previous sweep.
+        controller.setValuesText('30, 35');
+        expect(controller.state.valuesText).toBe('30, 35');
+        expect(controller.state.results).toEqual([{ literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 }]);
+        expect(controller.state.resultsContext?.valuesText).toBe('25, 30');
+        controller.setParameterKey('other:thickness');
+        expect(controller.state.parameterKey).toBe('other:thickness');
+        expect(controller.state.results).toHaveLength(1);
+        expect(controller.state.resultsContext?.parameterKey).toBe('param-cell:thickness');
     });
 
     it('resetForModelChange cancels an in-flight sweep so it cannot pin after the model closes', async () => {
@@ -504,8 +540,12 @@ describe('NotebookParameterSweepController', () => {
         expect(controller.state.feedback?.text).toContain('Sweep complete: 1 run');
     });
 
-    const expectMutationStopsSweep = async (mutate: (currentModel: ReplacingModel, handles: readonly number[]) => void): Promise<void> => {
+    const expectMutationStopsSweep = async (
+        mutate: (currentModel: ReplacingModel, handles: readonly number[]) => void,
+        prepare?: (currentModel: ReplacingModel) => void
+    ): Promise<void> => {
         const { model } = createFixture();
+        prepare?.(model);
         const outputs: NotebookOutputRecord[] = [];
         const { controller, execute, pinOutput } = createController(model, {
             outputs,
@@ -527,9 +567,7 @@ describe('NotebookParameterSweepController', () => {
         expect(execute).toHaveBeenCalledTimes(1);
         expect(pinOutput).not.toHaveBeenCalled();
         expect(controller.state).toMatchObject({ running: false, results: [] });
-        expect(controller.state.feedback).toMatchObject({ warning: true });
-        expect(controller.state.feedback?.text).toContain('The sweep section changed during execution');
-        expect(controller.state.feedback?.text).toContain('outputs were not collected or pinned');
+        expect(controller.state.feedback).toMatchObject({ warning: true, text: DURING_RUN_WARNING });
         expect(controller.state.feedback?.text).not.toContain('Sweep complete');
     };
 
@@ -578,9 +616,7 @@ describe('NotebookParameterSweepController', () => {
         expect(execute).toHaveBeenCalledTimes(1);
         expect(pinOutput).not.toHaveBeenCalled();
         expect(controller.state).toMatchObject({ running: false, results: [] });
-        expect(controller.state.feedback).toMatchObject({ warning: true });
-        expect(controller.state.feedback?.text).toContain('The sweep section changed during execution');
-        expect(controller.state.feedback?.text).toContain('outputs were not collected or pinned');
+        expect(controller.state.feedback).toMatchObject({ warning: true, text: DURING_RUN_WARNING });
         expect(controller.state.feedback?.text).not.toContain('Sweep complete');
     });
 
@@ -644,5 +680,492 @@ describe('NotebookParameterSweepController', () => {
         expect(controller.state.results).toEqual([{ literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 }]);
         const pinnedRecord = pinOutput.mock.calls[0][0] as NotebookOutputRecord;
         expect(pinnedRecord.projection.kind === 'text' ? pinnedRecord.projection.text : '').not.toContain('[Nuke Notebook]');
+    });
+
+    it('uses one synchronization per region read for ten-cell and whole-model sections across sizes', () => {
+        for (const total of [100, 500, 1000]) {
+            for (const sectionSize of [10, total]) {
+                const metadata = createFixture().metadata;
+                const cells: FakeCellData[] = [];
+                for (let index = 0; index < total; index++) {
+                    const handle = 1000 + index;
+                    if (index === 0) {
+                        cells.push(new FakeCellData(handle, { cellKind: 1, language: 'markdown', source: '## Sweep' }));
+                    } else if (sectionSize < total && index === sectionSize) {
+                        cells.push(new FakeCellData(handle, { cellKind: 1, language: 'markdown', source: '## Next' }));
+                    } else if (index === 1) {
+                        cells.push(
+                            new FakeCellData(handle, {
+                                cellKind: 2,
+                                language: 'python',
+                                source: PARAMETER_SOURCE,
+                                metadata: { id: 'param-cell' }
+                            })
+                        );
+                    } else {
+                        cells.push(new FakeCellData(handle, { cellKind: 2, language: 'python', source: `value_${index} = ${index}` }));
+                    }
+                }
+                const bigModel = new ReplacingModel(cells, metadata);
+                const identityModel = bigModel as unknown as NotebookModelIdentityLike;
+                const tracker = new NotebookDocumentIdentityTracker();
+                tracker.syncModelSources(identityModel);
+                const syncCounters = { calls: 0, cellsVisited: 0 };
+                const originalSync = tracker.syncModelSources.bind(tracker);
+                tracker.syncModelSources = (notebook) => {
+                    syncCounters.calls += 1;
+                    syncCounters.cellsVisited += notebook.cells.length;
+                    originalSync(notebook);
+                };
+                let copiedEntries = 0;
+                const provider: SweepRevisionProviders = {
+                    captureSourceVersions: (currentModel, handles) => {
+                        copiedEntries += handles.length;
+                        return tracker.captureSourceVersions(currentModel as unknown as NotebookModelIdentityLike, handles);
+                    }
+                };
+                const documentKey = bigModel.uri.toString();
+                const parameterHandle = bigModel.cells.find((cell) => cell.metadata?.id === 'param-cell')!.handle;
+
+                const snapshot = captureSweepSectionSnapshot(bigModel as unknown as NotebookModel, documentKey, parameterHandle, provider);
+                expect(snapshot, `${total} cells, section ${sectionSize}`).toBeDefined();
+                if (!snapshot) {
+                    continue;
+                }
+                expect(snapshot.cells.length).toBe(sectionSize);
+                expect(sweepSectionIntegrityIssue(bigModel as unknown as NotebookModel, documentKey, snapshot, provider)).toBeUndefined();
+                expect(sweepSectionIntegrityIssue(bigModel as unknown as NotebookModel, documentKey, snapshot, provider)).toBeUndefined();
+                expect(syncCounters.calls).toBe(3);
+                expect(syncCounters.cellsVisited).toBe(3 * total);
+                expect(copiedEntries).toBe(3 * sectionSize);
+            }
+        }
+    });
+
+    it('stops with the notebook-scoped warning when a second section is edited and restored during a run', async () => {
+        const { model } = createFixture();
+        model.cells.push(
+            new FakeCellData(70, { cellKind: 1, language: 'markdown', source: '## Other' }),
+            new FakeCellData(71, { cellKind: 2, language: 'python', source: 'other = 1' })
+        );
+        const secondSectionOriginal = model.cells[4].source;
+        const outputs: NotebookOutputRecord[] = [];
+        const { controller, execute, pinOutput, getDocumentRevision, getCellSourceVersion } = createController(model, {
+            outputs,
+            execute: (handles) => {
+                model.setCellSource(4, 'other = 2');
+                model.setCellSource(4, secondSectionOriginal);
+                outputs.push(outputRecord(handles[handles.length - 1], 'mutated-output'));
+                return {
+                    ok: true,
+                    status: 'ok',
+                    items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                };
+            }
+        });
+        controller.setParameterKey('param-cell:thickness');
+        controller.setValuesText('25, 30');
+        const revisionBefore = getDocumentRevision();
+        const versionBefore = getCellSourceVersion(71);
+
+        await controller.startSweep('param-cell:thickness');
+
+        expect(model.cells[4].source).toBe(secondSectionOriginal);
+        expect(getDocumentRevision()).toBeGreaterThan(revisionBefore);
+        expect(getCellSourceVersion(71)).toBeGreaterThan(versionBefore);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(pinOutput).not.toHaveBeenCalled();
+        expect(controller.state).toMatchObject({ running: false, results: [] });
+        expect(controller.state.feedback).toMatchObject({ warning: true, text: DURING_RUN_WARNING });
+    });
+
+    it('stops before collection for same-source swaps, heading moves, cell conversion and language changes even without revision events', async () => {
+        await expectMutationStopsSweep(
+            (currentModel) => {
+                [currentModel.cells[2], currentModel.cells[3]] = [currentModel.cells[3], currentModel.cells[2]];
+            },
+            (currentModel) => {
+                currentModel.cells.push(
+                    new FakeCellData(60, {
+                        cellKind: 2,
+                        language: 'python',
+                        source: currentModel.cells[2].source
+                    })
+                );
+            }
+        );
+        await expectMutationStopsSweep((currentModel) => {
+            const heading = currentModel.cells.splice(0, 1)[0];
+            currentModel.cells.push(heading);
+        });
+        await expectMutationStopsSweep((currentModel) => {
+            currentModel.cells[2].cellKind = 1;
+            currentModel.cells[2].language = 'markdown';
+            currentModel.cells[2].source = 'not code';
+        });
+        await expectMutationStopsSweep((currentModel) => {
+            currentModel.cells[2].language = 'julia';
+        });
+    });
+
+    it('continues when only outputs, execution counts and cell metadata change during the run', async () => {
+        const { model } = createFixture();
+        const outputs: NotebookOutputRecord[] = [];
+        const executedValues: number[] = [];
+        const { controller, pinOutput } = createController(model, {
+            outputs,
+            execute: (handles) => {
+                const value = parameterValueFromModel(model)!;
+                executedValues.push(value);
+                model.cells[2].outputs = [{ output_type: 'stream', name: 'stdout', text: [`EXECUTED ${value}\n`] }];
+                model.cells[2].metadata = { tags: ['updated'] };
+                model.cells[2].internalMetadata = { executionOrder: value, lastRunSuccess: true };
+                model.emitContentChange([
+                    { kind: NotebookCellsChangeType.Output, index: 2 },
+                    { kind: NotebookCellsChangeType.OutputItem, index: 2 },
+                    { kind: NotebookCellsChangeType.ChangeCellInternalMetadata, index: 2 },
+                    { kind: NotebookCellsChangeType.ChangeCellMetadata, index: 2 }
+                ]);
+                outputs.length = 0;
+                outputs.push(outputRecord(handles[handles.length - 1], `out-${value}`));
+                return {
+                    ok: true,
+                    status: 'ok',
+                    items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                };
+            }
+        });
+        controller.setParameterKey('param-cell:thickness');
+        controller.setValuesText('25, 30');
+
+        await controller.startSweep('param-cell:thickness');
+
+        expect(executedValues).toEqual([25, 30]);
+        expect(pinOutput).toHaveBeenCalledTimes(2);
+        expect(controller.state.results).toEqual([
+            { literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 },
+            { literal: '30', status: 'ok', outputCount: 1, pinnedCount: 1 }
+        ]);
+        expect(controller.state.feedback).toMatchObject({ warning: false });
+        expect(controller.state.feedback?.text).toContain('Sweep complete: 2 runs');
+    });
+
+    it('refuses collection when parameter metadata becomes invalid during a run even when source is unchanged', async () => {
+        const { model } = createFixture();
+        const outputs: NotebookOutputRecord[] = [];
+        const { controller, execute, pinOutput } = createController(model, {
+            outputs,
+            execute: (handles) => {
+                model.metadata = {};
+                outputs.push(outputRecord(handles[handles.length - 1], 'out-25'));
+                return {
+                    ok: true,
+                    status: 'ok',
+                    items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                };
+            }
+        });
+        controller.setParameterKey('param-cell:thickness');
+        controller.setValuesText('25, 30');
+
+        await controller.startSweep('param-cell:thickness');
+
+        expect(model.cells[1].source).toBe('thickness = 25\n');
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(pinOutput).not.toHaveBeenCalled();
+        expect(controller.state).toMatchObject({ running: false, results: [] });
+        expect(controller.state.feedback).toMatchObject({ warning: true });
+        expect(controller.state.feedback?.text).toContain('no longer valid');
+        expect(controller.state.feedback?.text).not.toContain('Sweep complete');
+    });
+
+    it('revalidates the parameter declaration between runs and preserves earlier successful results', async () => {
+        const { model } = createFixture();
+        const outputs: NotebookOutputRecord[] = [];
+        const { controller, execute, pinOutput } = createController(model, {
+            outputs,
+            execute: (handles) => {
+                const value = parameterValueFromModel(model)!;
+                outputs.length = 0;
+                outputs.push(outputRecord(handles[handles.length - 1], `out-${value}`));
+                return {
+                    ok: true,
+                    status: 'ok',
+                    items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                };
+            }
+        });
+        pinOutput.mockImplementationOnce((record) => {
+            model.metadata = {};
+            return { ok: true as const, pin: { ...record, pinId: 'pin-1' } };
+        });
+        controller.setParameterKey('param-cell:thickness');
+        controller.setValuesText('25, 30');
+
+        await controller.startSweep('param-cell:thickness');
+
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(pinOutput).toHaveBeenCalledTimes(1);
+        expect(controller.state.results).toEqual([{ literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 }]);
+        expect(controller.state.feedback).toMatchObject({ warning: true });
+        expect(controller.state.feedback?.text).toContain('no longer valid');
+        expect(controller.state.feedback?.text).toContain('Completed 1 of 2 runs');
+    });
+
+    it('uses shorter wording when the model changes between runs and preserves earlier results', async () => {
+        const { model } = createFixture();
+        const replacement = createFixture().model;
+        let currentModel: ReplacingModel | undefined = model;
+        const outputs: NotebookOutputRecord[] = [];
+        const { controller, execute, pinOutput } = createController(model, {
+            outputs,
+            getModel: () => currentModel,
+            execute: (handles) => {
+                const value = parameterValueFromModel(model)!;
+                outputs.length = 0;
+                outputs.push(outputRecord(handles[handles.length - 1], `out-${value}`));
+                return {
+                    ok: true,
+                    status: 'ok',
+                    items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                };
+            }
+        });
+        pinOutput.mockImplementationOnce((record) => {
+            currentModel = replacement;
+            return { ok: true as const, pin: { ...record, pinId: 'pin-1' } };
+        });
+        controller.setParameterKey('param-cell:thickness');
+        controller.setValuesText('25, 30');
+
+        await controller.startSweep('param-cell:thickness');
+
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(pinOutput).toHaveBeenCalledTimes(1);
+        expect(controller.state.results).toEqual([{ literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 }]);
+        expect(controller.state.feedback).toMatchObject({ warning: true });
+        expect(controller.state.feedback?.text).toContain(BETWEEN_RUNS_WARNING);
+        expect(controller.state.feedback?.text).toContain('Completed 1 of 2 runs');
+        expect(controller.state.feedback?.text).not.toContain(DURING_RUN_WARNING);
+    });
+
+    it('keeps the first successful result and stops after a failed or cancelled second run', async () => {
+        for (const failureStatus of ['failed', 'cancelled'] as const) {
+            const { model } = createFixture();
+            const outputs: NotebookOutputRecord[] = [];
+            const executedValues: number[] = [];
+            const { controller, execute, pinOutput } = createController(model, {
+                outputs,
+                execute: (handles) => {
+                    const value = parameterValueFromModel(model)!;
+                    executedValues.push(value);
+                    const executableHandle = handles[handles.length - 1];
+                    outputs.length = 0;
+                    outputs.push(outputRecord(executableHandle, `out-${value}`));
+                    if (value === 25) {
+                        return {
+                            ok: true,
+                            status: 'ok',
+                            items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                        };
+                    }
+                    return {
+                        ok: false,
+                        status: failureStatus,
+                        items: [
+                            { handle: handles[0], status: 'ok' as const },
+                            {
+                                handle: executableHandle,
+                                status: failureStatus,
+                                ...(failureStatus === 'failed'
+                                    ? {
+                                          error: {
+                                              code: 'unsupported' as const,
+                                              message: 'RuntimeError: second run failed',
+                                              retryable: false,
+                                              terminal: false
+                                          }
+                                      }
+                                    : {})
+                            }
+                        ]
+                    };
+                }
+            });
+            controller.setParameterKey('param-cell:thickness');
+            controller.setValuesText('25, 30, 35');
+
+            await controller.startSweep('param-cell:thickness');
+
+            expect(executedValues).toEqual([25, 30]);
+            expect(execute).toHaveBeenCalledTimes(2);
+            expect(pinOutput).toHaveBeenCalledTimes(1);
+            expect(controller.state.results).toHaveLength(2);
+            expect(controller.state.results[0]).toEqual({ literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 });
+            expect(controller.state.results[1]).toMatchObject({
+                literal: '30',
+                status: failureStatus,
+                outputCount: 0,
+                pinnedCount: 0
+            });
+            expect(controller.state.feedback).toMatchObject({ warning: true });
+            expect(controller.state.feedback?.text).toContain('No outputs were collected or pinned');
+            expect(controller.state.feedback?.text).toContain('Completed 1 of 3 runs');
+        }
+    });
+
+    it('ignores late work after disposal and never pins under a replacement model', async () => {
+        {
+            const { model } = createFixture();
+            let release: (() => void) | undefined;
+            const outputs: NotebookOutputRecord[] = [];
+            const { controller, execute, pinOutput } = createController(model, {
+                outputs,
+                execute: async (handles) => {
+                    await new Promise<void>((resolve) => {
+                        release = resolve;
+                    });
+                    outputs.push(outputRecord(handles[handles.length - 1], 'late-output'));
+                    return {
+                        ok: true,
+                        status: 'ok',
+                        items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                    };
+                }
+            });
+            controller.setParameterKey('param-cell:thickness');
+            controller.setValuesText('25');
+            const running = controller.startSweep('param-cell:thickness');
+            await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+            controller.dispose();
+            release!();
+            await running;
+            expect(pinOutput).not.toHaveBeenCalled();
+        }
+        {
+            const { model } = createFixture();
+            const replacement = createFixture().model;
+            let currentModel: ReplacingModel | undefined = model;
+            let release: (() => void) | undefined;
+            const outputs: NotebookOutputRecord[] = [];
+            const { controller, execute, pinOutput } = createController(model, {
+                outputs,
+                getModel: () => currentModel,
+                execute: async (handles) => {
+                    await new Promise<void>((resolve) => {
+                        release = resolve;
+                    });
+                    outputs.push(outputRecord(handles[handles.length - 1], 'late-replacement-output'));
+                    return {
+                        ok: true,
+                        status: 'ok',
+                        items: handles.map((handle) => ({ handle, status: 'ok' as const }))
+                    };
+                }
+            });
+            controller.setParameterKey('param-cell:thickness');
+            controller.setValuesText('25');
+            const running = controller.startSweep('param-cell:thickness');
+            await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+            currentModel = replacement;
+            release!();
+            await running;
+            expect(pinOutput).not.toHaveBeenCalled();
+            expect(controller.state.results).toEqual([]);
+            expect(controller.state.feedback).toMatchObject({ warning: true, text: DURING_RUN_WARNING });
+        }
+    });
+
+    it('reports session loss or restart distinctly without pinning or implying rolled-back side effects', async () => {
+        for (const message of ['Notebook session was closed.', 'Kernel restarted during execution.']) {
+            const { model } = createFixture();
+            const { controller, execute, pinOutput } = createController(model, {
+                execute: async () => {
+                    throw new Error(message);
+                }
+            });
+            controller.setParameterKey('param-cell:thickness');
+            controller.setValuesText('25, 30');
+
+            await controller.startSweep('param-cell:thickness');
+
+            expect(execute).toHaveBeenCalledTimes(1);
+            expect(pinOutput).not.toHaveBeenCalled();
+            expect(controller.state.results).toEqual([]);
+            expect(controller.state.feedback).toMatchObject({ warning: true });
+            expect(controller.state.feedback?.text).toContain(message);
+            expect(controller.state.feedback?.text).not.toMatch(/rolled back|reverted|undone/i);
+            expect(controller.state.feedback?.text).not.toBe(DURING_RUN_WARNING);
+        }
+    });
+
+    it('invalidates a snapshot when the model instance is replaced even with matching content', () => {
+        const { model } = createFixture();
+        const replacement = createFixture().model;
+        const identityModel = model as unknown as NotebookModelIdentityLike;
+        const tracker = new NotebookDocumentIdentityTracker();
+        tracker.syncModelSources(identityModel);
+        const provider: SweepRevisionProviders = {
+            captureSourceVersions: (currentModel, handles) =>
+                tracker.captureSourceVersions(currentModel as unknown as NotebookModelIdentityLike, handles)
+        };
+        const documentKey = model.uri.toString();
+        const parameterHandle = model.cells.find((cell) => cell.metadata?.id === 'param-cell')!.handle;
+        const snapshot = captureSweepSectionSnapshot(model as unknown as NotebookModel, documentKey, parameterHandle, provider);
+        expect(snapshot).toBeDefined();
+        if (!snapshot) {
+            return;
+        }
+        expect(sweepSectionIntegrityIssue(replacement as unknown as NotebookModel, documentKey, snapshot, provider)).toBe(
+            DURING_RUN_WARNING
+        );
+    });
+
+    it('verifies the single-cell fallback with one fresh snapshot per read and rejects source edits', () => {
+        const { metadata } = createFixture();
+        const cells = [
+            new FakeCellData(1, {
+                cellKind: 2,
+                language: 'python',
+                source: PARAMETER_SOURCE,
+                metadata: { id: 'param-cell' }
+            }),
+            new FakeCellData(2, { cellKind: 2, language: 'python', source: 'print(thickness)\n' })
+        ];
+        const fallbackModel = new ReplacingModel(cells, metadata);
+        const identityModel = fallbackModel as unknown as NotebookModelIdentityLike;
+        const tracker = new NotebookDocumentIdentityTracker();
+        tracker.syncModelSources(identityModel);
+        const syncCounters = { calls: 0, cellsVisited: 0 };
+        const originalSync = tracker.syncModelSources.bind(tracker);
+        tracker.syncModelSources = (notebook) => {
+            syncCounters.calls += 1;
+            syncCounters.cellsVisited += notebook.cells.length;
+            originalSync(notebook);
+        };
+        let copiedEntries = 0;
+        const provider: SweepRevisionProviders = {
+            captureSourceVersions: (currentModel, handles) => {
+                copiedEntries += handles.length;
+                return tracker.captureSourceVersions(currentModel as unknown as NotebookModelIdentityLike, handles);
+            }
+        };
+        const documentKey = fallbackModel.uri.toString();
+
+        const snapshot = captureSweepSectionSnapshot(fallbackModel as unknown as NotebookModel, documentKey, 1, provider);
+        expect(snapshot).toMatchObject({ source: 'cell', handles: [1], parameterHandle: 1 });
+        if (!snapshot) {
+            return;
+        }
+        expect(snapshot.cells.map((entry) => entry.handle)).toEqual([1]);
+        expect(sweepSectionIntegrityIssue(fallbackModel as unknown as NotebookModel, documentKey, snapshot, provider)).toBeUndefined();
+        expect(sweepSectionIntegrityIssue(fallbackModel as unknown as NotebookModel, documentKey, snapshot, provider)).toBeUndefined();
+        expect(syncCounters).toEqual({ calls: 3, cellsVisited: 6 });
+        expect(copiedEntries).toBe(3);
+
+        fallbackModel.setCellSource(0, 'thickness = 25\n');
+        expect(sweepSectionIntegrityIssue(fallbackModel as unknown as NotebookModel, documentKey, snapshot, provider)).toBe(
+            DURING_RUN_WARNING
+        );
     });
 });

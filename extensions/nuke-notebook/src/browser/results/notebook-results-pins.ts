@@ -42,6 +42,7 @@ export interface ResultSourceIdentity {
     runId?: string;
     executionGeneration?: number;
     revision?: number;
+    payloadRevision?: string;
 }
 
 export interface ResultPinInput {
@@ -49,6 +50,10 @@ export interface ResultPinInput {
     label: string;
     pinnedAt: number;
     source: ResultSourceIdentity;
+    /** Safe root-relative notebook display label; never an absolute path. */
+    sourceLabel?: string;
+    /** User-facing source cell label captured at pin time; never the internal handle. */
+    sourceCellLabel?: string;
     targetDisplayName?: string;
     runLabel?: string;
     outputId: string;

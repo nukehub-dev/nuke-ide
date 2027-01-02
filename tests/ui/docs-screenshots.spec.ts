@@ -1449,6 +1449,51 @@ test('Visualizer field probe dialog', async ({ page }) => {
     expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 
+test('Visualizer VMEC equilibrium viewer', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+    test.skip(
+        !['visualizer-wout', 'visualizer-wout-narrow', 'visualizer-wout-error'].some(wantsCapture),
+        'targeted docs capture does not include the VMEC viewer'
+    );
+    const errors = collectErrors(page);
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    await openWorkbench(page);
+    await warmQuickOpen(page);
+    await closeAllEditors(page);
+    await openFileByQuickOpen(page, 'wout_three_period.nc');
+
+    const viewer = page.locator('.openmc-output-viewer-container.wout-viewer').first();
+    await expect(viewer).toBeVisible({ timeout: 60_000 });
+    const error = viewer.locator('.openmc-output-viewer-status.error');
+    await expect(viewer.locator('.openmc-output-viewer-viewarea canvas').or(error)).toBeVisible({ timeout: 120_000 });
+    if (await error.isVisible()) {
+        test.skip(true, `VMEC backend unavailable: ${((await error.textContent()) ?? '').trim().slice(0, 240)}`);
+    }
+    await expect(viewer.locator('.wout-contour-curve')).toHaveCount(4, { timeout: 30_000 });
+    await viewer.getByRole('button', { name: '30°', exact: true }).click();
+    await viewer.getByRole('button', { name: /Level 3/ }).click();
+    await expect(viewer.locator('.wout-section-label')).toHaveText(/Section\s+30\s*°/, { timeout: 15_000 });
+    await expect(viewer.locator('.wout-profile-presf strong')).toHaveText('50000');
+    await expect(viewer.locator('.wout-coordinates-details')).not.toHaveAttribute('open');
+    await page.mouse.move(5, 5);
+    await capture(page, 'visualizer-wout', viewer);
+
+    await page.setViewportSize({ width: 760, height: 1160 });
+    await expect(viewer.locator('.openmc-output-viewer-viewarea canvas')).toBeVisible({ timeout: 30_000 });
+    await capture(page, 'visualizer-wout-narrow', viewer);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await closeAllEditors(page);
+    await openFileByQuickOpen(page, 'wout_asymmetric.nc');
+    const failed = page
+        .locator('.openmc-output-viewer-container.wout-viewer')
+        .filter({ has: page.locator('.wout-source-name', { hasText: 'wout_asymmetric.nc' }) })
+        .last();
+    await expect(failed.locator('.openmc-output-viewer-status.error')).toBeVisible({ timeout: 120_000 });
+    await capture(page, 'visualizer-wout-error', failed);
+    expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+});
+
 test.afterAll(() => {
     if (!CAPTURE_ENABLED || !REQUIRE_ALL_CAPTURES) {
         return;

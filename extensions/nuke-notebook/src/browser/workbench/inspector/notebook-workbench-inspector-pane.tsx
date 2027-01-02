@@ -692,28 +692,29 @@ const NotebookWorkbenchInspectorPaneView: React.FC<NotebookWorkbenchInspectorPan
             notify('The notebook is no longer open.', 'warning');
             return;
         }
+        const workspaceTrusted = context.isWorkspaceTrusted();
         let fresh: NotebookOutputRecord | undefined;
         try {
-            fresh = context.resultsService.getCurrentOutput(liveModel as never, record.cellHandle, record.outputId, {
-                workspaceTrusted: context.isWorkspaceTrusted()
-            });
+            fresh = context.resultsService.resolveOutputForModel(liveModel as never, record.identity, { workspaceTrusted });
         } catch {
             fresh = undefined;
         }
         if (!fresh) {
-            reportFeedback('The output changed before the Results panel could open.');
-            notify('The output changed before the Results panel could open.', 'warning');
+            const stale = 'This output changed. Choose it again.';
+            reportFeedback(stale);
+            notify(stale, 'warning');
             return;
         }
         let focused = false;
         try {
-            focused = context.resultsService.requestOutputFocus(fresh.identity);
+            focused = context.resultsService.requestOutputFocus(fresh.identity, { workspaceTrusted });
         } catch {
             focused = false;
         }
         if (!focused) {
-            reportFeedback('The output changed before the Results panel could open.');
-            notify('The output changed before the Results panel could open.', 'warning');
+            const stale = 'This output changed. Choose it again.';
+            reportFeedback(stale);
+            notify(stale, 'warning');
             return;
         }
         reportFeedback('Opened the larger Results panel.');

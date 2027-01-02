@@ -66,6 +66,7 @@ import {
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
 import { DomainStatepointIcon } from '../../../../widgets/domain-icons';
 import { PlotlyComponent } from '../../../../plotly/plotly-component';
+import type * as Plotly from 'plotly.js-dist-min';
 
 export interface StatepointTallySelection {
     tallyId: number;

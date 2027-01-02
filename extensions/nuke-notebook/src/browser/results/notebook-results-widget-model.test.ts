@@ -29,7 +29,7 @@ import { describe, expect, it } from 'vitest';
 import { chartToTable, parseDataResourceJson, tableColumnKey } from './notebook-chart-table';
 import type { ParsedChart, ParsedTable } from './notebook-chart-table';
 import type { PinnedResult } from './notebook-results-pins';
-import type { NotebookOutputRecord } from './notebook-results-service';
+import type { NotebookOutputRecord, ResultOutputProjection } from './notebook-results-service';
 import type { LiveWidgetState } from '../../common/nuke-notebook-protocol';
 import { WIDGET_VIEW_MIME } from './notebook-passive-widget';
 import {
@@ -42,23 +42,31 @@ import {
     describeActiveTableCell,
     describeOutputForNotice,
     describeOutputKind,
+    describeOutputPickerEntry,
     describePinForNotice,
+    describePinPickerEntry,
     describeProjectionDetail,
     formatAxes,
     formatCellValue,
     formatChartTick,
     formatPinnedAt,
+    formatComparisonAppliedLabel,
+    formatComparisonChartExportTitle,
     formatPinSource,
     formatSampleEntry,
     isTableCellSelected,
+    mapTableSelectionColumns,
     mirrorLiveWidgetOutputs,
     moveTableSelection,
     normalizeTableSelection,
+    planTableColumns,
     prepareTableView,
     resolveTableGridKey,
     resultRefKey,
     resultRowContent,
     sampleIndices,
+    compareItemOptionLabel,
+    comparisonSelectionDiverged,
     serializePinJson,
     serializeProjectionCsv,
     serializeTableSelection,
@@ -441,9 +449,84 @@ describe('chart view model and export helpers', () => {
         });
         expect(formatPinnedAt(pin.pinnedAt)).toBe('2023-11-14T22:13:20.000Z');
         expect(formatPinnedAt(Number.NaN)).toBe('unknown time');
-        expect(formatPinSource(pin)).toBe('Cell handle 2 (cell-2) · output out-1');
+        expect(formatPinSource(pin)).toBe('Cell (cell-2) · output out-1');
+        expect(formatPinSource({ ...pin, sourceCellLabel: 'Cell 3 (exec-cell)' })).toBe('Cell 3 (exec-cell) · output out-1');
+        expect(formatPinSource({ ...pin, source: { documentKey: 'doc', cellHandle: 2, outputId: 'out-1' } })).toBe('output out-1');
+        expect(formatPinSource({ ...pin, sourceCellLabel: 'Cell 3 (exec-cell)' })).not.toContain('Cell handle');
         expect(formatAxes({ x: 'x [cm]', y: 'y [MeV]' })).toBe('x: x [cm] · y: y [MeV]');
         expect(formatAxes(undefined)).toBe('');
+    });
+
+    it('labels the applied comparison pair and export title independently of pending picker state', () => {
+        expect(formatComparisonAppliedLabel('Run 1', 'Run 2')).toBe('Displaying Run 1 vs Run 2');
+        expect(formatComparisonChartExportTitle('Overlay comparison', 'Run 1', 'Run 2')).toBe(
+            'Displaying Run 1 vs Run 2 · Overlay comparison'
+        );
+        expect(formatComparisonChartExportTitle('', 'Run 1', 'Run 2')).toBe('Displaying Run 1 vs Run 2');
+    });
+
+    it('detects picker and column-mapping changes and clears after revert', () => {
+        const appliedMapping = { baselineX: 'x', baselineY: 'flux', latestX: 'x', latestY: 'flux' };
+        const applied = { appliedBaselineKey: 'pin:a', appliedLatestKey: 'pin:b', appliedMapping };
+        expect(comparisonSelectionDiverged({ ...applied, baselineKey: 'pin:a', latestKey: 'pin:b', currentMapping: appliedMapping })).toBe(
+            false
+        );
+        expect(comparisonSelectionDiverged({ ...applied, baselineKey: 'pin:c', latestKey: 'pin:b', currentMapping: appliedMapping })).toBe(
+            true
+        );
+        expect(comparisonSelectionDiverged({ ...applied, baselineKey: 'pin:a', latestKey: 'pin:c', currentMapping: appliedMapping })).toBe(
+            true
+        );
+        expect(
+            comparisonSelectionDiverged({
+                ...applied,
+                baselineKey: 'pin:a',
+                latestKey: 'pin:b',
+                currentMapping: { ...appliedMapping, latestY: 'other' }
+            })
+        ).toBe(true);
+        expect(comparisonSelectionDiverged({ ...applied, baselineKey: 'pin:a', latestKey: 'pin:b', currentMapping: appliedMapping })).toBe(
+            false
+        );
+    });
+
+    it('distinguishes repeated pin labels using captured run and source cell labels', () => {
+        const first = compareItemOptionLabel({ label: 'Sweep thickness = 30 cm', runLabel: 'Run 4' }, { duplicateLabel: true });
+        const second = compareItemOptionLabel({ label: 'Sweep thickness = 30 cm', runLabel: 'Run 8' }, { duplicateLabel: true });
+        expect(first).toBe('Sweep thickness = 30 cm · Run 4');
+        expect(second).toBe('Sweep thickness = 30 cm · Run 8');
+        expect(first).not.toBe(second);
+        expect(compareItemOptionLabel({ label: 'Sweep 30 cm', sourceCellLabel: 'Cell 3 (exec-cell)' }, { duplicateLabel: true })).toBe(
+            'Sweep 30 cm · Cell 3 (exec-cell)'
+        );
+        expect(compareItemOptionLabel({ label: 'Cell 1 · Run 4', runLabel: 'Run 4' })).toBe('Cell 1 · Run 4');
+    });
+
+    it('plans compact aligned table columns for narrow docks while keeping wide columns available', () => {
+        const columns = [
+            { name: 'x', type: 'number' as const },
+            { name: 'baseline', type: 'number' as const },
+            { name: 'latest', type: 'number' as const },
+            { name: 'signed', type: 'number' as const },
+            { name: 'relative', type: 'number' as const }
+        ];
+        const narrow = planTableColumns(columns, { leadingColumnKey: 'relative', width: 212 });
+        expect(narrow.compact).toBe(true);
+        expect(narrow.canExpand).toBe(true);
+        expect(narrow.visibleColumns.map((column) => column.name)).toEqual(['x', 'relative']);
+        expect(narrow.orderedColumns.map((column) => column.name)).toEqual(['x', 'relative', 'baseline', 'latest', 'signed']);
+        const expanded = planTableColumns(columns, { leadingColumnKey: 'relative', width: 212, expanded: true });
+        expect(expanded.visibleColumns.map((column) => column.name)).toEqual(['x', 'relative', 'baseline', 'latest', 'signed']);
+        const wide = planTableColumns(columns, { leadingColumnKey: 'relative', width: 495 });
+        expect(wide.compact).toBe(false);
+        expect(wide.visibleColumns.map((column) => column.name)).toEqual(['x', 'baseline', 'latest', 'signed', 'relative']);
+        const collapsedSelection = { anchor: { row: 0, column: 1 }, focus: { row: 0, column: 1 } };
+        expect(mapTableSelectionColumns(collapsedSelection, narrow.visibleColumns, columns)).toEqual({
+            anchor: { row: 0, column: 4 },
+            focus: { row: 0, column: 4 }
+        });
+        expect(formatCellValue(-2.5)).toBe('-2.5');
+        expect(formatCellValue(1.2345678901234567e-12)).toBe('1.2345678901234567e-12');
     });
 
     it('describes projections and reference keys clearly', () => {
@@ -597,5 +680,325 @@ describe('chart view model and export helpers', () => {
         expect(output.projection.kind).toBe('placeholder');
         expect(mirrorLiveWidgetOutputs(outputs, [])).toBe(outputs);
         expect(mirrorLiveWidgetOutputs(outputs, [{ ...live, modelId: 'other-model' }])).toBe(outputs);
+    });
+});
+
+function pickerRecord(projection: ResultOutputProjection, overrides: Partial<NotebookOutputRecord> = {}): NotebookOutputRecord {
+    const mime = projection.mime;
+    return {
+        identity: {
+            documentKey: 'doc-1',
+            cellHandle: 17,
+            cellId: 'raw-cell-id',
+            outputId: 'raw-output-id',
+            runId: 'raw-run-id',
+            executionGeneration: 2,
+            revision: 4,
+            payloadRevision: 'payload-a'
+        },
+        documentKey: 'doc-1',
+        cellHandle: 17,
+        outputId: 'raw-output-id',
+        cellIndex: 6,
+        outputPosition: 2,
+        cellLabel: 'Cell 7 (raw-cell-id)',
+        cellKind: 2,
+        executionCount: 2,
+        runLabel: 'Run 2',
+        primaryMime: mime,
+        mimeTypes: [mime],
+        items: [{ mime, data: '', encoding: 'utf8', byteLength: 0 }],
+        bundle: { items: [] },
+        projection,
+        workspaceTrusted: true,
+        sourceLabel: 'study.ipynb',
+        ...overrides
+    };
+}
+
+describe('Results picker presentations', () => {
+    it('uses human positions, short chart titles and bounded safe previews without duplicated MIME', () => {
+        const chartProjection: ResultOutputProjection = {
+            kind: 'chart',
+            mime: 'application/vnd.plotly.v1+json',
+            chart: {
+                ...chart(),
+                title: 'Transmission',
+                traces: [
+                    { name: 'Concrete', type: 'bar', mode: 'bar', x: [1, 2], y: [4, 5], numericX: true },
+                    { name: 'Steel', type: 'bar', mode: 'bar', x: [1, 2], y: [0.01, 0.02], numericX: true }
+                ]
+            },
+            displayTruncated: false,
+            outputLimited: false
+        };
+        const chartRecord = pickerRecord(chartProjection);
+        const chartEntry = describeOutputPickerEntry(chartRecord);
+        expect(chartEntry.label).toBe('Transmission · Chart');
+        expect(chartEntry.description).toBe('Cell 7 · Run 2 · Output 2');
+        expect(chartEntry.preview).toContain('Concrete');
+        expect(chartEntry.preview).toContain('Steel');
+        expect(chartEntry.detail).toContain('application/vnd.plotly.v1+json');
+        const mimeOccurrences =
+            [chartEntry.label, chartEntry.description, chartEntry.preview ?? '', chartEntry.detail]
+                .join(' ')
+                .split('application/vnd.plotly.v1+json').length - 1;
+        expect(mimeOccurrences).toBe(1);
+        expect(chartEntry.label).not.toContain('raw-cell-id');
+        expect(chartEntry.label).not.toContain('raw-output-id');
+        expect(chartEntry.detail).not.toContain('Cell handle');
+        expect(chartEntry.detail).not.toContain('raw-cell-id');
+        expect(chartEntry.detail).not.toContain('raw-output-id');
+
+        const textProjection: ResultOutputProjection = {
+            kind: 'text',
+            mime: 'text/plain',
+            text: '<script>alert(1)</script> ' + 'sensitive output '.repeat(40),
+            byteLength: 700,
+            previewByteLength: 700,
+            displayTruncated: false,
+            outputLimited: false
+        };
+        const textEntry = describeOutputPickerEntry(
+            pickerRecord(textProjection, { cellIndex: 4, executionCount: 1, outputPosition: 1, mimeTypes: ['text/plain'] })
+        );
+        expect(textEntry.label).toBe('Cell 5 · Text');
+        expect(textEntry.description).toBe('Run 1 · Output 1');
+        expect(textEntry.preview).toBeTruthy();
+        expect(textEntry.preview!.length).toBeLessThanOrEqual(120);
+        expect(textEntry.preview).not.toContain('<script');
+        expect(textEntry.label).not.toContain('text/plain');
+        expect(textEntry.description).not.toContain('text/plain');
+        expect(textEntry.detail).toContain('text/plain');
+        expect([textEntry.label, textEntry.description, textEntry.detail].join(' ').split('text/plain').length - 1).toBe(1);
+        expect(textEntry.detail).not.toContain('sensitive output '.repeat(5));
+
+        const tableEntry = describeOutputPickerEntry(
+            pickerRecord(
+                {
+                    kind: 'table',
+                    mime: 'application/vnd.dataresource+json',
+                    table: previewTable(),
+                    displayTruncated: false,
+                    outputLimited: false
+                },
+                {
+                    cellIndex: 0,
+                    outputPosition: undefined,
+                    executionCount: undefined,
+                    runLabel: 'Saved',
+                    mimeTypes: ['application/vnd.dataresource+json']
+                }
+            )
+        );
+        expect(tableEntry.label).toBe('Cell 1 · Table');
+        expect(tableEntry.detail).toContain('application/vnd.dataresource+json');
+
+        const imageEntry = describeOutputPickerEntry(
+            pickerRecord(
+                {
+                    kind: 'image',
+                    mime: 'image/png',
+                    data: 'AAAA',
+                    encoding: 'base64',
+                    byteLength: 3,
+                    width: 20,
+                    height: 30,
+                    pixels: 600,
+                    displayTruncated: false,
+                    outputLimited: false
+                },
+                { mimeTypes: ['image/png'] }
+            )
+        );
+        expect(imageEntry.label).toBe('Cell 7 · Image');
+
+        const animationEntry = describeOutputPickerEntry(
+            pickerRecord(
+                {
+                    kind: 'animation',
+                    mime: 'image/gif',
+                    animation: {
+                        version: 1,
+                        mime: 'image/gif',
+                        width: 2,
+                        height: 2,
+                        frameCount: 2,
+                        loopCount: 0,
+                        totalDurationMs: 200,
+                        frames: []
+                    } as never,
+                    displayTruncated: false,
+                    outputLimited: false
+                },
+                { mimeTypes: ['image/gif'] }
+            )
+        );
+        expect(animationEntry.label).toBe('Cell 7 · Animation');
+
+        const meshEntry = describeOutputPickerEntry(
+            pickerRecord(
+                {
+                    kind: 'mesh',
+                    mime: 'application/vnd.nuke.mesh+json',
+                    mesh: {
+                        schemaVersion: 1,
+                        positions: new Float32Array(9),
+                        indices: new Uint32Array(3),
+                        vertexCount: 3,
+                        triangleCount: 1,
+                        bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+                        fields: [],
+                        name: 'First wall'
+                    },
+                    displayTruncated: false,
+                    outputLimited: false
+                },
+                { mimeTypes: ['application/vnd.nuke.mesh+json'] }
+            )
+        );
+        expect(meshEntry.label).toBe('First wall · Mesh');
+
+        const widgetEntry = describeOutputPickerEntry(
+            pickerRecord(
+                {
+                    kind: 'widget',
+                    mime: WIDGET_VIEW_MIME,
+                    widget: {
+                        modelId: 'raw-model-id',
+                        module: '@jupyter-widgets/controls',
+                        modelName: 'IntSliderModel',
+                        description: 'Level',
+                        disabled: false,
+                        kind: 'slider',
+                        numericKind: 'integer',
+                        value: 3,
+                        valueOutOfRange: false
+                    },
+                    displayTruncated: false,
+                    outputLimited: false
+                },
+                { mimeTypes: [WIDGET_VIEW_MIME] }
+            )
+        );
+        expect(widgetEntry.label).toBe('Level · Widget');
+        expect(widgetEntry.label).not.toContain('raw-model-id');
+
+        const placeholderProjection: ResultOutputProjection = {
+            kind: 'placeholder',
+            mime: 'text/html',
+            reason: 'unsafeMime',
+            message: '[Output not rendered: text/html — unsafeMime]',
+            displayTruncated: false,
+            outputLimited: false
+        };
+        const placeholderEntry = describeOutputPickerEntry(pickerRecord(placeholderProjection, { mimeTypes: ['text/html'] }));
+        expect(placeholderEntry.label).not.toContain('text/html');
+        expect(placeholderEntry.preview).toBeUndefined();
+        expect(placeholderEntry.detail).not.toContain('[Output not rendered');
+        expect(placeholderEntry.detail.split('text/html').length - 1).toBe(1);
+    });
+
+    it('supports keyboard search by cell number, result kind and title without leaking handles or paths', () => {
+        const chartEntry = describeOutputPickerEntry(
+            pickerRecord(
+                {
+                    kind: 'chart',
+                    mime: 'application/vnd.plotly.v1+json',
+                    chart: { ...chart(), title: 'Transmission' },
+                    displayTruncated: false,
+                    outputLimited: false
+                },
+                { cellIndex: 6 }
+            )
+        );
+        const searchable = `${chartEntry.label} ${chartEntry.description} ${chartEntry.detail}`.toLowerCase();
+        expect(searchable).toContain('cell 7');
+        expect(searchable).toContain('chart');
+        expect(searchable).toContain('transmission');
+        expect(searchable).not.toContain('raw-cell-id');
+        expect(searchable).not.toContain('raw-output-id');
+        expect(searchable).not.toContain('cell handle');
+        expect(searchable).not.toContain('/home/');
+
+        const pin: PinnedResult = {
+            pinId: 'pin-1',
+            label: 'Cell 7 · Run 2 · application/vnd.plotly.v1+json',
+            pinnedAt: 1_700_000_000_000,
+            source: {
+                documentKey: 'doc-1',
+                cellHandle: 17,
+                cellId: 'raw-cell-id',
+                outputId: 'raw-output-id',
+                payloadRevision: 'payload-a'
+            },
+            sourceLabel: '/home/tahmid/private/study.ipynb',
+            outputId: 'raw-output-id',
+            mime: 'application/vnd.plotly.v1+json',
+            data: { items: [] },
+            detached: false
+        };
+        const pinEntry = describePinPickerEntry(pin, {
+            kind: 'chart',
+            mime: 'application/vnd.plotly.v1+json',
+            chart: { ...chart(), title: 'Transmission' },
+            displayTruncated: false,
+            outputLimited: false
+        });
+        expect(pinEntry.label).toBe('Transmission · Pinned');
+        expect(pinEntry.description).toBe('study.ipynb · Cell 7');
+        expect(pinEntry.preview).toBe('Frozen at capture');
+        expect(pinEntry.detail).toContain('application/vnd.plotly.v1+json');
+        expect(pinEntry.detail.split('application/vnd.plotly.v1+json').length - 1).toBe(1);
+        expect(pinEntry.label).not.toContain('/home/');
+        expect(pinEntry.description).not.toContain('/home/');
+        expect(pinEntry.detail).not.toContain('/home/');
+        expect(pinEntry.detail).not.toContain('raw-cell-id');
+        expect(pinEntry.detail).not.toContain('raw-output-id');
+
+        const legacyPin: PinnedResult = {
+            pinId: 'legacy',
+            label: 'Cell 5 (plot) · Run 2 · application/vnd.plotly.v1+json',
+            pinnedAt: 1,
+            source: { documentKey: 'doc-old', cellHandle: 99, outputId: 'out-raw' },
+            outputId: 'out-raw',
+            mime: 'application/vnd.plotly.v1+json',
+            data: { items: [] },
+            detached: true
+        };
+        const legacyEntry = describePinPickerEntry(legacyPin);
+        expect(legacyEntry.label).not.toContain('application/');
+        expect(legacyEntry.description).not.toContain('out-raw');
+        expect(legacyEntry.detail).not.toContain('out-raw');
+        expect(legacyEntry.preview).toBe('Frozen at capture');
+    });
+
+    it('keeps announcements free of a second copy of sensitive output text', () => {
+        const secret = 'SECRET_OUTPUT_TOKEN_7391';
+        const record = pickerRecord({
+            kind: 'text',
+            mime: 'text/plain',
+            text: secret,
+            byteLength: secret.length,
+            previewByteLength: secret.length,
+            displayTruncated: false,
+            outputLimited: false
+        });
+        const notice = describeOutputForNotice(record);
+        expect(notice).not.toContain(secret);
+        expect(describeOutputForNotice(record)).not.toMatch(/text\/plain/);
+        const pin: PinnedResult = {
+            pinId: 'pin-secret',
+            label: 'Cell 1 · Run 2',
+            pinnedAt: 1,
+            source: { documentKey: 'doc-1', cellHandle: 17, outputId: 'raw-output-id' },
+            outputId: 'raw-output-id',
+            mime: 'text/plain',
+            data: { items: [{ mime: 'text/plain', data: secret, encoding: 'utf8', byteLength: secret.length }] },
+            detached: false
+        };
+        expect(describePinForNotice(pin)).not.toContain(secret);
+        const entry = describePinPickerEntry(pin, record.projection);
+        expect(`${entry.label} ${entry.description} ${entry.detail}`).not.toContain(secret);
     });
 });

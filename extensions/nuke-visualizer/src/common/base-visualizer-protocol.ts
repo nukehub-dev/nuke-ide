@@ -27,6 +27,9 @@
 
 import { PackageDependency } from 'nuke-core/lib/common';
 import * as packages from './packages.json';
+import type { WoutSnapshot } from './wout-protocol';
+import type { WoutField } from './wout-field-protocol';
+import type * as Plotly from 'plotly.js-dist-min';
 
 export const VisualizerBackendService = Symbol('VisualizerBackendService');
 
@@ -44,6 +47,9 @@ export const EXODUS_REQUIREMENTS: PackageDependency[] = packages.exodus;
 
 /** Package requirements for the headless XDMF/VTKHDF/VTX converter (`base.convert-xdmf`) */
 export const XDMF_REQUIREMENTS: PackageDependency[] = packages.xdmf;
+
+/** Package requirements for the read-only symmetric VMEC equilibrium reader (`base.wout`) */
+export const WOUT_REQUIREMENTS: PackageDependency[] = packages.wout;
 
 export interface PythonConfig {
     pythonPath?: string;
@@ -328,6 +334,24 @@ export interface VisualizerBackendService {
      * @returns Probe payload (`sourceFile`, `points`, `arrays`, `findings`, `steps`)
      */
     getFieldProbe(filePath: string, points: FieldProbePoint[], arrays?: string[]): Promise<FieldProbeResult>;
+
+    /**
+     * Convert one supported symmetric VMEC equilibrium (`wout*.nc`) to a
+     * bounded read-only snapshot plus derivative VTP. Runs
+     * `python server.py base.wout --file <path>` with the dedicated WOUT
+     * requirements; the backend validates the stdout payload and the
+     * backend-owned derivative path before resolving.
+     */
+    loadWout(filePath: string): Promise<WoutSnapshot>;
+
+    /**
+     * Evaluate bounded interior magnetic-field magnitudes for a symmetric VMEC
+     * equilibrium after validating the expected geometry artifact basename
+     * against the original source digest. Runs `python server.py
+     * base.wout-field --file <path> --artifact-basename <name>` with the
+     * dedicated WOUT requirements; the response contains no paths.
+     */
+    loadWoutField(filePath: string, artifactBasename: string): Promise<WoutField>;
 
     /**
      * Run a whitelisted base-plugin headless command (`base.export`,

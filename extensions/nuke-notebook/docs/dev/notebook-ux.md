@@ -455,9 +455,11 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   aligned numeric charts with a common explicit last x-value, derives units from titles without
   double-scaling percentages, exposes full precision accessibly through visually hidden per-row text
   and the full-precision disclosure, and falls back to series/sample facts when ambiguous. Pins lists
-  the shared in-memory pin store with time/target/detached scope,
-  inspect/unpin, baseline/latest selection and Compare, and opens the larger Results dock on
-  comparison. It reports capacity errors without eviction and explains that pins are in-memory.
+  the shared in-memory pin store with time/target/detached scope using the captured user-facing
+  `sourceCellLabel` (never internal handles); `buildCompareChoices` appends the captured run once so
+  repeated sweep values stay distinguishable. It supports inspect/unpin, baseline/latest selection and
+  Compare, and opens the larger Results dock on comparison. It reports capacity errors without eviction
+  and explains that pins are in-memory.
   Inspector typography uses 12.5–14 px body/title text with clear hierarchy and spacing.
 - Declared parameters are owned by `common/notebook-parameters.ts`: optional
   `metadata["nuke-notebook"].parameters` supports schema version 1 (numeric declarations only) and
@@ -510,9 +512,17 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   captures the post-edit section's ordered cell snapshot (handles, stable cell ids, sources, kinds,
   languages, the whole section region, monotonic document revision and per-cell source versions from
   `NotebookDocumentIdentityTracker` fed by model content/content-changed events) and rechecks it
-  before and after running: any source edit (including edit-then-restore), move, insertion or removal
-  during execution stops the sweep, skips outcome handling/output collection/pinning and never reports
-  complete; output/metadata events do not bump those revisions. Execution uses
+  before and after running. Each capture or check reads one detached `captureSourceVersions(model, handles)`
+  batch snapshot: one `syncModelSources` call returns the monotonic document revision and copied
+  per-handle versions, with controlled `invalid-handle`/`duplicate-handle`/`missing-handle`/`disposed-handle`
+  failures; capture plus the two checks therefore synchronize at most three times regardless of section
+  or notebook size. Missing/duplicate/invalid handles, model replacement or disposed contexts fail closed.
+  Any source edit in any notebook section during a run (including edit-then-restore), move, insertion or
+  removal during execution stops the sweep with `The notebook changed during this run. An edit in any
+section stops the sweep. No results were collected or pinned for this run.`, skips outcome
+  handling/output collection/pinning and never reports complete; changes between runs use the shorter
+  between-runs wording while prior successful results survive. Output/metadata events do not bump those
+  revisions. Execution uses
   `executeCellsWithOutcome` (structured `ok`/`failed`/`skipped`/`cancelled` per-cell outcomes from one
   batch) rather than treating promise resolution as success: any non-ok cell, mismatch or model change
   stops the sweep, reports the failed/skipped/cancelled outcome and collects/pins nothing for that
@@ -520,7 +530,13 @@ analysis and results bindings remain shared. This depends on Theia 1.78 internal
   from sweep pins. Successful
   runs optionally pin fresh outputs with `Sweep name = value` labels for existing Pins/Compare
   compatibility guards, report per-run output/pin counts and leave the last applied value in the
-  notebook. Apply never starts execution or a sweep.
+  notebook. The runtime strip (`notebook-workbench-runtime-model/status`) subscribes to the sweep
+  controller and shows `Sweep N of M · <label> <value> <unit>` with keyboard-reachable **Stop after
+  current run** while keeping kernel **Interrupt**; `Stopping after the current run…` is announced,
+  and the inspector runs compact controls/validation/actions together and labels retained rows
+  **Previous sweep** after configuration edits (`resultsContext`). Pre-run help states the exact
+  notebook-wide edit/undo rule and first-executable prerequisite matching the runtime warning.
+  Apply never starts execution or a sweep.
   Invalid declarations produce a generic note instead of controls; plain notebooks are never scanned;
   optional metadata injection/stripping preserves ordinary Python.
 - Kernel variables use the explicit `InspectVariablesRequest` (`schemaVersion`, session, document,
@@ -608,7 +624,7 @@ exposes **Select Kernel**.
 ## Lifecycle and rendering performance
 
 Stable `@theia/notebook` and `@theia/plugin-ext` lifecycle and cell-list fixes are tracked in
-`patches/@theia+notebook+1.78.0.patch` and `patches/@theia+plugin-ext+1.78.0.patch`, applied by the
+`patches/@theia+notebook+1.78.1.patch` and `patches/@theia+plugin-ext+1.78.1.patch`, applied by the
 root `postinstall` via `patch-package`. They make model registration/disposal identity-safe for
 immediate dirty-discard reopen, coalesce concurrent resolver calls, dispose cell/status/listener/
 observer resources, cell-output webview widgets and per-cell document model disposables on close,

@@ -62,6 +62,7 @@ export const NOTEBOOK_COMMAND_LABELS: Readonly<Record<NotebookCommandKey, string
     PIN_OUTPUT: 'Pin Output',
     UNPIN_OUTPUT: 'Unpin Output',
     COMPARE_OUTPUTS: 'Compare Outputs',
+    COMPARE_REFERENCE_DATA: 'Compare Reference Data',
     COPY_OUTPUT_TEXT: 'Copy Output Text'
 };
 
@@ -92,5 +93,6 @@ export const NOTEBOOK_RESERVED_RESULT_KEYS: readonly NotebookCommandKey[] = [
     'PIN_OUTPUT',
     'UNPIN_OUTPUT',
     'COMPARE_OUTPUTS',
+    'COMPARE_REFERENCE_DATA',
     'COPY_OUTPUT_TEXT'
 ];

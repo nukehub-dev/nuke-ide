@@ -43,6 +43,31 @@ export type ParameterDraftValidation = { readonly ok: true; readonly value: numb
 
 export const MAX_PARAMETER_SWEEP_VALUES = 8;
 
+export const SWEEP_PREREQUISITE_COPY = 'The parameter must be the first executable cell in its section.';
+export const SWEEP_HELP_COPY =
+    'Editing a cell in any section stops the sweep, even if you undo the edit. Completed pins stay available. The last applied value stays in the notebook.';
+
+export interface SweepResultsContextLike {
+    readonly parameterKey: string;
+    readonly parameterName: string;
+    readonly parameterLabel?: string;
+    readonly unit?: string;
+    readonly valuesText: string;
+}
+
+/** True when retained result rows came from an earlier sweep configuration. */
+export function isPreviousSweepResults(input: {
+    readonly resultCount: number;
+    readonly resultsContext?: SweepResultsContextLike;
+    readonly parameterKey: string;
+    readonly valuesText: string;
+}): boolean {
+    if (input.resultCount <= 0 || !input.resultsContext) {
+        return false;
+    }
+    return input.resultsContext.parameterKey !== input.parameterKey || input.resultsContext.valuesText !== input.valuesText;
+}
+
 const DRAFT_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const EXACT_INTEGER_REASON = 'Enter an exact integer between -9007199254740991 and 9007199254740991.';
 const WHOLE_NUMBER_REASON = 'Enter a whole number for this integer parameter.';

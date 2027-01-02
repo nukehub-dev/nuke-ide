@@ -92,6 +92,11 @@ function makePin(overrides: Partial<PinnedResult> = {}): PinnedResult {
         label: overrides.label ?? 'Cell 5 (plot) · Run 2 · application/vnd.plotly.v1+json',
         pinnedAt: overrides.pinnedAt ?? Date.UTC(2026, 11, 23, 10, 30),
         source: overrides.source ?? { documentKey: 'doc-key', cellHandle: 5, cellId: 'plot', outputId: 'out-chart' },
+        ...('sourceCellLabel' in overrides
+            ? overrides.sourceCellLabel
+                ? { sourceCellLabel: overrides.sourceCellLabel }
+                : {}
+            : { sourceCellLabel: 'Cell 5 (plot)' }),
         outputId: overrides.outputId ?? 'out-chart',
         mime: overrides.mime ?? 'application/vnd.plotly.v1+json',
         data: overrides.data ?? { items: [] },
@@ -143,6 +148,7 @@ function makeContext(options: ContextOptions = {}): NotebookWorkbenchContext {
             listPins: () => pins,
             projectPin: () => endpointProjection(),
             getCurrentOutput: () => outputs[0],
+            resolveOutputForModel: () => outputs[0],
             requestOutputFocus: () => true
         },
         sessionService: {
@@ -317,6 +323,33 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(html).toContain('Pinned results');
         expect(html).toContain('Current outputs');
         expect(html).not.toContain('title=');
+    });
+
+    it('shows consistent captured cell labels and run-distinguished compare choices for repeated sweep values', () => {
+        const run4 = makePin({
+            pinId: 'pin-30-run-4',
+            label: 'Sweep thickness = 30 cm · Cell 3 (exec-cell)',
+            source: { documentKey: 'doc-key', cellHandle: 2, cellId: 'exec-cell', outputId: 'out-a' },
+            sourceCellLabel: 'Cell 3 (exec-cell)',
+            runLabel: 'Run 4',
+            targetDisplayName: 'nuke',
+            outputId: 'out-a'
+        });
+        const run8 = makePin({
+            pinId: 'pin-30-run-8',
+            label: 'Sweep thickness = 30 cm · Cell 3 (exec-cell)',
+            source: { documentKey: 'doc-key', cellHandle: 2, cellId: 'exec-cell', outputId: 'out-b' },
+            sourceCellLabel: 'Cell 3 (exec-cell)',
+            runLabel: 'Run 8',
+            targetDisplayName: 'nuke',
+            outputId: 'out-b'
+        });
+        const html = renderPane(makeContext({ activeTab: 'pins', pins: [run4, run8], outputs: [] }));
+        expect(html).toContain('Cell 3 (exec-cell) · Run 4 · nuke');
+        expect(html).toContain('Cell 3 (exec-cell) · Run 8 · nuke');
+        expect(html).not.toContain('Cell 2 (exec-cell)');
+        expect(html).toContain('Sweep thickness = 30 cm · Cell 3 (exec-cell) · Run 4');
+        expect(html).toContain('Sweep thickness = 30 cm · Cell 3 (exec-cell) · Run 8');
     });
 
     it('renders a helpful empty Pins state without a Compare control', () => {
@@ -630,11 +663,63 @@ describe('NotebookWorkbenchInspectorPane markup', () => {
         expect(blockedHtml).toContain('Sweep requires thickness to be the first executable cell in its section');
         expect(blockedHtml).toMatch(/<button[^>]*aria-label="Run sweep"[^>]*aria-disabled="true"/);
         expect(blockedHtml).not.toContain('title=');
+        expect(blockedHtml).toContain('The parameter must be the first executable cell in its section.');
+        expect(blockedHtml).toContain(
+            'Editing a cell in any section stops the sweep, even if you undo the edit. Completed pins stay available. The last applied value stays in the notebook.'
+        );
+        expect(blockedHtml).not.toContain('editing section cells stops the sweep');
 
         const allowedHtml = renderPane(withSweepState([headingCell, noteCell, parameterCell, calcCell]));
         expect(allowedHtml).not.toContain('Sweep requires thickness to be the first executable cell in its section');
         expect(allowedHtml).not.toMatch(/<button[^>]*aria-label="Run sweep"[^>]*aria-disabled="true"/);
         expect(allowedHtml).toContain('25, 30');
+
+        const previousContext = withSweepState([headingCell, noteCell, parameterCell, calcCell]);
+        (previousContext as unknown as { parameterSweep: unknown }).parameterSweep = {
+            state: {
+                parameterKey: 'param-cell:thickness',
+                valuesText: '30, 35',
+                pinOutputs: true,
+                running: false,
+                stopRequested: false,
+                results: [{ literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 }],
+                resultsContext: {
+                    parameterKey: 'param-cell:thickness',
+                    parameterName: 'thickness',
+                    parameterLabel: 'Thickness',
+                    unit: 'cm',
+                    valuesText: '25, 30'
+                }
+            },
+            subscribe: () => ({ dispose: () => undefined })
+        };
+        const previousHtml = renderPane(previousContext);
+        expect(previousHtml).toContain('Previous sweep');
+        expect(previousHtml).toContain('aria-label="Previous sweep results"');
+        expect(previousHtml).toContain('thickness = 25');
+
+        const currentContext = withSweepState([headingCell, noteCell, parameterCell, calcCell]);
+        (currentContext as unknown as { parameterSweep: unknown }).parameterSweep = {
+            state: {
+                parameterKey: 'param-cell:thickness',
+                valuesText: '25, 30',
+                pinOutputs: true,
+                running: false,
+                stopRequested: false,
+                results: [{ literal: '25', status: 'ok', outputCount: 1, pinnedCount: 1 }],
+                resultsContext: {
+                    parameterKey: 'param-cell:thickness',
+                    parameterName: 'thickness',
+                    parameterLabel: 'Thickness',
+                    unit: 'cm',
+                    valuesText: '25, 30'
+                }
+            },
+            subscribe: () => ({ dispose: () => undefined })
+        };
+        const currentHtml = renderPane(currentContext);
+        expect(currentHtml).not.toContain('Previous sweep');
+        expect(currentHtml).toContain('aria-label="Sweep results"');
     });
 
     it('renders the Variables tab as an explicit snapshot with availability, stale and bounded-row notes', () => {

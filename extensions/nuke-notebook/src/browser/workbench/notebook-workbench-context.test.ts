@@ -26,6 +26,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { NotebookCellsChangeType } from '@theia/notebook/lib/common';
+import { NUKE_NOTEBOOK_PARAMETERS_VERSION, computeParameterSourceVersion } from '../../common/notebook-parameters';
+import { NUKE_NOTEBOOK_METADATA_NAMESPACE } from '../../common/notebook-file-contract';
 
 vi.mock('@theia/core/lib/browser', () => ({
     ApplicationShell: class ApplicationShell {},
@@ -381,5 +383,185 @@ describe('NotebookWorkbenchContext handle-scoped events', () => {
         expect(cells[0].cell.source).toBe(originalSource);
         expect(context.getDocumentRevision(model as never)).toBeGreaterThan(editedRevision);
         expect(context.getCellSourceVersion(model as never, 1)).toBeGreaterThan(editedCellVersion);
+    });
+
+    it('exposes a one-sync detached source version batch without treating metadata or output notifications as source changes', () => {
+        const harness = makeHarness([1, 2, 3]);
+        const { context, model, cells, contentEvent } = harness;
+        const identity = (context as unknown as { documentIdentity: { syncModelSources: (value: unknown) => void } }).documentIdentity;
+        const originalSync = identity.syncModelSources.bind(identity);
+        const counters = { calls: 0, cellsVisited: 0 };
+        identity.syncModelSources = (value: unknown) => {
+            counters.calls += 1;
+            counters.cellsVisited += (value as { cells: readonly unknown[] }).cells.length;
+            originalSync(value);
+        };
+
+        const first = context.captureSourceVersions(model as never, [1, 2, 3]);
+        expect(first.ok).toBe(true);
+        if (!first.ok) {
+            return;
+        }
+        expect(counters).toEqual({ calls: 1, cellsVisited: 3 });
+        expect(Object.isFrozen(first)).toBe(true);
+        const initialRevision = first.documentRevision;
+        expect(first.getCellSourceVersion(1)).toBe(1);
+
+        contentEvent.fire([
+            { kind: NotebookCellsChangeType.Output, index: 0 },
+            { kind: NotebookCellsChangeType.OutputItem, index: 0 },
+            { kind: NotebookCellsChangeType.ChangeCellMetadata, index: 0 },
+            { kind: NotebookCellsChangeType.ChangeCellInternalMetadata, index: 0 }
+        ]);
+        const afterMetadata = context.captureSourceVersions(model as never, [1, 2, 3]);
+        expect(afterMetadata.ok).toBe(true);
+        if (afterMetadata.ok) {
+            expect(afterMetadata.documentRevision).toBe(initialRevision);
+            expect(afterMetadata.getCellSourceVersion(1)).toBe(1);
+        }
+
+        const originalSource = cells[0].cell.source;
+        cells[0].cell.source = 'value = 42';
+        contentEvent.fire([{ kind: NotebookCellsChangeType.ChangeCellContent, index: 0 }]);
+        cells[0].cell.source = originalSource;
+        contentEvent.fire([{ kind: NotebookCellsChangeType.ChangeCellContent, index: 0 }]);
+        expect(first.documentRevision).toBe(initialRevision);
+        expect(first.getCellSourceVersion(1)).toBe(1);
+        const restored = context.captureSourceVersions(model as never, [1, 2, 3]);
+        expect(restored.ok).toBe(true);
+        if (restored.ok) {
+            expect(restored.documentRevision).toBeGreaterThan(initialRevision + 1);
+            expect(restored.getCellSourceVersion(1)).toBeGreaterThan(2);
+            expect(restored.getCellSourceVersion(2)).toBe(1);
+        }
+    });
+
+    it('reports disposed contexts and replaced models as batched source integrity failures', () => {
+        const harness = makeHarness([1, 2]);
+        const { context, model } = harness;
+        const second = {
+            uri: { toString: () => 'file:///replacement.ipynb' },
+            cells: [{ handle: 5, source: 'replacement = 1' }],
+            onDidChangeContent: makeEvent<void>().event,
+            onContentChanged: makeEvent<void>().event,
+            onDidDispose: makeEvent<void>().event,
+            onDidChangeReadOnly: makeEvent<void>().event
+        };
+        context.attach(second as never, {} as HTMLElement);
+        expect(context.captureSourceVersions(model as never, [1])).toMatchObject({ ok: false, reason: 'disposed-handle' });
+        expect(context.captureSourceVersions(second as never, [5])).toMatchObject({ ok: true });
+        context.dispose();
+        expect(context.captureSourceVersions(second as never, [5])).toMatchObject({ ok: false, reason: 'disposed-handle' });
+    });
+
+    it('cancels an in-flight sweep and never pins late work after a replacement model attaches', async () => {
+        const source = 'thickness = 25\n';
+        const metadata = {
+            [NUKE_NOTEBOOK_METADATA_NAMESPACE]: {
+                version: NUKE_NOTEBOOK_PARAMETERS_VERSION,
+                parameters: {
+                    schemaVersion: 1,
+                    recipeId: 'context-sweep',
+                    recipeVersion: '1',
+                    declarations: [
+                        {
+                            cellId: 'param-cell',
+                            name: 'thickness',
+                            label: 'Thickness',
+                            unit: 'cm',
+                            type: 'number',
+                            sourceVersion: computeParameterSourceVersion(source),
+                            min: 5,
+                            max: 50,
+                            step: 5
+                        }
+                    ]
+                }
+            }
+        };
+        const createSweepModel = (uri: string) => {
+            const contentEvent = makeEvent<readonly { kind?: number; index?: number }[]>();
+            const contentChangedEvent = makeEvent<void>();
+            const disposeEvent = makeEvent<void>();
+            const readOnlyEvent = makeEvent<void>();
+            return {
+                uri: { toString: () => uri },
+                readOnly: false,
+                metadata,
+                cells: [
+                    { handle: 1, cellKind: 1, language: 'markdown', source: '## Sweep', metadata: {}, outputs: [] },
+                    { handle: 2, cellKind: 2, language: 'python', source, metadata: { id: 'param-cell' }, outputs: [] },
+                    { handle: 3, cellKind: 2, language: 'python', source: 'print(thickness)\n', metadata: {}, outputs: [] }
+                ],
+                onDidChangeContent: contentEvent.event,
+                onContentChanged: contentChangedEvent.event,
+                onDidDispose: disposeEvent.event,
+                onDidChangeReadOnly: readOnlyEvent.event,
+                contentEvent
+            };
+        };
+        const firstModel = createSweepModel('file:///first.ipynb');
+        const replacementModel = createSweepModel('file:///replacement.ipynb');
+        const selectedCellEvent = makeEvent<void>();
+        const viewModel = {
+            selectedCell: undefined as unknown,
+            cellViewModels: new Map(),
+            onDidChangeSelectedCell: selectedCellEvent.event
+        };
+        const outputRecord = {
+            documentKey: 'doc-1',
+            cellHandle: 3,
+            outputId: 'late-output',
+            primaryMime: 'text/plain',
+            identity: { documentKey: 'doc-1', cellHandle: 3, outputId: 'late-output', revision: 1 },
+            projection: { kind: 'text', text: 'EXECUTED', mime: 'text/plain' },
+            bundle: { items: [] }
+        };
+        const pinOutput = vi.fn(() => ({ ok: true as const, pin: {} }));
+        const resultsService = {
+            listOutputs: () => [outputRecord],
+            getDocumentKey: () => 'doc-1',
+            listPins: () => [],
+            onDidChange: makeEvent<void>().event,
+            pinOutput,
+            unpinOutput: () => true
+        };
+        let release: (() => void) | undefined;
+        const executeCellsWithOutcome = vi.fn(async () => {
+            await new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            return {
+                ok: true,
+                status: 'ok',
+                items: [
+                    { handle: 2, status: 'ok' as const },
+                    { handle: 3, status: 'ok' as const }
+                ]
+            };
+        });
+        const context = new NotebookWorkbenchContext();
+        const internals = context as unknown as {
+            viewModel: typeof viewModel;
+            resultsService: typeof resultsService;
+            sessionService: unknown;
+            trustService: unknown;
+        };
+        internals.viewModel = viewModel;
+        internals.resultsService = resultsService;
+        internals.sessionService = { executeCellsWithOutcome };
+        internals.trustService = { currentWorkspaceTrust: true };
+        context.attach(firstModel as never, {} as HTMLElement);
+        context.parameterSweep.setParameterKey('param-cell:thickness');
+        context.parameterSweep.setValuesText('25');
+
+        const running = context.parameterSweep.startSweep('param-cell:thickness');
+        await vi.waitFor(() => expect(executeCellsWithOutcome).toHaveBeenCalledTimes(1));
+        context.attach(replacementModel as never, {} as HTMLElement);
+        release!();
+        await running;
+
+        expect(pinOutput).not.toHaveBeenCalled();
+        expect(context.parameterSweep.state).toMatchObject({ running: false, results: [], valuesText: '' });
     });
 });
