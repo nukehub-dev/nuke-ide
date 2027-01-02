@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "nuke-notebook",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Native scientific notebooks for NukeIDE",
   "license": "BSD-2-Clause",
   "keywords": [
@@ -34,8 +34,8 @@
     "@theia/preferences": "1.78.1",
     "@theia/workspace": "1.78.1",
     "katex": "^0.19.8",
-    "nuke-core": "0.5.0",
-    "nuke-essentials": "0.5.0",
+    "nuke-core": "0.6.0",
+    "nuke-essentials": "0.6.0",
     "plotly.js-dist-min": "^4.4.0"
   },
   "devDependencies": {

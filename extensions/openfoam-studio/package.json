@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "openfoam-studio",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "OpenFOAM Studio for NukeIDE - foamForNuclear environment, nuclear case workbench, live runs, and results",
   "license": "BSD-2-Clause",
   "keywords": [
@@ -31,9 +31,9 @@
     "@theia/core": "1.78.1",
     "@theia/filesystem": "1.78.1",
     "@theia/workspace": "1.78.1",
-    "nuke-core": "0.5.0",
-    "nuke-essentials": "0.5.0",
-    "nuke-visualizer": "0.5.0"
+    "nuke-core": "0.6.0",
+    "nuke-essentials": "0.6.0",
+    "nuke-visualizer": "0.6.0"
   },
   "devDependencies": {
     "rimraf": "^6.1.7",

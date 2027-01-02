@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
+NukeIDE 0.6.0 adds scientific reference comparisons in Nuke Notebook with multi-calculation overlays, scale and uncertainty
+controls and portable sessions, and brings symmetric VMEC equilibria to Nuke Visualizer with linked sections, field-period
+playback and composite figure export. Notebook sweeps, pin routing and Results layouts receive UX refinements.
+
 ### Added
 
 - nuke-notebook: Expand a Reference comparison into a main-area analysis tab and return to the same Results view.
